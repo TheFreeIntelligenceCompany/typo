@@ -6004,10 +6004,10 @@ impl Agent {
                 // A tool approval dialog: a typed-ahead Enter is not an answer.
                 match crate::session_picker::approval_dialog(
                     &title,
+                    None,
                     detail.unwrap_or_default(),
                     &choices,
                     2,
-                    false,
                     &|| cancel.aborted(),
                 )? {
                     Some(choice) if choice == choices[0] => Ok(()),

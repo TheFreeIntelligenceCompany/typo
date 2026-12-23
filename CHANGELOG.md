@@ -12,6 +12,7 @@
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **Fixed: resizing the terminal while Typo asks for approval no longer blanks the conversation.** The latest messages are wrapped again for the new size and stay below the question.
+- **Approval questions show the whole change.** Indentation is kept, a long command can be read with `PageUp` and `PageDown`, and making the window bigger shows more of it. A command that will run in the background says so. `PageDown` or a shortcut no longer counts as typing.
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.

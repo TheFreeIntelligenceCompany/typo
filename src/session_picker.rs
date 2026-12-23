@@ -333,8 +333,47 @@ pub(crate) fn take_kept_keys() -> Vec<u8> {
 fn is_draft_key(key: Key) -> bool {
     !matches!(
         key,
-        Key::Up | Key::Down | Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Cancel | Key::Interrupt
+            | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
     )
+}
+
+/// Whether a key writes or erases text. Other keys kept for the message box, such as
+/// a shortcut or a cursor key, are not someone writing.
+fn writes_text(key: Key) -> bool {
+    use crate::terminal::EditKey;
+    matches!(
+        key,
+        Key::Text(_) | Key::Paste | Key::Erase | Key::Delete | Key::WordErase | Key::Edit(EditKey::Newline | EditKey::Yank)
+    )
+}
+
+/// What an approval is about, as whole lines.
+pub(crate) struct Preview {
+    pub(crate) text: String,
+    /// The call runs or writes this text, so a line out of sight starts the dialog on its safe choice.
+    pub(crate) runs: bool,
+    /// Long lines wrap; otherwise each is clipped to one row.
+    pub(crate) wrap: bool,
+}
+
+/// The preview as dialog rows for `width` columns, indented two, indentation kept.
+fn preview_rows(text: &str, wrap: bool, width: usize) -> Vec<String> {
+    let max = width.saturating_sub(2).max(6);
+    text.lines()
+        .flat_map(|line| if wrap { crate::wrap::wrap_text_with_ansi(line, max) } else { vec![line.to_owned()] })
+        .map(|row| format!("  {}", clipped_ellipsis(&row, max)))
+        .collect()
+}
+
+/// The first preview row to show and how many, when `total` rows have `room` rows.
+/// One row of `room` then says what is out of sight.
+fn preview_window(total: usize, room: usize, scroll: usize) -> (usize, usize) {
+    if total <= room {
+        return (0, total);
+    }
+    let shown = room.saturating_sub(1).max(1);
+    (scroll.min(total.saturating_sub(shown)), shown)
 }
 
 /// A key already on its way when an approval appeared is not an answer to it: an
@@ -352,8 +391,11 @@ pub struct ExtensionSelector {
     displayed_seconds: Option<u64>,
     options: Vec<String>,
     index: usize,
-    /// The last render had to cut the message to fit the terminal.
+    /// The last render had to cut what must be read before choosing to fit the terminal.
     cut: bool,
+    /// The first preview row in view, and how many rows PageUp and PageDown move by.
+    scroll: usize,
+    page: usize,
     /// When the dialog opened, and whether it has been repainted since: a
     /// frame the editor was already drawing can land on top of the first paint.
     opened: std::time::Instant,
@@ -406,6 +448,8 @@ impl ExtensionSelector {
             options,
             index: initial,
             cut: false,
+            scroll: 0,
+            page: 0,
             opened: std::time::Instant::now(),
             settled: false,
             backdrop: crate::modal::backdrop_version(),
@@ -464,26 +508,46 @@ impl ExtensionSelector {
         if !title_fits {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
-            if message.is_empty() || room > 4 {
+            if message.is_empty() && self.request["preview"].is_null() || room > 4 {
                 modal.rows.extend(modal::text(&title, w, plain));
             }
         }
         let mut cut = false;
-        if !message.is_empty() {
-            // What is being approved stands out; why it needs approval is secondary.
-            let (preview, reason) = if self.approval {
-                message.rsplit_once("\n\n").map_or(("", message.as_str()), |(p, _)| (p, &message[p.len() + 1..]))
-            } else {
-                ("", message.as_str())
-            };
-            let mut rows = modal::text(preview, w, plain);
-            rows.extend(modal::text(reason, w, crate::canvas::muted));
+        self.page = 0;
+        if !self.approval && !message.is_empty() {
+            let rows = modal::text(&message, w, crate::canvas::muted);
             let left = room.saturating_sub(modal.rows.len()).max(1);
             cut = rows.len() > left;
             modal.rows.extend(rows.into_iter().take(if cut { left.saturating_sub(1).max(1) } else { left }));
             if cut {
                 modal.rows.push(crate::canvas::warning("… more than fits here"));
             }
+        } else if self.approval {
+            // What is being approved stands out; why it needs approval is secondary.
+            let text = self.request["preview"].as_str().unwrap_or("");
+            let rows = preview_rows(text, self.request["previewWrap"] == true, w);
+            let mut reason = modal::text(&message, w, crate::canvas::muted);
+            if !rows.is_empty() && !reason.is_empty() {
+                reason.insert(0, String::new());
+            }
+            let left = room.saturating_sub(modal.rows.len()).max(1);
+            // On a short terminal the reason goes before the preview does.
+            let room = if left >= reason.len() + rows.len().min(4) { left - reason.len() } else { reason.clear(); left };
+            let (start, shown) = preview_window(rows.len(), room, self.scroll);
+            (self.scroll, self.page) = (start, if shown < rows.len() { shown } else { 0 });
+            let total = rows.len();
+            modal.rows.extend(rows.into_iter().skip(start).take(shown).map(|row| plain(&row)));
+            if shown < total {
+                let below = total - start - shown;
+                let more = match (start, below) {
+                    (0, _) => format!("… {below} more lines. PageDown reads them."),
+                    (_, 0) => format!("… {start} lines above. PageUp reads them."),
+                    _ => format!("… {below} more lines, {start} above. PageUp, PageDown."),
+                };
+                modal.rows.push(crate::canvas::warning(&more));
+                cut = self.request["previewRuns"] == true || self.request["cutDefault"].is_null();
+            }
+            modal.rows.extend(reason);
         }
         self.cut = cut;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
@@ -520,8 +584,11 @@ impl ExtensionSelector {
         if !is_draft_key(key) {
             return Ok(Some(key));
         }
+        let wrote = !raw.is_empty() && writes_text(key);
         if !raw.is_empty() {
             KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).extend(raw);
+        }
+        if wrote {
             (self.typing, self.unpicked) = (true, true);
             self.render()?;
         }
@@ -576,6 +643,20 @@ impl ExtensionSelector {
             }
             key => key,
         };
+        // Reading the rest of a cut preview is not an answer.
+        if self.page > 0 {
+            let step = match key {
+                Key::PageUp => -(self.page as isize),
+                Key::PageDown => self.page as isize,
+                Key::Mouse(mouse) => mouse.wheel().map_or(0, isize::from),
+                _ => 0,
+            };
+            if step != 0 {
+                self.scroll = self.scroll.saturating_add_signed(step);
+                self.render()?;
+                return Ok(None);
+            }
+        }
         if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
             return Ok(None);
         }
@@ -635,16 +716,16 @@ pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, wid
     .unwrap_or_else(|| format!("{cancel} deny"))
 }
 
-/// A tool approval: `select_dialog_with_message` with the approval hint.
-pub fn approval_dialog(
+/// A tool approval: the call's preview, why it asks, and the choices.
+pub(crate) fn approval_dialog(
     title: &str,
-    message: &str,
+    preview: Option<Preview>,
+    reason: &str,
     options: &[&str],
     cut_default: usize,
-    start_on_cut_default: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped), true)
+    select_dialog_inner(title, Some(reason), options, Some(cut_default), false, preview, Some(stopped), true)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -655,7 +736,7 @@ pub fn select_dialog_with_message(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, false)
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, None, false)
 }
 
 /// A question about the message being sent. The conversation stays in view around it.
@@ -665,7 +746,7 @@ pub(crate) fn ask_over_chat(
     options: &[&str],
     cut_default: usize,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, Some(cut_default), false, None, true)
+    select_dialog_inner(title, message, options, Some(cut_default), false, None, None, true)
 }
 
 fn select_dialog_inner(
@@ -674,6 +755,7 @@ fn select_dialog_inner(
     options: &[&str],
     cut_default: Option<usize>,
     start_on_cut_default: bool,
+    preview: Option<Preview>,
     // Set for an approval: says when the call it asks about is gone.
     approval: Option<&dyn Fn() -> bool>,
     over_chat: bool,
@@ -691,6 +773,11 @@ fn select_dialog_inner(
     }
     if let Some(message) = message {
         request["message"] = message.into();
+    }
+    if let Some(preview) = preview {
+        request["preview"] = preview.text.into();
+        request["previewRuns"] = preview.runs.into();
+        request["previewWrap"] = preview.wrap.into();
     }
     request["approval"] = approval.is_some().into();
     request["overChat"] = over_chat.into();
@@ -2904,6 +2991,8 @@ mod approval_typing_tests {
             opened: std::time::Instant::now() - std::time::Duration::from_secs(5),
             settled: true,
             backdrop: 0,
+            scroll: 0,
+            page: 0,
             approval: true,
             typing,
             unpicked: typing,

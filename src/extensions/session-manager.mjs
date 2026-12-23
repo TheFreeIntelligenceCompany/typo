@@ -1140,7 +1140,9 @@ export class SessionManager {
             cwd: resolvedTargetCwd,
             parentSession: resolvedSourcePath,
         };
-        sessionWriteFileSync(newSessionFile, `${JSON.stringify(newHeader)}\n`, {flag: "wx"});
+        sessionWriteFileSync(newSessionFile, `${JSON.stringify(newHeader)}\n`, {flag: "wx", mode: 0o600});
+        // The new header claims the current version, so the entries must too.
+        sessionMigrateToCurrentVersion(sourceEntries);
         for (const entry of sourceEntries) {
             if (entry.type !== "session") sessionAppendFileSync(newSessionFile, `${JSON.stringify(entry)}\n`);
         }

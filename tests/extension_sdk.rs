@@ -153,3 +153,24 @@ fn an_unwritable_temp_directory_does_not_crash_the_bash_tool() {
     assert_eq!(value["tail"], true);
     assert!(value["full"].is_null(), "{}", value.dump());
 }
+
+const V1: &str = concat!(
+    r#"{"type":"session","id":"old","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/x"}"#,
+    "\n",
+    r#"{"type":"message","timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"one","timestamp":1}}"#,
+    "\n",
+    r#"{"type":"message","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"user","content":"two","timestamp":2}}"#,
+    "\n",
+);
+
+#[test]
+fn forking_a_version_one_session_keeps_its_history() {
+    let f = Fixture::new("fork-v1");
+    f.write("old.jsonl", V1);
+    let value = f.value(
+        r#"const m = sdk.SessionManager.forkFrom(path.join(root, "old.jsonl"), root, path.join(root, "s"));
+        return {branch: m.getBranch().length, mode: fs.statSync(m.getSessionFile()).mode & 0o777};"#,
+    );
+    assert_eq!(value["branch"], 2);
+    assert_eq!(value["mode"], 0o600);
+}

@@ -187,7 +187,12 @@ impl PermissionRule {
             }
             all
         };
-        if !alternatives(&self.tool).iter().any(|tool| glob_matches(tool, tool_name)) {
+        // A `deny` or `ask` rule for the shell also covers starting a background command.
+        let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
+        if !alternatives(&self.tool)
+            .iter()
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name)))
+        {
             return false;
         }
         if let Some(pat) = &self.path {
@@ -223,6 +228,13 @@ impl PermissionRule {
         }
         true
     }
+}
+
+/// The other names a call answers to for `deny` and `ask` rules and for hooks:
+/// `background_shell` with `action: "start"` runs a shell command like `bash` does.
+pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'static str] {
+    let starts = || arguments["action"].as_str().is_some_and(|a| a.trim().eq_ignore_ascii_case("start"));
+    if tool_name == "background_shell" && starts() { &["bash", "powershell"] } else { &[] }
 }
 
 /// Why a `deny` or `ask` entry could never apply. Ignoring it would leave open what the user
@@ -2201,6 +2213,16 @@ mod tests {
             "{verdict:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bash_rules_cover_starting_a_background_command() {
+        let deny = super::PermissionRule::from_json(&json::object! {tool:"bash", command:"git push*"}).unwrap();
+        let start = json::object! {action:" Start", command:"git push"};
+        assert!(deny.matches_in("background_shell", &start, std::path::Path::new("/"), false));
+        assert!(!deny.matches_in("background_shell", &start, std::path::Path::new("/"), true), "allow stays narrow");
+        let stop = json::object! {action:"stop", command:"git push"};
+        assert!(!deny.matches_in("background_shell", &stop, std::path::Path::new("/"), false));
     }
 
     #[test]

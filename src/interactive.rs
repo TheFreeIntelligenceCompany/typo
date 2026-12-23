@@ -208,6 +208,63 @@ pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
     }
 }
 
+/// Run long work started by a command while Escape or Ctrl+C can still cancel it.
+#[cfg(any(unix, windows))]
+fn cancellable<T>(cancel: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let done = std::sync::atomic::AtomicBool::new(false);
+    // The watcher nests under the editor on its own thread, so a dialog the work
+    // opens on this thread still sees the editor as its parent.
+    let console = crate::terminal::ParentTerminal::capture();
+    std::thread::scope(|scope| {
+        let _done = Done(&done);
+        let done = &done;
+        scope.spawn(move || {
+            console.enter_turn_thread();
+            watch_for_cancel(cancel, done);
+        });
+        work()
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn cancellable<T>(_: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+/// Read the keyboard until `done`. Other keys are handed back to the editor.
+#[cfg(any(unix, windows))]
+fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::atomic::AtomicBool) {
+    use crate::terminal::{Key, Mode, Terminal};
+    let Ok(mut terminal) = Terminal::open(Mode::InlineEditor) else {
+        return;
+    };
+    let mut typed = Vec::new();
+    let finished = || done.load(std::sync::atomic::Ordering::SeqCst);
+    'watch: while !finished() {
+        // A dialog opened by the work reads its own keys.
+        while !finished() && crate::working_indicator::open_dialogs() == 0 {
+            match terminal.component_input() {
+                Ok(Some((Key::Cancel | Key::Interrupt, _))) => cancel.abort(),
+                Ok(Some((Key::Eof, _))) => {
+                    cancel.abort();
+                    break 'watch;
+                }
+                Ok(Some((_, raw))) => typed.extend(raw),
+                Ok(None) => break,
+                Err(_) => break 'watch,
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    terminal.replay_component_input(typed);
+}
+
 /// Whether a provider is connected, even if no model is chosen yet.
 fn has_models(agent: &Agent) -> bool {
     crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
@@ -2163,7 +2220,9 @@ fn command(
             let label = crate::working_indicator::swap_message("Compacting context");
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(true)?;
-            let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+            let compacted = cancellable(&sink.cancel, || {
+                agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink)
+            });
             #[cfg(any(unix, windows))]
             {
                 crate::working_indicator::active(false)?;
@@ -2796,7 +2855,10 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     inputs.insert(k.to_owned(), v.to_owned());
                 }
             }
-            match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
+            let run = cancellable(cancel, || {
+                agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
+            });
+            match run {
                 Ok(run) => format!(
                     "{}\n  Tip: run `/workflow status {}` for full step outputs.",
                     run.format_report(),
@@ -3207,16 +3269,18 @@ fn journal_command(
         if account.is_none() {
             config.model = None;
         }
-        crate::journal::generate_and_save(
-            stats,
-            &window_label,
-            None,
-            &config,
-            account.map(|(provider, _)| provider),
-            account,
-            &agent.prompt_resources.providers,
-            cancel,
-        )
+        cancellable(cancel, || {
+            crate::journal::generate_and_save(
+                stats,
+                &window_label,
+                None,
+                &config,
+                account.map(|(provider, _)| provider),
+                account,
+                &agent.prompt_resources.providers,
+                cancel,
+            )
+        })
     };
 
     match sub.to_ascii_lowercase().as_str() {
@@ -4434,10 +4498,12 @@ pub fn run(
                     editor.flush_erase();
                     Some(command)
                 } else {
+                    // The event callback borrows `sink` mutably.
+                    let shutdown = sink.shutdown_handle();
                     editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
-                    || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
+                    || shutdown.load(std::sync::atomic::Ordering::Relaxed) || crate::terminal::process_signal() != 0,
                     agent.cache_warmer.monitor(),
                     idle_plan.as_ref().map(|plan| plan.window),
                     |editor, event, before, after| {
@@ -4604,7 +4670,16 @@ pub fn run(
                                 if let Some(plan) = idle_plan.take()
                                     && Some(plan) == crate::idle_compaction::Plan::for_turn(&agent)
                                 {
-                                    match agent.compact_idle(&sink) {
+                                    let cancel = sink.cancel.clone();
+                                    let compacted = cancellable(&cancel, || agent.compact_idle(&sink));
+                                    if cancel.aborted() {
+                                        sink.cancel = Default::default();
+                                        #[cfg(unix)]
+                                        {
+                                            *signal_cancel.lock().unwrap() = sink.cancel.clone();
+                                        }
+                                    }
+                                    match compacted {
                                         Ok(Some(path)) => editor.show_status(&format!(
                                             "Compacted idle context. Work log saved to {}", printable(&path)
                                         )),
@@ -4778,7 +4853,7 @@ pub fn run(
                 #[cfg(any(unix, windows))]
                 let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
                 let handled = command(line, &mut agent, args, &mut decisions, fullscreen, &sink);
-                if line.starts_with('!') && sink.cancel.aborted() {
+                if sink.cancel.aborted() {
                     sink.cancel = Default::default();
                     #[cfg(unix)]
                     {

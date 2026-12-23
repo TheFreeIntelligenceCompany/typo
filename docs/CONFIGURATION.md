@@ -433,6 +433,7 @@ Use `read-only` or `ask` mode when these matter.
 ## File tools (`read`, `edit`, `write`, `grep`)
 
 - `edit` refuses a file that is not valid UTF-8 and leaves it untouched. Pi decodes such a file with replacement characters and writes them back, which corrupts it.
+- `edit` and `write` overwrite a regular file in place, so hard links and permissions are kept. On Linux, macOS and FreeBSD the space is reserved first, so a full disk, quota or file-size limit fails before the file changes. If a write still fails part way, the old content is put back where it can be read (`write` can do this on Linux only). This is best effort: it does not protect against the process being killed or power loss.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 

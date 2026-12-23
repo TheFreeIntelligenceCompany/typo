@@ -365,6 +365,8 @@ fn activate_model(
     agent: &mut Agent,
     provider: &str,
     model_id: &str,
+    // Editing a provider is not choosing what Typo starts with.
+    keep_default: bool,
     sink: &Events,
 ) -> Result<bool, Error> {
     let available = catalog::available(&agent.prompt_resources.providers)?;
@@ -394,7 +396,9 @@ fn activate_model(
         && !agent.scope.iter().any(|item| {
             crate::model_scope::key(&item.model) == crate::model_scope::key(model)
         });
-    super::persist_model_default(agent, model, extend_scope)?;
+    if !keep_default {
+        super::persist_model_default(agent, model, extend_scope)?;
+    }
     agent.update_footer_providers()?;
     Ok(true)
 }
@@ -631,7 +635,7 @@ fn save_key(
     refresh_current_provider(agent, id)?;
     let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
-        && activate_model(agent, id, "", sink)?
+        && activate_model(agent, id, "", false, sink)?
         && let Some(conn) = &agent.connection
     {
         note.push_str(&format!(" Selected {}.", conn.model));
@@ -743,11 +747,11 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
 
     add_model_definition(&dir, &provider_id, &model_id, context_window)?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let mut switched = activate_model(agent, provider_id, &model_id, sink)?;
+    let mut switched = activate_model(agent, provider_id, &model_id, false, sink)?;
     if !switched {
         // The model needs a connection: ask for the key now rather than leave it hidden.
         super::auth::login(agent, args, provider_id, sink)?;
-        switched = activate_model(agent, provider_id, &model_id, sink)?;
+        switched = activate_model(agent, provider_id, &model_id, false, sink)?;
     }
     if switched {
         super::emit_notice(
@@ -1306,6 +1310,7 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             Ok(found)
         },
     )?;
+    let was_default = resources::config(&dir, "settings.json")?["defaultProvider"] == id;
     // Otherwise Typo keeps looking for it, and the next model chosen is not remembered.
     resources::update_json_if(
         &dir,
@@ -1336,6 +1341,9 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
                 " Choose another model with /model."
             });
         }
+    }
+    if was_default && agent.connection.is_some() {
+        message.push_str(" It was your default: choose a new one with Ctrl+S in /model.");
     }
     agent.update_footer_providers()?;
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&message));

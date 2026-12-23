@@ -435,6 +435,8 @@ fn key_prompt(
     ep: &Endpoint,
     saved: &Saved,
     action: Action,
+    // The server has already turned a request away for want of a key.
+    required: bool,
     issue: &str,
     raw: &mut String,
     name: &str,
@@ -444,6 +446,7 @@ fn key_prompt(
     // Every hosted provider Typo knows needs a key.
     let needs_key = !endpoint::is_local(ep) && endpoint::builtin(&ep.id).is_some_and(|known| known == *ep);
     let allow_blank = issue.is_empty()
+        && !required
         && action != Action::Key
         && (can_reuse || saved.auth.is_null() && !needs_key);
     let instruction = if allow_blank && can_reuse {
@@ -681,6 +684,7 @@ fn attempt(
     let mut numbered: Option<(String, u32)> = None;
     let mut again = false;
     let mut prompted = false;
+    let mut required = false;
     let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
@@ -751,7 +755,7 @@ fn attempt(
         saved.can_edit()?;
         let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
-            match key_prompt(&ep, &saved, action, &issue, &mut raw, &name)? {
+            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name)? {
                 Answer::Cancel => {
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {
@@ -770,6 +774,7 @@ fn attempt(
                     edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
                     issue.clear();
                     if ep.base != base {
+                        required = false;
                         probing = unknown(&ep);
                         ask = !probing && !endpoint::is_local(&ep);
                     }
@@ -824,6 +829,7 @@ fn attempt(
             };
             raw.clear();
             ask = true;
+            required = true;
             continue;
         }
         let repair =
@@ -902,10 +908,16 @@ fn attempt(
                 if models.len() == 1 { "" } else { "s" }
             ));
         }
+        let settings = resources::config(&dir, "settings.json")?;
+        let default = settings["defaultProvider"].as_str().zip(settings["defaultModel"].as_str());
+        let keep_default = action != Action::Add && default.is_some();
         if let Some(model) = selected
-            && super::activate_model(agent, &ep.id, model, sink)?
+            && super::activate_model(agent, &ep.id, model, keep_default, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
+            if let Some((provider, start)) = default.filter(|&(provider, start)| keep_default && (provider != ep.id || start != model)) {
+                message.push_str(&format!(" Next start still uses {start} on {}.", crate::provider_names::shown_name(provider)));
+            }
             if matches!(listing, Err(DiscoveryError::Unreachable)) && !offline {
                 message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }

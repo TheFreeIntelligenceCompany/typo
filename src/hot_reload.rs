@@ -298,6 +298,15 @@ fn managed_release(root: &Path, executable: &Path) -> Option<PathBuf> {
     .then_some(release)
 }
 
+/// The first `typo` on `PATH`. Empty and relative entries would name a file in
+/// the project, so they are skipped.
+fn path_candidate(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program_name()))
+        .find(|candidate| candidate.is_file())
+}
+
 /// A newer build than the one running, if one is installed:
 /// - a newer release made current in a managed install (`install.sh`, `typo update --self`),
 /// - a rebuilt or reinstalled file at the running path (`cargo build`, `cargo install`, npm),
@@ -321,9 +330,7 @@ pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -
         let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let running_path = canonical(&current);
         let path = std::env::var_os("PATH")?;
-        let found = std::env::split_paths(&path)
-            .map(|dir| dir.join(program_name()))
-            .find(|candidate| candidate.is_file())?;
+        let found = path_candidate(&path)?;
         if canonical(&found) != running_path
             && verify_binary(&found).is_ok_and(|version| version_newer(&version, running))
         {
@@ -930,6 +937,28 @@ mod tests {
         assert_eq!(super::managed_release(&root, &old), Some(new));
         assert_eq!(super::managed_release(&root, Path::new("/work/target/debug/typo")), None);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_relative_path_entry_never_supplies_the_next_binary() {
+        // Cargo runs unit tests in the package root, so `Cargo.toml` stands in
+        // for a file that a project could put there.
+        let name = super::program_name();
+        let dir = std::env::temp_dir().join(format!("typo-path-entry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(name), "").unwrap();
+        let relative = pathdiff_from_cwd(&dir);
+        let path = std::env::join_paths([relative.as_path(), Path::new("")]).unwrap();
+        assert_eq!(super::path_candidate(&path), None);
+        let path = std::env::join_paths([&relative, &dir]).unwrap();
+        assert_eq!(super::path_candidate(&path), Some(dir.join(name)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn pathdiff_from_cwd(target: &Path) -> PathBuf {
+        let cwd = std::env::current_dir().unwrap();
+        let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+        up.join(target.strip_prefix("/").unwrap())
     }
 
 }

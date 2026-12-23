@@ -637,7 +637,7 @@ export class SessionManager {
         if (!this.persist || !this.sessionFile) return;
         if (!this.flushed) {
             if (!this._hasConversation()) return;
-            const fd = sessionOpenSync(this.sessionFile, "wx");
+            const fd = sessionOpenSync(this.sessionFile, "wx", 0o600);
             try {
                 for (const existing of this.fileEntries) {
                     sessionWriteFileSync(fd, `${JSON.stringify(existing)}\n`);

@@ -174,3 +174,15 @@ fn forking_a_version_one_session_keeps_its_history() {
     assert_eq!(value["branch"], 2);
     assert_eq!(value["mode"], 0o600);
 }
+
+#[test]
+fn sdk_sessions_are_private() {
+    let f = Fixture::new("session-mode");
+    let value = f.value(
+        r#"const m = sdk.SessionManager.create(root, path.join(root, "s"));
+        m.appendMessage({role: "user", content: "secret", timestamp: 1});
+        m.appendMessage({role: "assistant", content: [], provider: "p", model: "m", timestamp: 2});
+        return fs.statSync(m.getSessionFile()).mode & 0o777;"#,
+    );
+    assert_eq!(value, 0o600);
+}

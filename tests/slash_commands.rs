@@ -202,7 +202,8 @@ def spawn(agent_dir, work_dir, extra_args=()):
     env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
                TYPO_OFFLINE="1", COLORTERM="truecolor", TERM="xterm-256color")
     for k in list(env):
-        if k.endswith("_API_KEY") or k.startswith("PI_"):
+        # AWS credentials connect Bedrock, which would be a second provider.
+        if k.endswith("_API_KEY") or k.startswith(("PI_", "AWS_")):
             env.pop(k, None)
     p = subprocess.Popen([exe, "--no-extensions", *extra_args], cwd=str(work_dir), env=env,
                          stdin=s, stdout=s, stderr=s)

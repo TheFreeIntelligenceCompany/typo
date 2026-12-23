@@ -527,6 +527,20 @@ fn freepi_login(dir: &Path, device_login: bool) -> Result<Option<String>, Error>
     })?
 }
 
+fn save_login(
+    dir: &Path,
+    provider: &str,
+    previous: &Value,
+    stored: &Value,
+    pre_persisted_freepi: bool,
+) -> Result<(), Error> {
+    resources::update_auth_json(dir, |doc| {
+        update_login_record(doc, provider, previous, stored, pre_persisted_freepi)?;
+        Ok(true)
+    })?;
+    Ok(())
+}
+
 fn update_login_record(
     doc: &mut Value,
     provider: &str,
@@ -1043,15 +1057,13 @@ fn login_with_method(
         }
     };
     if guest_result.is_none() {
-        resources::update_json(&dir, "auth.json", |doc| {
-            update_login_record(
-                doc,
-                &provider.id,
-                &auth[&provider.id],
-                &stored,
-                pre_persisted_freepi,
-            )
-        })?;
+        save_login(
+            &dir,
+            &provider.id,
+            &auth[&provider.id],
+            &stored,
+            pre_persisted_freepi,
+        )?;
     }
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
@@ -1200,9 +1212,9 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         super::emit_notice(agent.settings.fullscreen, msg);
         return Ok(());
     }
-    resources::update_json(&dir, "auth.json", |doc| {
+    resources::update_auth_json(&dir, |doc| {
         doc.remove(id);
-        Ok(())
+        Ok(true)
     })?;
     refresh_current(agent, id)?;
     if oauth {
@@ -1225,6 +1237,23 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_sign_in_is_saved_after_a_token_refresh_releases_the_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-login-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, refresh) = resources::lock_auth_json(&dir, || false).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(refresh);
+        });
+        let stored = object! {type:"api_key", key:"new"};
+        let saved = save_login(&dir, "openai", &Value::Null, &stored, false);
+        holder.join().unwrap();
+        saved.unwrap();
+        assert_eq!(resources::auth_config(&dir).unwrap()["openai"], stored);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn model(provider: &str, id: &str) -> Value {
         object! {provider: provider, id: id}

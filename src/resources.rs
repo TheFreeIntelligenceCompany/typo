@@ -339,6 +339,17 @@ pub fn update_json(
     )
 }
 
+/// Write `auth.json` for something the user just did: a sign-in, a key, a
+/// logout. A token refresh elsewhere can hold the lock for longer than the short
+/// writers wait, and giving up would throw the new credential away.
+pub(crate) fn update_auth_json(
+    dir: &Path,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    let (path, lock) = lock_auth_json(dir, || false)?;
+    update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), update)
+}
+
 /// Read under the writer lock and replace the file only when the callback requests a write.
 pub fn update_json_if(
     dir: &Path,

@@ -159,6 +159,9 @@ the write. The existing PTY regression
 covers login, rotation, logout, file mode, and credential discovery by a later
 process.
 
+Saving a sign-in or key and removing one wait up to 30 seconds for a token
+refresh that holds `auth.json.lock`, so a finished sign-in is not thrown away.
+
 The reference script does not drive interactive login/logout: the representative
 PTY fixture does not exit after `/quit` on this host even with the base revision
 `37e9f66`, so the terminal suite is not a usable gate here. A no-quit variant of

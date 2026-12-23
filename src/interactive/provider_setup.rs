@@ -361,7 +361,7 @@ pub(super) fn save_byo_api_key(
         return Err("Unsupported Freepi BYO provider.".into());
     }
     let dir = resources::agent_dir()?;
-    resources::update_json(&dir, "auth.json", |doc| {
+    resources::update_auth_json(&dir, |doc| {
         if doc[provider].dump() != expected_record.dump() {
             return Err("Stored credentials changed during setup. Nothing was changed.".into());
         }
@@ -369,7 +369,7 @@ pub(super) fn save_byo_api_key(
             return Err("This provider already has OAuth credentials. Nothing was changed.".into());
         }
         doc[provider] = object! {"type":"api_key", "key":key, "freepiByo":true};
-        Ok(())
+        Ok(true)
     })?;
     refresh_current_provider(agent, provider)?;
     agent.update_footer_providers()?;
@@ -384,10 +384,8 @@ pub(super) fn remove_byo_api_key(agent: &mut Agent, provider: &str) -> Result<bo
     }
     let dir = resources::agent_dir()?;
     let mut removed = false;
-    resources::update_json_if(
+    resources::update_auth_json(
         &dir,
-        "auth.json",
-        || resources::auth_config(&dir),
         |doc| {
             let record = &doc[provider];
             if record["type"] != "api_key" || record["freepiByo"] != true {
@@ -1145,9 +1143,9 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
     ))? {
         return Ok(false);
     }
-    resources::update_json(&dir, "auth.json", |doc| {
+    resources::update_auth_json(&dir, |doc| {
         doc.remove(id);
-        Ok(())
+        Ok(true)
     })?;
     // Written only when something changes, so the file keeps its comments and layout.
     resources::update_json_if(

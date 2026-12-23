@@ -3997,7 +3997,7 @@ fn slash_help_text() -> String {
     section(&mut out, "Quick Start & Appearance");
     row(&mut out, "/provider", "Your providers: models, keys, add or remove");
     row(&mut out, "/login", "Connect a provider");
-    row(&mut out, "/logout", "Remove a provider's key or sign-in");
+    row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
     row(&mut out, "/model", "Choose or add a model");
     row(&mut out, "/favourites", "Choose the models Ctrl+P switches between");
     row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
@@ -5067,6 +5067,8 @@ pub fn run(
                                     crate::terminal::EditorEvent::SessionCommand(name) => {
                                         Some(name)
                                     }
+                                    // Someone leaving menus with Esc has nothing to go back to yet.
+                                    _ if !agent.has_conversation_turns() => None,
                                     _ => match agent.settings.double_escape_action.as_str() {
                                         "none" => None,
                                         "fork" => Some("/fork"),

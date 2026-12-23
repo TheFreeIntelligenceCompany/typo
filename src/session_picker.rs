@@ -1052,7 +1052,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let path = crate::canvas::accent(&tail_ellipsis(&clean(&cwd.to_string_lossy()), w));
         // How many choices are listed: a window around the selection on a short terminal.
         let mut shown = options.len();
-        let mut modal = Modal { hint: term.selection_hint("save", true), ..Modal::default() };
+        let mut modal = Modal { hint: term.selection_hint(if current.is_some() { "save" } else { "choose" }, true), ..Modal::default() };
         if let Some(current) = current {
             modal.title = "Project trust".into();
             modal.rows.push(path);

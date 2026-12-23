@@ -101,11 +101,14 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     };
     let changes = match &ctx.git.status {
         Some(Ok(s)) if s.files.is_empty() => (Tone::Dim, "no changes".to_owned()),
-        Some(Ok(s)) => (Tone::Plain, super::changes::count(s.files.len() + s.more)),
+        Some(Ok(s)) => (Tone::Plain, match s.files.len() + s.more {
+            1 => "1 file not committed".to_owned(),
+            n => format!("{n} files not committed"),
+        }),
         Some(Err(_)) => (Tone::Dim, "no git here".to_owned()),
         None => (Tone::Dim, "…".to_owned()),
     };
-    here("changes", "Changes", changes, Action::go("open", Section::Changes, ""));
+    here("changes", "Git changes", changes, Action::go("open", Section::Changes, ""));
     here(
         "permissions",
         "Permissions",
@@ -171,7 +174,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
                 .collect();
             let agents = agents_cost(ctx);
             if agents > 0.0 {
-                lines.push(plain(format!("{}  agents still to be added", dollars(agents))));
+                lines.push(plain(format!("{}  other agent work", dollars(agents))));
             }
             if lines.is_empty() {
                 lines.push(dim("Nothing spent yet."));

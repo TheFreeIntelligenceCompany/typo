@@ -95,7 +95,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),
     ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
-    ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — View, switch, or save the tool permission mode"),
+    ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — Choose when Typo asks first"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (
         "fast",
@@ -131,7 +131,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("trust", "Save project trust decision for future sessions"),
     ("login", "<provider|guest> — Sign in with Codex, ChatGPT or a key"),
-    ("logout", "Remove a provider's key or sign-in"),
+    ("logout", "Sign out: remove a provider's key or sign-in"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),
     ("compact", "Manually compact the session context"),
@@ -551,6 +551,11 @@ impl Catalog {
             } else if skill && let Some(score) = score_word(&name.to_lowercase(), &query) {
                 ranked.push((skill, guess, true, score, index));
             }
+            // Before any look-alike: `/ask` means permissions, not `tasks`.
+            if query.len() >= 3 && OTHER_WORDS.iter().any(|(word, command)| command == name && word.starts_with(&query)) {
+                ranked.retain(|entry| entry.4 != index);
+                ranked.push((false, false, true, 0, index));
+            }
         }
         // Typo's own commands always come before skills.
         ranked.sort_unstable();
@@ -564,6 +569,10 @@ impl Catalog {
         suggestions(line.trim_start(), items)
     }
 }
+/// What people type for a command that has another name.
+const OTHER_WORDS: [(&str, &str); 4] =
+    [("signout", "logout"), ("sign-out", "logout"), ("ask", "permissions"), ("approvals", "permissions")];
+
 fn job_suggestions(prefix: &str) -> Vec<Value> {
     let Some((verb, query)) = prefix.split_once(' ') else {
         return ranked(
@@ -1426,6 +1435,18 @@ mod tests {
             operation => panic!("unsupported upstream operation {operation}"),
         };
         println!("COMPLETION {}", result.dump());
+    }
+
+    #[test]
+    fn other_words_find_the_command_they_mean() {
+        let catalog = ["tasks", "permissions", "logout", "resume"]
+            .into_iter()
+            .fold(Catalog::for_files("/tmp".into()), |catalog, name| catalog.with_command(name));
+        for (typed, command) in [("/sign", "logout"), ("/ask", "permissions"), ("/res", "resume")] {
+            let mut menu = Menu::default();
+            menu.start_base(&catalog, typed, false, None).unwrap();
+            assert_eq!(menu.result["items"][0]["value"], command, "{typed}: {}", menu.result.dump());
+        }
     }
 
     #[test]

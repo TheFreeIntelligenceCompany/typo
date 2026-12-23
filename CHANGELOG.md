@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
+- **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
+- **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.
 - **Typo says after the first change that `/undo` cannot take it back** in a folder that is not a Git project or not trusted. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
 - **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
 - **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.

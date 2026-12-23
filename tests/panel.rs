@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as temp:
     def click(x, y): return f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m"
     try:
         # `typo panel` starts on Now.
-        wait("1 Now", "Nothing is running", "2 files changed", "Esc close")
+        wait("1 Now", "Nothing is running", "2 files not committed", "Esc close")
         # Changes: the diff, then stage and commit exactly one file.
         send("3", "one.txt", "-one", "+two", "Space stage")
         assert "\x1b[31mred" not in buf.decode("utf8", "replace"), "a file name must not colour the screen"

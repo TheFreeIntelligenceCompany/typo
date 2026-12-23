@@ -156,7 +156,11 @@ impl Modal {
         let mut lines = vec![format!(
             "{}{}{}{}",
             edge("╭"),
-            canvas::bold_accent(&format!(" {title} ")),
+            // The title takes the border's colour.
+            match self.tone {
+                Tone::Normal => canvas::bold_accent(&format!(" {title} ")),
+                Tone::Caution => format!("\x1b[1m{}\x1b[22m", canvas::warning(&format!(" {title} "))),
+            },
             canvas::muted(&counter),
             edge(&format!("{}╮", "─".repeat(layout.outer.saturating_sub(used))))
         )];

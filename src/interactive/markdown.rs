@@ -473,33 +473,39 @@ impl Markdown {
         };
         let safe = protect_single_tildes(&safe);
         let safe = autolink_bare_urls(&safe);
-        let mut doc = Document::new(self, width, &safe);
+        // Math is put in before anything is measured, so wrapping, table layout
+        // and line prefixes all see the text that will be drawn.
+        let math: Vec<(String, String)> = math
+            .into_iter()
+            .map(|span| {
+                let rendered = if self.render_latex
+                    && !span.pending
+                    && let Some(rendered) = latex::render(&span.text, span.display)
+                {
+                    rendered
+                } else if span.trim_raw {
+                    span.raw.trim().to_owned()
+                } else {
+                    span.raw
+                };
+                (span.placeholder, rendered)
+            })
+            .collect();
+        let mut doc = Document::new(self, width, &safe, &math);
         let options =
             Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
         for (event, range) in Parser::new_ext(&safe, options).into_offset_iter() {
             if matches!(event, Event::Start(Tag::Table(_))) {
                 doc.flush();
                 doc.begin();
-                doc.table = Some(table::Table::new(&safe[range]));
+                doc.table = Some(table::Table::new(&substitute_math(&safe[range], &math)));
                 continue;
             }
             doc.event(event, range);
         }
         doc.flush();
-        let mut output = doc.lines.join("\n");
-        for span in math {
-            let rendered = if self.render_latex
-                && !span.pending
-                && let Some(rendered) = latex::render(&span.text, span.display)
-            {
-                rendered
-            } else if span.trim_raw {
-                span.raw.trim().to_owned()
-            } else {
-                span.raw.clone()
-            };
-            output = output.replace(&span.placeholder, &rendered);
-        }
+        // Anything left is outside the text events, such as math in a link target.
+        let mut output = substitute_math(&doc.lines.join("\n"), &math);
         if self.preserve_backslash_escapes {
             output = restore_backslash_escapes(&output);
         }
@@ -518,6 +524,16 @@ struct MathSpan {
 
 fn placeholder(index: usize) -> String {
     format!("\u{e100}{index}\u{e101}")
+}
+
+fn substitute_math(text: &str, math: &[(String, String)]) -> String {
+    let mut out = text.to_owned();
+    if out.contains('\u{e100}') {
+        for (placeholder, rendered) in math {
+            out = out.replace(placeholder, rendered);
+        }
+    }
+    out
 }
 
 fn is_escaped(source: &str, index: usize) -> bool {
@@ -747,13 +763,15 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
                     let index = spans.len();
                     spans.push(MathSpan {
                         placeholder: placeholder(index),
-                        raw: source[i..close_line_end].to_owned(),
+                        raw: source[i..close_end].to_owned(),
                         text: content.trim().to_owned(),
                         display: true,
                         pending: false,
                         trim_raw: true,
                     });
                     out.push_str(&placeholder(index));
+                    // Text after the closing delimiter is ordinary line content.
+                    out.push_str(&inline_math(&source[close_end..close_line_end], &mut spans));
                     i = close_line_end;
                 } else {
                     out.push_str(line);
@@ -957,9 +975,11 @@ struct Document<'a> {
     link: Option<(String, String, bool)>,
     space: bool,
     table: Option<table::Table>,
+    /// Placeholder and replacement for each math span.
+    math: &'a [(String, String)],
 }
 impl<'a> Document<'a> {
-    fn new(theme: &'a Markdown, width: usize, source: &'a str) -> Self {
+    fn new(theme: &'a Markdown, width: usize, source: &'a str, math: &'a [(String, String)]) -> Self {
         let base_style = if theme.styled {
             let mut style = String::new();
             if let Some(default) = &theme.default_style {
@@ -994,6 +1014,7 @@ impl<'a> Document<'a> {
             link: None,
             space: false,
             table: None,
+            math,
         }
     }
     fn push_style(&mut self, color: &str, attr: &str) {
@@ -1033,6 +1054,11 @@ impl<'a> Document<'a> {
         if self.line.is_empty() || self.line == self.base_style {
             return;
         }
+        self.push_line();
+    }
+    /// Wrap the pending line into rows with its quote and list prefixes, even
+    /// when it is blank.
+    fn push_line(&mut self) {
         self.begin();
         let quote = self.painted("QuoteBorder", "│ ").repeat(self.quotes);
         let indent = " ".repeat(self.items.len().saturating_sub(1) * 4);
@@ -1101,6 +1127,7 @@ impl<'a> Document<'a> {
         }
     }
     fn push_text(&mut self, text: &str) {
+        let text = &substitute_math(text, self.math);
         if let Some(code) = &mut self.code {
             code.push_str(text);
         } else {
@@ -1287,9 +1314,12 @@ impl<'a> Document<'a> {
                 TagEnd::CodeBlock => {
                     if let Some(code) = self.code.take() {
                         let first = self.lines.len();
-                        for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
-                            self.span("CodeBlock", "", l);
-                            self.flush();
+                        // Every source line is a row, blank ones too; an empty block has none.
+                        if !code.is_empty() {
+                            for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
+                                self.span("CodeBlock", "", l);
+                                self.push_line();
+                            }
                         }
                         let band = self.theme.token_bg("toolPendingBg");
                         if !band.is_empty() {
@@ -1328,6 +1358,7 @@ impl<'a> Document<'a> {
             }
             Event::InlineHtml(text) | Event::Html(text) => self.push_text(&text),
             Event::Code(text) => {
+                let text = substitute_math(&text, self.math);
                 if let Some((_, label, _)) = &mut self.link {
                     label.push_str(&text);
                 }
@@ -1469,6 +1500,76 @@ mod tests {
             "Markdown snapshots: {}",
             serde_json::to_string(&snapshots).unwrap()
         );
+    }
+
+    #[test]
+    fn text_after_a_closing_display_delimiter_is_kept() {
+        let markdown = Markdown { styled: false, hyperlinks: false, output_pad: 0, ..Default::default() };
+        for (source, expected) in [
+            ("$$x^2$$ is the area, keep this.", "x² is the area, keep this."),
+            (r"\[x^2\] is the area, keep this.", "x² is the area, keep this."),
+            ("$$a$$ and $$b$$ end", "a and b end"),
+            ("$$\nx^2\n$$ after the block\n\nnext", "x² after the block\n\nnext"),
+        ] {
+            assert_eq!(markdown.render_untransformed(source, 80), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn math_is_measured_as_its_rendered_text_when_wrapping_and_laying_out_tables() {
+        let plain = Markdown { styled: false, hyperlinks: false, output_pad: 0, ..Default::default() };
+        let styled = Markdown { styled: true, ..plain.clone() };
+        let long = r"$a_1+a_2+a_3+a_4+a_5+a_6+a_7+a_8+a_9+a_{10}+a_{11}+a_{12}$";
+        for theme in [&plain, &styled] {
+            for source in [
+                format!("Sum: {long} done"),
+                format!("| name | value |\n| --- | --- |\n| s | {long} |"),
+                "$$a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w".to_owned(),
+                format!("> {long}"),
+                format!("- {long}"),
+            ] {
+                let out = theme.render_untransformed(&source, 24);
+                assert!(
+                    out.lines().all(|line| crate::width::visible_width(line) <= 24),
+                    "{source:?}:\n{out}"
+                );
+            }
+        }
+        let table = plain.render_untransformed(&format!("| v |\n| --- |\n| {long} |"), 24);
+        assert!(table.lines().all(|line| line.width() == table.lines().next().unwrap().width()), "{table}");
+        // Multi-line math keeps the quote and list prefixes on every line.
+        let quote = plain.render_untransformed("> $\\begin{pmatrix}1\\\\2\\end{pmatrix}$", 40);
+        assert_eq!(quote, "│ ⎛ 1 ⎞\n│ ⎝ 2 ⎠");
+        let list = plain.render_untransformed("- $\\begin{pmatrix}1\\\\2\\end{pmatrix}$", 40);
+        assert_eq!(list, "- ⎛ 1 ⎞\n  ⎝ 2 ⎠");
+    }
+
+    #[test]
+    fn narrow_tables_never_squeeze_a_wide_character_into_one_cell() {
+        let markdown = Markdown { styled: false, hyperlinks: false, ..Default::default() };
+        let source = "| a | b | c |\n| --- | --- | --- |\n| word | 漢字漢字 | x |";
+        for width in 8..=30 {
+            let out = markdown.render_untransformed(source, width);
+            assert!(out.lines().all(|line| crate::width::visible_width(line) <= width), "{width}:\n{out}");
+            if out.starts_with('┌') {
+                let first = crate::width::visible_width(out.lines().next().unwrap());
+                assert!(out.lines().all(|line| crate::width::visible_width(line) == first), "{width}:\n{out}");
+            }
+        }
+        assert!(markdown.render_untransformed(source, 16).starts_with('┌'));
+    }
+
+    #[test]
+    fn unstyled_code_blocks_keep_their_blank_lines() {
+        let markdown = Markdown { styled: false, hyperlinks: false, ..Default::default() };
+        for (source, expected) in [
+            ("```\n\na\n\n\nb\n```", "\na\n\n\nb"),
+            ("> ```\n> a\n>\n> b\n> ```", "│ a\n│ \n│ b"),
+            ("- ```\n  a\n\n  b\n  ```", "- a\n  \n  b"),
+            ("```\n```", ""),
+        ] {
+            assert_eq!(markdown.render_untransformed(source, 40), expected, "{source:?}");
+        }
     }
 
     #[test]

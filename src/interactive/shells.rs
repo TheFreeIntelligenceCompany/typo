@@ -18,7 +18,8 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
             fullscreen,
             format!(
                 "Started background shell {} ({}) — run /shells to inspect or stop.",
-                snap.id, snap.label
+                snap.id,
+                super::strip_ansi_and_controls(&snap.label, false)
             ),
         );
         return Ok(());
@@ -61,7 +62,7 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
                 s.id,
                 s.status.label(),
                 background_shells::format_runtime(s.elapsed()),
-                s.label,
+                super::strip_ansi_and_controls(&s.label, false),
                 s.total_lines
             )
         })

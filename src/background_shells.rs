@@ -157,18 +157,24 @@ fn strip_control(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            if matches!(chars.peek(), Some('[')) {
-                chars.next();
+        // A sequence starts with ESC and a byte, or with the single C1 form of the pair.
+        let introducer = match ch {
+            '\x1b' => chars.next_if(|c| matches!(c, '[' | ']')),
+            '\u{9b}' => Some('['),
+            '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => Some(']'),
+            _ => None,
+        };
+        match introducer {
+            Some('[') => {
                 for c in chars.by_ref() {
                     if ('@'..='~').contains(&c) {
                         break;
                     }
                 }
-            } else if matches!(chars.peek(), Some(']')) {
-                chars.next();
+            }
+            Some(_) => {
                 while let Some(c) = chars.next() {
-                    if c == '\x07' {
+                    if c == '\x07' || c == '\u{9c}' {
                         break;
                     }
                     if c == '\x1b' && matches!(chars.peek(), Some('\\')) {
@@ -177,15 +183,9 @@ fn strip_control(input: &str) -> String {
                     }
                 }
             }
-            continue;
+            None if ch == '\t' || !ch.is_control() => out.push(ch),
+            None => {}
         }
-        if ch == '\r' {
-            continue;
-        }
-        if (ch as u32) < 0x20 && ch != '\t' {
-            continue;
-        }
-        out.push(ch);
     }
     out
 }
@@ -921,6 +921,14 @@ mod tests {
         assert_eq!(format_runtime(Duration::from_secs(10)), "10s");
         assert_eq!(format_runtime(Duration::from_secs(441)), "7m 21s");
         assert_eq!(format_runtime(Duration::from_secs(3840)), "1h 04m");
+    }
+
+    #[test]
+    fn strip_control_removes_eight_bit_sequences_too() {
+        assert_eq!(
+            strip_control("a\u{9d}0;title\u{9c}b\u{9b}2Jc\u{90}dcs\x07d\u{85}e\x7f\tf"),
+            "abcde\tf"
+        );
     }
 
     #[test]

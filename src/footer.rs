@@ -155,6 +155,12 @@ pub(crate) struct Footer {
     shown: (u64, u64),
 }
 
+/// One footer field as plain text. Directory, branch, session, model and task
+/// names come from outside, so none may carry terminal commands.
+fn clean(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, false)
+}
+
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -556,13 +562,13 @@ impl Footer {
         theme: &Markdown,
         status: Option<&str>,
     ) -> Vec<String> {
-        let pwd_path = format_cwd(&self.cwd, self.home.as_deref());
+        let pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
         let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
-            pwd_styled.push_str(&theme.paint("accent", &format!(" ({branch})")));
+            pwd_styled.push_str(&theme.paint("accent", &format!(" ({})", clean(branch))));
         }
         if let Some(name) = &self.session_name {
-            pwd_styled.push_str(&theme.paint("dim", &format!(" • {name}")));
+            pwd_styled.push_str(&theme.paint("dim", &format!(" • {}", clean(name))));
         }
 
         let (live, totals) = self.spent();
@@ -667,9 +673,10 @@ impl Footer {
         let mut left_width = crate::width::visible_width(&left);
         // When both do not fit, which model answers matters more than token counts.
         // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
-        let label = self.model.as_ref().map_or("no-model", |m| match m.id.rsplit_once('/') {
-            Some((_, name)) if left_width + 2 + crate::width::visible_width(&m.id) > width => name,
-            _ => m.id.as_str(),
+        let model_id = self.model.as_ref().map(|m| clean(&m.id));
+        let label = model_id.as_deref().map_or("no-model", |id| match id.rsplit_once('/') {
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
+            _ => id,
         });
         let model_width = crate::width::visible_width(label);
         if left_width + 2 + model_width > width {
@@ -699,7 +706,7 @@ impl Footer {
         if let Some(model) = &self.model
             && model.reasoning
         {
-            let level = model.thinking.as_deref().unwrap_or("off");
+            let level = clean(model.thinking.as_deref().unwrap_or("off"));
             right = if level == "off" {
                 format!("{right} • thinking off")
             } else {
@@ -707,11 +714,11 @@ impl Footer {
             };
         }
         if let Some(routed) = &self.routed {
-            right.push_str(&format!(" → {}", routed.id));
+            right.push_str(&format!(" → {}", clean(&routed.id)));
             if routed.reasoning
                 && let Some(level) = routed.thinking.as_deref()
             {
-                right.push_str(&format!(" • {level}"));
+                right.push_str(&format!(" • {}", clean(level)));
             }
         }
         if let Some(tier) = self.service_tier.as_deref() {
@@ -727,13 +734,13 @@ impl Footer {
             right.push_str(" • freehand");
         }
         if let Some(agent_name) = &self.active_agent {
-            right.push_str(&format!(" • agent:{agent_name}"));
+            right.push_str(&format!(" • agent:{}", clean(agent_name)));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
             && let Some(model) = &self.model
         {
-            let candidate = format!("({}) {right_without_provider}", model.provider);
+            let candidate = format!("({}) {right_without_provider}", clean(&model.provider));
             if left_width + 2 + crate::width::visible_width(&candidate) <= width {
                 right = candidate;
             }
@@ -812,11 +819,12 @@ impl Footer {
         let mut parts = Vec::new();
         if !running_shells.is_empty() {
             let latest = &running_shells[0];
-            let label = if !latest.label.trim().is_empty() {
-                latest.label.trim()
+            let label = clean(if !latest.label.trim().is_empty() {
+                &latest.label
             } else {
-                latest.command.trim()
-            };
+                &latest.command
+            });
+            let label = label.trim();
             let short_cmd: String = label.chars().take(36).collect();
             let short_cmd = if label.chars().count() > 36 {
                 format!("{short_cmd}…")
@@ -1171,6 +1179,41 @@ mod tests {
             .all(|line| crate::width::visible_width(line) <= 16));
 
         drop(restore);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn text_from_outside_cannot_send_terminal_commands_through_the_footer() {
+        let hostile = |name: &str| format!("{name}\x1b]0;pwned\x07\u{9d}0;c1\u{9c}\r\n\u{9b}2J");
+        let mut footer = sample();
+        footer.cwd = hostile("/tmp/dir").into();
+        footer.git.branch = Some(hostile("branch"));
+        footer.session_name = Some(hostile("session"));
+        footer.model = Some(Model {
+            provider: hostile("prov"),
+            id: hostile("model"),
+            reasoning: true,
+            thinking: Some(hostile("think")),
+        });
+        footer.routed = Some(Model {
+            provider: "p".into(),
+            id: hostile("routed"),
+            reasoning: true,
+            thinking: Some(hostile("deep")),
+        });
+        footer.provider_count = 2;
+        footer.active_agent = Some(hostile("helper"));
+        let shell = crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let job = crate::background_shells::manager()
+            .spawn(false, &shell, "sleep 30", Some(&hostile("job")))
+            .unwrap();
+        let lines = plain(&footer, 400);
+        crate::background_shells::manager().stop(&job.id).unwrap();
+        let shown = lines.join("\n");
+        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background shell"] {
+            assert!(shown.contains(name), "{name}: {shown:?}");
+        }
+        assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");
     }
 
     #[test]

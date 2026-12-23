@@ -89,6 +89,11 @@ static IMAGE_MARKER: LazyLock<Regex> =
 pub(crate) struct Pastes(Vec<String>, bool);
 
 impl Pastes {
+    /// Move the registry out for undo. The FreePi paste rules stay.
+    fn take(&mut self) -> Self {
+        Self(std::mem::take(&mut self.0), self.1)
+    }
+
     fn insert(&mut self, text: String) -> String {
         if self.1 {
             let trimmed = text.trim();
@@ -506,6 +511,18 @@ enum PasteUndo {
     Reinsert { index: usize, content: String },
 }
 
+/// How to undo replacing the draft `old_before` + `old_after` with `text`.
+/// Queued messages are restored in front of the draft, whose paste markers
+/// are then still on screen and keep their contents.
+fn replaced_pastes(text: &str, old_before: &str, old_after: &str, pastes: &mut Pastes) -> PasteUndo {
+    let draft = format!("{old_before}{old_after}");
+    if !draft.is_empty() && text.ends_with(&draft) {
+        PasteUndo::Truncate(pastes.0.len())
+    } else {
+        PasteUndo::Restore(pastes.take())
+    }
+}
+
 fn apply_changes(
     changes: Vec<EditorChange>,
     before: &mut String,
@@ -520,13 +537,13 @@ fn apply_changes(
                 if text.strip_prefix(before.as_str()) == Some(after.as_str()) {
                     before.push_str(after);
                     after.clear();
-                    pastes.0.clear();
                     continue;
                 }
+                let paste_undo = replaced_pastes(&text, before, after, pastes);
                 undo.push((
                     std::mem::replace(before, text),
                     std::mem::take(after),
-                    PasteUndo::Restore(std::mem::take(pastes)),
+                    paste_undo,
                 ));
             }
             EditorChange::Paste(text) if !text.is_empty() => {
@@ -540,10 +557,11 @@ fn apply_changes(
                 before.push_str(&inserted);
             }
             EditorChange::Restore { text, cursor } => {
+                let paste_undo = replaced_pastes(&text, before, after, pastes);
                 undo.push((
                     std::mem::replace(before, text[..cursor].into()),
                     std::mem::replace(after, text[cursor..].into()),
-                    PasteUndo::Restore(std::mem::take(pastes)),
+                    paste_undo,
                 ));
             }
             _ => {}
@@ -3225,7 +3243,7 @@ impl Editor {
                                 undo.push((
                                     std::mem::take(&mut before),
                                     std::mem::take(&mut after),
-                                    PasteUndo::Restore(std::mem::take(&mut pastes)),
+                                    PasteUndo::Restore(pastes.take()),
                                 ));
                             }
                             index = self.history.len();
@@ -4089,6 +4107,47 @@ mod tests {
             key("\x19"), observe(), key("\x1by"), observe(), key("\x1by"), observe(),
         ]);
         assert_eq!(expanded(&result), [a.clone(), "xy".to_owned(), a]);
+    }
+
+    #[test]
+    fn restoring_queued_messages_keeps_the_drafts_pastes() {
+        let content = lines("alpha");
+        let queued = |draft: &str| format!("queued\n\n{draft}");
+        let restored = |draft: &str| EditorChange::Restore {
+            text: queued(draft),
+            cursor: queued(draft).len(),
+        };
+        let set = |draft: &str| EditorChange::Set(queued(draft));
+        let same = |draft: &str| EditorChange::Set(draft.to_owned());
+        for (change, expected) in [
+            (&restored as &dyn Fn(&str) -> EditorChange, queued(&content)),
+            (&set, queued(&content)),
+            (&same, content.clone()),
+        ] {
+            let mut pastes = Pastes::default();
+            pastes.1 = true;
+            let mut before = pastes.insert(content.clone());
+            let (mut after, mut undo) = (String::new(), Vec::new());
+            let change = change(&before);
+            apply_changes(vec![change], &mut before, &mut after, &mut pastes, &mut undo);
+            assert_eq!(pastes.expand(&before), expected);
+        }
+        // Replacing the draft drops its pastes but not the FreePi paste rules.
+        let mut pastes = Pastes::default();
+        pastes.1 = true;
+        let mut before = pastes.insert(content.clone());
+        let (mut after, mut undo) = (String::new(), Vec::new());
+        apply_changes(
+            vec![
+                EditorChange::Set("new".into()),
+                EditorChange::Paste("a\nb\nc\nd".into()),
+            ],
+            &mut before,
+            &mut after,
+            &mut pastes,
+            &mut undo,
+        );
+        assert_eq!(before, "new[paste #1 +4 lines]");
     }
 
     // Pi's word-navigation tests use a large paste between "hello" and "world".

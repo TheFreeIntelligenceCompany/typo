@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: taking queued messages back keeps the large pastes in your draft.**
 - **Fixed: `Ctrl+Y` brings back a large paste with its content.** A cut `[paste #1 …]` label no longer comes back as plain text or picks up a later paste.
 
 ## 0.1.26

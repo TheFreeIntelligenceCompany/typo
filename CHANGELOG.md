@@ -8,7 +8,7 @@
   - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
   - You can name a server while you add it, and change its name, address or format later in `/provider`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
-  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription, for tasks handed to Claude Code.
+  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription (it runs Claude Code, not Typo's own chat).
 - **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts; servers you add now get text as a string (`compat.requiresStringContent`). A reply that stops half way now says so in plain words.
 - **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
 - **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
@@ -19,6 +19,7 @@
 - **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
 - **Fixed: the arrow keys, `Home` and `End` move the cursor** in address, name and key fields.
 - **Fixed: changing a server's address asks before it saves one where nothing answers,** and pasting a new address no longer adds it to the end of the old one.
+- **Fixed: `Esc` after a server does not answer goes back to the key you typed,** and leaving it asks before the key or name is dropped.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

@@ -1171,7 +1171,7 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     _ if unchecked => "key saved, not checked".into(),
                     _ if auth[id].is_object() => "connected".into(),
                     _ if keyless => "added, needs no key".into(),
-                    _ => "added, no key".into(),
+                    _ => "added, no key saved".into(),
                 }
             },
             active: active == Some(id),

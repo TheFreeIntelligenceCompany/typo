@@ -498,6 +498,7 @@ fn choose(
     again: bool,
     name: &str,
     current: Option<&str>,
+    has_key: bool,
 ) -> Result<Choice, Error> {
     use Choice::*;
     let mut options = Vec::new();
@@ -549,7 +550,7 @@ fn choose(
         } else if !matches!(listing, Err(DiscoveryError::Unreachable)) {
             add("Change the key", Key);
         } else if action == Action::Add && !endpoint::is_local(ep) {
-            add("Enter the key now", Key);
+            add(if has_key { "Change the key" } else { "Enter the key now" }, Key);
         }
         if !page {
             add("Change its name, address or format", Edit);
@@ -560,9 +561,10 @@ fn choose(
     }
     if listing.is_ok() {
         let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
+        let verb = if action == Action::Add { "Add" } else { "Save" };
         match current {
-            Some(model) => add(&format!("Add {them}, keep using {model}"), Save),
-            None => add(&format!("Add {them}, choose later"), Save),
+            Some(model) => add(&format!("{verb} {them}, keep using {model}"), Save),
+            None => add(&format!("{verb} {them}, choose later"), Save),
         }
         if action == Action::Add {
             add("Change its name, address or format", Edit);
@@ -672,6 +674,8 @@ fn attempt(
     let mut chosen_name = saved.provider["name"].as_str().map(str::to_owned);
     let mut numbered: Option<(String, u32)> = None;
     let mut again = false;
+    let mut prompted = false;
+    let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
     // An address nobody vouched for is tried without a key first: a typing mistake shows
@@ -742,7 +746,19 @@ fn attempt(
         let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
             match key_prompt(&ep, &saved, action, &issue, &mut raw, &name)? {
-                Answer::Cancel => return Ok(false),
+                Answer::Cancel => {
+                    // What was typed is gone once this screen closes, so say so first.
+                    let lost = match (!raw.is_empty(), chosen_name != saved_name) {
+                        (true, true) => "key and name",
+                        (true, false) => "key",
+                        (false, true) => "name",
+                        (false, false) => return Ok(false),
+                    };
+                    if crate::session_picker::confirm(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
                 Answer::Options => {
                     let base = ep.base.clone();
                     edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
@@ -753,7 +769,7 @@ fn attempt(
                     }
                     continue;
                 }
-                Answer::Submit => {}
+                Answer::Submit => prompted = true,
             }
         }
         let normalized = endpoint::api_key(&raw)?;
@@ -811,7 +827,7 @@ fn attempt(
         } else {
             {
             let current = agent.connection.as_ref().map(|c| c.model.as_str());
-            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current)?
+            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current, !key.is_empty())?
         }
         };
         issue.clear();
@@ -824,6 +840,12 @@ fn attempt(
                 manual
             }
             Choice::Save => None,
+            // Back one screen, to the key, with the key still in it.
+            Choice::Cancel if std::mem::take(&mut prompted) => {
+                ask = true;
+                probing = false;
+                continue;
+            }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
                 raw.clear();

@@ -304,11 +304,16 @@ pub(crate) fn restore(
             })?;
         }
     }
+    let modes: BTreeMap<String, u32> = plan
+        .expected
+        .keys()
+        .filter_map(|path| Some((path.clone(), file_mode(&root.join(path))?)))
+        .collect();
     let mut touched = Vec::new();
     let removed_files = match apply(&root, &plan, &mut touched) {
         Ok(removed) => removed,
         Err(error) => {
-            return Err(match roll_back(&root, &plan.expected, &touched) {
+            return Err(match roll_back(&root, &plan.expected, &modes, &touched) {
                 Ok(()) => format!("Undo changed nothing. {error} Recovery ref {pre_ref}"),
                 Err(failed) => format!(
                     "Undo stopped part way: {error} Putting files back also failed: {failed} Every earlier file is in {pre_ref}"
@@ -340,7 +345,7 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<usize, E
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
         verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
-        restore_blob(root, path, entry)?;
+        restore_blob(root, path, entry, None)?;
         touched.push(path.clone());
         verify_unchanged_since_preview(root, path, Some(entry))?;
     }
@@ -351,6 +356,7 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<usize, E
 fn roll_back(
     root: &Path,
     expected: &BTreeMap<String, TreeFile>,
+    modes: &BTreeMap<String, u32>,
     touched: &[String],
 ) -> Result<(), Error> {
     for path in touched.iter().filter(|path| !expected.contains_key(*path)) {
@@ -359,7 +365,7 @@ fn roll_back(
     }
     for path in touched {
         if let Some(entry) = expected.get(path) {
-            restore_blob(root, path, entry)?;
+            restore_blob(root, path, entry, modes.get(path).copied())?;
         }
     }
     Ok(())
@@ -374,7 +380,12 @@ fn remove_empty_parents(root: &Path, relative: &str) {
     }
 }
 
-fn restore_blob(root: &Path, path: &str, entry: &TreeFile) -> Result<(), Error> {
+fn restore_blob(
+    root: &Path,
+    path: &str,
+    entry: &TreeFile,
+    mode: Option<u32>,
+) -> Result<(), Error> {
     let bytes = run_git_limited(
         root,
         &["cat-file".into(), "blob".into(), entry.oid.clone().into()],
@@ -383,7 +394,7 @@ fn restore_blob(root: &Path, path: &str, entry: &TreeFile) -> Result<(), Error> 
         Duration::from_secs(15),
         MAX_FILE_BYTES as usize,
     )?;
-    write_project_file(root, Path::new(path), &bytes, entry.executable)
+    write_project_file(root, Path::new(path), &bytes, entry.executable, mode)
 }
 
 struct Snapshot {
@@ -1135,10 +1146,8 @@ fn write_project_file(
     root: &Path,
     relative: &Path,
     bytes: &[u8],
-    #[cfg(unix)]
     executable: bool,
-    #[cfg(not(unix))]
-    _executable: bool,
+    previous_mode: Option<u32>,
 ) -> Result<(), Error> {
     let target = ensure_safe_parent(root, relative)?;
     if fs::symlink_metadata(&target)
@@ -1146,6 +1155,17 @@ fn write_project_file(
     {
         return Err("Restore refused to replace a linked or non-file path.".into());
     }
+    // Git keeps only the executable bit: keep the rest of the file's own mode.
+    #[cfg(unix)]
+    let mode = match previous_mode.or_else(|| file_mode(&target)) {
+        Some(mode) if executable == (mode & 0o111 != 0) => mode,
+        Some(mode) if executable => mode | ((mode & 0o444) >> 2),
+        Some(mode) => mode & !0o111,
+        None if executable => 0o755,
+        None => 0o644,
+    };
+    #[cfg(not(unix))]
+    let _ = (executable, previous_mode);
     let parent = target.parent().ok_or("Invalid restore destination")?;
     let temp = parent.join(format!(
         ".typo-restore-{}-{}.tmp",
@@ -1157,7 +1177,7 @@ fn write_project_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(if executable { 0o755 } else { 0o644 });
+        options.mode(mode);
     }
     let mut file = options.open(&temp)?;
     if let Err(error) = file.write_all(bytes) {
@@ -1193,13 +1213,26 @@ fn write_project_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            &target,
-            fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
-        )?;
+        // The umask narrowed the mode at creation.
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
     }
     Ok(())
 }
+fn file_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .map(|meta| meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 fn remove_regular_file(root: &Path, relative: &Path) -> Result<bool, Error> {
     if !safe_relative(&relative.to_string_lossy()) || has_symlink_parent(root, relative) {
         return Ok(false);
@@ -1828,6 +1861,22 @@ mod tests {
         fs::write(root.join("config"), "two\n").unwrap();
         undo_to(&root, "s", 1).unwrap();
         assert_eq!(read(&root, "config/sub/a.toml"), "one\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_keeps_private_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        fs::write(root.join("private.txt"), "before\n").unwrap();
+        fs::set_permissions(root.join("private.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("private.txt"), "after\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "private.txt"), "before\n");
+        let mode = fs::metadata(root.join("private.txt")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         fs::remove_dir_all(root).unwrap();
     }
 }

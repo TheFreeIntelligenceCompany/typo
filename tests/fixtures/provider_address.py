@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as folder:
     port = web.stdout.readline().decode().split(" port ")[1].split()[0]
     env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm"}
     models = root / "models.json"
-    models.write_text(json.dumps({"providers": {"acme": {"name": "Acme", "baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "models": [{"id": "test"}]}, "relay": {"name": "Relay", "baseUrl": f"http://127.0.0.1:{port}", "api": "anthropic-messages", "apiKey": "local", "models": [{"id": "test"}]}}}))
+    models.write_text(json.dumps({"providers": {"acme": {"name": "Acme", "baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "models": [{"id": "test"}]}, "relay": {"name": "Relay", "baseUrl": f"http://127.0.0.1:{port}", "api": "anthropic-messages", "apiKey": "local", "models": [{"id": "test"}]}, "vault": {"name": "Vault", "baseUrl": f"https://127.0.0.1:{port}/v1", "api": "openai-completions", "apiKey": "made-up-key", "models": [{"id": "test"}]}}}))
     master, slave = pty.openpty()
     proc = subprocess.Popen([sys.argv[1], "--no-session", "--tui-mode", "regular"], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("\x15Studio box\r")
         expect(b"Renamed Acme to Studio box.")
         saved = json.loads(models.read_text())["providers"]
-        assert list(saved) == ["acme", "relay"] and saved["acme"]["name"] == "Studio box" and saved["acme"]["models"][0]["id"] == "test", saved
+        assert list(saved) == ["acme", "relay", "vault"] and saved["acme"]["name"] == "Studio box" and saved["acme"]["models"][0]["id"] == "test", saved
 
         # Esc ends the list that Rename returned to, then correct the other provider's address.
         send("/provider\r")
@@ -77,6 +77,23 @@ with tempfile.TemporaryDirectory() as folder:
         moved = json.loads(models.read_text())["providers"]["relay"]
         assert moved["baseUrl"] == f"http://localhost:{port}", moved
         assert moved["api"] == "anthropic-messages", ("correcting the address changed the API format", moved)
+
+        # The same host and port without TLS would send the key readable by anyone on the way.
+        send("\x1b")
+        expect(b"Change its name, address or format")
+        send("\x1b")
+        expect(b"Vault")
+        send("Vault\r")
+        expect(b"Change its name, address or format")
+        send("address\r")
+        expect(b"Name \xc2\xb7 Vault")
+        send("\x1b[B\r")
+        expect(b"Address \xc2\xb7 Vault")
+        send(f"\x15http://127.0.0.1:{port}/v1\r")
+        expect(b"Send your Vault key to")
+        send("\x1b")
+        expect(b"Change its name, address or format")
+        assert json.loads(models.read_text())["providers"]["vault"]["baseUrl"].startswith("https:")
     finally:
         proc.terminate()
         drain_wait(proc, 10, master)

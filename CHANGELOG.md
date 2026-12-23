@@ -6,7 +6,7 @@
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`. `/login deep-seek` opens DeepSeek too.
   - The key screen says where to make a key, and notices when you paste another provider's key.
   - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
-  - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format.
+  - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format, and Typo asks before your saved key would go to another server or lose `https`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
   - Choosing **Anthropic / Claude** offers your Claude subscription (through Claude Code) or an API key.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.

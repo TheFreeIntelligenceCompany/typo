@@ -235,7 +235,9 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
     let has_key = saved.key(&before).is_some()
         || saved.auth.is_object()
         || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
-    if has_key && host(&after.base) != host(&before.base)
+    // Losing TLS sends the key in the clear, even to the same host and port.
+    let unencrypted = before.base.starts_with("https:") && !after.base.starts_with("https:");
+    if has_key && (unencrypted || host(&after.base) != host(&before.base))
         && !crate::session_picker::confirm(&format!("Send your {name} key to {}? Typo used it only with {} until now.", after.base, before.base))?
     {
         return Ok(false);

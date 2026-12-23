@@ -182,3 +182,21 @@ fn an_unfetchable_package_can_still_be_removed() {
     assert!(!settings.contains("gone"), "{settings}");
 }
 
+#[test]
+fn url_passwords_are_not_printed() {
+    let f = Fixture::new("redact");
+    let out = f
+        .typo()
+        .args(["install", "https://user:hunter2secret@localhost:1/o/r"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!text.contains("hunter2secret"), "{text}");
+    assert!(text.contains("localhost:1/o/r"), "{text}");
+}
+

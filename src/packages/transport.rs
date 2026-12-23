@@ -22,6 +22,27 @@ fn run(cmd: &mut Command) -> Result<String, Error> {
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
+/// Hide the user and password of an HTTP URL before printing it.
+pub(super) fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let http = rest[..at].ends_with("http") || rest[..at].ends_with("https");
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let authority = tail
+            .find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace())
+            .unwrap_or(tail.len());
+        rest = tail;
+        if http && let Some(user_end) = tail[..authority].rfind('@') {
+            out.push_str("***");
+            rest = &tail[user_end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn git_command(cwd: &Path, args: &[&str]) -> Command {
     let mut command = crate::process_env::command("git");
     command
@@ -56,7 +77,7 @@ fn git_mutate(cwd: &Path, args: &[&str]) -> Result<(), Error> {
     let code = status
         .code()
         .map_or_else(|| "null".to_owned(), |code| code.to_string());
-    Err(format!("Error: git {} failed with code {code}", args.join(" ")).into())
+    Err(redact(&format!("Error: git {} failed with code {code}", args.join(" "))).into())
 }
 fn dependency_args(name: &str) -> &'static [&'static str] {
     match name {
@@ -179,10 +200,10 @@ impl Npm {
             .chain(args.iter().copied())
             .collect::<Vec<_>>()
             .join(" ");
-        Err(format!(
+        Err(redact(&format!(
             "Error: {} {arguments} failed with code {code}",
             self.command
-        )
+        ))
         .into())
     }
     pub(super) fn install(&self, root: &Path, specs: &[&str]) -> Result<(), Error> {

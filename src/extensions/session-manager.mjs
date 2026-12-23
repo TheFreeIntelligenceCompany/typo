@@ -249,7 +249,14 @@ function sessionFindMostRecentSession(sessionDir, cwd) {
         const files = sessionReaddirSync(resolvedSessionDir)
             .filter((file) => file.endsWith(".jsonl"))
             .map((file) => sessionPath.join(resolvedSessionDir, file))
-            .map((filePath) => ({path: filePath, mtime: sessionStatSync(filePath).mtimeMs}))
+            // A dangling link must not hide the other sessions.
+            .flatMap((filePath) => {
+                try {
+                    return [{path: filePath, mtime: sessionStatSync(filePath).mtimeMs}];
+                } catch {
+                    return [];
+                }
+            })
             .sort((left, right) => right.mtime - left.mtime);
 
         for (const {path} of files) {

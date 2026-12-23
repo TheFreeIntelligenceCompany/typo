@@ -207,3 +207,20 @@ fn a_parent_cycle_does_not_loop() {
     );
     assert_eq!(value, json::array![2, 2]);
 }
+
+#[test]
+fn a_dangling_session_link_does_not_hide_other_sessions() {
+    let f = Fixture::new("dangling");
+    f.write(
+        "s/real.jsonl",
+        &format!(
+            "{{\"type\":\"session\",\"version\":3,\"id\":\"real\",\"timestamp\":\"2025-01-01T00:00:00.000Z\",\"cwd\":{:?}}}\n",
+            f.dir.to_str().unwrap()
+        ),
+    );
+    std::os::unix::fs::symlink(f.path("nowhere"), f.path("s/gone.jsonl")).unwrap();
+    let value = f.value(
+        r#"return sdk.SessionManager.continueRecent(root, path.join(root, "s")).getSessionId();"#,
+    );
+    assert_eq!(value, "real");
+}

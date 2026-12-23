@@ -8,7 +8,7 @@ pub fn description(level: &str) -> &'static str {
         "off" => "No reasoning: fastest, cheapest",
         "minimal" => "Very brief reasoning (~1k tokens)",
         "low" => "Light reasoning (~2k tokens)",
-        "medium" => "Moderate reasoning (~8k tokens)",
+        "medium" => "Balanced (~8k tokens)",
         "high" => "Deep (~16k tokens): slower, costs more",
         "xhigh" => "Extra deep (~32k tokens): slower still",
         "max" => "Deepest: slowest, costs most",

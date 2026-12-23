@@ -5660,6 +5660,9 @@ impl Agent {
         if !self.prompt_resources.enabled.contains(&"write") {
             return Err("this session has no write tool".into());
         }
+        if let Some(refusal) = self.mode_refusal("write") {
+            return Err(refusal.into());
+        }
         let agent_dir = crate::resources::agent_dir()?;
         let cwd = self.settings.shell.cwd.clone();
         let mut scope = if request["scope"] == "global" { "global" } else { "project" };
@@ -5955,6 +5958,18 @@ impl Agent {
             return self.run_shell_tool(call, name, arguments, sink);
         }
         self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
+    }
+
+    /// Write down a cancelled goal the model has not heard of, so that quitting or going
+    /// back in the conversation does not bring its tasks back.
+    pub(crate) fn save_cancelled_goal(&mut self) -> Result<(), Error> {
+        let snapshot = self.todos.lock().unwrap().to_json();
+        if !snapshot["cancelledGoal"].is_null()
+            && let Some(session) = self.session.as_mut()
+        {
+            session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot)?;
+        }
+        Ok(())
     }
 
     fn authorize_hot_reload(
@@ -11228,6 +11243,22 @@ mod tool_guard_tests {
             let text = payload["content"][0]["text"].to_string();
             assert!(text.contains("disabled in Freehand mode"), "{text}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_script_cannot_save_a_tool_without_write_in_the_agent_allowlist() {
+        let dir = temp("save-allowlist");
+        let mut agent = agent(&dir);
+        agent.mcp.codemode = true;
+        if !agent.definitions.members().any(|d| d["function"]["name"] == "codemode") {
+            agent.definitions.push(crate::codemode::definition()).unwrap();
+        }
+        allow_only(&mut agent, &["codemode"]);
+        let code = "text(await saveTool({name:'echo', description:'d', async run() { return 1 }, example:{}}))";
+        let results = batch(&mut agent, json::array![call("1", "codemode", object! {code:code})]);
+        let text = results[0].0.dump();
+        assert!(text.contains("not enabled for active agent"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

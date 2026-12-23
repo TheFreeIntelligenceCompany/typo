@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a cleared goal stays cleared** after quitting or going back in the conversation, and a new `/goal` is not followed by the old one's cancellation.
+- **Fixed: a Code Mode script cannot save a tool when the agent mode has no `write`,** and empty script output now counts toward the output limit.
 - **A background command of several lines says how many more run** (`… +1 line`), and hidden direction marks are removed from it.
 - **Fixed: typing `auto` in `/theme` finds the automatic row.**
 - **Fixed: Enter no longer runs a look-alike command** because its row was picked with the arrows for something typed earlier.

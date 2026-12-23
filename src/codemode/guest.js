@@ -255,7 +255,8 @@
 	let outputChars = 0;
 	function output(kind, data, mimeType) {
 		if (finished) return;
-		outputChars += data.length;
+		// Every item costs something to keep, so empty ones count too.
+		outputChars += data.length + 256;
 		if (outputChars > 33554432) {
 			throw new RangeError("script output is larger than 33554432 characters. Write large data to a file with a tool.");
 		}

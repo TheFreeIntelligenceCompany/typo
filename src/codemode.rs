@@ -742,6 +742,8 @@ mod tests {
         let result = run("// @options: {\"timeout_ms\":30000}\nwhile (true) text('x'.repeat(1 << 20))");
         assert_eq!(result["isError"], true);
         assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
+        let result = run("// @options: {\"timeout_ms\":60000}\nwhile (true) text('')");
+        assert!(result.dump().contains("script output is larger than"), "empty items were not counted");
     }
 
     #[test]

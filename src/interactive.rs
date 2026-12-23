@@ -2415,6 +2415,7 @@ fn command(
                 emit_notice(fullscreen, msg);
             } else if crate::tasks_loop::is_goal_clear(trimmed) {
                 let had = crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                agent.save_cancelled_goal()?;
                 emit_notice(fullscreen, if had { "Goal cleared. Its task list is removed." } else { crate::tasks_loop::NO_GOAL });
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
@@ -5990,6 +5991,10 @@ pub fn run(
         #[cfg(any(unix, windows))]
         if ran_turn {
             // A session that cannot be written must not take the typed text down with it.
+            // `/goal clear` typed during the turn.
+            if let Err(error) = agent.save_cancelled_goal() {
+                emit_notice(fullscreen, printable(&format!("Could not save the cleared goal: {error}")));
+            }
             if let Err(error) = remember_mode(&mut agent) {
                 emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
             }

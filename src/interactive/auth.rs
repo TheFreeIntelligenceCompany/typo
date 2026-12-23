@@ -774,7 +774,7 @@ pub(super) fn login_account(
     login_with_method(agent, args, reference, sink, true)
 }
 
-const CLAUDE_CODE_NOTE: &str = "Claude Code uses your Claude subscription. Turn it on here, then ask Typo to give work to a claude agent.";
+const CLAUDE_CODE_NOTE: &str = "A subscription cannot power Typo's own chat; for that, go back and use an API key. Here, a chat model can hand tasks to Claude Code.";
 
 fn account_alias(reference: &str) -> Option<&'static str> {
     match reference.trim().to_ascii_lowercase().as_str() {
@@ -947,7 +947,14 @@ fn login_with_method(
             let Some(known) = known else {
                 // Only an address is worth carrying over; "local" or "custom" was a search.
                 let address = stock.is_none() && super::provider_setup::is_address_or_key(&typed);
-                let entered = if address { std::mem::take(&mut typed) } else { String::new() };
+                // It stays in the search box, so Esc comes back to it; a key never does.
+                let entered = if !address {
+                    String::new()
+                } else if super::provider_setup::is_key(&typed) {
+                    std::mem::take(&mut typed)
+                } else {
+                    typed.clone()
+                };
                 let done = {
                     let _esc = crate::modal::esc_says("back");
                     super::provider_setup::add_custom_provider(agent, args, sink, stock, &entered)?
@@ -970,9 +977,9 @@ fn login_with_method(
             true
         } else if p.id == "anthropic" && !account_only && !custom_oauth.iter().any(|custom| custom == &p.id) {
             asked = true;
-            let options = ["Use my Claude subscription, through Claude Code", "Use an API key"].map(str::to_owned);
+            let options = ["Use an API key, to chat with Claude", "My Claude subscription, for tasks only"].map(str::to_owned);
             match select_provider("Connect Claude", &options, "")? {
-                Some(0) => {
+                Some(1) => {
                     let _esc = crate::modal::esc_says("back");
                     super::provider_setup::manage_harnesses(agent, CLAUDE_CODE_NOTE)?;
                     continue;
@@ -1204,7 +1211,11 @@ fn login_with_method(
     } else {
         super::provider_setup::saved_key_note(&provider.name, auth[&provider.id]["key"].is_string())
     };
-    let check = if stored["unchecked"] == true { super::provider_setup::NOT_CHECKED } else { "" };
+    let check = if stored["unchecked"] == true {
+        super::provider_setup::not_checked_for(&agent.prompt_resources.providers, &provider.id, args.offline)?
+    } else {
+        String::new()
+    };
     let choose = if selected.is_none() && guidance.is_none() { " Use /model to choose a model." } else { "" };
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{check}")));
     if let Some(reason) = guidance {

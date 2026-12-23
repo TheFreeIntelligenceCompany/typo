@@ -104,9 +104,12 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         if known_provider(s).is_some() {
             return Ok(());
         }
-        endpoint::parse(s)
-            .map(|_| ())
-            .map_err(|error| endpoint::address_problem(s).map_or(error, str::to_owned))
+        endpoint::parse(s).map(|_| ()).map_err(|error| {
+            if let Some(name) = near_name(s) {
+                return format!("Did you mean {name}? Type it out, or paste an address.");
+            }
+            endpoint::address_problem(s).map_or(error, str::to_owned)
+        })
     };
     // A key pasted here must not stay readable on the screen.
     let mut note = String::new();
@@ -120,6 +123,22 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         return Ok(None);
     }
     resolve(value).map(Some)
+}
+
+/// A provider name with a letter or two left out, such as `antropic`.
+fn near_name(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let length = text.chars().count();
+    if length < 5 || !text.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    crate::provider_names::PROVIDERS
+        .iter()
+        .map(|&(id, _, _)| id)
+        .find(|id| {
+            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &text.to_ascii_lowercase()).is_some()
+        })
+        .map(crate::provider_names::display_name)
 }
 
 fn resolve(text: &str) -> Result<Endpoint, Error> {
@@ -141,8 +160,18 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         secret: false,
         options: false,
     };
+    // Another provider's name would put two look-alikes in every list.
+    let free = |typed: &str| {
+        match crate::provider_names::named(typed) {
+            Some(taken) if Some(taken) != crate::provider_names::named(current) => Err(format!(
+                "{} is a provider Typo already knows. Pick another name.",
+                crate::provider_names::display_name(taken)
+            )),
+            _ => endpoint::provider_id(typed).map(|_| ()),
+        }
+    };
     if !matches!(
-        field.read(&mut value, |s| endpoint::provider_id(s).map(|_| ()))?,
+        field.read(&mut value, free)?,
         Answer::Submit
     ) {
         return Ok(None);
@@ -288,7 +317,7 @@ pub(super) fn fetch(
     crate::modal::Modal {
         rows: vec![canvas::muted(&format!("Checking with {}…", ep.base))],
         hint: "Esc cancel".into(),
-        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::display_name(&ep.id)))
+        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::shown_name(&ep.id)))
     }
     .draw(&mut term)?;
     let cancel = Cancellation::with_timeout(Duration::from_secs(10));
@@ -532,9 +561,10 @@ fn choose(
         add("Type a model ID", Manual(String::new()));
     }
     if listing.is_ok() {
+        let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
         match current {
-            Some(model) => add(&format!("Add them all, keep using {model}"), Save),
-            None => add("Add them all, choose later", Save),
+            Some(model) => add(&format!("Add {them}, keep using {model}"), Save),
+            None => add(&format!("Add {them}, choose later"), Save),
         }
         if action == Action::Add {
             add("Change its name, address or format", Edit);
@@ -848,12 +878,15 @@ fn attempt(
         {
             message.push_str(&format!(" Selected {model}."));
             if matches!(listing, Err(DiscoveryError::Unreachable)) && !offline {
-                message.push_str(" Start it before you send a message.");
+                message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
-                message.push_str(" Load its models from /provider when it is ready.");
+                message.push_str(&format!(" It has no models yet: load them from /provider > {name} when it is ready."));
+                if let Some(conn) = &agent.connection {
+                    message.push_str(&format!(" You are still on {}.", conn.model));
+                }
             } else if agent.connection.is_none() {
                 message.push_str(" Use /model to choose one.");
             } else {
@@ -861,7 +894,14 @@ fn attempt(
             }
         }
         if new_key.is_some() && !checked {
-            message.push_str(super::NOT_CHECKED);
+            // With no models there is nothing to send a first message to.
+            if models.is_empty() && selected.is_none() {
+                message.push_str(" The key is not checked yet.");
+            } else if offline {
+                message.push_str(&super::not_checked(super::Unchecked::Offline));
+            } else {
+                message.push_str(&super::not_checked(super::Unchecked::Unreachable(&ep.base)));
+            }
         }
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
         return Ok(true);
@@ -914,5 +954,16 @@ mod address_tests {
         assert!(stored_or_catalog("mistral", &proxy).unwrap().is_none());
         let builtin = saved(json::JsonValue::Null);
         assert!(stored_or_catalog("mistral", &builtin).unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+mod spelling_tests {
+    #[test]
+    fn a_name_with_a_missing_letter_is_suggested() {
+        assert_eq!(super::near_name("antropic"), Some("Anthropic"));
+        assert_eq!(super::near_name("openroutr"), Some("OpenRouter"));
+        assert_eq!(super::near_name("blorpity"), None);
+        assert_eq!(super::near_name("https"), None);
     }
 }

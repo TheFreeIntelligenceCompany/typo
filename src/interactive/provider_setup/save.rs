@@ -93,6 +93,14 @@ impl Saved {
         {
             entry["api"] = endpoint.api.into();
         }
+        // Every OpenAI-compatible server takes text as a string; some fail on a list of parts.
+        if (!self.provider.is_object() || self.provider["typoSetup"] == true)
+            && !entry["compat"].has_key("requiresStringContent")
+            && endpoint.api == "openai-completions"
+            && catalog::provider(&endpoint.id).is_none()
+        {
+            entry["compat"]["requiresStringContent"] = true.into();
+        }
         if new_key.is_some() {
             if entry["apiKey"] == "local" {
                 entry.remove("apiKey");

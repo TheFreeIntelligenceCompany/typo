@@ -1764,6 +1764,15 @@ pub(crate) fn select_provider_or_new(
         .map(|(index, _)| index))
 }
 
+/// A URL, or a host with a port. The same server gets the same name with or without `http://`.
+fn is_address(text: &str) -> bool {
+    text.contains("://")
+        || text.rsplit_once(':').is_some_and(|(host, port)| {
+            let port = port.split('/').next().unwrap_or_default();
+            !host.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -1799,7 +1808,7 @@ fn select_preference(
         }
         rows.sort_by_key(|r| r.1);
         // An address never names a listed provider by its letters.
-        let unknown = new && (rows.is_empty() || typed.contains("://")) && !typed.is_empty();
+        let unknown = new && (rows.is_empty() || is_address(typed)) && !typed.is_empty();
         if unknown {
             rows = vec![(labels.len() - 1, 0)];
         }

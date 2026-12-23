@@ -72,7 +72,7 @@ Typo checks every key with the provider before saving it, and a rejected key bri
 
 `/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. A corrected address keeps the provider's API format unless the address names another one, such as `…/v1/messages`. If the new address is another server, or changes from `https` to `http`, Typo asks before it sends your saved key, or the custom `headers` set for it in `models.json`, there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
-For Claude, `/login claude` asks whether to use your Claude subscription through Claude Code or an Anthropic API key.
+For Claude, `/login claude` asks whether to use an Anthropic API key, to chat with Claude, or your Claude subscription. A subscription cannot power Typo's own chat: it lets a model you have connected hand tasks to Claude Code.
 
 Pasting into a searchable list adds the text to its search with line breaks removed. A paste never selects or changes anything by itself.
 

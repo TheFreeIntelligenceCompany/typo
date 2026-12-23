@@ -167,6 +167,8 @@ The masked key field accepts the raw key, a Bearer token, an `Authorization: Bea
 
 The default agent directory is `~/.typo/agent`. Credentials go in `auth.json`. Endpoints and model definitions go in `models.json`. Typo marks providers created here with `typoSetup` and managed model definitions with `typoDiscovered`. Remove the latter marker to keep an edited row across discovery. For bundled providers, `typoModelIds` and `typoModelsAt` record which models the endpoint exposed and when. A newer account refresh takes precedence.
 
+A server you add in OpenAI Chat Completions format gets `"compat": {"requiresStringContent": true}`: a message that is only text is sent as a string, which every such server accepts. Messages with images are still sent as a list of parts. Providers you write into `models.json` by hand send a list, as Pi does; add the setting if a server rejects it.
+
 ## Custom Providers (`models.json`)
 
 `models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.

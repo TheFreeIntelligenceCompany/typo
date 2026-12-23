@@ -8,7 +8,15 @@
   - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
   - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format, and Typo asks before your saved key or custom headers would go to another server or lose `https`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
-  - Choosing **Anthropic / Claude** offers your Claude subscription (through Claude Code) or an API key.
+  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription, for tasks handed to Claude Code.
+- **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts; servers you add now get text as a string (`compat.requiresStringContent`). A reply that stops half way now says so in plain words.
+- **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
+- **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
+- **Fixed: signing in from a small window** keeps the instructions and the waiting line; a long link is shortened and `Tab` still copies all of it.
+- **Fixed: a save message says why a key is not checked** (the server could not be reached, or you are offline), and a server saved with no models says so and which model you are still on.
+- **Fixed: a server you add cannot take the name of a provider Typo already knows.**
+- **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
+- **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

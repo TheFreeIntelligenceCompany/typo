@@ -158,10 +158,16 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
         Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
         Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
         Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
+        None if lower.contains("stream ended without") => {
+            format!("{name} stopped before finishing its reply. Try again, or choose another model with /model.")
+        }
         None if is_transport(&lower) => {
             let host = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
             let host = host.split(['/', '?', '#']).next().unwrap_or(host);
             let host = host.rsplit('@').next().unwrap_or(host);
+            if host.is_empty() {
+                return Some(format!("Could not reach {name}. Check its address in /provider."));
+            }
             let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
             let first = if local { "Start it" } else { "Check your connection" };
             format!("Could not reach {name} ({host}). {first}, or change its address in /provider.")
@@ -177,11 +183,31 @@ pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> St
     match status_of(raw) {
         Some(429) => format!("{name} is limiting your requests"),
         None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
+        None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
         _ => format!("No answer from {name}"),
     }
 }
 
+/// The provider a saved message was sent to, which can differ from the one in use now.
+fn sent_to(message: &Value, endpoint: Option<&(String, String)>) -> Option<(String, String)> {
+    let Some(id) = message["provider"].as_str().filter(|id| !crate::freepi::is_freepi_provider(id)) else {
+        return endpoint.cloned();
+    };
+    let name = crate::provider_names::shown_name(id);
+    Some(endpoint.filter(|(current, _)| *current == name).cloned().unwrap_or_else(|| (name, String::new())))
+}
+
+/// An attempt that was tried again: the live transcript showed it as one "Trying again" line.
+pub(crate) fn retried(message: &Value, next: Option<&Value>) -> bool {
+    message["role"] == "assistant"
+        && message["stopReason"] == "error"
+        && next.is_some_and(|next| next["role"] == "assistant")
+        && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""))
+}
+
 fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let endpoint = sent_to(message, endpoint);
+    let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
         "length" => Some("Response was truncated before completion.".into()),
@@ -3953,7 +3979,20 @@ mod saved_blocks_tests {
             plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
             "This model is not available from Groq. Choose another with /model."
         );
+        assert_eq!(
+            plain_error("Stream ended without finish_reason", Some(&local)).unwrap(),
+            "Acme stopped before finishing its reply. Try again, or choose another model with /model."
+        );
+        assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
         assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
+        assert_eq!(
+            super::message_status(&refused, Some(&local)).unwrap(),
+            "Could not reach OpenAI. Check its address in /provider."
+        );
+        assert!(super::retried(&refused, Some(&refused)));
+        assert!(!super::retried(&refused, Some(&json::object! {role:"user"})));
+        assert!(!super::retried(&refused, None));
         assert_eq!(plain_error("401: expired", None), None);
         assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
     }

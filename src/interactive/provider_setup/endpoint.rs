@@ -246,13 +246,18 @@ pub(super) fn names_format(typed: &str, parsed: &Endpoint) -> bool {
         || ["/chat/completions", "/api/chat", "/api/tags", "/api/generate"].iter().any(|end| path.ends_with(end))
 }
 
-/// `http//host`, `https:/host` or `http:host`, written out the way it was meant.
+/// `http//host`, `https:/host` or `htp://host`, written out the way it was meant.
 fn broken_scheme(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let scheme = ["https", "http"].into_iter().find(|scheme| lower.starts_with(scheme))?;
-    let rest = &text[scheme.len()..];
+    let spelled = [
+        ("https", "https"), ("http", "http"), ("htttps", "https"), ("htttp", "http"), ("httpss", "https"),
+        ("htpps", "https"), ("htpp", "http"), ("htps", "https"), ("htp", "http"), ("ttps", "https"), ("ttp", "http"),
+    ];
+    let (typed, scheme) = spelled.into_iter().find(|(typed, _)| lower.starts_with(typed))?;
+    let rest = &text[typed.len()..];
     let host = rest.trim_start_matches([':', '/', ';', '.']);
-    (host.len() < rest.len() && !host.is_empty() && !rest.starts_with("://")).then(|| format!("{scheme}://{host}"))
+    let right = typed == scheme && rest.starts_with("://");
+    (host.len() < rest.len() && !host.is_empty() && !right).then(|| format!("{scheme}://{host}"))
 }
 
 /// Normalize a provider name or infer a safe provider slug from an endpoint.
@@ -582,6 +587,9 @@ mod tests {
             assert_eq!(parse(typed).unwrap_err(), "Did you mean http://api.acmecorp.com/v1?", "{typed}");
         }
         assert_eq!(parse("https;//acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
+        assert_eq!(parse("htp//acme.dev/v1").unwrap_err(), "Did you mean http://acme.dev/v1?");
+        assert_eq!(parse("htps://acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
+        assert!(parse("https://acme.dev/v1").is_ok());
         assert_eq!(parse("httpbin.org/v1").unwrap().base, "https://httpbin.org/v1");
         assert!(super::looks_like_key("sk-x") && !super::looks_like_key("localhost:11434"));
     }

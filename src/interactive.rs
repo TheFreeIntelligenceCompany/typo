@@ -1288,7 +1288,7 @@ fn select_model(
                 let provider_label = if is_free_provider {
                     "🔥 FreePi".to_owned()
                 } else {
-                    crate::provider_names::display_name(provider).to_owned()
+                    crate::provider_names::shown_name(provider)
                 };
                 let default_tag = if is_default(m) { " · default" } else { "" };
                 let picker_id = crate::freepi::catalog::picker_id(provider, id);
@@ -1383,9 +1383,15 @@ fn select_model(
             };
             emit_notice(fullscreen, format!("Default model: {label}"));
         } else if !target_is_freepi {
+            // Two providers can serve a model of the same name.
+            let provider = model["provider"].as_str().unwrap_or("");
             emit_notice(
                 fullscreen,
-                format!("Model: {}", printable(&agent.selected()?.model)),
+                format!(
+                    "Model: {} on {}.",
+                    printable(&agent.selected()?.model),
+                    printable(&crate::provider_names::shown_name(provider))
+                ),
             );
         }
     }
@@ -1434,8 +1440,8 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
 /// The provider's display name and address, for errors in plain words.
 fn endpoint(agent: &Agent) -> Option<(String, String)> {
     let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
-    let name = crate::provider_names::display_name(&c.provider);
-    Some((name.to_owned(), c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
+    let name = crate::provider_names::shown_name(&c.provider);
+    Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
 }
 
 /// Words people try for a command that has another name.
@@ -2794,6 +2800,15 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
+    // Failed attempts that were tried again say nothing: only the last one is shown.
+    let retried: std::collections::HashSet<*const Value> = {
+        let messages: Vec<&Value> = entries.iter().map(|entry| &entry["message"]).filter(|m| m["role"].is_string()).collect();
+        messages
+            .windows(2)
+            .filter(|pair| transcript::retried(pair[0], Some(pair[1])))
+            .map(|pair| std::ptr::from_ref(pair[0]))
+            .collect()
+    };
     for entry in entries {
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
@@ -2817,6 +2832,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             continue;
         }
         let message = &entry["message"];
+        if retried.contains(&std::ptr::from_ref(message)) && message["content"].members().all(|block| block["type"] == "text" && block["text"].as_str().unwrap_or("").is_empty()) {
+            continue;
+        }
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }
@@ -5610,7 +5628,9 @@ pub fn run(
                 && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
             {
                 let connected = provider_setup::connect(&mut agent, args, &sink);
-                sink.edit_draft(crate::events::EditorChange::Set(line));
+                // `/login` typed after the kept message was meant for this list, not the model.
+                let kept = ["/login", "/provider", "/model"].iter().fold(line.as_str(), |line, command| line.strip_suffix(command).unwrap_or(line));
+                sink.edit_draft(crate::events::EditorChange::Set(kept.to_owned()));
                 match connected {
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),

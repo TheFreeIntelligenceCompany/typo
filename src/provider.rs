@@ -352,6 +352,22 @@ fn chat_tools(
     Ok(tools)
 }
 
+/// Text-only content as one string, where `compat.requiresStringContent` asks for it.
+fn plain_text(parts: &[json::JsonValue], model: &json::JsonValue) -> Option<String> {
+    if model["compat"]["requiresStringContent"] != true {
+        return None;
+    }
+    let texts = parts
+        .iter()
+        .map(|part| {
+            (part["type"] == "text" && part.entries().count() == 2)
+                .then(|| part["text"].as_str())
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(texts.join("\n"))
+}
+
 fn wire_messages(
     messages: &json::JsonValue,
     model: &json::JsonValue,
@@ -421,7 +437,11 @@ fn wire_messages(
                 if parts.is_empty() {
                     continue;
                 }
-                wire["content"] = parts.into();
+                // Some servers people run themselves fail on a list of parts.
+                wire["content"] = match plain_text(&parts, model) {
+                    Some(text) => text.into(),
+                    None => parts.into(),
+                };
             }
             out.push(wire);
             continue;

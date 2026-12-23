@@ -99,7 +99,10 @@ pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Err
 pub(super) fn rejected(name: &str, id: &str) -> String {
     match crate::provider_names::key_page(id) {
         Some(page) => format!("{name} rejected this key. Paste another one, or make one at {page}."),
-        None => format!("{name} rejected this key. Paste another one, or make one on its website."),
+        None if crate::provider_names::named(id).is_some() => {
+            format!("{name} rejected this key. Paste another one, or make one on its website.")
+        }
+        None => format!("{name} rejected this key. Paste it again, or ask whoever runs the server for a new one."),
     }
 }
 
@@ -269,6 +272,11 @@ pub(super) fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
 /// Worth carrying from the provider search to the address screen, which hides a key.
 pub(super) fn is_address_or_key(text: &str) -> bool {
     text.contains(['.', ':', '/']) || endpoint::looks_like_key(text)
+}
+
+/// Text that must not stay on a screen that shows what was typed.
+pub(super) fn is_key(text: &str) -> bool {
+    endpoint::looks_like_key(text)
 }
 
 pub(super) fn is_popular(id: &str) -> bool {
@@ -514,8 +522,44 @@ pub(super) fn saved_key_note(name: &str, replaced: bool) -> String {
     format!("{} API key for {name}.", if replaced { "Replaced the" } else { "Saved" })
 }
 
-/// Ends the message about a key the provider has not answered yet.
-pub(super) const NOT_CHECKED: &str = " The key is not checked yet: your first message will show whether it works.";
+/// Why a saved key is untested, ending the message that reports it.
+pub(super) fn not_checked(reason: Unchecked) -> String {
+    let why = match reason {
+        Unchecked::Offline => "You are offline, so the key is not checked yet".to_owned(),
+        Unchecked::Unreachable(address) => {
+            let host = url::Url::parse(address)
+                .ok()
+                .and_then(|url| Some(match url.port() {
+                    Some(port) => format!("{}:{port}", url.host_str()?),
+                    None => url.host_str()?.to_owned(),
+                }));
+            format!("Typo could not reach {}, so the key is not checked yet", host.as_deref().unwrap_or(address))
+        }
+        Unchecked::NoCheck => "The key is not checked yet".to_owned(),
+    };
+    format!(" {why}: your first message will show whether it works.")
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Unchecked<'a> {
+    Offline,
+    Unreachable(&'a str),
+    /// Typo has no way to try this provider's key.
+    NoCheck,
+}
+
+/// `not_checked` for a provider whose own screen did the asking.
+pub(super) fn not_checked_for(
+    providers: &catalog::ProviderRegistrations,
+    id: &str,
+    offline: bool,
+) -> Result<String, Error> {
+    Ok(match setup::known_endpoint(providers, id)? {
+        _ if resources::offline(offline) => not_checked(Unchecked::Offline),
+        Some(endpoint) => not_checked(Unchecked::Unreachable(&endpoint.base)),
+        None => not_checked(Unchecked::NoCheck),
+    })
+}
 
 /// Providers with bespoke transports keep their setup and refresh paths.
 fn save_key(
@@ -526,7 +570,7 @@ fn save_key(
     saved: &save::Saved,
 ) -> Result<bool, Error> {
     saved.can_edit()?;
-    let name = crate::provider_names::display_name(id);
+    let name = crate::provider_names::shown_name(id);
     let verb = if saved.auth["key"].is_string() {
         "Replace API key"
     } else {
@@ -544,7 +588,7 @@ fn save_key(
         args.offline,
     );
     refresh_current_provider(agent, id)?;
-    let mut note = saved_key_note(name, replacing);
+    let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
         && activate_model(agent, id, "", sink)?
         && let Some(conn) = &agent.connection
@@ -555,7 +599,7 @@ fn save_key(
         note.push_str(" Use /model to switch.");
     }
     if !checked {
-        note.push_str(NOT_CHECKED);
+        note.push_str(&not_checked_for(&agent.prompt_resources.providers, id, args.offline)?);
     }
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&note));
     Ok(true)
@@ -593,23 +637,23 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         if !entries.iter().any(|(existing, _)| existing == id) {
             entries.push((
                 id.to_owned(),
-                provider["name"].as_str().unwrap_or(id).to_owned(),
+                provider["name"].as_str().unwrap_or_else(|| crate::provider_names::display_name(id)).to_owned(),
             ));
         }
     }
-    let connected: Vec<String> = saved_providers(agent)?.into_iter().map(|p| p.id).collect();
+    let saved = saved_providers(agent)?;
+    let saved = |id: &str| saved.iter().find(|p| p.id == id);
     entries.sort_by_key(|(id, name)| {
-        (active_provider != Some(id.as_str()), !connected.contains(id), provider_sort_key(id, name))
+        (active_provider != Some(id.as_str()), saved(id).is_none(), provider_sort_key(id, name))
     });
     let labels: Vec<String> = entries
         .iter()
         .map(|(id, name)| {
-            let tag = if active_provider == Some(id.as_str()) {
-                "  in use"
-            } else if connected.contains(id) {
-                "  connected"
-            } else {
-                ""
+            // The same words as "Your providers", so nothing is called connected before it answered.
+            let tag = match saved(id) {
+                _ if active_provider == Some(id.as_str()) => "  in use".to_owned(),
+                Some(provider) => format!("  {}", provider.status),
+                None => String::new(),
             };
             format!("{name}{tag}\t{id}")
         })
@@ -738,7 +782,9 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
         } else {
             "Turn on"
         };
-        let login_label = if probe.installed {
+        let login_label = if probe.auth == crate::harness::HarnessAuthState::Ready {
+            format!("Sign in again with `{}`", spec.login_hint())
+        } else if probe.installed {
             format!("Sign in with `{}`", spec.login_hint())
         } else {
             "Check again".to_owned()
@@ -1238,7 +1284,11 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             refresh_current_provider(agent, id)?;
         } else {
             agent.connection = None;
-            message.push_str(" Choose another model with /model.");
+            message.push_str(if catalog::available(&agent.prompt_resources.providers)?.is_empty() {
+                " Connect a provider with /login."
+            } else {
+                " Choose another model with /model."
+            });
         }
     }
     agent.update_footer_providers()?;

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const MAX_FILES: usize = 500;
+const MAX_FILES: usize = 100_000;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_LINE: usize = 1_000_000;
 const MAX_EVENTS: usize = 5_000;
@@ -294,7 +294,11 @@ pub(crate) fn list(
             }
         }
     }
+    files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
     for (path, modified) in files {
+        if refs.len() == 100 {
+            break;
+        }
         let Ok((id, recorded)) = metadata(source, &path) else {
             continue;
         };
@@ -309,8 +313,6 @@ pub(crate) fn list(
             modified,
         });
     }
-    refs.sort_by_key(|r| std::cmp::Reverse(r.modified));
-    refs.truncate(100);
     Ok(refs)
 }
 
@@ -575,6 +577,25 @@ mod tests {
         let found = list(Source::Claude, &project, &home).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "source-id");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn lists_a_codex_session_behind_hundreds_from_other_projects() {
+        let (base, home, project) = history_home("codex");
+        let root = home.join(".codex/sessions");
+        let day = root.join("2026/12/23");
+        fs::create_dir_all(&day).unwrap();
+        let meta = |id: &str, cwd: &str| {
+            format!("{}\n", object! {type:"session_meta",payload:{id:id,cwd:cwd}}.dump())
+        };
+        for n in 0..501 {
+            fs::write(root.join(format!("rollout-{n}.jsonl")), meta("other", "/elsewhere")).unwrap();
+        }
+        fs::write(day.join("rollout-mine.jsonl"), meta("mine", &project.to_string_lossy())).unwrap();
+        let found = list(Source::Codex, &project, &home).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "mine");
         fs::remove_dir_all(base).unwrap();
     }
 }

@@ -86,6 +86,8 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
     let mut query = String::new();
     let mut dirty = false;
     let mut saved = false;
+    // A reordered model, for the cursor to stay on.
+    let mut follow = None;
     loop {
         let set: HashSet<_> = enabled.iter().flatten().copied().collect();
         let mut ordered = enabled.clone().unwrap_or_default();
@@ -100,6 +102,10 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             })
             .collect();
         rows.sort_by_key(|(score, _)| *score);
+        // A search hides rows, so the model may not have moved by one row, or at all.
+        if let Some(model) = follow.take() {
+            cursor = rows.iter().position(|&(_, i)| i == model).unwrap_or(cursor);
+        }
         cursor = cursor.min(rows.len().saturating_sub(1));
         let layout = Layout::of(&t);
         let w = layout.width;
@@ -288,11 +294,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 };
                 let Some(next) = next else { continue };
                 list.swap(index, next);
-                cursor = if up {
-                    cursor.saturating_sub(1)
-                } else {
-                    cursor + 1
-                };
+                follow = item;
             }
             Key::ModelsEnable(_) | Key::ModelProvider | Key::Enter => {
                 let (targets, enable) = match key {

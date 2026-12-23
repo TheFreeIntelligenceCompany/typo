@@ -12,7 +12,7 @@ Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** i
 
 With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted.
 
-An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc exits without saving. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
+An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc opens Typo without saving a choice, and Typo asks again next time. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
 
 Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
 

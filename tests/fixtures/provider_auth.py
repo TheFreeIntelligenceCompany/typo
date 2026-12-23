@@ -60,7 +60,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"Saved API key for OpenRouter. Selected")
         expect(b"\x1b[7m \x1b[0m")
         auth = root / "auth.json"
-        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key"}}
+        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key","unchecked":True}}
         assert stat.S_IMODE(auth.stat().st_mode) == 0o600
         auth.chmod(0o660)
         assert json.loads((root / "settings.json").read_text())["defaultModel"] == "moonshotai/kimi-k2.6"

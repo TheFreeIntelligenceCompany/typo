@@ -826,6 +826,9 @@ fn login_with_method(
     let name_of = |p: &Provider| match p.id.as_str() {
         "openai" => "OpenAI / ChatGPT".to_owned(),
         "anthropic" => "Anthropic / Claude".to_owned(),
+        "google" => "Google / Gemini".to_owned(),
+        "xai" => "xAI / Grok".to_owned(),
+        "moonshotai" => "Moonshot AI / Kimi".to_owned(),
         "free-pi" => "FreePi, free models".to_owned(),
         _ => p.name.clone(),
     };

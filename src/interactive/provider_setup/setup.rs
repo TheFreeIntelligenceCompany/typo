@@ -113,6 +113,8 @@ fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
     if endpoint::looks_like_key(value) {
         note = endpoint::address_problem(value).unwrap_or_default().to_owned();
         value.clear();
+    } else if !value.trim().is_empty() && let Err(problem) = valid(value) {
+        note = problem;
     }
     if !matches!(field.read_with_note(value, valid, &note)?, Answer::Submit) {
         return Ok(None);
@@ -463,7 +465,9 @@ fn choose(
     }
     if listing.is_err() && !offline {
         add("Try again", Retry);
-        if !matches!(listing, Err(DiscoveryError::Unreachable)) {
+        if page {
+            // No key was sent to a web page, so there is none to change.
+        } else if !matches!(listing, Err(DiscoveryError::Unreachable)) {
             add("Change the key", Key);
         } else if action == Action::Add && !endpoint::is_local(ep) {
             add("Enter the key now", Key);

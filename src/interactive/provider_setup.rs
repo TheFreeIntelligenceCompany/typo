@@ -716,6 +716,11 @@ const HARNESS_NOTE: &str = "Coding agents installed on this computer that Typo c
 pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     loop {
+        crate::modal::Modal {
+            rows: vec![crate::canvas::muted("Looking for coding agents on this computer…")],
+            ..crate::modal::Modal::new("External coding agents")
+        }
+        .draw(&mut Terminal::open(Mode::DialogInput)?)?;
         let registry = crate::harness::HarnessRegistry::load(
             &agent.settings.shell.cwd,
             &dir,

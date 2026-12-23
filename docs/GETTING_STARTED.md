@@ -60,15 +60,18 @@ Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `
 
 ### Adding or repairing a provider
 
-Open `/login` and pick a provider. FreePi and OpenRouter come first, then other popular providers, then more than 100 others in alphabetical order. Typing searches by name or address (`claude` and `chatgpt` work too). Connected providers are marked `✓ connected`. **Ollama**, **LM Studio**, **vLLM**, **llama.cpp server** and **Jan** are in the list too, marked `this computer`. Choose **Another provider, by URL or name** for anything else. **Esc** always goes back one step.
+Open `/login` and pick a provider. FreePi and OpenRouter come first, then other popular providers, then more than 100 others in alphabetical order. Typing searches by name, address or another name people use (`gemini`, `grok`, `claude`, `chatgpt`, `kimi`). A provider reads `connected` once it has answered, and `key saved, not checked` until then. **Ollama**, **LM Studio**, **vLLM**, **llama.cpp server** and **Jan** are in the list too, marked `this computer`. Choose **Not in the list? Add it by address** for anything else. **Esc** always goes back one screen, and your search is still there. If you send a message before anything is connected, Typo opens this list and keeps your message in the box.
 
 1. Paste the address as the provider's documentation gives it, or type a name such as Groq or Ollama. Typo finds the `/v1` model list by itself and uses the Anthropic format for addresses such as `https://api.example.com/anthropic` or `…/v1/messages`. The address of a provider Typo already supports opens that provider's own sign-in.
-2. Paste your API key. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Servers on your computer or network are asked for a key only if they require one. **Tab** opens the address, name and API format options.
+   Typo tries an unfamiliar address before it asks for a key, so a typing mistake or a web page shows up at once and never receives your key.
+2. Paste your API key. For well-known providers the screen says where to make one, and Typo notices a key that belongs to another provider. Typo masks it and accepts plain keys, Bearer headers and environment assignments. Servers on your computer or network are asked for a key only if they require one. **Tab** opens the address, name and API format options.
 3. Pick a model to use it now and save it as your default. If the provider does not list its models, type a model ID. If a local server is not running, Typo says how to start it and tries again when you are ready.
 
 Typo checks every key with the provider before saving it, and a rejected key brings you back to the same field. You can also paste an address straight into the `/login` search.
 
-`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key or remove it. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. If the new address is another server, Typo asks before it sends your saved key there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+
+For Claude, `/login claude` asks whether to use your Claude subscription through Claude Code or an Anthropic API key.
 
 For account sign-in, use `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
 

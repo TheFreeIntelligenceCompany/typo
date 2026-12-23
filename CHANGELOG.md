@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Adding a provider is easier.**
+  - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
+  - The key screen says where to make a key, and notices when you paste another provider's key.
+  - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
+  - You can name a server while you add it, and change its name, address or format later in `/provider`.
+  - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
+  - Choosing **Anthropic / Claude** offers your Claude subscription (through Claude Code) or an API key.
+- **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
+- **Esc goes back one screen** in provider setup, and what you typed there is still there.
+- **`/logout` asks before it removes a key or signs you out.**
+- **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
+- **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
+
 ## 0.1.26
 
 - **New: `/panel`, one screen to see and control everything.** Open it with `/panel`, `Ctrl+R` or `typo panel`, also while Typo is answering. It shows what needs you and what is running, your agents, git changes (read diffs, stage, commit), scheduled prompts, MCP servers, skills and permissions. Use the keys at the bottom or the mouse. `Esc` returns to the chat with your unsent message intact.

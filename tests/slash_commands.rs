@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # /logout with empty auth.json shows visible notice (not wiped by redraw)
         buf.clear()
         os.write(m, b"/logout\r")
-        wait_for(b"No stored credentials to remove")
+        wait_for(b"No keys or sign-ins to remove")
 
         # /tree on empty session prints inline notice without opening empty modal
         buf.clear()

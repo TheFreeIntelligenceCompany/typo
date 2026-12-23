@@ -355,18 +355,41 @@ pub(crate) struct Preview {
     pub(crate) runs: bool,
     /// Long lines wrap; otherwise each is clipped to one row.
     pub(crate) wrap: bool,
+    /// An edit: `- ` and `+ ` lines take the colours the chat's diff uses.
+    pub(crate) diff: bool,
+}
+
+/// Whether an edit's preview line adds (`true`) or removes (`false`) text.
+fn change(line: &str, diff: bool) -> Option<bool> {
+    match line.get(..2) {
+        Some("+ ") if diff => Some(true),
+        Some("- ") if diff => Some(false),
+        _ => None,
+    }
 }
 
 /// The preview as dialog rows for `width` columns, indented two, indentation kept.
-fn preview_rows(text: &str, wrap: bool, width: usize) -> Vec<String> {
+///
+/// `text` already shows control characters as text, so the only escapes in a row
+/// are the colours added here.
+fn preview_rows(text: &str, wrap: bool, diff: bool, width: usize) -> Vec<String> {
     // Every draw wraps again, so the work has a bound.
     const MOST: usize = 5000;
     let max = width.saturating_sub(2).max(6);
     let mut rows: Vec<String> = text
         .lines()
-        .flat_map(|line| if wrap { crate::wrap::wrap_text_with_ansi(line, max) } else { vec![line.to_owned()] })
+        .flat_map(|line| {
+            // Every wrapped row of a changed line keeps its colour.
+            let paint: fn(&str) -> String = match change(line, diff) {
+                Some(false) => crate::canvas::error,
+                Some(true) => crate::canvas::success,
+                None => str::to_owned,
+            };
+            let rows = if wrap { crate::wrap::wrap_text_with_ansi(line, max) } else { vec![line.to_owned()] };
+            rows.into_iter().map(move |row| (paint, row))
+        })
         .take(MOST + 1)
-        .map(|row| format!("  {}", clipped_ellipsis(&row, max)))
+        .map(|(paint, row)| format!("  {}", paint(&clipped_ellipsis(&row, max))))
         .collect();
     if rows.len() > MOST {
         rows[MOST] = "  … the rest is too long to show".to_owned();
@@ -557,7 +580,7 @@ impl ExtensionSelector {
         } else if self.approval {
             // What is being approved stands out; why it needs approval is secondary.
             let text = self.request["preview"].as_str().unwrap_or("");
-            let rows = preview_rows(text, self.request["previewWrap"] == true, w);
+            let rows = preview_rows(text, self.request["previewWrap"] == true, self.request["previewDiff"] == true, w);
             let mut reason = modal::text(&message, w, crate::canvas::muted);
             if !rows.is_empty() && !reason.is_empty() {
                 reason.insert(0, String::new());
@@ -824,6 +847,7 @@ fn select_dialog_inner(
         request["preview"] = preview.text.into();
         request["previewRuns"] = preview.runs.into();
         request["previewWrap"] = preview.wrap.into();
+        request["previewDiff"] = preview.diff.into();
     }
     request["approval"] = approval.is_some().into();
     request["overChat"] = over_chat.into();
@@ -3207,6 +3231,18 @@ mod approval_typing_tests {
         }
         assert_eq!(dialog.scroll + dialog.page, 40);
         assert_eq!(dialog.index, 2);
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn only_the_changed_lines_of_an_edit_are_coloured() {
+        assert_eq!(super::change("- old", true), Some(false));
+        assert_eq!(super::change("+ new", true), Some(true));
+        assert_eq!(super::change("edit 2 of 2", true), None);
+        // A written file that looks like a list is not a change.
+        assert_eq!(super::change("- item", false), None);
     }
 }
 

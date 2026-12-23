@@ -2242,6 +2242,8 @@ fn approval(
         // wrapped, so none of it is clipped; other text is one row per line.
         runs: runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
         wrap: runs_what_it_shows(tool_name) || tool_name == "subagent",
+        // `approval_preview` marks each row of an edit `- ` or `+ `.
+        diff: tool_name == "edit",
     });
     let mut message = reason.replace('`', "");
     let opt_once = "Allow once".to_owned();

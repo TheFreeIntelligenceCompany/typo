@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **An edit waiting for approval shows its `- ` and `+ ` rows in the diff colours.**
+
 - **`/panel` no longer cuts the permission mode at 100 columns:** it reads `Run without asking`.
 
 - **The two hint rows in `/resume` and `/tree` are the same grey.**

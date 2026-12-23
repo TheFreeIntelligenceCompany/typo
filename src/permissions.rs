@@ -283,11 +283,11 @@ pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project:
             .or_else(|| global["mode"].as_str())
             .and_then(PermissionMode::parse)
             .unwrap_or(PermissionMode::Unrestricted);
-        // A value that does not parse stays, and refuses every tool like any other typo.
-        let loosens = project["permissionMode"]
-            .as_str()
-            .and_then(PermissionMode::parse)
-            .is_some_and(|mode| mode.strictness() <= chosen.strictness());
+        // Text that is no mode stays, and refuses every tool like any other typo. Anything but
+        // text would read as "not set", so it must not replace the user's choice.
+        let loosens = project["permissionMode"].as_str().is_none_or(|text| {
+            PermissionMode::parse(text).is_some_and(|mode| mode.strictness() <= chosen.strictness())
+        });
         if loosens {
             restore(merged, "permissionMode");
         }
@@ -2972,7 +2972,6 @@ mod tests {
 
     // Shell paths and symlinks below are Unix forms.
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn credential_floor_follows_cd_behind_groups_wrappers_and_directory_flags() {
         let (root, agent, _) = credential_sandbox("cd-wrapped");
@@ -3013,6 +3012,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn path_rules_match_normalized_and_real_paths() {
         let (root, _agent, work) = credential_sandbox("rules");

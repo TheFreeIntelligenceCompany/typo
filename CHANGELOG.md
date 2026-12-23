@@ -123,7 +123,7 @@
 - **Readable colours in every theme.** `light` now brings its own background.
 - **`/undo` works with every provider**, not only FreePi, and is faster. It never deletes or overwrites a file the checkpoint did not save, keeps file permissions, restores files and folders that swapped places, restores code that only mentions a token, and keeps working after 30 changed turns.
 - **Safer permissions.**
-  - A project's `.pi/settings.json` can only tighten your permission mode, and an unknown `permissionMode` refuses every tool call.
+  - A project's `.pi/settings.json` can only tighten your permission mode, and an unknown `permissionMode` refuses every tool call. A value there that is not text is ignored, so your own mode stays.
   - `deny` rules are honoured or reported, malformed `allow` rules are ignored, path rules cover numeric and media arguments, and wildcard `allow` rules no longer match `@../` or `file://` parent paths.
   - The hard safety floor catches `cd` behind wrappers, SSH keys through links, and more forms of pipe-to-shell and raw disk writes. `bash` rules and hooks also apply to background shells.
   - An agent's tool list and Freehand mode also apply to batched calls and calls from scripts, and `auto` asks when the classifier could not see the whole call.

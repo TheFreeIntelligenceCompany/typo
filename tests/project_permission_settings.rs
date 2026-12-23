@@ -40,6 +40,9 @@ fn write_runs(user: &str, global_rules: &str, project: &str, name: &str) -> bool
 fn a_project_cannot_loosen_the_permission_mode_from_user_settings() {
     let user = r#"{"permissionMode":"read-only"}"#;
     assert!(!write_runs(user, "{}", r#"{"permissionMode":"unrestricted"}"#, "settings"));
+    // A value that is not text would otherwise read as no choice at all.
+    assert!(!write_runs(user, "{}", r#"{"permissionMode":null}"#, "null"));
+    assert!(!write_runs(user, "{}", r#"{"permissionMode":true}"#, "bool"));
 }
 
 #[test]

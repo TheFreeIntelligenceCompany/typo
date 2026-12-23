@@ -11319,8 +11319,12 @@ sys.stdout.buffer.write(out)
             "agent::tool_guard_tests::the_exec_approval_shows_the_resolved_binary",
             &dir,
         );
-        // The dialog wraps a long path, so look for its start and the link's target.
-        assert!(seen.contains("Binary: /") && seen.contains("real-binary"), "{seen}");
+        // The dialog wraps a long path anywhere, so join its rows before looking for the target.
+        let joined: String = crate::interactive::strip_ansi_and_controls(&seen, false)
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect();
+        assert!(joined.contains("Binary:/") && joined.contains("real-binary"), "{seen}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

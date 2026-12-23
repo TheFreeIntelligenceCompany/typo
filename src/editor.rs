@@ -3034,7 +3034,7 @@ impl Editor {
                             PasteUndo::Truncate(pastes.0.len()),
                         ));
                         let submit =
-                            menu.submit_after_apply() || before.trim_start().starts_with('/');
+                            menu.submit_after_apply(&before) || before.trim_start().starts_with('/');
                         menu.apply(&self.commands, &mut before, &mut after)?;
                         menu.dismiss();
                         // A completion ends the yank chain and kill run.
@@ -4092,6 +4092,72 @@ mod tests {
         let path = r"C:\Users\Ada Lovelace\draft image.png";
         assert_eq!(pastes.prepare_paste(path, "see", ""), format!(" {path}"));
         assert_eq!(pastes.prepare_paste(path, "see ", ""), path);
+    }
+
+    /// Set `draft`, then press each of `keys` through the real key loop, with
+    /// time for the file lookup before each. Returns what was submitted.
+    fn complete_and_submit(dir: &std::path::Path, draft: &str, keys: &[&str]) -> Option<String> {
+        std::fs::write(dir.join("keys"), []).unwrap();
+        let input = std::fs::File::open(dir.join("keys")).unwrap();
+        let output = std::fs::File::create(dir.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 24));
+        editor.commands = crate::editor_completion::Catalog::for_files(dir.to_path_buf())
+            .with_command("model");
+        editor.suite.as_mut().unwrap().commands = [SuiteCommand::Set(draft.into())].into();
+        let mut keys = keys.iter();
+        let mut waits = 0;
+        editor
+            .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                if waits < 20 {
+                    waits += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                waits = 0;
+                if let Some(key) = keys.next() {
+                    editor.term.replay_component_input(key.as_bytes().to_vec());
+                }
+                editor.term.key()
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn enter_on_a_completion_submits_only_slash_commands() {
+        let dir = std::env::temp_dir().join(format!("typo-submit-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["sub.txt", "sun.txt", "Cargo.lock", "Cargo.toml"] {
+            std::fs::write(dir.join(name), []).unwrap();
+        }
+        let path = dir.display();
+        // Absolute path completions: Enter only inserts the path.
+        for draft in [
+            format!("!touch RAN {path}/su"),
+            format!("look at {path}/su"),
+            format!("first line\n{path}/su"),
+        ] {
+            assert_eq!(complete_and_submit(&dir, &draft, &["\t", "\r"]), None, "{draft}");
+        }
+        // The same keys did apply a completion: a second Enter sends it.
+        assert_eq!(
+            complete_and_submit(&dir, "see @Cargo.l", &["\t", "\r", "\r"]).as_deref(),
+            Some("see @Cargo.lock")
+        );
+        assert_eq!(
+            complete_and_submit(&dir, &format!("look at {path}/su"), &["\t", "\r", "\r"]),
+            Some(format!("look at {path}/sub.txt"))
+        );
+        // A command name, and a command argument, still run on one Enter.
+        assert_eq!(
+            complete_and_submit(&dir, "/mod", &["\t", "\r"]).as_deref(),
+            Some("/model")
+        );
+        // Typing the last character opens the argument menu.
+        assert_eq!(
+            complete_and_submit(&dir, "/panel a", &["g", "\r"]).as_deref(),
+            Some("/panel agents")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Drive the real key loop: `key` bytes, then read back the observed drafts.

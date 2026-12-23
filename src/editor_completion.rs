@@ -202,6 +202,13 @@ impl Catalog {
         Self { cwd, limit: 5, ..Self::default() }
     }
 
+    /// The same, with one slash command to complete.
+    #[cfg(test)]
+    pub(crate) fn with_command(mut self, name: &str) -> Self {
+        self.entries.push((name.into(), String::new()));
+        self
+    }
+
     pub fn load(agent: &Agent) -> Self {
         let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
         let shown = |name: &str| match name {
@@ -994,10 +1001,15 @@ impl Menu {
     pub fn should_apply(&self) -> bool {
         self.auto_apply && self.result["items"].len() == 1
     }
-    pub fn submit_after_apply(&self) -> bool {
-        self.result["prefix"]
-            .as_str()
-            .is_some_and(|p| p.starts_with('/'))
+    /// Whether Enter on this completion also submits the draft, given the
+    /// draft before the cursor. A path also begins with `/`, so only a command
+    /// name that is all of a one-line draft counts.
+    pub fn submit_after_apply(&self, before: &str) -> bool {
+        self.result["prefix"].as_str().is_some_and(|prefix| {
+            prefix.starts_with('/')
+                && !before.contains('\n')
+                && before.trim_start() == prefix.trim_start()
+        })
     }
     pub fn visible(&self) -> bool {
         !self.result["items"].is_empty()

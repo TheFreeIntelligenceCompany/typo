@@ -11,6 +11,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo mcp --help
        typo secret --help
        typo guide [topic]
+       typo panel [now|agents|changes|schedule|mcp|skills|permissions]
        typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
        typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]
        typo cron --help
@@ -112,10 +113,10 @@ Subagents & peer messaging
                               Try "Ask two scouts to check this in parallel."
                               Use a chain for ordered steps or a workflow
                               for planning, parallel work and review.
-                              /tasks shows every agent. In it: Enter output,
-                              PgUp/PgDn scroll, M message, X stop one,
-                              Shift+X (or S) stop all, i details, Tab filter,
-                              Esc back one step.
+                              /panel agents (or /tasks) shows every agent.
+                              In it: Enter output, PgUp/PgDn scroll,
+                              M message, X stop one, Shift+X (or S) stop
+                              all, i details, F filter, Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
                               Enables subagent, wait_subagent, send_message

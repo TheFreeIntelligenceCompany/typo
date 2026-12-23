@@ -514,7 +514,7 @@ fn local_short(ms: u64) -> String {
     format!("{}{}", &text[..16.min(text.len())], text.get(19..).unwrap_or(""))
 }
 
-fn relative(target_ms: u64, now_ms: u64) -> String {
+pub(crate) fn relative(target_ms: u64, now_ms: u64) -> String {
     let (past, secs) = if target_ms >= now_ms { (false, (target_ms - now_ms) / 1000) } else { (true, (now_ms - target_ms) / 1000) };
     let text = match secs {
         0..=59 => format!("{secs}s"),
@@ -525,7 +525,7 @@ fn relative(target_ms: u64, now_ms: u64) -> String {
     if past { format!("{text} ago") } else { format!("in {text}") }
 }
 
-fn last_summary(job: &Job, now_ms: u64) -> String {
+pub(crate) fn last_summary(job: &Job, now_ms: u64) -> String {
     job.last.as_ref().map_or_else(|| "never run".to_owned(), |l| format!("{} {}", l.status, relative(l.at_ms, now_ms)))
 }
 
@@ -668,6 +668,11 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     }
     println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
     Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// Every scheduled job, for the panel.
+pub(crate) fn jobs() -> Result<Vec<Job>, Error> {
+    Ok(Store::load()?.jobs)
 }
 
 pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
@@ -1016,7 +1021,7 @@ fn current_crontab() -> Result<String, Error> {
     }
 }
 
-fn installed() -> bool {
+pub(crate) fn installed() -> bool {
     #[cfg(target_os = "macos")]
     {
         return plist_path().is_ok_and(|p| p.is_file());

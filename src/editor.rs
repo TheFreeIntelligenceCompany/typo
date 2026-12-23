@@ -982,6 +982,7 @@ impl Editor {
                 "/settings"
                     | "/model"
                     | "/theme"
+                    | "/panel"
                     | "/tasks"
                     | "/subagents"
                     | "/scoped-models"

@@ -1657,6 +1657,9 @@ fn control_key(byte: u8, mode: Mode) -> Key {
         3 if mode.is_selector() => Key::Cancel,
         3 => Key::Interrupt,
         4 => Key::Delete,
+        18 if !mode.is_selector() && mode != Mode::DialogInput => {
+            Key::Edit(EditKey::App(EditorEvent::SessionCommand("/panel")))
+        }
         18 => Key::Rename,
         1 => Key::Home,
         5 => Key::End,

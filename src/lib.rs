@@ -762,6 +762,17 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "harnesses") {
         args.next();
         harness::run_cli(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "panel") {
+        args.next();
+        // `typo panel [section] [options]`: a session that starts with the panel open.
+        let section = args.next_if(|arg| !arg.starts_with('-')).unwrap_or_default();
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            Err("typo panel needs a terminal.".into())
+        } else {
+            interactive::panel::open_first(&section)
+                .and_then(|()| run_args(parse_args(args)))
+                .map(|()| ExitCode::SUCCESS)
+        }
     } else if args.peek().is_some_and(|arg| arg == "classify") {
         args.next();
         decision::run_cli(&args.collect::<Vec<_>>())
@@ -1438,6 +1449,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
+            { "name": "panel", "usage": "typo panel [now|agents|changes|schedule|mcp|skills|permissions]", "help": "Start a session with the control panel open" },
             { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
             { "name": "journal", "usage": "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]] [--json]", "help": "typo journal --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },

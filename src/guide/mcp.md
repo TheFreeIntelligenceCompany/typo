@@ -33,4 +33,4 @@ typo mcp add docs --url https://mcp.example.com/mcp --bearer-token-env-var DOCS_
 ```
 
 `${NAME}` is read from the environment first, then from the vault.
-In a session, `/mcp` manages servers and `/reload` picks up changes.
+In a session, `/panel mcp` shows every server with its state and tools, and signs in, reconnects or turns it on and off. The same as commands: `/mcp login|logout|reconnect|enable|disable <server>`. `/reload` picks up changes to the file.

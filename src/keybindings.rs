@@ -99,6 +99,11 @@ const EDITOR: &[(&str, Key)] = &[
     ("tui.editor.pageDown", Key::PageDown),
     ("tui.editor.jumpForward", Key::Edit(Edit::JumpForward)),
     ("tui.editor.jumpBackward", Key::Edit(Edit::JumpBackward)),
+    // Last: whatever else the user puts on this key wins.
+    (
+        "app.panel",
+        Key::Edit(Edit::App(EditorEvent::SessionCommand("/panel"))),
+    ),
 ];
 
 const SELECTOR: &[(&str, Key)] = &[
@@ -187,6 +192,7 @@ const RESERVED: &[(&str, &[&str])] = &[
 const NON_RESERVED: &[(&str, &[&str])] = &[
     ("tui.editor.cursorUp", &["up"]),
     ("tui.editor.cursorDown", &["down"]),
+    ("app.panel", &["ctrl+r"]),
     ("tui.editor.historyPrevious", &[]),
     ("tui.editor.historyNext", &[]),
     ("tui.editor.cursorLeft", &["left", "ctrl+b"]),
@@ -695,6 +701,11 @@ impl Bindings {
                         "Clear editor / press twice to exit",
                     ),
                     (Key::Delete, "Ctrl+D", "Exit when editor is empty"),
+                    (
+                        Key::Edit(Edit::App(EditorEvent::SessionCommand("/panel"))),
+                        "Ctrl+R",
+                        "Open the panel: agents, changes, schedule, MCP, skills, permissions",
+                    ),
                     (
                         Key::Edit(Edit::App(EditorEvent::CycleThinking)),
                         "Shift+Tab",

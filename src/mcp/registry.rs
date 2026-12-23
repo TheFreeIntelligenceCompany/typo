@@ -345,6 +345,29 @@ struct ServerStatus {
     oauth_url: Option<url::Url>,
 }
 
+/// One server as the panel shows it. No headers, environment or addresses: they may hold secrets.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ServerView {
+    pub name: String,
+    pub state: &'static str,
+    pub connected: bool,
+    pub disabled: bool,
+    pub tools: Vec<String>,
+    pub error: Option<String>,
+    /// The file it is set in.
+    pub source: String,
+    /// Its program without arguments, or its address without path or query.
+    pub runs: String,
+    pub can_sign_in: bool,
+    pub can_sign_out: bool,
+}
+
+impl ServerView {
+    pub(crate) fn needs_attention(&self) -> bool {
+        !self.disabled && (self.error.is_some() || self.state == "needs sign-in")
+    }
+}
+
 const AUTH_ERROR_TEXT: &str = "MCP server requires sign-in";
 
 /// Pi retries read-only requests once after a transient HTTP error; tool
@@ -552,17 +575,7 @@ impl Registry {
                 ));
             }
         };
-        let order = entry.order;
-        let mut server = entry.server.clone();
-        server.set_option(key, value)?;
-        self.withdraw_servers(&HashSet::from([name.clone()]), definitions);
-        self.status_entries
-            .retain(|entry| entry.server.name != name);
-        self.activate_discovery(std::iter::once(&server), definitions, model_only);
-        let mut errors = Vec::new();
-        self.connect_servers(vec![(order, server)], definitions, &mut errors, false);
-        self.register_resources(definitions);
-        Ok(errors.into_iter().next().map(|error| ("error", error)))
+        self.change_option(&name, key, value, definitions, model_only)
     }
 
     pub(crate) fn command_notice(
@@ -585,7 +598,16 @@ impl Registry {
             return self.status().map(|status| ("info", status));
         };
         let name = words.next();
-        if words.next().is_some() || !matches!(action, "login" | "logout" | "reconnect") {
+        let extra = words.next().is_some();
+        if let (true, Some(name), false) = (matches!(action, "enable" | "disable"), name, extra) {
+            let on = action == "enable";
+            return Some(match self.change_option(name, "enabled", on.into(), definitions, model_only) {
+                Ok(Some(error)) => error,
+                Ok(None) => ("info", format!("MCP server \"{name}\" is {}.", if on { "on" } else { "off" })),
+                Err(error) => ("error", error.to_string()),
+            });
+        }
+        if extra || !matches!(action, "login" | "logout" | "reconnect") {
             return Some(("warning", super::COMMAND_USAGE.into()));
         }
         if let Some(name) = name
@@ -875,6 +897,86 @@ impl Registry {
                 ))
             }
         }
+    }
+
+    /// Every configured server in config order, and the config errors.
+    pub(crate) fn view(&self) -> (Vec<ServerView>, Vec<String>) {
+        let mut entries: Vec<_> = self.status_entries.iter().collect();
+        entries.sort_by_key(|entry| entry.order);
+        let servers = entries
+            .into_iter()
+            .map(|entry| {
+                let connection = self.connections.iter().find(|c| c.server.name == entry.server.name);
+                let connected = connection.is_some() && !entry.disabled;
+                let needs_auth = matches!(entry.failure, Some(ConnectionFailure::NeedsAuth));
+                let error = match &entry.failure {
+                    Some(ConnectionFailure::Failed(error)) if !connected && !entry.disabled => Some(error.clone()),
+                    _ => None,
+                };
+                let mut tools = connection.map(|c| c.client.offered_tools.clone()).unwrap_or_default();
+                tools.sort();
+                let oauth = entry.oauth_url.is_some() && !entry.disabled;
+                ServerView {
+                    name: entry.server.name.clone(),
+                    state: if entry.disabled {
+                        "off"
+                    } else if connected {
+                        "connected"
+                    } else if needs_auth {
+                        "needs sign-in"
+                    } else if error.is_some() {
+                        "failed"
+                    } else {
+                        "starting"
+                    },
+                    connected,
+                    disabled: entry.disabled,
+                    tools,
+                    error,
+                    source: entry.server.source.clone(),
+                    runs: match (entry.server.config["command"].as_str(), entry.server.config["url"].as_str()) {
+                        (Some(command), _) => command.to_owned(),
+                        (None, Some(url)) => {
+                            let host = url.split_once("://").map_or(url, |(_, rest)| rest);
+                            let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+                            host.rsplit('@').next().unwrap_or_default().to_owned()
+                        }
+                        _ => String::new(),
+                    },
+                    can_sign_in: oauth && !connected && needs_auth,
+                    can_sign_out: oauth && connected,
+                }
+            })
+            .collect();
+        (servers, self.status_errors.iter().map(|e| e.to_string()).collect())
+    }
+
+    /// Save one option of a server, then connect it again with it.
+    fn change_option(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: Value,
+        definitions: &mut Value,
+        model_only: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<(&'static str, String)>, Error> {
+        let Some((order, mut server)) = self
+            .status_entries
+            .iter()
+            .find(|entry| entry.server.name == name)
+            .map(|entry| (entry.order, entry.server.clone()))
+        else {
+            return Err(format!("No MCP server named \"{name}\".").into());
+        };
+        server.set_option(key, value)?;
+        self.withdraw_servers(&HashSet::from([name.to_owned()]), definitions);
+        self.status_entries
+            .retain(|entry| entry.server.name != name);
+        self.activate_discovery(std::iter::once(&server), definitions, model_only);
+        let mut errors = Vec::new();
+        self.connect_servers(vec![(order, server)], definitions, &mut errors, false);
+        self.register_resources(definitions);
+        Ok(errors.into_iter().next().map(|error| ("error", error)))
     }
 
     pub(crate) fn status(&self) -> Option<String> {

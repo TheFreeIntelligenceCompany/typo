@@ -211,6 +211,8 @@ typo mcp login docs
 typo mcp logout docs
 ```
 
+Inside Typo, `/panel mcp` lists every server with its state, tools and errors, and can sign in, reconnect or turn a server on and off (`/mcp enable docs`, `/mcp disable docs`).
+
 Signing in from inside Typo (`/mcp login docs`) opens the browser and shows the sign-in link in a box. **Tab** copies the whole link. If the browser cannot reach this machine, paste the address it was redirected to and press **Enter**. **Esc** cancels.
 
 Exposure modes:
@@ -397,7 +399,7 @@ Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typ
 
 ## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
 
-Configure `permissionMode` in `settings.json`, `/settings`, by running `/permissions` and choosing from the list, or with `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; bare `/permissions` shows the active mode and rules and lists the modes). When the mode is not `unrestricted`, the footer starts with a badge such as `ask mode`:
+Configure `permissionMode` in `settings.json`, `/settings`, by running `/permissions` and choosing from the list, or with `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; `/permissions forget <tool>` asks again for a tool you allowed for this session; `/panel permissions` does all of this on one screen). When the mode is not `unrestricted`, the footer starts with a badge such as `ask mode`:
 - `unrestricted` (default, except over ACP): permits tools unless matched by an explicit `deny` rule.
 - `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule. A subagent started from an interactive session asks in the same dialog, which names the agent (`Agent 1 · worker asks. Allow bash to run this command?`); **Allow … for this agent** covers that agent only. It is denied when nobody can answer: a headless parent, a lost parent, or an agent started by another agent. Questions from several agents come one at a time. A background agent can ask while you are typing: your draft is kept, and an approval dialog ignores every key but Esc and Ctrl+C for its first half second, so an Enter already on its way approves nothing. If the agent stops while its question is on screen, the question closes. Time spent waiting for your answer does not count toward the agent's timeout. When two dialogs are open, only the one on top takes keys, and none opens while an external editor (Ctrl+G) has the terminal.
 - `auto`: runs deterministic rules + a built-in hard safety floor (blocking destructive root/home `rm` including quoted/subshell forms, pipe-to-shell / process-substitution remote execution, raw disk overwrites, fork bombs, and direct/traversal access to `auth.json` or SSH private keys) first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts.

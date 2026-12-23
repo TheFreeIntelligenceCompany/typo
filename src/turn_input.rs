@@ -36,6 +36,8 @@ pub(crate) struct Hooks {
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
+    /// What `/panel` shows while the turn runs.
+    panel: Option<Arc<crate::interactive::panel::Source>>,
     hide_thinking: Arc<AtomicBool>,
     transcript_display: crate::interactive::transcript::SharedDisplay,
     flush_held_text: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -58,6 +60,7 @@ impl Hooks {
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
+            panel: None,
             hide_thinking: Arc::new(AtomicBool::new(false)),
             transcript_display: Default::default(),
             flush_held_text: None,
@@ -738,6 +741,9 @@ pub(crate) fn run(
     hooks.hide_thinking = live_hide_thinking;
     hooks.transcript_display = agent.settings.transcript_display.clone();
     hooks.subagents = Some(agent.subagents.clone());
+    let mut source = crate::interactive::panel::Source::from_agent(agent);
+    source.turn = Some(Arc::clone(&hooks.done));
+    hooks.panel = Some(Arc::new(source));
     hooks.shutdown = sink.shutdown_handle();
     hooks.flush_held_text = sink.held_text_flusher();
     hooks.hint = editor
@@ -837,14 +843,50 @@ pub(crate) fn run(
     Ok(Turn { result, commands })
 }
 
+/// Open the panel over the running turn. Returns changes to the draft.
+fn open_panel(
+    editor: &mut Editor,
+    hooks: &Hooks,
+    live: &LiveTurn,
+    target: Option<Result<(crate::interactive::panel::Section, crate::interactive::tasks::TaskFilter), &'static str>>,
+    draft: (&str, &str),
+    commands: &mut Vec<String>,
+) -> Vec<EditorChange> {
+    let asked = match target.transpose() {
+        Ok(asked) => asked,
+        Err(usage) => {
+            editor.show_turn_error(&crate::canvas::warning(usage));
+            return Vec::new();
+        }
+    };
+    let Some(source) = &hooks.panel else { return Vec::new() };
+    let cost = {
+        let active = live.active.lock().unwrap();
+        let session = active.journal.writer.lock().unwrap();
+        crate::interactive::panel::Cost::of(&session.transcript)
+    };
+    let changes = crate::interactive::panel::live(source, cost, asked, draft, commands);
+    editor.mark_viewport_dirty();
+    changes
+}
+
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
 fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
     let mut commands = Vec::new();
+    // It was open when this turn started, for example because a scheduled prompt was due.
+    let mut changes = if crate::interactive::panel::kept() {
+        open_panel(editor, hooks, live, None, ("", ""), &mut commands)
+    } else {
+        Vec::new()
+    };
     loop {
+        if hooks.finished() {
+            break;
+        }
         let read = editor.read(
-            Vec::new(),
+            std::mem::take(&mut changes),
             external,
             || hooks.finished(),
             || (false, false),
@@ -917,6 +959,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     commands.push("/debug".to_owned());
                     Vec::new()
                 }
+                EditorEvent::SessionCommand("/panel") => {
+                    open_panel(editor, hooks, live, crate::interactive::panel::parse("/panel"), (&before, &after), &mut commands)
+                }
                 EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript => {
                     // Fullscreen redraws come from the session after the turn;
                     // keep the frame stable while it streams.
@@ -951,54 +996,10 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     continue;
                 }
                 if !follow_up {
-                    let (cmd_name, cmd_arg) =
-                        text.split_once(' ').unwrap_or((text.as_str(), ""));
-                    if cmd_name.eq_ignore_ascii_case("/tasks")
-                        || cmd_name.eq_ignore_ascii_case("/subagents")
-                    {
-                        if let Some(filter) =
-                            crate::interactive::tasks::TaskFilter::from_arg(cmd_arg)
-                        {
-                            if let Some(subagents) = hooks.subagents.as_ref() {
-                                let _ = crate::working_indicator::dialog(true);
-                                let _ = crate::interactive::tasks::run_with_manager(
-                                    subagents, filter,
-                                );
-                                let _ = crate::working_indicator::dialog(false);
-                                editor.mark_viewport_dirty();
-                            }
-                        } else {
-                            editor.show_turn_error(&crate::canvas::warning(
-                                "Usage: /tasks [all|running|done|peers]",
-                            ));
-                        }
+                    if let Some(target) = crate::interactive::panel::parse(&text) {
                         editor.add_history(&text);
                         hooks.clear_draft();
-                        if hooks.finished() {
-                            break;
-                        }
-                        continue;
-                    }
-                    if cmd_name.eq_ignore_ascii_case("/peers")
-                        && matches!(
-                            cmd_arg.trim().to_ascii_lowercase().as_str(),
-                            "ui" | "open"
-                        )
-                    {
-                        if let Some(subagents) = hooks.subagents.as_ref() {
-                            let _ = crate::working_indicator::dialog(true);
-                            let _ = crate::interactive::tasks::run_with_manager(
-                                subagents,
-                                crate::interactive::tasks::TaskFilter::Peers,
-                            );
-                            let _ = crate::working_indicator::dialog(false);
-                            editor.mark_viewport_dirty();
-                        }
-                        editor.add_history(&text);
-                        hooks.clear_draft();
-                        if hooks.finished() {
-                            break;
-                        }
+                        changes = open_panel(editor, hooks, live, Some(target), ("", ""), &mut commands);
                         continue;
                     }
                 }

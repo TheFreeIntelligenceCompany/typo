@@ -3861,6 +3861,15 @@ impl Agent {
     pub(crate) fn mcp_status(&self) -> Option<String> {
         self.mcp.status()
     }
+    /// Take in servers that finished connecting since the last message.
+    pub(crate) fn settle_mcp(&mut self, sink: &Events) -> Result<(), Error> {
+        let next = self.mcp.drain_ready(&self.definitions);
+        self.apply_mcp_changes(next, sink)
+    }
+    /// MCP servers and config errors, for the panel.
+    pub(crate) fn mcp_view(&self) -> (Vec<crate::mcp::ServerView>, Vec<String>) {
+        self.mcp.view()
+    }
     pub(crate) fn mcp_command(
         &mut self,
         args: &str,

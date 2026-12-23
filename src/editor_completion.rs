@@ -61,6 +61,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
+    ("panel", "[section] — See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)"),
     ("tasks", "Watch, message and stop agents"),
     ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
@@ -387,6 +388,12 @@ impl Catalog {
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "panel" => ranked(
+                    crate::interactive::panel::Section::ALL.map(|s| (s.name().to_lowercase(), s.about())),
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id.as_str(), label: id.as_str(), description: desc},
                 ),
                 "permissions" => ranked(
                     crate::permissions::PERMISSION_ARGS,

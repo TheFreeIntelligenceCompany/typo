@@ -1,0 +1,426 @@
+//! Git for the Changes section. One worker thread runs every command, so a slow
+//! repository or commit hook never holds up the screen.
+//!
+//! Looking uses the hardened read-only runner behind `git_inspect`: no hooks, filters or
+//! external diff programs. Staging and committing use the user's own git settings.
+
+use super::view::{Line, Tone, dim, plain};
+use crate::Error;
+use crate::subagent::git_inspect::Git as ReadOnly;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
+
+const MAX_FILES: usize = 1000;
+const MAX_DIFF: usize = 256 * 1024;
+const FRESH: Duration = Duration::from_secs(2);
+/// Commit hooks may run a test suite.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(900);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct File {
+    pub path: String,
+    /// The two letters of `git status --short`.
+    pub index: char,
+    pub tree: char,
+    pub lines: Option<(u32, u32)>,
+}
+
+impl File {
+    pub(crate) fn conflict(&self) -> bool {
+        matches!((self.index, self.tree), ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D'))
+    }
+    pub(crate) fn staged(&self) -> bool {
+        !self.conflict() && !matches!(self.index, ' ' | '?')
+    }
+    /// Something is not staged yet.
+    pub(crate) fn unstaged(&self) -> bool {
+        self.conflict() || self.tree != ' '
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Status {
+    pub branch: String,
+    pub files: Vec<File>,
+    /// Files past `MAX_FILES`.
+    pub more: usize,
+    /// Short id, subject, age.
+    pub commits: Vec<(String, String, String)>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub status: Option<Result<Status, String>>,
+    read_at: Option<Instant>,
+    detail: Option<(String, Vec<Line>, Instant)>,
+    /// What is running that the user asked for.
+    pub working: Option<&'static str>,
+    pending: usize,
+    pub notice: Option<Line>,
+}
+
+pub(crate) enum Job {
+    Status,
+    Detail(String),
+    Stage(String, bool),
+    Commit(String),
+}
+
+pub(crate) struct Git {
+    jobs: mpsc::Sender<Job>,
+    state: Arc<Mutex<State>>,
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Git {
+    pub(crate) fn start(cwd: PathBuf) -> Self {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let state = Arc::new(Mutex::new(State::default()));
+        let shared = state.clone();
+        // It ends when the panel closes and drops the sender.
+        std::thread::spawn(move || {
+            for job in inbox {
+                run(job, &cwd, &shared);
+                lock(&shared).pending -= 1;
+            }
+        });
+        Self { jobs, state }
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    pub(crate) fn ask(&self, job: Job) {
+        lock(&self.state).pending += 1;
+        if self.jobs.send(job).is_err() {
+            lock(&self.state).pending -= 1;
+        }
+    }
+
+    /// Read again what is on screen, if it is old and nothing is running.
+    pub(crate) fn refresh(&self, selected: Option<&str>) {
+        let (status, detail) = {
+            let state = self.state();
+            if state.pending > 0 {
+                return;
+            }
+            let old = |at: Instant| at.elapsed() > FRESH;
+            (
+                state.read_at.is_none_or(old),
+                selected.filter(|id| state.detail.as_ref().is_none_or(|(shown, _, at)| shown != id || old(*at))),
+            )
+        };
+        if let Some(id) = detail {
+            self.ask(Job::Detail(id.to_owned()));
+        }
+        if status {
+            self.ask(Job::Status);
+        }
+    }
+
+    pub(crate) fn detail(&self, id: &str) -> Vec<Line> {
+        match &self.state().detail {
+            Some((shown, lines, _)) if shown == id => lines.clone(),
+            _ => vec![dim("Reading…")],
+        }
+    }
+}
+
+fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
+    match job {
+        Job::Status => {
+            let status = read_status(cwd).map_err(|e| explain(&e.to_string()));
+            let mut state = lock(state);
+            state.status = Some(status);
+            state.read_at = Some(Instant::now());
+        }
+        Job::Detail(id) => {
+            let lines = read_detail(cwd, &id).unwrap_or_else(|e| vec![(Tone::Bad, explain(&e.to_string()))]);
+            lock(state).detail = Some((id, lines, Instant::now()));
+        }
+        Job::Stage(path, stage) => {
+            let result = change(cwd, if stage { &["add", "--"] } else { &["reset", "-q", "--"] }, Some(&path), "", Duration::from_secs(60));
+            let mut state = lock(state);
+            state.read_at = None;
+            state.notice = result.err().map(|e| (Tone::Bad, e.to_string()));
+        }
+        Job::Commit(message) => {
+            let result = commit(cwd, &message);
+            let mut state = lock(state);
+            state.working = None;
+            state.read_at = None;
+            state.notice = Some(match result {
+                Ok(id) => (Tone::Good, format!("Committed {id}.")),
+                Err(e) => (Tone::Bad, format!("Not committed: {e}")),
+            });
+        }
+    }
+}
+
+fn explain(error: &str) -> String {
+    if error.contains("not a git repository") {
+        NO_REPOSITORY.to_owned()
+    } else if error.contains("could not start") {
+        "Git is not installed.".to_owned()
+    } else {
+        error.trim().to_owned()
+    }
+}
+
+pub(crate) const NO_REPOSITORY: &str = "This folder is not a git repository.";
+
+fn read_status(cwd: &Path) -> Result<Status, Error> {
+    let (git, _) = ReadOnly::at_root(cwd)?;
+    let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal"], 4 << 20)?;
+    let mut status = parse_status(&text);
+    // Before the first commit there is no HEAD to compare with or list.
+    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"], 1 << 20) {
+        add_counts(&mut status.files, &counts);
+    }
+    if let Ok(log) = git.run(&["log", "--max-count=8", "--format=%h%x1f%s%x1f%cr", "--no-show-signature"], 64 * 1024) {
+        status.commits = log
+            .lines()
+            .filter_map(|l| {
+                let mut parts = l.splitn(3, '\u{1f}').map(str::to_owned);
+                Some((parts.next()?, parts.next()?, parts.next()?))
+            })
+            .collect();
+    }
+    Ok(status)
+}
+
+fn parse_status(text: &str) -> Status {
+    let mut status = Status::default();
+    let mut fields = text.split_terminator('\0');
+    while let Some(field) = fields.next() {
+        if let Some(branch) = field.strip_prefix("## ") {
+            status.branch = branch_text(branch);
+            continue;
+        }
+        let mut chars = field.chars();
+        let (Some(index), Some(tree)) = (chars.next(), chars.next()) else { continue };
+        let Some(path) = field.get(3..) else { continue };
+        if matches!(index, 'R' | 'C') || matches!(tree, 'R' | 'C') {
+            fields.next(); // the old name
+        }
+        if status.files.len() == MAX_FILES {
+            status.more += 1;
+        } else {
+            status.files.push(File { path: path.to_owned(), index, tree, lines: None });
+        }
+    }
+    status
+}
+
+/// `main...origin/main [ahead 1, behind 2]` as `main · 1 to push · 2 to pull`.
+fn branch_text(raw: &str) -> String {
+    if let Some(name) = raw.strip_prefix("No commits yet on ") {
+        return format!("{} · no commits yet", name.split("...").next().unwrap_or(name));
+    }
+    if raw.starts_with("HEAD (no branch)") {
+        return "not on a branch".to_owned();
+    }
+    let mut text = raw.split("...").next().unwrap_or(raw).split(" [").next().unwrap_or(raw).to_owned();
+    for (word, label) in [("ahead ", "to push"), ("behind ", "to pull")] {
+        if let Some((_, rest)) = raw.split_once(" [").and_then(|(_, r)| r.split_once(word)) {
+            let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            text.push_str(&format!(" · {n} {label}"));
+        }
+    }
+    text
+}
+
+fn add_counts(files: &mut [File], counts: &str) {
+    let counts: std::collections::HashMap<&str, (u32, u32)> = counts
+        .split_terminator('\0')
+        .filter_map(|row| {
+            let mut parts = row.splitn(3, '\t');
+            let (add, del) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            Some((parts.next()?, (add, del)))
+        })
+        .collect();
+    for file in files {
+        file.lines = counts.get(file.path.as_str()).copied();
+    }
+}
+
+fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
+    let (git, root) = ReadOnly::at_root(cwd)?;
+    let text = if let Some(commit) = id.strip_prefix("commit:") {
+        let commit = git.commit(commit)?;
+        git.run(
+            &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color",
+                "--format=%an, %ad%n%n%B", "--date=format:%Y-%m-%d %H:%M", &commit, "--"],
+            MAX_DIFF + 1,
+        )?
+    } else {
+        let path = id.strip_prefix("file:").unwrap_or(id);
+        let head = git.run(&["rev-parse", "--verify", "--quiet", "HEAD"], 256).is_ok();
+        let known = !git.run(&["ls-files", "-z", "--", path], 4096)?.is_empty()
+            || head && !git.run(&["ls-tree", "-z", "HEAD", "--", path], 4096)?.is_empty();
+        if !known {
+            return new_file(&root.join(path));
+        }
+        let against = if head { "HEAD" } else { "--cached" };
+        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--", path], MAX_DIFF + 1)?
+    };
+    let cut = text.len() > MAX_DIFF;
+    let mut lines = diff_lines(&text, id.starts_with("commit:"));
+    if cut {
+        lines.push((Tone::Warn, "This change is too large to show here in full.".to_owned()));
+    }
+    if lines.is_empty() {
+        lines.push(dim("No difference in content."));
+    }
+    Ok(lines)
+}
+
+/// A patch without its machine-readable file headers. `names` keeps the file names.
+fn diff_lines(text: &str, names: bool) -> Vec<Line> {
+    let (mut out, mut header) = (Vec::new(), false);
+    for line in text.lines() {
+        if let Some(files) = line.strip_prefix("diff --git ") {
+            header = true;
+            if names {
+                out.push(plain(""));
+                out.push((Tone::Head, files.rsplit_once(" b/").map_or(files, |(_, name)| name).to_owned()));
+            }
+            continue;
+        }
+        header &= !line.starts_with("@@");
+        if header && ["index ", "--- ", "+++ ", "new file mode", "deleted file mode"].iter().any(|p| line.starts_with(p)) {
+            continue;
+        }
+        let tone = match line.as_bytes().first() {
+            Some(b'+') => Tone::Good,
+            Some(b'-') => Tone::Bad,
+            Some(b'@') => Tone::Dim,
+            _ => Tone::Plain,
+        };
+        out.push((tone, line.to_owned()));
+    }
+    out
+}
+
+/// Git has no diff for a file it does not track yet, so show the file.
+fn new_file(path: &Path) -> Result<Vec<Line>, Error> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() {
+        let mut names: Vec<String> = std::fs::read_dir(path)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).take(200).collect();
+        names.sort();
+        let mut lines = vec![plain("New folder:")];
+        lines.extend(names.into_iter().map(|n| (Tone::Good, format!("  {n}"))));
+        return Ok(lines);
+    }
+    if !meta.is_file() {
+        return Ok(vec![plain("New link or special file.")]);
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path)?, MAX_DIFF as u64), &mut bytes)?;
+    if bytes.contains(&0) {
+        return Ok(vec![plain(format!("New binary file, {} bytes.", meta.len()))]);
+    }
+    let mut lines = vec![dim("New file")];
+    lines.extend(String::from_utf8_lossy(&bytes).lines().map(|l| (Tone::Good, format!("+{l}"))));
+    if meta.len() > MAX_DIFF as u64 {
+        lines.push((Tone::Warn, "This file is too large to show here in full.".to_owned()));
+    }
+    Ok(lines)
+}
+
+/// A command that changes the repository, with the user's own hooks and filters.
+fn change(cwd: &Path, args: &[&str], path: Option<&str>, stdin: &str, timeout: Duration) -> Result<String, Error> {
+    let (_, root) = ReadOnly::open(cwd)?;
+    let mut cmd = crate::process_env::command("git");
+    cmd.current_dir(root).args(args).args(path);
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        cmd.env_remove(key);
+    }
+    // A path is a name, never a pattern, and nothing may ask on the terminal.
+    cmd.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let out = crate::proc::capture(cmd, stdin, timeout, 64 * 1024).map_err(|e| format!("git {e}"))?;
+    if out.code != Some(0) {
+        let said = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
+        let said = said.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).take(3).collect::<Vec<_>>().join(" · ");
+        return Err(if said.is_empty() { "git stopped without saying why".into() } else { said.into() });
+    }
+    Ok(out.stdout)
+}
+
+/// Commit what is staged, or everything when nothing is.
+fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
+    let status = read_status(cwd)?;
+    if !status.files.iter().any(File::staged) {
+        change(cwd, &["add", "--all"], None, "", Duration::from_secs(60))?;
+    }
+    change(cwd, &["commit", "--quiet", "--file=-"], None, message, COMMIT_TIMEOUT)?;
+    Ok(change(cwd, &["rev-parse", "--short", "HEAD"], None, "", Duration::from_secs(30))?.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_text_becomes_files_and_a_plain_branch_line() {
+        let s = parse_status("## main...origin/main [ahead 1, behind 2]\0M  a.rs\0 M b c.rs\0R  new.rs\0old.rs\0?? dir/\0UU x\0");
+        assert_eq!(s.branch, "main · 1 to push · 2 to pull");
+        let seen: Vec<_> = s.files.iter().map(|f| (f.path.as_str(), f.staged(), f.unstaged())).collect();
+        assert_eq!(seen, [("a.rs", true, false), ("b c.rs", false, true), ("new.rs", true, false), ("dir/", false, true), ("x", false, true)]);
+        assert!(s.files[4].conflict());
+        assert_eq!(parse_status("## No commits yet on main\0").branch, "main · no commits yet");
+        assert_eq!(parse_status("## HEAD (no branch)\0").branch, "not on a branch");
+        assert_eq!(parse_status("## solo\0").branch, "solo");
+    }
+
+    #[test]
+    fn a_patch_loses_its_headers_and_keeps_removed_dashes() {
+        let patch = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- old\n+++ new";
+        let shown = |names| diff_lines(patch, names).into_iter().map(|l| l.1).collect::<Vec<_>>();
+        assert_eq!(shown(false), ["@@ -1 +1 @@", "--- old", "+++ new"]);
+        assert_eq!(shown(true)[1], "x");
+    }
+
+    #[test]
+    fn a_real_repository_is_read_staged_and_committed() {
+        let dir = std::env::temp_dir().join(format!("typo-panel-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(explain(&read_status(&dir).unwrap_err().to_string()), NO_REPOSITORY);
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&dir).args(args).status().unwrap().success());
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "a@example.com"]);
+        git(&["config", "user.name", "A"]);
+        std::fs::write(dir.join("one.txt"), "one\n").unwrap();
+        std::fs::write(dir.join("-odd *.txt"), "odd\n").unwrap();
+        // No commit yet: staging, unstaging and committing all work.
+        let stage = |path: &str, on: bool| change(&dir, if on { &["add", "--"] } else { &["reset", "-q", "--"] }, Some(path), "", Duration::from_secs(30)).unwrap();
+        stage("-odd *.txt", true);
+        assert_eq!(read_status(&dir).unwrap().files.iter().filter(|f| f.staged()).count(), 1, "a pattern in a name matches only that file");
+        stage("-odd *.txt", false);
+        assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
+        stage("one.txt", true);
+        commit(&dir, "# first\n\nbody").unwrap();
+        let s = read_status(&dir).unwrap();
+        assert_eq!((s.files.len(), s.commits[0].1.as_str()), (1, "# first"), "only the staged file was committed");
+        std::fs::write(dir.join("one.txt"), "two\n").unwrap();
+        let s = read_status(&dir).unwrap();
+        assert_eq!(s.files.iter().find(|f| f.path == "one.txt").unwrap().lines, Some((1, 1)));
+        let text = |id: &str| read_detail(&dir, id).unwrap().into_iter().map(|l| l.1).collect::<Vec<_>>().join("\n");
+        assert!(text("file:one.txt").contains("-one\n+two"));
+        assert!(text("file:-odd *.txt").contains("+odd"));
+        assert!(text(&format!("commit:{}", s.commits[0].0)).contains("one.txt"));
+        // Nothing staged: everything goes in.
+        commit(&dir, "all").unwrap();
+        assert!(read_status(&dir).unwrap().files.is_empty());
+        assert!(commit(&dir, "nothing").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

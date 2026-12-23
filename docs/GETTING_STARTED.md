@@ -209,7 +209,23 @@ typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 
 To plan before anything changes, type `/plan` and what you want to build. Typo looks at the project, replies with a short plan and builds it once you agree.
 
-Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/tasks` to follow each agent: **Enter** shows its output, **PgUp** and **PgDn** or the mouse wheel scroll it, **M** sends it a message (a finished agent continues from where it stopped), **X** stops it and **Shift+X** stops all of them (both ask first). Press **Esc** twice to stop the turn and the group, including queued tasks.
+Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/panel agents` (or `/tasks`) to follow each agent: **Enter** shows its output, **PgUp** and **PgDn** or the mouse wheel scroll it, **M** sends it a message (a finished agent continues from where it stopped), **X** stops it and **Shift+X** stops all of them (both ask first). Press **Esc** twice to stop the turn and the group, including queued tasks.
+
+### See and control everything in one place
+
+Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your unsent message stays where it was. From a shell, `typo panel` starts a session with it open.
+
+| Section | What it is for |
+|---|---|
+| **1 Now** | What needs you (a waiting question, an MCP server to sign in to), what is running (agents, background commands, a goal, the task list) and this session's changes, permission mode and cost |
+| **2 Agents** | Follow, message or stop each agent |
+| **3 Changes** | The git branch, changed files with their diffs, and recent commits. **Space** stages a file and **C** commits what is staged, or everything if nothing is |
+| **4 Schedule** | `/loop` prompts of this session and `typo cron` jobs of this computer: pause, resume, delete, read the last run |
+| **5 MCP** | Each server's state, tools and errors; sign in or out, reconnect, turn on or off |
+| **6 Skills** | Read a skill, put it in front of your message with **U**, and see why one was not loaded |
+| **7 Permissions** | Choose what Typo may do without asking, read the rules, and take back a tool you allowed |
+
+**1**–**7** or **←** **→** change the section, **↑** **↓** move, **Enter** opens, and **Esc** goes back to the chat. The keys that work on the selected row are at the bottom. The mouse works too: click a tab, a row or a key, and scroll with the wheel. When Typo or an agent asks for approval while the panel is open, the question waits and the top right says so; press **A** to answer it. Changes to MCP servers or permissions made during a turn apply when it ends. `/panel mcp` opens a section directly.
 
 ## 6. Use External Official Harnesses & Multi-Model Reviews
 

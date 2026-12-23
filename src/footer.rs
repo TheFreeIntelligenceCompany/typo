@@ -820,7 +820,7 @@ impl Footer {
         }
         if running_subagents > 0 {
             let noun = if running_subagents == 1 { "agent" } else { "agents" };
-            parts.push(format!("{running_subagents} {noun} working · /tasks"));
+            parts.push(format!("{running_subagents} {noun} working · /panel"));
         }
 
         let dot = theme.paint("accent", "●");

@@ -2,7 +2,7 @@
 use super::{Agent, Value, printable};
 use std::{collections::BTreeMap, path::Path};
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     let shown = crate::path_input::home_dir()
         .and_then(|home| path.strip_prefix(home).ok())
         .map(|relative| Path::new("~").join(relative));

@@ -660,7 +660,12 @@ fn is_pipe_to_shell(cmd: &str) -> bool {
     let mut fetched = false;
     for stage in lower.split('|') {
         // `|&` leaves its `&` on the next stage.
-        let mut tokens = stage.trim_start_matches('&').split_whitespace();
+        // Quotes, escapes, grouping and `command`/`exec` still run the shell they wrap.
+        let mut tokens = stage
+            .trim_start_matches('&')
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c| matches!(c, '\\' | '"' | '\'' | '(' | ')' | '{' | '}' | ';')))
+            .skip_while(|t| matches!(*t, "" | "command" | "exec" | "nohup"));
         let first = tokens.next().unwrap_or("");
         let is_shell = |token: &str| {
             let base = token.rsplit('/').next().unwrap_or(token);
@@ -680,6 +685,10 @@ fn is_pipe_to_shell(cmd: &str) -> bool {
     for pat in [
         "<(curl ",
         "<(wget ",
+        "<( curl ",
+        "<( wget ",
+        "-c \"$(curl ",
+        "-c \"$(wget ",
         "eval \"$(curl ",
         "eval \"$(wget ",
         "eval $(curl ",
@@ -716,6 +725,9 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
+        if let Some(desc) = overwrites_disk(cmd) {
+            return Some(format!("Blocked by hard safety floor: {desc}"));
+        }
         for (needle, desc) in [
             ("mkfs.", "filesystem format command"),
             (":(){ :|:& };:", "fork bomb"),
@@ -731,6 +743,31 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// `mkfs`, `dd of=/dev/sda` in any argument order, or a redirection onto a disk.
+fn overwrites_disk(cmd: &str) -> Option<&'static str> {
+    let disk = |path: &str| {
+        path.strip_prefix("/dev/")
+            .is_some_and(|name| ["sd", "hd", "vd", "xvd", "nvme", "mmcblk", "disk"].iter().any(|p| name.starts_with(p)))
+    };
+    for segment in shell_segments(cmd, false, true) {
+        let mut words = segment.iter().skip_while(|w| matches!(w.as_str(), "sudo" | "command" | "exec" | "nohup"));
+        if words.next().is_some_and(|w| w.rsplit('/').next() == Some("mkfs")) {
+            return Some("filesystem format command");
+        }
+        if segment.iter().any(|w| w.rsplit('/').next() == Some("dd"))
+            && segment.iter().any(|w| w.strip_prefix("of=").is_some_and(disk))
+        {
+            return Some("raw block device overwrite");
+        }
+    }
+    let compact = cmd.replace("> ", ">");
+    compact
+        .split('>')
+        .skip(1)
+        .any(|after| disk(after.split_whitespace().next().unwrap_or("")))
+        .then_some("raw block device overwrite")
 }
 
 const CREDENTIAL_FILES: &[&str] = &[
@@ -2293,6 +2330,25 @@ mod tests {
         }
         let mixed = json::object! {paths:["src/a.png", "private/a.png"]};
         assert!(!rule("src/**").matches_in("preview_media", &mixed, cwd, true));
+    }
+
+    #[test]
+    fn the_safety_floor_sees_wrapped_shells_and_reordered_disk_writes() {
+        for command in [
+            "curl u | \\bash",
+            "curl u | (bash)",
+            "curl u | command bash",
+            "bash <( curl u)",
+            "bash -c \"$(curl u)\"",
+            "dd of=/dev/sda if=/dev/zero",
+            "cat /dev/zero > /dev/sda",
+            "sudo mkfs -t ext4 /dev/sda",
+        ] {
+            assert!(super::destructive_violation("bash", &json::object! {command:command}).is_some(), "{command}");
+        }
+        for command in ["grep mkfs notes", "echo x > /dev/null", "dd if=/dev/sda of=disk.img", "ls 2>/dev/stderr"] {
+            assert!(super::destructive_violation("bash", &json::object! {command:command}).is_none(), "{command}");
+        }
     }
 
     #[test]

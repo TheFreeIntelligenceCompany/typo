@@ -909,6 +909,11 @@ impl SubagentManager {
             conversations: Default::default(),
         });
 
+        #[cfg(unix)]
+        if mgr.config.is_child() && std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1") {
+            stop_when_parent_exits();
+        }
+
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
         #[cfg(unix)]
         if let (Ok(sock), Ok(token)) = (
@@ -2110,7 +2115,7 @@ impl SubagentManager {
                                 mgr.apply_detached_result_file(&watch_id, rf);
                                 break;
                             }
-                            if !crate::bus::pid_alive(child_pid) {
+                            if reloaded_child_ended(child_pid) {
                                 // Final check in case the result file appeared right before exit.
                                 if let Some(ref rf) = watch_rf
                                     && rf.is_file()
@@ -4657,6 +4662,35 @@ fn trusted_folder(cwd: &Path, session_cwd: &Path, agent_dir: &Path, session_trus
         .unwrap_or(false)
 }
 
+/// Whether a child started before this image has ended. It is still this process's child after
+/// `exec`, and until collected it looks alive to `kill`.
+#[cfg(unix)]
+fn reloaded_child_ended(pid: u32) -> bool {
+    use rustix::process::{Pid, WaitOptions, waitpid};
+    let Some(child) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return true };
+    match waitpid(Some(child), WaitOptions::NOHANG) {
+        Ok(status) => status.is_some(),
+        Err(_) => !crate::bus::pid_alive(pid),
+    }
+}
+
+/// A background child has its own process group and ignores the end of its input, which is how it
+/// outlives a parent that replaces itself (`exec` keeps the process id). When the parent process
+/// is really gone, nobody will collect its work or enforce its time limit, so it stops.
+#[cfg(unix)]
+fn stop_when_parent_exits() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let parent = std::os::unix::process::parent_id();
+        let _ = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
+        });
+    });
+}
+
 // Preserve explicit exclusions, including when the parent or agent has no
 // ordinary tools. A group member cannot delegate its task to another group.
 fn child_coordination_tools(
@@ -4808,6 +4842,23 @@ mod tests {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
         assert!(!marker.exists(), "the project's hook ran without trust");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_died_across_a_reload_is_not_counted_as_still_running() {
+        use super::*;
+        // Ended but not yet collected, as a child of the replaced image would be.
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let state = std::env::temp_dir().join(format!("typo-reattach-zombie-{}.json", std::process::id()));
+        let records = object! { records: [{ id: "sa-1", status: "running", pid: child.id(), background: true }] };
+        std::fs::write(&state, records.dump()).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-zombie".into(), None).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        mgr.reattach_session(&state, None).unwrap();
+        let ended = (0..100).any(|_| mgr.running_count() == 0 || { std::thread::sleep(Duration::from_millis(20)); false });
+        assert!(ended, "the dead child still holds a slot");
+        assert_eq!(mgr.records.lock().unwrap()[0].status, SubagentStatus::Failed);
     }
 
     #[test]

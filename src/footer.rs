@@ -744,8 +744,8 @@ impl Footer {
             let wanted = crate::width::visible_width(&candidate);
             if left_width + 2 + wanted <= width {
                 right = candidate;
-            } else if !auto.is_empty() {
-                // Two providers can serve one model name: which one answers outranks the note.
+            } else if !auto.is_empty() && crate::catalog::provider(&model.provider).is_none() {
+                // Servers people add often share a model name: which one answers outranks the note.
                 let short = left.replacen(auto, "", 1);
                 let short_width = crate::width::visible_width(&short);
                 if short_width < left_width && short_width + 2 + wanted <= width {

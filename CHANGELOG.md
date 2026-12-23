@@ -21,7 +21,7 @@
 - **Fixed: changing a server's address asks before it saves one where nothing answers,** and pasting a new address no longer adds it to the end of the old one.
 - **Fixed: `Esc` after a server does not answer goes back to the key you typed,** and leaving it asks before the key or name is dropped.
 - **Fixed: the first question's footer says `Esc skip`,** and it names the setting that changes the answer.
-- **Clearer with more than one server:** a `/model` switch says which model the next start uses, a narrow footer keeps the provider name, the provider's menu shows its address, and a changed address says it is saved.
+- **Clearer with more than one server:** a `/model` switch says which model the next start uses, a narrow footer keeps the name of a server you added, the provider's menu shows its address, and a changed address says it is saved.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

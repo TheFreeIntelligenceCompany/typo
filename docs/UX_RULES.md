@@ -20,7 +20,8 @@ They come from watching first-time users (December 2026). Check a new or changed
    `curl` or `os error` text. Keep what the user typed so it can be corrected.
    A saved failure reads the same when resumed or listed in `/tree`, and names the provider that was asked.
    `Could not reach Acme (127.0.0.1:9999). Start it, or change its address in /provider.`
-9. **Close to a match, ask; never guess.** A mistyped name changes nothing and suggests:
+9. **Close to a match, ask; never guess.** A list search ignores hyphens, dots and spaces and shows a name
+   with one wrong letter after the real matches, for the user to choose. A mistyped name changes nothing and suggests:
    `No theme "blorp". Did you mean ember?` Common other names for a thing are found by search.
    Text that could be a message is held once: `Press Enter again to send it as a message.`
 10. **Empty screens teach the next step.** `No <things> yet. <the key or command that adds one>.`

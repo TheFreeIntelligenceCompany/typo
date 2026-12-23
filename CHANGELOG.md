@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Provider search forgives typing mistakes.** `deep-seek`, `mistrel`, `antropik` and `gemeni` find their provider: hyphens, dots and spaces are ignored, and one wrong letter is accepted in names of five letters or more, after real matches. With no match it says `No provider matches "…". Check the spelling, or add it by address.`
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.

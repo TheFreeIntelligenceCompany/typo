@@ -133,18 +133,25 @@ fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Res
     resolve(value).map(Some)
 }
 
-/// A provider name with a letter or two left out, such as `antropic`.
+/// A provider name with a letter or two left out, or one wrong, such as `antropic`.
 fn near_name(text: &str) -> Option<&'static str> {
     let text = text.trim();
     let length = text.chars().count();
     if length < 5 || !text.chars().all(|ch| ch.is_ascii_alphabetic()) {
         return None;
     }
+    let typed = text.to_ascii_lowercase();
     crate::provider_names::PROVIDERS
         .iter()
         .map(|&(id, _, _)| id)
         .find(|id| {
-            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &text.to_ascii_lowercase()).is_some()
+            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &typed).is_some()
+        })
+        .or_else(|| {
+            crate::provider_names::PROVIDERS
+                .iter()
+                .map(|&(id, _, _)| id)
+                .find(|id| crate::fuzzy::one_letter_off(&crate::fuzzy::squeeze(id), &typed))
         })
         .map(crate::provider_names::display_name)
 }
@@ -1041,6 +1048,7 @@ mod spelling_tests {
     fn a_name_with_a_missing_letter_is_suggested() {
         assert_eq!(super::near_name("antropic"), Some("Anthropic"));
         assert_eq!(super::near_name("openroutr"), Some("OpenRouter"));
+        assert_eq!(super::near_name("mistrel"), Some("Mistral"));
         assert_eq!(super::near_name("blorpity"), None);
         assert_eq!(super::near_name("https"), None);
     }

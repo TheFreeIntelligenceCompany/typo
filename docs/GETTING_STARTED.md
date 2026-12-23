@@ -46,7 +46,7 @@ typo --help
 
 On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi** or **My own account or API key**. FreePi may use conversations for training. After you pick a theme, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
 
-**My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
+**My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. To find a provider, type its name: hyphens, dots, spaces and one wrong letter do not matter. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
 
 On your first interactive fullscreen launch, Typo displays a live-preview theme picker (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
 

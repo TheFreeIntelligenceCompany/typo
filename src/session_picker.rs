@@ -2031,6 +2031,22 @@ fn select_preference(
             rows.retain(|(i, _)| filter.score(search[*i].split("  ").next().unwrap_or_default()).is_some());
         }
         rows.sort_by_key(|r| r.1);
+        // Names that differ by punctuation, then by one letter, follow the real matches.
+        let real = !rows.is_empty();
+        let mut near: Vec<_> = labels
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| !only_scoped || scoped[i])
+            .filter(|&(i, _)| !(new && i + 1 == labels.len()) && !rows.iter().any(|r| r.0 == i))
+            .filter_map(|(i, label)| Some((i, crate::fuzzy::name_match(label, query)?)))
+            .collect();
+        near.sort_by_key(|r| r.1);
+        // A guess must not take away the way to add what was really meant.
+        let guessed = new && !real && !near.is_empty() && near.iter().all(|r| r.1);
+        rows.extend(near.into_iter().map(|(i, _)| (i, 0)));
+        if guessed && !rows.iter().any(|r| r.0 + 1 == labels.len()) {
+            rows.push((labels.len() - 1, 0));
+        }
         // An address never names a listed provider by its letters.
         let unknown = new && (rows.is_empty() || is_address(typed)) && !typed.is_empty();
         if unknown {
@@ -2077,6 +2093,11 @@ fn select_preference(
         }
         if !modal.rows.is_empty() {
             modal.rows.resize(modal.rows.len() + layout.gap, String::new());
+        }
+        // A miss says so, unless what was typed is an address, a key or a command.
+        if unknown && !typed.contains(['.', ':', '/']) && !typed.starts_with("sk-") && typed.len() < 24 {
+            let miss = format!("No provider matches \"{typed}\". Check the spelling, or add it by address.");
+            modal.rows.extend(modal::text(&miss, w, crate::canvas::muted));
         }
         let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
         modal.min_rows = modal.rows.len() + labels.len();

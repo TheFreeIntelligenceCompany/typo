@@ -1077,6 +1077,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             return Ok(true);
         }
     }
+    // Esc from a provider comes back to its row.
+    let mut at = None;
     loop {
         let saved = saved_providers(agent)?;
         let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
@@ -1095,8 +1097,9 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
         let picked = {
             let _esc = crate::modal::esc_says("close");
-            select_provider(title, &options, "")?
+            crate::session_picker::select_provider_at(title, &options, "", at)?
         };
+        at = picked;
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),
@@ -1321,6 +1324,8 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             if default {
                 doc.remove("defaultProvider");
                 doc.remove("defaultModel");
+                // Typo must not start on some other provider nobody chose.
+                doc["removedDefaultProvider"] = name.as_str().into();
             }
             Ok(default)
         },

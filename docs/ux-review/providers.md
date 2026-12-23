@@ -34,6 +34,8 @@ The servers were real: llama.cpp through `llama-cpp-python` serving SmolLM2-360M
 | Fixing a server's address and picking a model silently changed what Typo starts with | Editing a provider keeps the startup model and says so |
 | A server that had asked for a key later said the field could be left blank | It keeps asking for the key |
 | Removing the default provider did not say it was the default | It says so and how to pick another |
+| After removing the provider Typo starts with, the next start picked another one and sent messages there | It starts with no model and says to choose one |
+| `Esc` from a provider's menu put the cursor back at the top of "Your providers" | It stays on that provider |
 | At 60 columns two servers with one model name looked the same | The footer keeps the server's name; its menu shows the address |
 | `htp//…` and `antropic` became new providers or gave a generic error | `Did you mean …?` |
 | The first question's footer said `Esc cancel` but moved on | `Esc skip`, and it names the setting that changes the answer |

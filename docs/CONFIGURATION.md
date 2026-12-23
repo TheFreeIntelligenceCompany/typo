@@ -169,6 +169,8 @@ The default agent directory is `~/.typo/agent`. Credentials go in `auth.json`. E
 
 A server you add in OpenAI Chat Completions format gets `"compat": {"requiresStringContent": true}`: a message that is only text is sent as a string, which every such server accepts. Messages with images are still sent as a list of parts. Providers you write into `models.json` by hand send a list, as Pi does; add the setting if a server rejects it.
 
+If you remove the provider your default model is on, `settings.json` records `removedDefaultProvider` and Typo starts with no model until you choose one with `/model`. It never picks another provider by itself.
+
 ## Custom Providers (`models.json`)
 
 `models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.

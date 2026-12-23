@@ -23,6 +23,7 @@
 - **Fixed: the first question's footer says `Esc skip`,** and it names the setting that changes the answer.
 - **Clearer with more than one server:** a `/model` switch says which model the next start uses, a narrow footer keeps the name of a server you added, the provider's menu shows its address, and a changed address says it is saved.
 - **Fixed: changing a provider and picking a model no longer changes what Typo starts with,** and a server that needs a key never says you can leave it blank.
+- **Fixed: after you remove the provider Typo starts with, it does not pick another by itself.** It asks you to choose a model.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

@@ -1052,6 +1052,7 @@ fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -
     let settings = crate::resources::update_global_settings(|settings| {
         settings["defaultProvider"] = model["provider"].clone();
         settings["defaultModel"] = model["id"].clone();
+        settings.remove("removedDefaultProvider");
         let reference = format!("{}/{}", model["provider"], model["id"]);
         if extend_scope
             && settings["enabledModels"].is_array()
@@ -3926,6 +3927,8 @@ fn builtin_header(agent: &Agent) -> String {
         });
     let subtitle = if agent.connection.is_some() {
         "Fast, lightweight Rust coding-agent harness."
+    } else if has_models(agent) {
+        "Type /model to choose a model."
     } else {
         "Type /login to connect a provider."
     };
@@ -3952,7 +3955,13 @@ fn builtin_header(agent: &Agent) -> String {
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
     // Most useful first: whole hints drop off the end on a narrow terminal.
-    let first = if agent.connection.is_some() { ("/model", "switch") } else { ("/login", "connect") };
+    let first = if agent.connection.is_some() {
+        ("/model", "switch")
+    } else if has_models(agent) {
+        ("/model", "choose")
+    } else {
+        ("/login", "connect")
+    };
     let mut hint_bar = String::new();
     let mut used = 0;
     for (name, label) in [

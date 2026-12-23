@@ -569,10 +569,12 @@ fn choose(
     }
     if listing.is_ok() {
         let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
-        let verb = if action == Action::Add { "Add" } else { "Save" };
         match current {
-            Some(model) => add(&format!("{verb} {them}, keep using {model}"), Save),
-            None => add(&format!("{verb} {them}, choose later"), Save),
+            Some(model) if action == Action::Add => add(&format!("Add {them}, keep using {model}"), Save),
+            None if action == Action::Add => add(&format!("Add {them}, choose later"), Save),
+            // Already saved: this only declines a switch.
+            Some(model) => add(&format!("Keep using {model}"), Save),
+            None => add("Choose later", Save),
         }
         if action == Action::Add {
             add("Change its name, address or format", Edit);

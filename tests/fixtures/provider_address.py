@@ -57,14 +57,9 @@ with tempfile.TemporaryDirectory() as folder:
         send("\r")
         expect(b"Enter")
         send("\x15Studio box\r")
-        expect(b"Name \xc2\xb7 Studio box")
-        send("\x1b")
-        limit = time.monotonic() + 10
-        while json.loads(models.read_text())["providers"]["acme"].get("name") != "Studio box":
-            assert time.monotonic() < limit, models.read_text()
-            select.select([master], [], [], 0.1)[0] and output.extend(os.read(master, 16384))
+        expect(b"Renamed Acme to Studio box.")
         saved = json.loads(models.read_text())["providers"]
-        assert list(saved) == ["acme"] and saved["acme"]["models"][0]["id"] == "test", saved
+        assert list(saved) == ["acme"] and saved["acme"]["name"] == "Studio box" and saved["acme"]["models"][0]["id"] == "test", saved
     finally:
         proc.terminate()
         drain_wait(proc, 10, master)

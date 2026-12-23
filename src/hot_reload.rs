@@ -281,6 +281,23 @@ fn is_development_build(path: &Path) -> bool {
         .any(|pair| pair[0] == "target" && (pair[1] == "debug" || pair[1] == "release"))
 }
 
+/// The newer release current in the managed install at `root`, if `executable`
+/// belongs to that install. The launcher exports the root, so other copies of
+/// Typo started from a managed session's shell inherit it.
+fn managed_release(root: &Path, executable: &Path) -> Option<PathBuf> {
+    let releases = fs::canonicalize(root.join("releases")).ok()?;
+    if !fs::canonicalize(executable).is_ok_and(|path| path.starts_with(releases)) {
+        return None;
+    }
+    let version = fs::read_to_string(root.join("current-version")).ok()?;
+    let version = version.trim();
+    let release = root.join("releases").join(version).join("bin").join(program_name());
+    (version_newer(version, env!("CARGO_PKG_VERSION"))
+        && !version.contains(['/', '\\'])
+        && release.is_file())
+    .then_some(release)
+}
+
 /// A newer build than the one running, if one is installed:
 /// - a newer release made current in a managed install (`install.sh`, `typo update --self`),
 /// - a rebuilt or reinstalled file at the running path (`cargo build`, `cargo install`, npm),
@@ -290,18 +307,11 @@ fn is_development_build(path: &Path) -> bool {
 pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -> Option<PathBuf> {
     let running = env!("CARGO_PKG_VERSION");
     let current = std::env::current_exe().ok()?;
-    if let Some(root) = std::env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|v| !v.is_empty()) {
-        let root = PathBuf::from(root);
-        if let Ok(version) = fs::read_to_string(root.join("current-version")) {
-            let version = version.trim();
-            let release = root.join("releases").join(version).join("bin").join(program_name());
-            if version_newer(version, running)
-                && !version.contains(['/', '\\'])
-                && release.is_file()
-            {
-                return Some(release);
-            }
-        }
+    let startup = fingerprint.map_or(current.as_path(), |f| f.path.as_path());
+    if let Some(root) = std::env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|v| !v.is_empty())
+        && let Some(release) = managed_release(Path::new(&root), startup)
+    {
+        return Some(release);
     }
     if let Some(changed) = fingerprint.filter(|f| f.has_changed()) {
         // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
@@ -904,6 +914,22 @@ mod tests {
             assert_eq!(parsed.verbose, before.verbose, "{args:?}");
             assert_eq!(parsed.offline, before.offline, "{args:?}");
         }
+    }
+
+    #[test]
+    fn only_a_binary_inside_the_managed_install_moves_to_its_current_release() {
+        let root = std::env::temp_dir().join(format!("typo-managed-reload-{}", std::process::id()));
+        let release = root.join("releases/999.0.0/bin");
+        fs::create_dir_all(&release).unwrap();
+        fs::create_dir_all(root.join("releases/0.0.1/bin")).unwrap();
+        let old = root.join("releases/0.0.1/bin").join(super::program_name());
+        let new = release.join(super::program_name());
+        fs::write(&old, "").unwrap();
+        fs::write(&new, "").unwrap();
+        fs::write(root.join("current-version"), "999.0.0\n").unwrap();
+        assert_eq!(super::managed_release(&root, &old), Some(new));
+        assert_eq!(super::managed_release(&root, Path::new("/work/target/debug/typo")), None);
+        fs::remove_dir_all(&root).unwrap();
     }
 
 }

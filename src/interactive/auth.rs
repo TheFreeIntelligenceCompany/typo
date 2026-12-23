@@ -936,6 +936,8 @@ fn login_with_method(
             &choices[0]
         } else {
             // Text that matches no provider goes to the last row, which can be an address.
+            // Opened from the message box, Esc only closes: nothing is lost.
+            let _esc = crate::modal::esc_says_unless_set("close");
             let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,

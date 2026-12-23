@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`Connect a provider` names what `Esc` does:** `Esc back` from `/model` and `/provider`, which it now returns to, and `Esc close` when opened from the message box.
 - **`Ctrl+C` on `Leave without saving?` leaves,** without saving, instead of returning to the key.
 - **Quotes and spaces around a model ID are dropped** when you type or paste one.
 - **FreePi setup without a network says `Could not reach FreePi`** and to check the connection, instead of showing `curl` text.

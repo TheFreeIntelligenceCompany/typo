@@ -1613,8 +1613,18 @@ impl Session {
         if file.seek(SeekFrom::End(0))? != self.size {
             return Err("Session changed in another process".into());
         }
-        file.write_all(self.pending.as_bytes())?;
-        file.sync_data()?;
+        if let Err(error) = file
+            .write_all(self.pending.as_bytes())
+            .and_then(|()| file.sync_data())
+        {
+            // Undo a partial write while still locked, or no later save can succeed.
+            let _ = if self.size == 0 {
+                fs::remove_file(&self.path)
+            } else {
+                file.set_len(self.size)
+            };
+            return Err(error.into());
+        }
         self.size += self.pending.len() as u64;
         self.pending.clear();
         Ok(())
@@ -2460,5 +2470,69 @@ mod discovery_tests {
             let formatted = local_datetime(x.wrapping_mul(0x2545_F491_4F6C_DD1D));
             assert!(formatted.len() >= 19);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod write_tests {
+    use super::*;
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    fn dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-{label}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn user(text: &str) -> Value {
+        object! {role:"user",content:text}
+    }
+    fn assert_lines_parse(path: &Path, lines: usize) {
+        let raw = fs::read_to_string(path).unwrap();
+        assert!(raw.ends_with('\n'));
+        assert_eq!(raw.lines().count(), lines, "{raw}");
+        assert!(raw.lines().all(|line| json::parse(line).is_ok()), "{raw}");
+    }
+
+    /// The file size limit is per process, so the body runs in a child test process.
+    #[test]
+    fn failed_write_is_undone_so_later_saves_work() {
+        const CHILD: &str = "TYPO_TEST_FSIZE_DIR";
+        let Some(dir) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = dir("fsize");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "session::write_tests::failed_write_is_undone_so_later_saves_work"])
+                .arg("--nocapture")
+                .env(CHILD, &dir)
+                .status()
+                .unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            assert!(status.success());
+            return;
+        };
+        // With a handler installed, a write past the limit fails with EFBIG instead of killing.
+        let _hit = signal_hook::flag::register(
+            signal_hook::consts::signal::SIGXFSZ,
+            Default::default(),
+        )
+        .unwrap();
+        let unlimited = getrlimit(Resource::Fsize);
+        let limit = |bytes| {
+            let current = Some(bytes);
+            setrlimit(Resource::Fsize, Rlimit { current, ..unlimited }).unwrap()
+        };
+        let mut session = Session::fresh(None, &dir, Some(&dir), None).unwrap();
+
+        // The first write creates the file: a partial one must not stay behind.
+        limit(10);
+        assert!(session.record(&user("first")).is_err());
+        setrlimit(Resource::Fsize, unlimited.clone()).unwrap();
+        assert!(!session.path.exists());
+        session.record(&user("first")).unwrap();
+
+        limit(fs::metadata(&session.path).unwrap().len() + 10);
+        assert!(session.record(&user("second")).is_err());
+        setrlimit(Resource::Fsize, unlimited.clone()).unwrap();
+        session.record(&user("third")).unwrap();
+        assert_lines_parse(&session.path, 3);
     }
 }

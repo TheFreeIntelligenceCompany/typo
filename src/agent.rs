@@ -254,6 +254,8 @@ pub struct Agent {
     pub(crate) reload_window: crate::hot_reload::ReloadWindow,
     /// Set to true when the user chooses "Allow for this session" at a hot-reload prompt.
     pub(crate) session_hot_reload_approved: bool,
+    /// Separate, so allowing resource reloads never allows running a binary.
+    session_hot_exec_approved: bool,
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
     freepi_recovery: crate::freepi::recovery::Recovery,
@@ -1454,6 +1456,7 @@ impl Agent {
             binary_fingerprint: None,
             reload_window: Default::default(),
             session_hot_reload_approved: false,
+            session_hot_exec_approved: false,
             interactive_prompt_available: false,
             freepi_recovery: Default::default(),
             guides: Default::default(),
@@ -5949,6 +5952,7 @@ impl Agent {
         is_binary_exec: bool,
         reason: &str,
         record_window: bool,
+        detail: Option<&str>,
     ) -> Result<(), Error> {
         use crate::hot_reload::HotReloadPolicy;
         match self.settings.hot_reload_policy {
@@ -5971,7 +5975,12 @@ impl Agent {
                 Ok(())
             }
             HotReloadPolicy::Ask => {
-                if self.session_hot_reload_approved {
+                let approved = if is_binary_exec {
+                    self.session_hot_exec_approved
+                } else {
+                    self.session_hot_reload_approved
+                };
+                if approved {
                     return Ok(());
                 }
                 if !self.interactive_prompt_available {
@@ -5989,10 +5998,14 @@ impl Agent {
                 let title = format!("{action_label}: {reason}{sub_note}");
                 let choices = ["Allow once", "Allow for this session", "Deny"];
                 crate::sound::play_attention(crate::sound::Cue::Success);
-                match crate::session_picker::select_dialog(&title, &choices)? {
+                match crate::session_picker::select_dialog_with_message(&title, detail, &choices, None, false)? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {
-                        self.session_hot_reload_approved = true;
+                        if is_binary_exec {
+                            self.session_hot_exec_approved = true;
+                        } else {
+                            self.session_hot_reload_approved = true;
+                        }
                         Ok(())
                     }
                     _ => {
@@ -6298,6 +6311,7 @@ impl Agent {
                 false,
                 "save_capability blocked by policy",
                 false,
+                None,
             )?;
         } else if scope == "user" || scope == "global" || kind == "plugin" || kind == "extension" {
             self.authorize_hot_reload(
@@ -6305,6 +6319,7 @@ impl Agent {
                 false,
                 &format!("writes executable/global capability `{name}`"),
                 false,
+                None,
             )?;
         }
         let agent_dir = resources::agent_dir()?;
@@ -6358,7 +6373,7 @@ impl Agent {
         let surviving = self.subagents.running_count();
         match mode.as_str() {
             "resources" | "" => {
-                self.authorize_hot_reload("Hot-reload resources", false, &reason, true)?;
+                self.authorize_hot_reload("Hot-reload resources", false, &reason, true, None)?;
                 let args = self.args.clone();
                 if let Err(err) = self.reload(&args, sink) {
                     let msg = format!(
@@ -6447,7 +6462,6 @@ impl Agent {
                 })
             }
             "exec" => {
-                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true)?;
                 let target_bin = if let Some(raw) = arguments["binary_path"]
                     .as_str()
                     .map(str::trim)
@@ -6462,6 +6476,13 @@ impl Agent {
                 } else {
                     std::env::current_exe()?
                 };
+                // Ask about, check and run the same file, not a link that can change.
+                let target_bin = std::fs::canonicalize(&target_bin).unwrap_or(target_bin);
+                let shown = format!(
+                    "Binary: {}",
+                    crate::interactive::strip_ansi_and_controls(&target_bin.to_string_lossy(), true)
+                );
+                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true, Some(&shown))?;
                 let verified_version = match crate::hot_reload::verify_binary(&target_bin) {
                     Ok(v) => v,
                     Err(diag) => {
@@ -11179,6 +11200,88 @@ mod tool_guard_tests {
         assert!(!dir.join("out").exists(), "{}", results[0].0.dump());
         let text = results[0].0.dump();
         assert!(text.contains("not enabled for active agent"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn reload(agent: &mut Agent, args: Value) -> Result<Value, Error> {
+        agent.execute_reload_harness(args, &Events::new(false))
+    }
+
+    #[test]
+    fn a_resources_approval_does_not_approve_a_binary_exec() {
+        let dir = temp("exec-approval");
+        let mut agent = agent(&dir);
+        agent.session_hot_reload_approved = true;
+        let err = reload(&mut agent, object! {mode:"exec",binary_path:"/bin/ls"}).unwrap_err();
+        assert!(err.to_string().contains("requires user approval"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Runs `test` again on a pseudoterminal, presses Enter as soon as the dialog
+    /// appears, then Esc a second later. Returns everything the terminal showed.
+    fn on_terminal(test: &str, dir: &std::path::Path) -> String {
+        const DRIVER: &str = r#"
+import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 400, 0, 0))
+    os.execv(sys.argv[1], sys.argv[1:])
+out = b''
+def read(seconds, until=None):
+    global out
+    end = time.time() + seconds
+    while time.time() < end and not (until and until in out):
+        if select.select([fd], [], [], 0.02)[0]:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            out += chunk
+read(60, b'Allow once')
+os.write(fd, b'\r')
+read(1)
+try:
+    os.write(fd, b'\x1b')
+except OSError:
+    pass
+read(30, b'test result')
+sys.stdout.buffer.write(out)
+"#;
+        let out = std::process::Command::new("python3")
+            .args(["-c", DRIVER])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("TYPO_TEST_DIALOG_DIR", dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+    fn answer(result: Result<Value, Error>) {
+        match result {
+            Err(e) if e.to_string().starts_with("User denied") => println!("\r\nANSWER denied"),
+            _ => println!("\r\nANSWER allowed"),
+        }
+    }
+
+    #[test]
+    fn the_exec_approval_shows_the_resolved_binary() {
+        if let Some(dir) = std::env::var_os("TYPO_TEST_DIALOG_DIR") {
+            let mut agent = agent(std::path::Path::new(&dir));
+            agent.set_interactive_prompt_available(true);
+            answer(reload(&mut agent, object! {mode:"exec",binary_path:"./link"}));
+            return;
+        }
+        let dir = temp("exec-dialog");
+        std::fs::write(dir.join("real-binary"), "").unwrap();
+        std::os::unix::fs::symlink("real-binary", dir.join("link")).unwrap();
+        let seen = on_terminal(
+            "agent::tool_guard_tests::the_exec_approval_shows_the_resolved_binary",
+            &dir,
+        );
+        // The dialog wraps a long path, so look for its start and the link's target.
+        assert!(seen.contains("Binary: /") && seen.contains("real-binary"), "{seen}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

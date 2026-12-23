@@ -353,7 +353,7 @@ Configure hot-reload permissions in `settings.json` (or `/settings`):
 }
 ```
 
-- `hotReloadPolicy`: `"ask"` (default — prompts interactively), `"auto"` (autonomous for RL / self-improvement loops with a 5-minute circuit breaker), or `"deny"`.
+- `hotReloadPolicy`: `"ask"` (default — prompts interactively), `"auto"` (autonomous for RL / self-improvement loops with a 5-minute circuit breaker), or `"deny"`. Under `ask`, a binary `exec` reload shows the resolved path of the binary, and "Allow for this session" is kept separately for it: allowing resource reloads or saves does not allow running a binary.
 - `allowSelfBinaryExec`: when `hotReloadPolicy` is `"auto"`, opt in to allowing `reload_harness(mode: "exec")` to swap the running Typo binary in-place (verified with `--version` before `exec()`).
 - Binary hot-restart: Typo shows `↻ New typo binary ready on disk` and `/reload` switches to it, keeping the session. A newer build counts when it is a file rebuilt or reinstalled at the running path (`cargo build`, `cargo install`, npm), a newer release made current in a managed install (`install.sh`, `typo update --self`), or, on an explicit `/reload`, a newer `typo` found on `PATH` (Homebrew). Development builds under `target/debug` or `target/release` are never replaced by an installed release, and an older release never replaces a newer one. Unix and macOS only. `/reload-app` forces the restart even when nothing changed. Running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
 

@@ -454,7 +454,7 @@ fn select(
                 rows: vec![crate::modal::search(&query, w)],
                 min_rows: layout.rows,
                 hint: hint.to_owned(),
-                ..crate::modal::Modal::new(format!("Session Tree   {}", modes[mode]))
+                ..crate::modal::Modal::new(format!("Session tree · {}", modes[mode]))
             };
             modal.rows.extend(vec![String::new(); layout.gap]);
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
@@ -508,7 +508,7 @@ fn select(
                 modal.rows.push(styled);
             }
             if visible.is_empty() {
-                modal.rows.push(crate::canvas::muted("No matching entries"));
+                modal.rows.push(crate::canvas::muted("No entries match. Esc clears the search."));
             }
             let above_keys = layout.rows.saturating_sub(keys.len());
             modal.rows.resize(above_keys.max(modal.rows.len()), String::new());
@@ -539,18 +539,19 @@ fn select(
                     // the list is replaced by the target entry and a `> ` input.
                     let key = |k: Key, d: &str| crate::canvas::dim(&term.key_label(k, d));
                     let label_hint = format!(
-                        "  {} {}  {} {}",
+                        "{} {}   {} {}",
                         key(Key::Enter, "Enter"),
                         crate::canvas::muted("save"),
                         key(Key::Cancel, "Esc"),
                         crate::canvas::muted("cancel")
                     );
+                    let _back = crate::modal::esc_says("back");
                     if let Some(row) = visible.get(index)
                         && let Some(label) = crate::session_picker::line_input(
                             // Input-mode keys: in the tree, Ctrl+U is the filter key.
                             &mut Terminal::open(crate::terminal::Mode::DialogInput)?,
                             &[
-                                (crate::canvas::bold_accent, format!("Session Tree   {}", modes[mode])),
+                                (crate::canvas::bold_accent, format!("Session tree · {}", modes[mode])),
                                 (crate::session_picker::plain, String::new()),
                                 (crate::session_picker::plain, format!("  → {}", row.text)),
                                 (crate::canvas::muted, "  Label (empty to remove):".to_owned()),
@@ -696,7 +697,7 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
         if session.transcript.is_empty()
             || (filter_mode != "all" && rows(session).iter().all(|r| r.settings))
         {
-            super::emit_notice(agent.settings.fullscreen, "No entries in session");
+            super::emit_notice(agent.settings.fullscreen, "No messages yet. Send one, then /tree shows its branches.");
             return Ok(());
         }
         let Some(index) = select(
@@ -715,10 +716,11 @@ pub(super) fn run(agent: &mut Agent, sink: &Events, has_draft: bool) -> Result<(
         selected = entry["id"].as_str().map(str::to_owned);
         let instructions = if settings["skipPrompt"] == true {
             None
-        } else if let Some(choice) = summary_choice()? {
-            choice
         } else {
-            continue;
+            // Esc returns to the tree.
+            let _back = crate::modal::esc_says("back");
+            let Some(choice) = summary_choice()? else { continue };
+            choice
         };
         if navigate(
             agent,

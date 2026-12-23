@@ -344,6 +344,8 @@ fn subagent_definition() -> Value {
     def
 }
 
+const USER_STOPPED: &str = "The user stopped this agent.";
+
 fn send_message_definition() -> Value {
     object! {
         "type": "function",
@@ -833,6 +835,8 @@ pub struct SubagentManager {
     /// Finished background agents the user has already been told about.
     reported_finished: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
+    /// What the user did to an agent from the panel, told with its result.
+    user_notes: Mutex<std::collections::HashMap<String, Vec<String>>>,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
@@ -892,6 +896,7 @@ impl SubagentManager {
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
@@ -977,6 +982,7 @@ impl SubagentManager {
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
@@ -1691,6 +1697,34 @@ impl SubagentManager {
             self.send_bus_abort_to(&desc_id);
         }
         self.send_bus_abort_to(root_id);
+    }
+
+    pub(crate) fn note_user(&self, id_or_handle: &str, note: String) {
+        let id = self.resolve_record_id(id_or_handle).unwrap_or_else(|| id_or_handle.to_owned());
+        self.user_notes.lock().unwrap().entry(id).or_default().push(note);
+    }
+
+    /// The notes as lines to put before an agent's result; empty when there are none.
+    fn user_note(&self, id: &str) -> String {
+        self.user_notes.lock().unwrap().get(id).map_or_else(String::new, |notes| format!("{}\n", notes.join("\n")))
+    }
+
+    /// The user's stop, from the panel or Esc: the main assistant must not read it as a failure.
+    pub(crate) fn user_stop(&self, id_or_handle: &str) -> bool {
+        let running = self.resolve_record_id(id_or_handle).is_some_and(|id| !self.is_terminal(&id));
+        if running {
+            self.note_user(id_or_handle, USER_STOPPED.to_owned());
+        }
+        self.abort_one(id_or_handle)
+    }
+
+    pub(crate) fn user_stop_all(&self) {
+        let working: Vec<String> =
+            self.records.lock().unwrap().iter().filter(|r| !r.status.is_terminal()).map(|r| r.id.clone()).collect();
+        for id in working {
+            self.note_user(&id, USER_STOPPED.to_owned());
+        }
+        self.abort_all();
     }
 
     /// Abort a single subagent by id or handle (works for BOTH direct children
@@ -2493,7 +2527,7 @@ impl SubagentManager {
                 .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
                 .unwrap_or("(no text output)");
             summary_sections.push(format!(
-                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}",
+                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}{}",
                 rec.handle,
                 rec.role,
                 rec.depth,
@@ -2502,6 +2536,7 @@ impl SubagentManager {
                 rec.elapsed_ms() as f64 / 1000.0,
                 rec.tool_calls.len(),
                 rec.usage.total_tokens,
+                self.user_note(&rec.id),
                 body_text.trim(),
             ));
             let _ = results.push(item);
@@ -3414,7 +3449,7 @@ impl SubagentManager {
                             String::new()
                         };
                         let formatted = format!(
-                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}",
+                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}{}",
                             rec.handle,
                             rec.role,
                             rec.depth,
@@ -3422,6 +3457,7 @@ impl SubagentManager {
                             rec.status.as_str(),
                             rec.elapsed_ms() as f64 / 1000.0,
                             rec.usage.total_tokens,
+                            self.user_note(&rec.id),
                             if output_text.is_empty() {
                                 "(no text output)"
                             } else {
@@ -3442,11 +3478,13 @@ impl SubagentManager {
                         } else {
                             SubagentStatus::Failed
                         };
-                        rec.error = Some(msg.clone());
+                        let note = self.user_note(&rec.id);
+                        rec.error = Some(format!("{note}{msg}"));
                         let details = rec.progress_details(None);
+                        let ended = if rec.status == SubagentStatus::Aborted { "was stopped" } else { "failed" };
                         let payload = object! {
                             "isError": true,
-                            "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
+                            "content": [{"type": "text", "text": format!("Subagent {} {ended}: {note}{msg}", rec.handle)}],
                             "details": details.clone(),
                         };
                         (rec.status, (details, Ok(payload)))

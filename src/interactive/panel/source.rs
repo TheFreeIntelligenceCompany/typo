@@ -95,7 +95,7 @@ impl Source {
 
     /// Said where copied facts may be behind.
     pub(crate) fn as_of(&self) -> Option<Line> {
-        self.busy().then(|| super::view::dim("As of the start of this turn. Changes apply when it ends."))
+        self.busy().then(|| super::view::dim("A change made here applies after the current reply finishes."))
     }
 }
 

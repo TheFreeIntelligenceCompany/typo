@@ -596,7 +596,7 @@ impl BrowserState {
             Answer::Stop(id) => {
                 let title = snap.records.iter().find(|r| r.id == id).map(|r| format!("{} · {}", number(&r.id), name(r)));
                 let title = title.unwrap_or(id.clone());
-                self.notice = Some(if subagents.abort_one(&id) {
+                self.notice = Some(if subagents.user_stop(&id) {
                     format!("Stopped {title}.")
                 } else {
                     format!("{title} had already finished.")
@@ -604,14 +604,23 @@ impl BrowserState {
             }
             Answer::StopAll => {
                 let working = Counts::of(&subagents.snapshot().records).working;
-                subagents.abort_all();
+                subagents.user_stop_all();
                 self.notice = Some(format!("Stopped {working} {}.", plural(working)));
             }
             Answer::Send(to, body) => {
                 // An agent's message shows under Messages with its delivery state.
                 let listed = matches!(to, Recipient::Agent(_));
+                let agent = match &to {
+                    Recipient::Agent(id) => Some(id.clone()),
+                    _ => None,
+                };
                 self.notice = match subagents.send_message_direct(to, MessageKind::Direct, Some("user".to_owned()), &body) {
-                    Ok(_) => (!listed).then(|| "Message sent.".to_owned()),
+                    Ok(_) => {
+                        if let Some(id) = agent {
+                            subagents.note_user(&id, format!("The user sent it: \"{body}\""));
+                        }
+                        (!listed).then(|| "Message sent.".to_owned())
+                    }
                     Err(e) => Some(format!("Not sent: {e}")),
                 };
             }
@@ -755,7 +764,7 @@ fn dialog_key(term: &mut Terminal, mut dialog: Dialog, key: Key) -> Result<Answe
 fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Option<Modal> {
     let caution = |title: String, body: &str, confirm: &str| Modal {
         rows: modal::text(body, width, str::to_owned),
-        hint: format!("Enter {confirm}   Esc keep working"),
+        hint: format!("Enter {confirm}   Esc cancel"),
         tone: modal::Tone::Caution,
         ..Modal::new(title)
     };

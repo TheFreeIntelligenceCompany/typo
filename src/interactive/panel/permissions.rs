@@ -99,6 +99,5 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         _ => return rules(),
     };
     let mut lines = vec![plain(more), plain(""), dim("A choice lasts until you exit. S on the one in use keeps it for every new session.")];
-    lines.extend(ctx.src.as_of());
     lines
 }

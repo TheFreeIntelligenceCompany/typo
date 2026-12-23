@@ -419,6 +419,17 @@ pub(crate) struct Terminal {
     pub height: usize,
     pub width: usize,
 }
+static TYPED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn typed_within(window: std::time::Duration) -> bool {
+    TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < window)
+}
+
+/// What was pressed so far was not writing: it opened the question that follows.
+pub(crate) fn forget_typed() {
+    *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Read shell interrupts while retaining the remaining bytes for the editor.
 /// The outer editor already owns the terminal mode and screen.
 #[cfg(any(unix, windows))]
@@ -1093,6 +1104,20 @@ impl Terminal {
         }
         Ok(key.map(|key| (key, raw)))
     }
+    /// The next key and the bytes it arrived as, so a dialog can hand them on.
+    pub(crate) fn recorded_key(&mut self, timeout: std::time::Duration) -> Result<Option<(Key, Vec<u8>)>, Error> {
+        self.key_bytes = Some(Vec::new());
+        let key = self.wait_key(timeout);
+        let mut raw = self.key_bytes.take().unwrap_or_default();
+        let Some(mut key) = key? else { return Ok(None) };
+        if key == Key::Paste {
+            raw.extend(self.paste_bytes()?);
+            raw.extend_from_slice(b"\x1b[201~");
+        } else if !raw.is_empty() {
+            key = self.bindings.resolve(&raw, key);
+        }
+        Ok(Some((key, raw)))
+    }
     pub(crate) fn replay_component_input(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
@@ -1346,6 +1371,12 @@ impl Terminal {
         }
     }
     fn decode_input_event(&mut self, event: InputEvent) -> Key {
+        // What the user writes, as opposed to the arrows, Enter and Esc that answer things.
+        if matches!(&event, InputEvent::Paste(_))
+            || matches!(&event, InputEvent::Data(data) if !data.starts_with(['\x1b', '\r', '\n']))
+        {
+            *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         match event {
             InputEvent::Paste(content) => {
                 self.record_bytes(b"\x1b[200~");

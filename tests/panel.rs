@@ -51,6 +51,16 @@ with tempfile.TemporaryDirectory() as temp:
         send("\r", "Committed ")
         assert git("log", "-1", "--format=%s").strip() == "q1 fix"
         assert git("show", "--name-only", "--format=", "HEAD").split() == ["one.txt"]
+        # A refused commit says what to run and keeps the message for the next try.
+        git("config", "--unset", "user.name"); git("config", "--unset", "user.email"); git("config", "user.useConfigOnly", "true")
+        send("c", "Commit all")
+        send("second try", "second try")
+        send("\r", "Run both in the chat", '!git config --global user.name "Your Name"', "!git config --global user.email you@example.com")
+        send(b"\x1b", "C commit all")
+        git("config", "user.name", "A"); git("config", "user.email", "a@example.com")
+        send("c", "second try")
+        send("\r", "Committed ")
+        assert git("log", "-1", "--format=%s").strip() == "second try"
         # MCP: the server connects while the panel is open; turning it off is saved.
         send("5", "tools", "connected")
         send(" ", 'MCP server "tools" is off', "Space turn on")
@@ -72,6 +82,12 @@ with tempfile.TemporaryDirectory() as temp:
         fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0)); send("", "This session")
         send(b"\x1b", "half a thought")
         os.write(m, b"\x15"); send("/panel schedule \r", "Nothing is scheduled.")
+        send("q", "ask mode")
+        # `/shells` is the Now section, and stopping there asks first.
+        send("/shells start sleep 60\r", "Started background shell")
+        send("/shells \r", "Running", "sleep 60", "X stop")
+        send("x", "Stop this command?", "Enter stop   Esc cancel")
+        send("\r", "Stopped sleep 60.", "Ended")
         send("q", "ask mode")
         os.write(m, b"/exit \r")
         end = time.monotonic() + 8

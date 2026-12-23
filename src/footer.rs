@@ -531,6 +531,11 @@ impl Footer {
         (spent.input + spent.output + spent.cache_read, spent.cost.to_bits())
     }
 
+    /// The total the footer shows.
+    pub(crate) fn cost(&self) -> f64 {
+        self.spent().1.cost
+    }
+
     /// This turn so far, and the session's totals with it and with running agents.
     fn spent(&self) -> (Live, Totals) {
         let live = if self.live { LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Live::default() };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/model` marks the model in use with `✓`,** keeps a short price (`$0.05/$0.40`) and `←→ provider` at 60 and 70 columns, lists matches in the model ID before matches in the name, and says `no price` where none is known.
 - **Every search line starts with `›`,** like the other text fields.
 - **Menus and screens spell it `color` everywhere.**
 - **The slash menu starts descriptions next to the names shown** instead of far to the right.

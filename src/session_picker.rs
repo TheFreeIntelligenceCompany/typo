@@ -1208,6 +1208,11 @@ fn price_parts(price: &str) -> Option<(&str, &str)> {
     price.strip_suffix(" out")?.split_once(" in  ")
 }
 
+/// `$0.05/$0.40` for a `price_label` with both halves, for narrow terminals.
+fn brief_price(price: &str) -> String {
+    price_parts(price).map_or_else(|| price.to_owned(), |(input, output)| format!("{input}/{output}"))
+}
+
 fn align_price(price: &str, (input_w, output_w): (usize, usize)) -> String {
     match price_parts(price) {
         Some((input, output)) => format!("{input:>input_w$} in  {output:>output_w$} out"),
@@ -1266,9 +1271,18 @@ fn model_picker_rows(
     rows.sort_by_cached_key(|&(index, score)| {
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
-        (score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        // A match in the id, which every row shows, comes before one only in the name.
+        (!in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
+}
+
+/// Whether every typed word stands in the model's id as typed.
+fn in_id(query: &Query, item: &ModelPickerItem) -> bool {
+    match query {
+        Query::Regex(_) => query.score(&item.model_id).is_some(),
+        Query::Words(words) => words.iter().all(|(_, word)| item.model_id.contains(word.as_str())),
+    }
 }
 
 /// The first `/model` tab: every connected provider in one searchable list.
@@ -1497,8 +1511,11 @@ pub fn select_model(
         // Provider tab bar (horizontally scrolls to keep active_tab visible)
         let mut tab_bar = String::new();
         let mut tab_vis = 0usize;
+        let hint = model_picker_hint(&term.key_label(Key::Cancel, "Esc"), inner_w, is_add_tab);
+        let keys = if hint.contains("←→") { "" } else { "←→ provider" };
+        let bar_w = inner_w.saturating_sub(if keys.is_empty() { 0 } else { keys.width() + 2 });
         // Start from a tab index that ensures active_tab fits inside inner_w.
-        let tab_start = provider_tab_start(&tabs, active_tab, inner_w);
+        let tab_start = provider_tab_start(&tabs, active_tab, bar_w);
         if tab_start > 0 {
             tab_bar.push_str(&crate::canvas::dim("‹ "));
             tab_vis += 2;
@@ -1506,13 +1523,13 @@ pub fn select_model(
         let mut truncated_right = false;
         for (idx, (_, lbl)) in tabs.iter().enumerate().skip(tab_start) {
             let chip = if idx == active_tab {
-                active_provider_chip(lbl, inner_w)
+                active_provider_chip(lbl, bar_w)
             } else {
                 format!(" {lbl} ")
             };
             let cw = crate::width::visible_width(&chip);
             let reserve = if idx + 1 < tabs.len() { 2 } else { 0 };
-            if tab_vis + cw + reserve > inner_w {
+            if tab_vis + cw + reserve > bar_w {
                 truncated_right = true;
                 break;
             }
@@ -1522,13 +1539,18 @@ pub fn select_model(
                 tab_bar.push_str(&crate::canvas::muted(&chip));
             }
             tab_vis += cw;
-            if tab_vis + 1 <= inner_w {
+            if tab_vis + 1 <= bar_w {
                 tab_bar.push(' ');
                 tab_vis += 1;
             }
         }
-        if truncated_right && tab_vis + 1 <= inner_w {
+        if truncated_right && tab_vis + 1 <= bar_w {
             tab_bar.push_str(&crate::canvas::dim("›"));
+        }
+        if !keys.is_empty() {
+            let used = crate::width::visible_width(&tab_bar);
+            tab_bar.push_str(&" ".repeat(inner_w.saturating_sub(used + keys.width())));
+            tab_bar.push_str(&crate::canvas::dim(keys));
         }
         modal.rows.push(tab_bar);
         modal.rows.push(modal::search(&query, inner_w));
@@ -1569,7 +1591,9 @@ pub fn select_model(
             // follows it, and the name is shown when there is space left.
             let on_all = active_key == ALL_TAB_KEY;
             let shown = || rows.iter().skip(start).take(list_h).map(|&(i, _)| &items[i]);
-            let room = inner_w.saturating_sub(2);
+            // The model in use is marked, as in every list (rule 11).
+            let mark_w = if current.is_some() { 2 } else { 0 };
+            let room = inner_w.saturating_sub(2 + mark_w);
             let width_of = |text: &str| crate::width::visible_width(text);
             let provider_w = if on_all && room >= 40 {
                 shown().map(|item| width_of(&item.provider_label)).max().unwrap_or(0).min(20)
@@ -1584,17 +1608,44 @@ pub fn select_model(
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
             });
-            let mut price_w = shown().map(|item| width_of(&align_price(&item.price, amounts))).max().unwrap_or(0);
-            // The name goes before the price does, and the `anthropic/` prefix before either.
+            let priced = shown().any(|item| !item.price.is_empty());
+            let full = |item: &ModelPickerItem| match item.price.as_str() {
+                "" => "no price".to_owned(),
+                price => align_price(price, amounts),
+            };
+            let brief = |item: &ModelPickerItem| match item.price.as_str() {
+                "" => "no price".to_owned(),
+                price => brief_price(price),
+            };
+            let widest_price = |label: &dyn Fn(&ModelPickerItem) -> String| {
+                if priced { shown().map(|item| width_of(&label(item))).max().unwrap_or(0) } else { 0 }
+            };
+            let mut price_w = widest_price(&full);
+            let mut is_brief = false;
+            // The name goes before the price does, then the `anthropic/` prefix, then the long
+            // form of the price; after that the id is cut.
+            let mut cut_id = None;
             let short = match price_room(id_room, widest(|id| id), widest(short_model_id), price_w) {
                 Some(short) => short,
                 None => {
-                    price_w = 0;
-                    false
+                    price_w = widest_price(&brief);
+                    is_brief = true;
+                    match price_room(id_room, widest(|id| id), widest(short_model_id), price_w) {
+                        Some(short) => short,
+                        None => {
+                            let left = id_room.saturating_sub(price_w + 2);
+                            if price_w > 0 && left >= 16 {
+                                cut_id = Some(left);
+                            } else {
+                                price_w = 0;
+                            }
+                            cut_id.is_some()
+                        }
+                    }
                 }
             };
             let id_of = |item: &ModelPickerItem| if short { short_model_id(&item.display_id).to_owned() } else { item.display_id.clone() };
-            let id_w = widest(if short { short_model_id } else { |id| id });
+            let id_w = widest(if short { short_model_id } else { |id| id }).min(cut_id.unwrap_or(id_room));
             let mut name_w = id_room.saturating_sub(id_w + 2);
             if price_w > 0 {
                 name_w = name_w.saturating_sub(price_w + 2);
@@ -1612,20 +1663,26 @@ pub fn select_model(
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
                 }
                 if price_w > 0 {
-                    line.push_str(&format!("  {}", cell(&align_price(&item.price, amounts), price_w)));
+                    let price = if is_brief { brief(item) } else { full(item) };
+                    line.push_str(&format!("  {}", cell(&price, price_w)));
                 }
                 if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
                 }
+                let mark = match current {
+                    Some(used) if used == i => "✓ ",
+                    Some(_) => "  ",
+                    None => "",
+                };
                 modal.rows.push(if row == cursor {
-                    modal::choice(&line, true, inner_w)
+                    modal::choice(&format!("{mark}{line}"), true, inner_w)
                 } else {
                     let (id, rest) = line.split_at(cell(&id_of(item), id_w).len());
-                    format!("  {id}{}", crate::canvas::muted(rest))
+                    format!("  {mark}{id}{}", crate::canvas::muted(rest))
                 });
             }
         }
-        modal.hint = model_picker_hint(&term.key_label(Key::Cancel, "Esc"), inner_w, is_add_tab);
+        modal.hint = hint;
         modal.draw(&mut term)?;
 
         match term.key()? {
@@ -2966,6 +3023,13 @@ mod tests {
     }
 
     #[test]
+    fn a_model_whose_id_matches_comes_before_one_whose_name_does() {
+        let items = [model("google", "Google", "gemini-3-pro-image", "Nano Banana Pro"), model("openai", "OpenAI", "gpt-5-nano", "GPT-5 nano")];
+        let query = model_query("nano", &items);
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &query)[0].0, 1);
+    }
+
+    #[test]
     fn prices_are_per_million_and_unknown_is_blank() {
         let price = |id, input: f64, output: f64| price_label(id, &json::object! {input: input, output: output});
         assert_eq!(price("a", 0.6, 2.5), "$0.60 in  $2.50 out");
@@ -2973,6 +3037,8 @@ mod tests {
         assert_eq!(price("a:free", 0.0, 0.0), "free");
         assert_eq!(price("local-model", 0.0, 0.0), "");
         assert_eq!(price_label("a", &json::JsonValue::Null), "");
+        assert_eq!(brief_price(&price("a", 0.05, 0.4)), "$0.05/$0.40");
+        assert_eq!(brief_price("free"), "free");
         // Both columns line up whatever the amounts.
         assert_eq!(align_price(&price("a", 5.0, 25.0), (6, 6)), " $5.00 in  $25.00 out");
         assert_eq!(align_price("free", (6, 6)), "free");

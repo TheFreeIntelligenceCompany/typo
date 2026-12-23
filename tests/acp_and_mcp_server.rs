@@ -862,3 +862,80 @@ print("data: [DONE]\n")
     drop(mcp_in);
     assert!(mcp.wait().unwrap().success());
 }
+
+#[test]
+fn acp_server_keeps_reading_requests_while_a_turn_holds_the_agent() {
+    let env = TempEnv::new("acp-busy-turn");
+    env.write_mock_models();
+    // A provider that never answers: the kernel completes the TCP handshake and
+    // the turn's curl then waits forever, holding the session's agent.
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let models = env.agent_dir.join("models.json");
+    let text = fs::read_to_string(&models).unwrap().replace(
+        "https://local.test",
+        &format!("http://{}", provider.local_addr().unwrap()),
+    );
+    fs::write(&models, text).unwrap();
+
+    let mut child = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--no-session", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            let _ = tx.send(json::parse(&line).expect("valid jsonrpc line"));
+        }
+    });
+    let mut reply = |id: u64| loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+            Ok(msg) if msg["id"].as_u64() == Some(id) => break msg,
+            Ok(_) => {}
+            Err(e) => {
+                let _ = child.kill();
+                panic!("no response to id={id}: {e}");
+            }
+        }
+    };
+    let cwd = env.work_dir.to_string_lossy().into_owned();
+    let mut request = |id: u64, method: &str, params: Value| {
+        send_json(
+            &mut stdin,
+            &object! { jsonrpc: "2.0", id: id, method: method, params: params },
+        );
+    };
+
+    request(1, "session/new", object! { cwd: cwd.as_str() });
+    let sid = reply(1)["result"]["sessionId"].as_str().unwrap().to_owned();
+    let sid = sid.as_str();
+    request(2, "session/prompt", object! { sessionId: sid, prompt: "hang" });
+    let _turn = provider.accept().unwrap();
+
+    request(3, "session/list", object! {});
+    let listed = reply(3);
+    assert!(
+        listed["result"]["sessions"].members().any(|s| s["sessionId"] == sid),
+        "{listed}"
+    );
+    request(4, "session/load", object! { sessionId: sid });
+    assert_eq!(reply(4)["result"]["sessionId"], sid);
+    for (id, method, params) in [
+        (5, "session/set_mode", object! { sessionId: sid, modeId: "read-only" }),
+        (6, "session/set_model", object! { sessionId: sid, modelId: "local/mock-b" }),
+        (7, "session/set_config_option", object! { sessionId: sid, configId: "mode", value: "auto" }),
+    ] {
+        request(id, method, params);
+        let refused = reply(id);
+        assert_eq!(refused["error"]["code"], -32000, "{method}: {refused}");
+    }
+    request(8, "session/cancel", object! { sessionId: sid });
+    assert_eq!(reply(2)["result"]["stopReason"], "cancelled");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

@@ -45,6 +45,7 @@ use std::{
 };
 
 const ACP_PROTOCOL_VERSION: u64 = 1;
+const BUSY: &str = "A prompt is running for this session; retry after it ends or send session/cancel";
 
 const HELP: &str = r#"Usage:
   typo acp [options]
@@ -235,9 +236,10 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     continue;
                 };
                 if let Some(existing) = sessions.get(sid) {
-                    let payload = {
-                        let agent = existing.agent.lock().unwrap();
-                        session_metadata_payload(sid, &agent)
+                    // A running turn holds the agent; answer from the copy taken before it.
+                    let payload = match existing.agent.try_lock() {
+                        Ok(agent) => session_metadata_payload(sid, &agent),
+                        Err(_) => existing.before_turn.0.clone(),
                     };
                     if !is_notification {
                         let _ = write_frame(&out, &jsonrpc_result(id, payload));
@@ -291,10 +293,14 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                let outcome = {
-                    let mut agent = entry.agent.lock().unwrap();
-                    switch_session_model(&mut agent, model_id)
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
                 };
+                let outcome = switch_session_model(&mut agent, model_id);
+                drop(agent);
                 if !is_notification {
                     match outcome {
                         Ok(()) => {
@@ -331,10 +337,14 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                {
-                    let mut agent = entry.agent.lock().unwrap();
-                    agent.permissions.mode = mode;
-                }
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
+                };
+                agent.permissions.mode = mode;
+                drop(agent);
                 emit_session_update(
                     &out,
                     sid,
@@ -360,8 +370,13 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
+                };
                 let res: Result<Value, Error> = {
-                    let mut agent = entry.agent.lock().unwrap();
                     let apply = match config_id {
                         "model" => switch_session_model(&mut agent, val),
                         "mode" => PermissionMode::parse(val)
@@ -374,6 +389,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     };
                     apply.map(|()| session_config_options(&agent))
                 };
+                drop(agent);
                 if !is_notification {
                     match res {
                         Ok(options) => {
@@ -411,7 +427,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
             }
             "session/prompt" => {
                 let sid = params["sessionId"].as_str().unwrap_or("").to_owned();
-                let Some(entry) = sessions.get(&sid) else {
+                let Some(entry) = sessions.get_mut(&sid) else {
                     if !is_notification {
                         let _ = write_frame(
                             &out,
@@ -447,6 +463,11 @@ pub(crate) fn serve_stdio<R: BufRead>(
                         continue;
                     }
                     turns.insert(sid.clone(), Cancellation::default());
+                }
+
+                // No turn is running, so this does not block.
+                if let Ok(agent) = entry.agent.lock() {
+                    entry.before_turn = turn_snapshot(&sid, &agent);
                 }
 
                 let cancel = active_turns.lock().unwrap().get(&sid).unwrap().clone();
@@ -542,6 +563,21 @@ pub(crate) fn serve_stdio<R: BufRead>(
 struct AcpSession {
     cwd: PathBuf,
     agent: Arc<Mutex<Agent>>,
+    /// `session/load` payload and title, readable while a turn holds `agent`.
+    /// The stdin loop must never block on `agent`: it delivers the turn's
+    /// permission replies and `session/cancel`.
+    before_turn: (Value, Option<String>),
+}
+
+fn turn_snapshot(session_id: &str, agent: &Agent) -> (Value, Option<String>) {
+    (
+        session_metadata_payload(session_id, agent),
+        session_title(agent),
+    )
+}
+
+fn session_title(agent: &Agent) -> Option<String> {
+    agent.session.as_ref()?.name().map(str::to_owned)
 }
 
 fn create_session(
@@ -613,6 +649,7 @@ fn create_session(
     let payload = session_metadata_payload(&session_id, &agent);
     let entry = AcpSession {
         cwd,
+        before_turn: (payload.clone(), session_title(&agent)),
         agent: Arc::new(Mutex::new(agent)),
     };
     Ok((session_id, entry, payload))
@@ -1065,11 +1102,10 @@ fn list_sessions(
             continue;
         }
         seen.insert(sid.clone());
-        let title = sess
-            .agent
-            .lock()
-            .ok()
-            .and_then(|a| a.session.as_ref().and_then(|s| s.name().map(str::to_owned)));
+        let title = match sess.agent.try_lock() {
+            Ok(agent) => session_title(&agent),
+            Err(_) => sess.before_turn.1.clone(),
+        };
         let _ = sessions.push(object! {
             sessionId: sid.as_str(),
             cwd: cwd_str.as_str(),

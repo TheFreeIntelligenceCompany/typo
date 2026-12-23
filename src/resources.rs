@@ -347,7 +347,13 @@ pub(crate) fn update_auth_json(
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
     let (path, lock) = lock_auth_json(dir, || false)?;
-    update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), update)
+    update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), |doc| {
+        // Adding a key to anything else would replace the whole file.
+        if !doc.is_object() {
+            return Err("Expected auth.json to contain an object".into());
+        }
+        update(doc)
+    })
 }
 
 /// Read under the writer lock and replace the file only when the callback requests a write.

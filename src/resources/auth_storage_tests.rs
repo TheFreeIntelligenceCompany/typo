@@ -842,3 +842,17 @@ fn a_synchronous_writer_leaves_a_refresh_lock_between_heartbeats_alone() {
     drop(guard);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn saving_a_credential_leaves_an_auth_file_that_is_not_an_object_alone() {
+    let dir = temp_dir("not-an-object");
+    fs::write(auth_path(&dir), r#"[{"anthropic":{"type":"api_key","key":"stored"}}]"#).unwrap();
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let result = update_auth_json(&dir, |doc| {
+        doc["openai"] = api_key("new");
+        Ok(true)
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(auth_path(&dir)).unwrap(), before);
+    let _ = fs::remove_dir_all(dir);
+}

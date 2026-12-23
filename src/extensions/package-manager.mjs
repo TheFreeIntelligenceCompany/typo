@@ -141,7 +141,18 @@ function parseGitSource(source) {
     const normalized = normalizeGitUrl(url);
     if (!normalized) return undefined;
     const repo = /^(https?|ssh|git):\/\//.test(url) || url.startsWith("git@") ? url : `https://${url}`;
-    return {type: "git", repo, host: normalized.host, path: normalized.path, ref};
+    return {type: "git", repo, host: normalized.host, path: normalized.path, ref, pinned: Boolean(ref)};
+}
+
+// A git hook or alias exports these, and they would point package commands at
+// the user's repository instead of the package checkout.
+const GIT_REPOSITORY_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+
+function commandEnv(command, extra) {
+    const env = {...process.env, ...extra};
+    if (command === "git") for (const name of GIT_REPOSITORY_ENV) delete env[name];
+    return env;
 }
 
 function parseNpmSpec(spec) {

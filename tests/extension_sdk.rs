@@ -292,3 +292,18 @@ fn a_leftover_directory_is_not_treated_as_a_package_checkout() {
     assert_eq!(f.git("work", &["rev-parse", "HEAD"]), head);
     assert_eq!(fs::read_to_string(f.path("work/mine.txt")).unwrap(), "uncommitted\n");
 }
+
+#[test]
+fn pinned_git_packages_have_no_updates() {
+    let f = Fixture::new("pinned");
+    remote(&f);
+    f.value(&format!(
+        "{MANAGER}await pm.install(\"git:example.test/o/r@v1\");\nsettingsManager.setPackages([\"git:example.test/o/r@v1\"]);\nawait settingsManager.flush();"
+    ));
+    f.write("source/extensions/e.js", "export default function () { /* newer */ }\n");
+    f.git("source", &["commit", "-qam", "newer"]);
+    let value = f.value(&format!(
+        "{MANAGER}return (await pm.checkForAvailableUpdates()).length;"
+    ));
+    assert_eq!(value, 0);
+}

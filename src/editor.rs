@@ -293,12 +293,68 @@ impl Pastes {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// One kill-ring entry. It owns the contents of the paste markers it holds, so a
+/// yank still works after the draft's registry was cleared or renumbered.
+struct Kill {
+    text: String,
+    pastes: Vec<(std::ops::Range<usize>, String)>,
+}
+
+impl Kill {
+    fn new(text: String, pastes: &Pastes) -> Self {
+        let found = MARKER
+            .captures_iter(&text)
+            .filter_map(|captures| {
+                let content = pastes.content(&captures)?.to_owned();
+                Some((captures.get(0)?.range(), content))
+            })
+            .collect();
+        Self { text, pastes: found }
+    }
+
+    fn append(&mut self, other: Self) {
+        let offset = self.text.len();
+        self.text.push_str(&other.text);
+        self.pastes.extend(
+            other
+                .pastes
+                .into_iter()
+                .map(|(span, content)| (span.start + offset..span.end + offset, content)),
+        );
+    }
+
+    /// The text to insert, with its markers renumbered into `pastes`.
+    fn restore(&self, pastes: &mut Pastes) -> String {
+        let mut restored = String::new();
+        let mut copied = 0;
+        for (span, content) in &self.pastes {
+            let id = match pastes.0.iter().position(|known| known == content) {
+                Some(index) => index + 1,
+                None => {
+                    pastes.0.push(content.clone());
+                    pastes.0.len()
+                }
+            };
+            // Keep the size label: everything after the id.
+            let label = self.text[span.clone()]
+                .trim_start_matches("[paste #")
+                .trim_start_matches(|c: char| c.is_ascii_digit());
+            restored.push_str(&self.text[copied..span.start]);
+            restored.push_str(&format!("[paste #{id}{label}"));
+            copied = span.end;
+        }
+        restored.push_str(&self.text[copied..]);
+        restored
+    }
+}
+
+#[derive(Clone, PartialEq)]
 enum Action {
     Typing,
     Other,
     Kill,
-    Yank,
+    /// The text the last yank inserted.
+    Yank(String),
 }
 
 #[cfg(any(not(windows), test))]
@@ -914,7 +970,7 @@ pub struct Editor {
     show_hardware_cursor: bool,
     copy_on_select: bool,
     wheel: crate::wheel_scroll::WheelScrollAccelerator,
-    kills: Vec<String>,
+    kills: Vec<Kill>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
     /// When Esc last offered to stop the background agents.
@@ -3322,10 +3378,6 @@ impl Editor {
                             && id <= pastes.0.len()
                             && !Pastes::contains_id(&before, id)
                             && !Pastes::contains_id(&after[len..], id)
-                            && !self
-                                .kills
-                                .iter()
-                                .any(|entry| Pastes::contains_id(entry, id))
                         {
                             let content = pastes.0.remove(id - 1);
                             undo.push((
@@ -3439,10 +3491,6 @@ impl Editor {
                             && id <= pastes.0.len()
                             && !Pastes::contains_id(&before[..start], id)
                             && !Pastes::contains_id(&after, id)
-                            && !self
-                                .kills
-                                .iter()
-                                .any(|entry| Pastes::contains_id(entry, id))
                         {
                             let content = pastes.0.remove(id - 1);
                             undo.push((
@@ -3504,14 +3552,14 @@ impl Editor {
                         action = previous;
                         continue;
                     }
+                    let mut deleted = Kill::new(deleted, &pastes);
                     if previous == Action::Kill
                         && let Some(last) = self.kills.last_mut()
                     {
                         if backward {
-                            last.insert_str(0, &deleted);
-                        } else {
-                            last.push_str(&deleted);
+                            std::mem::swap(last, &mut deleted);
                         }
+                        last.append(deleted);
                     } else {
                         const MAX_KILLS: usize = 100;
                         if self.kills.len() >= MAX_KILLS {
@@ -3526,18 +3574,22 @@ impl Editor {
                         continue;
                     }
                     if matches!(key, Key::Edit(EditKey::YankPop)) {
-                        if previous != Action::Yank || self.kills.len() < 2 {
+                        let Action::Yank(yanked) = &previous else {
+                            continue;
+                        };
+                        if self.kills.len() < 2 {
                             continue;
                         }
                         remember();
-                        before.truncate(before.len() - self.kills.last().unwrap().len());
+                        before.truncate(before.len() - yanked.len());
                         self.kills.rotate_right(1);
                     } else {
                         remember();
                     }
-                    if let Some(text) = self.kills.last() {
-                        before.push_str(text);
-                        action = Action::Yank;
+                    if let Some(kill) = self.kills.last() {
+                        let text = kill.restore(&mut pastes);
+                        before.push_str(&text);
+                        action = Action::Yank(text);
                     }
                 }
                 Key::Up
@@ -3968,6 +4020,75 @@ mod tests {
         let path = r"C:\Users\Ada Lovelace\draft image.png";
         assert_eq!(pastes.prepare_paste(path, "see", ""), format!(" {path}"));
         assert_eq!(pastes.prepare_paste(path, "see ", ""), path);
+    }
+
+    /// Drive the real key loop: `key` bytes, then read back the observed drafts.
+    fn run_keys(commands: Vec<json::JsonValue>) -> json::JsonValue {
+        suite_case(&json::object! { commands: json::JsonValue::Array(commands) })
+    }
+
+    fn key(data: &str) -> json::JsonValue {
+        json::object! { op: "key", data: data }
+    }
+
+    fn paste_key(text: &str) -> json::JsonValue {
+        key(&format!("\x1b[200~{text}\x1b[201~"))
+    }
+
+    fn observe() -> json::JsonValue {
+        json::object! { op: "expanded" }
+    }
+
+    fn expanded(result: &json::JsonValue) -> Vec<String> {
+        result["snapshots"]
+            .members()
+            .map(|snapshot| snapshot["expanded"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn lines(name: &str) -> String {
+        (0..16).map(|n| format!("{name} {n}")).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn yanked_paste_markers_keep_their_content() {
+        let (a, b) = (lines("alpha"), lines("beta"));
+        let (ctrl_c, ctrl_u, ctrl_w, ctrl_y) = ("\x03", "\x15", "\x17", "\x19");
+        // Clearing the prompt drops the registry; the kill ring must not.
+        let result = run_keys(vec![
+            paste_key(&a), key(ctrl_u), key(ctrl_c), key(ctrl_y), observe(),
+            // A later paste must not take over the killed marker.
+            key(ctrl_u), key("\r"), paste_key(&b), key(ctrl_y), observe(),
+        ]);
+        assert_eq!(expanded(&result), [a.clone(), format!("{b}{a}")]);
+        // Consecutive kills merge, and keep both contents.
+        let result = run_keys(vec![
+            paste_key(&a), paste_key(&b), key(ctrl_w), key(ctrl_w), key(ctrl_c),
+            key(ctrl_y), observe(),
+        ]);
+        assert_eq!(expanded(&result), [format!("{a}{b}")]);
+    }
+
+    #[test]
+    fn removing_a_marker_does_not_rebind_killed_markers() {
+        let (a, b, c) = (lines("alpha"), lines("beta"), lines("gamma"));
+        // Kill B (marker #2), then delete A so that numbering shifts.
+        let result = run_keys(vec![
+            paste_key(&a), paste_key(&b), key("\x17"), key("\x7f"), paste_key(&c),
+            key("\x19"), observe(),
+        ]);
+        assert_eq!(expanded(&result), [format!("{c}{b}")]);
+    }
+
+    #[test]
+    fn yank_pop_replaces_exactly_what_was_yanked() {
+        let a = lines("alpha");
+        let result = run_keys(vec![
+            key("x"), key("y"), key("\x15"), key("q"), key("\r"),
+            paste_key(&a), key("\x15"), key("\x03"),
+            key("\x19"), observe(), key("\x1by"), observe(), key("\x1by"), observe(),
+        ]);
+        assert_eq!(expanded(&result), [a.clone(), "xy".to_owned(), a]);
     }
 
     // Pi's word-navigation tests use a large paste between "hello" and "world".

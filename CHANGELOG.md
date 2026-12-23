@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: `Ctrl+Y` brings back a large paste with its content.** A cut `[paste #1 …]` label no longer comes back as plain text or picks up a later paste.
+
 ## 0.1.26
 
 - **New: `/panel`, one screen to see and control everything.** Open it with `/panel`, `Ctrl+R` or `typo panel`, also while Typo is answering. It shows what needs you and what is running, your agents, git changes (read diffs, stage, commit), scheduled prompts, MCP servers, skills and permissions. Use the keys at the bottom or the mouse. `Esc` returns to the chat with your unsent message intact.

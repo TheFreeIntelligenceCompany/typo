@@ -775,28 +775,61 @@ pub(crate) fn remove(key: &str) -> Result<String, Error> {
     Ok(format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }))
 }
 
-pub(crate) fn update(key: &str, schedule: Option<&str>, prompt: Option<&str>, timeout_secs: Option<u64>, max_runs: Option<u64>) -> Result<String, Error> {
+/// The `scheduled_job` update: every field given replaces the job's. `cwd` is relative to the
+/// session's folder, and a permission mode is capped like a new job's.
+fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Result<String, Error> {
     let now = crate::session::millis();
+    let text = |field: &str| arguments[field].as_str().map(str::trim);
     with_store(|store| {
         let index = store.find(key)?;
-        let job = &mut store.jobs[index];
-        if let Some(schedule) = schedule {
-            job.next_fire_ms = next_fire(schedule, now)?;
-            job.schedule = schedule.trim().to_owned();
+        if let Some(name) = text("name") {
+            if name.is_empty() {
+                return Err("The name is empty.".into());
+            }
+            if store.jobs.iter().enumerate().any(|(other, job)| other != index && job.name == name) {
+                return Err(format!("A job named `{name}` already exists.").into());
+            }
         }
-        if let Some(prompt) = prompt.map(str::trim) {
+        let job = &mut store.jobs[index];
+        if let Some(name) = text("name") {
+            job.name = name.to_owned();
+        }
+        if let Some(schedule) = text("schedule") {
+            job.next_fire_ms = next_fire(schedule, now)?;
+            job.schedule = schedule.to_owned();
+        }
+        if let Some(prompt) = text("prompt") {
             if prompt.is_empty() {
                 return Err("The prompt is empty.".into());
             }
             job.prompt = prompt.to_owned();
         }
-        if let Some(seconds) = timeout_secs.filter(|s| *s > 0) {
-            job.timeout_secs = seconds;
+        if let Some(folder) = text("cwd") {
+            let folder = std::path::absolute(cwd.join(folder))?;
+            if !folder.is_dir() {
+                return Err(format!("{} is not a directory", folder.display()).into());
+            }
+            job.cwd = folder;
         }
-        if let Some(max) = max_runs {
+        if let Some(model) = text("model") {
+            job.model = (!model.is_empty()).then(|| model.to_owned());
+        }
+        if let Some(tools) = text("tools") {
+            job.tools = (!tools.is_empty()).then(|| tools.to_owned());
+        }
+        if let Some(mode) = text("permission_mode") {
+            if crate::permissions::PermissionMode::parse(mode).is_none() {
+                return Err(format!("Invalid permission mode `{mode}` (unrestricted, ask, auto or read-only)").into());
+            }
+            job.permission_mode = capped_mode(Some(mode), session_mode);
+        }
+        if let Some(raw) = text("timeout") {
+            job.timeout_secs = parse_duration(raw).ok_or_else(|| format!("Invalid timeout `{raw}` (try 90s, 30m, 2h)"))?;
+        }
+        if let Some(max) = arguments["max_runs"].as_u64() {
             job.max_runs = (max > 0).then_some(max);
         }
-        Ok(format!("Updated {} ({}).", job.id, job.name))
+        Ok(format!("Updated {} ({}), permission mode {}.", job.id, job.name, job.permission_mode))
     })
 }
 
@@ -974,7 +1007,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
         "show" => show_text(job()?),
         "update" => {
             within_session(job()?, session_mode)?;
-            update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64())
+            update(job()?, arguments, cwd, session_mode)
         }
         "pause" => set_enabled(job()?, false),
         "resume" => {
@@ -1310,6 +1343,37 @@ mod tests {
         // 9:00 in New York, once in winter and once in summer: whatever today's offset is.
         assert_eq!(short_in(1_805_029_200_000, Some("America/New_York")), "2027-03-14 09:00");
         assert_eq!(short_in(1_804_946_400_000, Some("America/New_York")), "2027-03-13 09:00");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tool_update_changes_every_field_it_is_given() {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_UPDATE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let cwd = dir().unwrap();
+            let other = cwd.join("other");
+            fs::create_dir_all(&other).unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "a", permission_mode: "auto" }, &cwd, "auto").unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "taken" }, &cwd, "auto").unwrap();
+            assert!(tool(&object! { action: "update", job: "a", name: "taken" }, &cwd, "auto").is_err());
+            tool(&object! { action: "update", job: "a", name: "b", model: "x/y", tools: "read", permission_mode: "read-only", cwd: "other" }, &cwd, "auto").unwrap();
+            let job = &jobs().unwrap()[0];
+            assert_eq!((job.name.as_str(), job.model.as_deref(), job.tools.as_deref(), job.permission_mode.as_str()), ("b", Some("x/y"), Some("read"), "read-only"));
+            assert_eq!(job.cwd, other);
+            // The session's mode still caps what it can ask for.
+            tool(&object! { action: "update", job: "b", permission_mode: "unrestricted" }, &cwd, "auto").unwrap();
+            assert_eq!(jobs().unwrap()[0].permission_mode, "auto");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-update-{}", std::process::id()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "automation::tests::the_tool_update_changes_every_field_it_is_given"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The agent directory comes from the environment, so this runs in a child process that gets

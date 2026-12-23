@@ -215,10 +215,15 @@ fn rows(session: &Session) -> Vec<Row> {
                     }
                     "assistant" if msg["stopReason"] == "error" => format!(
                         "assistant: {}",
-                        flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
-                            .chars()
-                            .take(80)
-                            .collect::<String>()
+                        // What happened; what to do about it is in the chat.
+                        super::transcript::plain_saved_error(msg, None)
+                            .map(|said| said.split(". ").next().unwrap_or_default().to_owned())
+                            .unwrap_or_else(|| {
+                                flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
+                                    .chars()
+                                    .take(80)
+                                    .collect()
+                            })
                     ),
                     // Tool-call-only turns are structure, not content: hoist their children.
                     "assistant" => {

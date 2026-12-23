@@ -561,6 +561,15 @@ impl Viewport {
         self.kitty_started = false;
     }
 
+    /// Notices are painted when they are printed. After a theme change they are kept
+    /// without their colours, in the new theme's text colour, rather than dropped.
+    pub fn uncolour_notes(&mut self) {
+        for (_, note) in &mut self.notes {
+            *note = crate::transcript_search::strip_terminal_sequences(note);
+        }
+        self.keep_notes = true;
+    }
+
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.has_live_tail = false;
         self.messages = if std::mem::take(&mut self.keep_notes) {

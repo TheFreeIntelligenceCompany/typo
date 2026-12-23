@@ -1544,6 +1544,10 @@ pub(crate) fn closest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> O
 
 /// The suggestion for `/word` when nothing has that name.
 fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
+    // Words a letter count cannot connect.
+    if ["colour", "color", "colours", "colors"].contains(&word.to_ascii_lowercase().as_str()) {
+        return Some(format!("Unknown command \"/{word}\". Did you mean /theme?"));
+    }
     let commands = agent.commands();
     let others: Vec<&str> = commands.iter().filter_map(|c| c["name"].as_str()).collect();
     let skill = format!("skill:{word}");
@@ -1551,7 +1555,7 @@ fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
         .iter()
         .copied()
         .find(|name| *name == skill)
-        .or_else(|| closest(word, crate::editor_completion::builtin_names().map(|name| name as &str).chain(others.iter().copied())))
+        .or_else(|| closest(word, crate::editor_completion::builtin_names().map(|name| name as &str).chain(others.iter().copied()).chain(["exit"])))
         .map(|name| format!("Unknown command \"/{word}\". Did you mean /{name}?"));
     found
 }
@@ -1611,22 +1615,36 @@ fn context_line(agent: &Agent) -> String {
 
 /// `/mcp add <name> <command or URL>` and `/mcp remove <name>`.
 fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &Events) -> Result<(), Error> {
-    let words = crate::workflows::split_shell_words(arg);
+    let mut words = crate::workflows::split_shell_words(arg);
+    // The shell command's `--` or `--url` before the target is allowed here too.
+    if words.first().is_some_and(|w| w == "add") && words.get(2).is_some_and(|w| w == "--" || w == "--url") {
+        words.remove(2);
+    }
     let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
+        (Some("add"), Some(name), Some(option))
+            if ["--env", "--cwd", "--header", "--bearer-token-env-var", "--exposure", "--description"].contains(&option.as_str()) =>
+        {
+            return Err(format!("/mcp add takes a name and a command or URL. For {option}, run in your shell: typo mcp add {name} {option} …").into());
+        }
+        // The name was left out, so the program was read as the name.
+        (Some("add"), Some(name), Some(target)) if name.starts_with('-') || target.starts_with('-') => {
+            let typed = words[1..].join(" ");
+            return Err(format!("Give the server a name first: /mcp add <name> {typed}").into());
+        }
         (Some("add"), Some(name), Some(target)) => {
             let separator = if target.starts_with("http://") || target.starts_with("https://") { "--url" } else { "--" };
             let mut edit = vec![name.clone(), separator.to_owned()];
             edit.extend_from_slice(&words[2..]);
             crate::mcp::edit_command(&edit, true)?
         }
-        (Some("remove"), Some(name), None) => {
+        (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
             #[cfg(any(unix, windows))]
             if !crate::session_picker::confirm(&format!(
                 "Remove {name}? Typo forgets this MCP server and its tools. /mcp add brings it back."
             ))? {
                 return Ok(());
             }
-            crate::mcp::edit_command(std::slice::from_ref(name), false)?
+            crate::mcp::edit_command(&words[1..], false)?
         }
         (Some("add"), ..) => return Err("Usage: /mcp add <name> <command or URL>".into()),
         _ => return Err("Usage: /mcp remove <name>".into()),
@@ -1725,6 +1743,17 @@ fn command(
                 && agent.extension_commands().resolve(line).is_none() =>
         {
             mcp_edit(agent, args, arg, fullscreen, sink)?;
+        }
+        "/mcp"
+            if arg.is_empty()
+                && agent.mcp_status().is_some()
+                && agent.extension_commands().resolve(line).is_none() =>
+        {
+            match agent.mcp_command("", sink)? {
+                Some(("remove", edit)) => mcp_edit(agent, args, &edit, fullscreen, sink)?,
+                Some((_, said)) if !said.is_empty() => emit_notice(fullscreen, said),
+                _ => {}
+            }
         }
         #[cfg(any(unix, windows))]
         // FreePi takes text reports at its own endpoint, as free-pi-cli does.
@@ -2040,9 +2069,13 @@ fn command(
                 "off" | "exit" | "stop" | "quit" | "default"
             ) {
                 agent_command(agent, "off", args, fullscreen, sink)?;
+            } else if agent.connection.is_none() {
+                // The coach is a model: without one the switch would only look like nothing happened.
+                let step = if has_models(agent) { "/model to choose one" } else { "/login to connect one" };
+                emit_notice(fullscreen, format!("The tour needs a model. Type {step}, then /tutorial."));
             } else {
                 agent_command(agent, "tutorial", args, fullscreen, sink)?;
-                if agent.connection.is_some() {
+                {
                     let kickoff = if trimmed.is_empty() {
                         "Start the Typo interactive tutorial and show me the track menu."
                             .to_owned()
@@ -2736,6 +2769,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     let mut display = agent.settings.transcript_display.lock().unwrap().clone();
     display.freepi = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+    display.endpoint = endpoint(agent);
     let compact = !display.expanded && crate::freepi::tool_view::mode(display.freepi)
         != crate::freepi::tool_view::Mode::Full;
     let markdown = markdown::Markdown::for_agent(agent);
@@ -2831,9 +2865,13 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
             continue;
         }
-        let message = &entry["message"];
-        if retried.contains(&std::ptr::from_ref(message)) && message["content"].members().all(|block| block["type"] == "text" && block["text"].as_str().unwrap_or("").is_empty()) {
-            continue;
+        let mut message = &entry["message"];
+        let without_error;
+        if retried.contains(&std::ptr::from_ref(message)) {
+            let mut copy = message.clone();
+            copy.remove("stopReason");
+            without_error = copy;
+            message = &without_error;
         }
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
@@ -3993,9 +4031,9 @@ fn builtin_header(agent: &Agent) -> String {
             }
         });
     let subtitle = if agent.connection.is_some() {
-        "Fast, lightweight Rust coding-agent harness."
+        "A terminal coding assistant."
     } else {
-        "Type /login to connect a provider."
+        "Coding assistant. Run /login."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
@@ -4586,7 +4624,8 @@ pub fn run(
                     ))
                 )
             });
-            if resume.is_some() || !marker.exists() {
+            // The tour needs a model, so it is not offered before there is one.
+            if resume.is_some() || (!marker.exists() && agent.connection.is_some()) {
                 if let Some(parent) = marker.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -4625,6 +4664,8 @@ pub fn run(
     // The message held back because its `@path` names no file; sent if submitted again.
     #[cfg(any(unix, windows))]
     let mut unsent_path: Option<String> = None;
+    // A line held because it looked like a mistyped command; Enter again sends it.
+    let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
     let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -5231,7 +5272,12 @@ pub fn run(
                                     show_history(&agent, fullscreen);
                                 }
                             } else if fullscreen {
-                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                // What was printed (/help, a notice) stays through the settings screen.
+                                if theme_before == agent.settings.theme {
+                                    editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
+                                } else {
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
+                                }
                                 flush_notices(&mut editor);
                             }
                         }
@@ -5307,11 +5353,12 @@ pub fn run(
                                     cmd_name,
                                     "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
-                                // Notices keep the colours they were printed in, so a new theme drops them.
-                                if same_transcript && theme_before == agent.settings.theme {
+                                if !same_transcript {
+                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                } else if theme_before == agent.settings.theme {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
                                 } else {
-                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
                                 }
                                 flush_notices(&mut editor);
                             } else if fullscreen {
@@ -5538,7 +5585,9 @@ pub fn run(
                         let suggestion = (!known_command && !trimmed.contains('\n') && !bare.is_empty() && !bare.contains('/'))
                             .then(|| unknown_command(bare, &agent))
                             .flatten();
+                        let confirmed = held_command.take().as_deref() == Some(line);
                         if (agent.connection.is_none() || bare_single_slash || suggestion.is_some())
+                            && !confirmed
                             && trimmed.starts_with('/')
                             && !trimmed.starts_with("//")
                             && !known_command
@@ -5548,9 +5597,15 @@ pub fn run(
                             if trimmed != cmd_word {
                                 sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
                             }
-                            let msg = suggestion.unwrap_or_else(|| {
+                            let mut msg = suggestion.unwrap_or_else(|| {
                                 format!("Unknown command \"{cmd_word}\". Type /help to see commands.")
                             });
+                            // More than a name may be a message that happens to start with a
+                            // slash: it is held once, and a second Enter sends it as it is.
+                            if trimmed != cmd_word && agent.connection.is_some() {
+                                held_command = Some(line.to_owned());
+                                msg.push_str(" Press Enter again to send it as a message.");
+                            }
                             let warning = crate::canvas::warning(&msg);
                             #[cfg(any(unix, windows))]
                             if fullscreen {

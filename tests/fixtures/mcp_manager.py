@@ -68,7 +68,10 @@ with tempfile.TemporaryDirectory() as directory:
             send("Tools\r")
             expect("Tools of docs")
             expect("echo")
-            send("\r")
+            # Esc goes back one screen at a time: tools, the server, the list, the chat.
+            for screen in ("MCP server docs", "MCP servers", "\x1b[7m \x1b[0m"):
+                send("\x1b")
+                expect(screen)
             send("/quit\r")
             assert drain_wait(child, 8, master) == 0
         finally:

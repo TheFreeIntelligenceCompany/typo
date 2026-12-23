@@ -231,7 +231,7 @@ typo mcp login docs
 typo mcp logout docs
 ```
 
-Inside Typo, `/mcp add <name> <command or URL>` adds a server to the global `mcp.json` and connects it, and `/mcp remove <name>` removes it after asking. A server whose program is missing shows `could not start: "<program>" not found`.
+Inside Typo, `/mcp add <name> <command or URL>` adds a server to the global `mcp.json` and connects it, and `/mcp remove <name>` removes it after asking. A server whose program is missing shows `could not start: "<program>" not found`. A command typed without a name, such as `/mcp add npx -y pkg`, adds nothing and asks for the name. Bare `/mcp` lists the servers; **Enter** on one shows its whole error and offers Reconnect, Exposure, Disable and Remove, and **Esc** goes back one screen.
 
 Inside Typo, `/panel mcp` lists every server with its state, tools and errors, and can sign in, reconnect or turn a server on and off (`/mcp enable docs`, `/mcp disable docs`).
 

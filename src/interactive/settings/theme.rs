@@ -260,6 +260,9 @@ fn draw_theme_list(
     let start = selected
         .saturating_sub(visible / 2)
         .min(items.len() - visible);
+    if items.is_empty() {
+        modal.rows.push(crate::canvas::muted("No themes match. Ctrl+U clears the search."));
+    }
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
         let chip = item.swatch.as_deref().map(|chip| format!("{chip} "));
         let chip_width = if chip.is_some() { 4 } else { 0 };

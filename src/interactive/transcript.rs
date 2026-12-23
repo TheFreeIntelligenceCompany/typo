@@ -170,11 +170,29 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
             }
             let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
             let first = if local { "Start it" } else { "Check your connection" };
-            format!("Could not reach {name} ({host}). {first}, or change its address in /provider.")
+            let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
+            format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
         }
         _ => return None,
     };
     Some(text)
+}
+
+/// [`plain_error`] for a saved reply, which names the provider that was asked and
+/// not the one in use now. The current address is only known for the current one.
+pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    let Some(id) = message["provider"].as_str() else {
+        return plain_error(raw, endpoint);
+    };
+    if crate::freepi::is_freepi_provider(id) {
+        return None;
+    }
+    let name = crate::provider_names::display_name(id);
+    match endpoint.filter(|(current, _)| current == name) {
+        Some(current) => plain_error(raw, Some(current)),
+        None => plain_error(raw, Some(&(name.to_owned(), String::new()))),
+    }
 }
 
 /// The same failure in a few words, for the line shown while trying again.
@@ -218,7 +236,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
         )),
         "error" => {
             let detail = detail.unwrap_or("Unknown error");
-            Some(wrapped(&plain_error(detail, endpoint).map_or_else(
+            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
                 |text| printable(&text),
             )))
@@ -2429,6 +2447,8 @@ pub(crate) struct Live {
     pub(crate) shown_error: Option<String>,
     /// Attempts already made at the current request.
     retries: u32,
+    /// Why it is being tried again.
+    retry_error: String,
 }
 
 impl Live {
@@ -2603,7 +2623,10 @@ impl Live {
             self.finish_stream(&mut out)?;
         }
         match kind {
-            "auto_retry_start" => self.retries = event["attempt"].as_u64().unwrap_or(0) as u32,
+            "auto_retry_start" => {
+                self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
+                self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+            }
             "auto_retry_end" => self.retries = 0,
             _ => {}
         }
@@ -2620,7 +2643,10 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
-            let text = plain_error(detail, display.endpoint.as_ref()).unwrap_or_else(|| {
+            // Esc while waiting to try again is not a failure to report.
+            let cancelled = detail == "Retry cancelled";
+            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
             let clean = printable(&text);
@@ -2632,7 +2658,10 @@ impl Live {
                     &wrapped(&clean)
                 )))
             )?;
-            if self.shown_error.is_none() {
+            // The turn then ends with the attempt's own error, which stopping has answered.
+            if cancelled {
+                self.shown_error = Some(std::mem::take(&mut self.retry_error));
+            } else if self.shown_error.is_none() {
                 self.shown_error = Some(detail.to_owned());
             }
             return out.flush();
@@ -3957,7 +3986,21 @@ mod renderer_text_tests {
 
 #[cfg(test)]
 mod saved_blocks_tests {
-    use super::{Block, plain_error, retry_reason, saved_blocks};
+    use super::{Block, plain_error, plain_saved_error, retry_reason, saved_blocks};
+
+    #[test]
+    fn a_saved_failure_names_the_provider_that_was_asked() {
+        let message = json::object! {provider:"groq",errorMessage:"curl: (7) Failed to connect"};
+        assert_eq!(
+            plain_saved_error(&message, None).unwrap(),
+            "Could not reach Groq. Check your connection, or change its address in /provider."
+        );
+        let current = ("Groq".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        assert_eq!(
+            plain_saved_error(&message, Some(&current)).unwrap(),
+            "Could not reach Groq (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+    }
 
     #[test]
     fn a_failed_request_says_what_happened_and_what_to_do() {

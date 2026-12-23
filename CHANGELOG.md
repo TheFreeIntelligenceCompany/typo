@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A failed request reads the same when you come back to it.** `/resume` and `/tree` say what happened in plain words instead of the raw `curl` text, and a request that was tried again shows its failure once.
+- **`!command` and `!!command` run before you connect a provider.** They used to open the provider list instead.
+- **`/tutorial` with nothing connected says the tour needs a model** and how to connect one, instead of switching silently. The first-run tip about the tour appears once a model is connected.
+- **Changing the theme no longer wipes what was printed**, such as the `/help` list, from the fullscreen chat.
+- **`/mcp` shows why a server failed and can remove it.** The server's screen has the whole error and a Remove row, Exposure says what each choice means and marks the current one, Esc goes back one screen, and `/mcp add` with the name left out asks for it.
+- **A message that starts with something like a mistyped command can be sent.** It is held once with the suggestion; a second Enter sends it.
+- **Small things for a first visit:** `/skills` appears in the `/` list and the empty Skills tab says where to write one; `/exti` and `/colour` get a suggestion; the theme search says when nothing matches; at 60 columns the retry line keeps `Esc to stop`; stopping a retry says `Stopped trying.`; the footer shows no context figure until there is a model.
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`. `/login deep-seek` opens DeepSeek too.
   - The key screen says where to make a key, and notices when you paste another provider's key.

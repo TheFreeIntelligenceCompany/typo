@@ -357,3 +357,40 @@ with tempfile.TemporaryDirectory() as tmp:
         .expect("run ux walker regression suite");
     assert!(status.success(), "ux walker regression suite failed");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_shell_command_and_mcp_add_work_with_nothing_connected() {
+    let script = r#"
+import os, pty, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as folder:
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session"], cwd=folder,
+        env={"PATH": os.environ["PATH"], "HOME": folder, "PI_CODING_AGENT_DIR": folder, "TYPO_OFFLINE": "1"},
+        stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    seen = bytearray()
+    def wait_for(needle):
+        end = time.monotonic() + 15
+        while needle not in seen:
+            assert select.select([m], [], [], max(0, end - time.monotonic()))[0], (needle, bytes(seen[-1500:]))
+            seen.extend(os.read(m, 16384))
+    wait_for(b"not connected")
+    os.write(m, b"!echo shell-$((40+2))\r")
+    wait_for(b"shell-42")
+    os.write(m, b"/mcp add npx -y some-package\r")
+    wait_for(b"Give the server a name first")
+    assert not os.path.exists(os.path.join(folder, "mcp.json"))
+    os.write(m, b"/mcp add notes -- definitely-not-a-program\r")
+    wait_for(b"Added global MCP server")
+    with open(os.path.join(folder, "mcp.json")) as config:
+        assert '"definitely-not-a-program"' in config.read()
+    p.kill()
+    p.wait()
+"#;
+    let status = std::process::Command::new("python3")
+        .args(["-c", script, env!("CARGO_BIN_EXE_typo")])
+        .status()
+        .expect("run python3 PTY suite");
+    assert!(status.success(), "!command did not run without a provider");
+}

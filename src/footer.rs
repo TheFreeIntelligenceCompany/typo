@@ -652,7 +652,10 @@ impl Footer {
             String::new()
         };
         let mut left = if context_styled.is_empty() {
-            stats.push(context.clone());
+            // With no model there is no context to fill.
+            if self.context_window > 0 {
+                stats.push(context.clone());
+            }
             theme.paint("dim", &stats.join(" "))
         } else if stats.is_empty() {
             context_styled

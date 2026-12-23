@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 /// Other words for a command. They work but stay out of the `/` list.
 pub(crate) const ALIASES: &[&str] = &[
-    "status", "rename", "todos", "subagents", "wf", "mode", "clear", "exit", "skills", "cost", "price", "shortcuts", "keys",
+    "status", "rename", "todos", "subagents", "wf", "mode", "clear", "exit", "cost", "price", "shortcuts", "keys",
 ];
 
 /// The commands suggestions may name, without their other words.
@@ -32,7 +32,7 @@ const COPY_CODE: &str = "[N|pick] — Copy a code block (Alt+C) or choose one (C
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
-    ("card", "Show a Freepi card"),
+    ("card", "Show a FreePi card"),
     ("theme", "[name] — Change the colour theme"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
@@ -147,7 +147,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("exit", "Exit typo"),
     ("context", "Show how full the conversation is"),
-    ("skills", "Alias for /panel skills"),
+    ("skills", "Browse your skills"),
     ("cost", "Alias for /usage"),
     ("price", "Alias for /usage"),
     ("shortcuts", "Alias for /hotkeys"),

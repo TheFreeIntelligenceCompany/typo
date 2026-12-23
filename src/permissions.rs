@@ -930,6 +930,27 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
     segments
 }
 
+/// The folders a simple command may change to before it opens anything.
+fn cd_targets(segment: &[String], powershell: bool) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (i, word) in segment.iter().enumerate() {
+        let rest = &segment[i + 1..];
+        if matches!(word.as_str(), "cd" | "pushd" | "Set-Location") || (word == "sl" && (powershell || i == 0)) {
+            match rest.iter().find(|w| !w.starts_with('-')) {
+                Some(target) => targets.push(target.clone()),
+                // A bare `cd` goes home.
+                None if i == 0 => targets.push("~".to_owned()),
+                None => {}
+            }
+        } else if matches!(word.as_str(), "-C" | "--chdir" | "--directory") {
+            targets.extend(rest.first().cloned());
+        } else if let Some(target) = ["--chdir=", "--directory=", "-C"].iter().find_map(|flag| word.strip_prefix(flag)) {
+            targets.push(target.to_owned());
+        }
+    }
+    targets
+}
+
 /// Replace the variables that name the home or agent folder with their values, as the shell
 /// the tool spawns would (it inherits this process's environment).
 fn substitute_known_vars(word: &str) -> String {
@@ -1117,11 +1138,12 @@ impl<'a> ShellCheck<'a> {
         // strict. A target only known at run time leaves the folder unknown.
         let mut dirs = vec![cwd.to_path_buf()];
         let mut unknown_dir = false;
-        for segment in &segments {
-            if !matches!(segment[0].as_str(), "cd" | "pushd" | "Set-Location" | "sl") {
-                continue;
-            }
-            let target = segment[1..].iter().find(|w| !w.starts_with('-')).map_or("~".to_owned(), |w| substitute_known_vars(w));
+        // Every word of a simple command is looked at, not just the first: a group or keyword
+        // (`{ cd x`, `then cd x`), an assignment or a wrapper (`command cd`, `time cd`) may
+        // come before the `cd`, and `env -C x`, `git -C x` or `make --directory=x` change
+        // folder without one. This errs strict.
+        for target in segments.iter().flat_map(|segment| cd_targets(segment, powershell)) {
+            let target = substitute_known_vars(&target);
             if first_dynamic(&target).is_some() {
                 unknown_dir = true;
                 continue;
@@ -2564,6 +2586,29 @@ mod tests {
 
     // Shell paths and symlinks below are Unix forms.
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_follows_cd_behind_groups_wrappers_and_directory_flags() {
+        let (root, agent, _) = credential_sandbox("cd-wrapped");
+        let home = agent.parent().unwrap().to_path_buf();
+        let name = agent.file_name().unwrap().to_string_lossy().into_owned();
+        for command in [
+            format!("{{ cd {name}; cat auth.json; }}"),
+            format!("if cd {name}; then cat auth.json; fi"),
+            format!("command cd {name} && cat auth.json"),
+            format!("! cd {name} || cat auth.json"),
+            format!("time cd {name}; cat auth.json"),
+            format!("X=1 cd {name}; cat auth.json"),
+            format!("env -C {name} cat auth.json"),
+            format!("env --chdir={name} cat auth.json"),
+            format!("git -C {name} diff --no-index /dev/null auth.json"),
+        ] {
+            let verdict = credential_violation_in("bash", &object! {command: command.as_str()}, &home, Some(&agent));
+            assert!(verdict.is_some(), "{command}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn path_rules_match_normalized_and_real_paths() {
         let (root, _agent, work) = credential_sandbox("rules");

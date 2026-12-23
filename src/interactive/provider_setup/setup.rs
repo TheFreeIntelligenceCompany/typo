@@ -104,9 +104,12 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         if known_provider(s).is_some() {
             return Ok(());
         }
-        endpoint::parse(s)
-            .map(|_| ())
-            .map_err(|error| endpoint::address_problem(s).map_or(error, str::to_owned))
+        endpoint::parse(s).map(|_| ()).map_err(|error| {
+            if let Some(name) = near_name(s) {
+                return format!("Did you mean {name}? Type it out, or paste an address.");
+            }
+            endpoint::address_problem(s).map_or(error, str::to_owned)
+        })
     };
     // A key pasted here must not stay readable on the screen.
     let mut note = String::new();
@@ -120,6 +123,22 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         return Ok(None);
     }
     resolve(value).map(Some)
+}
+
+/// A provider name with a letter or two left out, such as `antropic`.
+fn near_name(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let length = text.chars().count();
+    if length < 5 || !text.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    crate::provider_names::PROVIDERS
+        .iter()
+        .map(|&(id, _, _)| id)
+        .find(|id| {
+            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &text.to_ascii_lowercase()).is_some()
+        })
+        .map(crate::provider_names::display_name)
 }
 
 fn resolve(text: &str) -> Result<Endpoint, Error> {
@@ -890,5 +909,16 @@ mod override_tests {
             let endpoint = configured(id, &saved).unwrap().unwrap();
             assert!(!saved.entry(&endpoint, None, &[], None).has_key("api"), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod spelling_tests {
+    #[test]
+    fn a_name_with_a_missing_letter_is_suggested() {
+        assert_eq!(super::near_name("antropic"), Some("Anthropic"));
+        assert_eq!(super::near_name("openroutr"), Some("OpenRouter"));
+        assert_eq!(super::near_name("blorpity"), None);
+        assert_eq!(super::near_name("https"), None);
     }
 }

@@ -5525,7 +5525,9 @@ pub fn run(
                 && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
             {
                 let connected = provider_setup::connect(&mut agent, args, &sink);
-                sink.edit_draft(crate::events::EditorChange::Set(line));
+                // `/login` typed after the kept message was meant for this list, not the model.
+                let kept = ["/login", "/provider", "/model"].iter().fold(line.as_str(), |line, command| line.strip_suffix(command).unwrap_or(line));
+                sink.edit_draft(crate::events::EditorChange::Set(kept.to_owned()));
                 match connected {
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),

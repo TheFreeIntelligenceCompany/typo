@@ -637,23 +637,23 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         if !entries.iter().any(|(existing, _)| existing == id) {
             entries.push((
                 id.to_owned(),
-                provider["name"].as_str().unwrap_or(id).to_owned(),
+                provider["name"].as_str().unwrap_or_else(|| crate::provider_names::display_name(id)).to_owned(),
             ));
         }
     }
-    let connected: Vec<String> = saved_providers(agent)?.into_iter().map(|p| p.id).collect();
+    let saved = saved_providers(agent)?;
+    let saved = |id: &str| saved.iter().find(|p| p.id == id);
     entries.sort_by_key(|(id, name)| {
-        (active_provider != Some(id.as_str()), !connected.contains(id), provider_sort_key(id, name))
+        (active_provider != Some(id.as_str()), saved(id).is_none(), provider_sort_key(id, name))
     });
     let labels: Vec<String> = entries
         .iter()
         .map(|(id, name)| {
-            let tag = if active_provider == Some(id.as_str()) {
-                "  in use"
-            } else if connected.contains(id) {
-                "  connected"
-            } else {
-                ""
+            // The same words as "Your providers", so nothing is called connected before it answered.
+            let tag = match saved(id) {
+                _ if active_provider == Some(id.as_str()) => "  in use".to_owned(),
+                Some(provider) => format!("  {}", provider.status),
+                None => String::new(),
             };
             format!("{name}{tag}\t{id}")
         })

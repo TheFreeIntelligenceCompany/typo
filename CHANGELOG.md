@@ -16,6 +16,7 @@
 - **Fixed: a save message says why a key is not checked** (the server could not be reached, or you are offline), and a server saved with no models says so and which model you are still on.
 - **Fixed: a server you add cannot take the name of a provider Typo already knows.**
 - **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
+- **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

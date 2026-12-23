@@ -72,9 +72,22 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             ],
         );
     }
-    if !items.iter().any(|i| i.group == "Running") {
-        let title = if src.busy() { "Typo is answering" } else { "Nothing is running" };
+    let ran = !items.iter().any(|i| i.group == "Running");
+    for shell in crate::background_shells::manager().list().into_iter().filter(|s| !s.status.is_running()) {
         items.push(Item {
+            id: format!("shell:{}", shell.id),
+            group: "Ended",
+            mark: (Tone::Dim, "$"),
+            title: first(&shell.command),
+            note: (Tone::Dim, shell.status.label()),
+            actions: vec![Action::open("output")],
+        });
+    }
+    if ran {
+        let title = if src.busy() { "Typo is answering" } else { "Nothing is running" };
+        // Above the ended commands, so "Running" keeps its place.
+        let at = items.iter().position(|i| i.group == "Ended").unwrap_or(items.len());
+        items.insert(at, Item {
             id: "idle".into(),
             group: "Running",
             mark: if src.busy() { (Tone::Good, "●") } else { (Tone::Dim, "○") },

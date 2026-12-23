@@ -37,6 +37,8 @@ struct Row {
     calls: Vec<(String, String)>,
     running: usize,
     failed: usize,
+    /// How the latest unsuccessful call ended: failed, denied or stopped.
+    ended: &'static str,
     /// How much the latest finished call returned.
     size: String,
     /// Why the latest finished call failed.
@@ -96,6 +98,7 @@ impl ToolRows {
                 calls: vec![call],
                 running: 1,
                 failed: 0,
+                ended: "failed",
                 size: String::new(),
                 problem: String::new(),
                 progress: String::new(),
@@ -128,6 +131,13 @@ impl ToolRows {
         row.size.clear();
         if is_error {
             row.failed += 1;
+            row.ended = if denial(&raw).is_some() {
+                "denied"
+            } else if matches!(text.trim_end().lines().last(), Some("Command aborted" | "Operation aborted")) {
+                "stopped"
+            } else {
+                "failed"
+            };
             // A command says how it ended on its last line.
             let line = match denial(&raw) {
                 Some(line) => Some(line),
@@ -177,8 +187,8 @@ impl ToolRows {
             let head = format!("● {}{times}", row.label);
             let failed = match row.failed {
                 0 => String::new(),
-                _ if row.calls.len() == 1 => " · failed".to_owned(),
-                n => format!(" · {n} failed"),
+                _ if row.calls.len() == 1 => format!(" · {}", row.ended),
+                n => format!(" · {n} {}", row.ended),
             };
             let size = if row.calls.len() == 1 && !row.size.is_empty() {
                 format!(" · {}", row.size)

@@ -58,6 +58,10 @@ pub(crate) struct State {
     detail: Option<(String, Vec<Line>, Instant)>,
     /// What is running that the user asked for.
     pub working: Option<&'static str>,
+    /// The commit message typed, kept until it commits.
+    pub draft: String,
+    /// Why the last commit was refused, until the dialog has shown it.
+    pub refused: Option<String>,
     pending: usize,
     pub notice: Option<Line>,
 }
@@ -169,8 +173,14 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             state.working = None;
             state.read_at = None;
             state.notice = Some(match result {
-                Ok(id) => (Tone::Good, format!("Committed {id}.")),
-                Err(e) => (Tone::Bad, format!("Not committed: {e}")),
+                Ok(id) => {
+                    state.draft.clear();
+                    (Tone::Good, format!("Committed {id}."))
+                }
+                Err(e) => {
+                    state.refused = Some(format!("Not committed: {e}"));
+                    (Tone::Bad, "Not committed. C shows why and keeps your message.".to_owned())
+                }
             });
         }
     }
@@ -377,6 +387,8 @@ fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Durat
     Ok(out.stdout)
 }
 
+const NO_IDENTITY: &str = "git needs your name and email. Run both in the chat:\n!git config --global user.name \"Your Name\"\n!git config --global user.email you@example.com";
+
 /// Commit what is staged, or everything when nothing is.
 fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     // Adding everything would mark a conflict as resolved, markers and all.
@@ -396,7 +408,7 @@ fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
             let _ = change(cwd, &["reset", "-q", "--"], &["."], "", COMMIT_TIMEOUT);
         }
         return Err(if e.to_string().contains("tell me who you are") {
-            "git needs your name and email: git config --global user.name and user.email".into()
+            NO_IDENTITY.into()
         } else {
             e
         });

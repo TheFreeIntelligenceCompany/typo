@@ -2291,7 +2291,7 @@ fn delete_session(
 ) -> Result<Option<&'static str>, Error> {
     let original = identity(path)?;
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
-        return Err("Cannot delete the currently active session.".into());
+        return Err("This session is open. Type /new, then delete it.".into());
     }
     loop {
         let layout = Layout::of(term);

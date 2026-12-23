@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Deleting the open session says what to do:** type `/new`, then delete it.
+
 - **`/panel` footers end `Esc close`.**
 
 - **A finished agent is named as it was while it ran:** the same number and name, `done`, a `0:29` clock and `/panel`.

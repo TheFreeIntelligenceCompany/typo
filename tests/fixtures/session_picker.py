@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory() as temp:
                 os.write(master, b"\t")
                 until("→ Zephyr".encode())
                 os.write(master, b"\x04")
-                until(b"Cannot delete the currently active session.")
+                until(b"This session is open. Type /new, then delete it.")
                 os.write(master, b"\x12")
                 until(b"Enter save")
                 os.write(master, "\x15Active Ω\r".encode())

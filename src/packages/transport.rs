@@ -343,8 +343,15 @@ fn satisfies(version: &Version, wanted: Option<&str>) -> bool {
         .is_none_or(|range| range.satisfies(version))
 }
 pub(super) fn git_update_marker(target: &Path) -> PathBuf {
+    git_marker(target, "update")
+}
+/// Present from before the first clone until its dependencies are installed.
+pub(super) fn git_install_marker(target: &Path) -> PathBuf {
+    git_marker(target, "install")
+}
+fn git_marker(target: &Path, operation: &str) -> PathBuf {
     target.with_file_name(format!(
-        ".{}.pi-update-incomplete",
+        ".{}.pi-{operation}-incomplete",
         target
             .file_name()
             .expect("managed checkout name")
@@ -417,11 +424,17 @@ pub(super) fn git_install(
     let parent = target.parent().ok_or("Missing Git package directory")?;
     fs::create_dir_all(parent)?;
     let marker = git_update_marker(target);
+    // A clone that never finished is started again.
+    let installing = git_install_marker(target);
+    if installing.exists() && target.exists() {
+        fs::remove_dir_all(target)?;
+    }
     if !target.exists() {
         match fs::remove_file(&marker) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
+        fs::write(&installing, [])?;
         let result = (|| {
             git_mutate(
                 parent,
@@ -435,6 +448,9 @@ pub(super) fn git_install(
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(target);
+        }
+        let _ = fs::remove_file(&installing);
+        if result.is_err() {
             prune_empty_parents(target, git_root);
         }
         return result;

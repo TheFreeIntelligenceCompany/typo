@@ -200,3 +200,44 @@ fn url_passwords_are_not_printed() {
     assert!(text.contains("localhost:1/o/r"), "{text}");
 }
 
+#[test]
+fn an_interrupted_git_install_is_installed_again() {
+    let f = Fixture::new("interrupted");
+    // The first dependency install hangs; a later one records that it ran.
+    let script = format!(
+        "test -e {flag} && touch installed || {{ touch {flag}; sleep 30; }}",
+        flag = f.path("started").display()
+    );
+    f.remote(&[
+        (
+            "package.json",
+            &format!("{{\"name\":\"r\",\"version\":\"1.0.0\",\"scripts\":{{\"postinstall\":{script:?}}}}}"),
+        ),
+        ("prompts/from-package.md", "text\n"),
+    ]);
+    f.write("agent/settings.json", "{\"packages\":[\"git:example.test/o/r\"]}");
+    let mut first = f
+        .typo()
+        .args(["--mode", "rpc", "--no-session"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !f.path("started").exists() {
+        assert!(Instant::now() < deadline, "the install never started");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let killed = Command::new("kill")
+        .args(["-9", "--", &format!("-{}", first.id())])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    first.wait().unwrap();
+    let names = f.command_names(f.typo());
+    assert!(names.iter().any(|n| n == "from-package"), "{names:?}");
+    assert!(f.path("agent/git/example.test/o/r/installed").exists());
+}
+

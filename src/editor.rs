@@ -2284,6 +2284,18 @@ impl Editor {
         Ok(())
     }
 
+    /// A dialog is open and the terminal has a new size: give it the latest messages
+    /// wrapped for that size, to show below its box.
+    fn rewrap_under_dialog(&self, painted_for: &mut (usize, usize)) {
+        let size = self.term.size_now();
+        if size != *painted_for
+            && let Some(viewport) = &self.viewport
+        {
+            *painted_for = size;
+            crate::modal::set_backdrop(size, viewport.tail(size.0, size.1));
+        }
+    }
+
     pub fn mark_viewport_dirty(&mut self) {
         self.term.refresh_dimensions();
         if let Some(viewport) = &mut self.viewport {
@@ -2412,6 +2424,8 @@ impl Editor {
         let mut next_binary_check = Instant::now();
         let mut next_update_check = Instant::now() + Duration::from_secs(1);
         let mut binary_settle = crate::hot_reload::BinarySettle::new();
+        // The terminal size the conversation below an open dialog was last wrapped for.
+        let mut painted_for = (self.term.width, self.term.height);
         self.read_with(
             changes,
             external_editor,
@@ -2424,14 +2438,18 @@ impl Editor {
                 // A background agent's approval owns the screen: draw nothing over it,
                 // then repaint once.
                 if editor.turn.is_none() && crate::working_indicator::open_dialogs() > 0 {
+                    let mut painted_for = (editor.term.width, editor.term.height);
                     while crate::working_indicator::open_dialogs() > 0 && !shutdown_requested() {
+                        editor.rewrap_under_dialog(&mut painted_for);
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }
+                    crate::modal::drop_backdrop();
                     editor.mark_viewport_dirty();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 // What was typed while an approval was open goes into the draft first.
                 if crate::working_indicator::open_dialogs() == 0 {
+                    painted_for = (editor.term.width, editor.term.height);
                     let kept = crate::session_picker::take_kept_keys();
                     editor.term.replay_component_input(kept);
                 }
@@ -2453,8 +2471,11 @@ impl Editor {
                     // An extension dialog reads the console itself; stay out of
                     // its way until it closes, then repaint once.
                     if turn.blocked() {
+                        editor.rewrap_under_dialog(&mut painted_for);
                         std::thread::sleep(std::time::Duration::from_millis(20));
                         if !turn.blocked() {
+                            crate::modal::drop_backdrop();
+                            painted_for = (editor.term.width, editor.term.height);
                             editor.mark_viewport_dirty();
                             return Ok(Key::Edit(EditKey::RefreshWidgets));
                         }

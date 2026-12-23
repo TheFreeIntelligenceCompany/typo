@@ -12,7 +12,7 @@ use crate::terminal::Terminal;
 use crate::width::visible_width;
 use std::io::Write;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const MAX_WIDTH: usize = 92;
 const MAX_HEIGHT: usize = 24;
@@ -63,6 +63,34 @@ static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mute
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
+/// The latest messages wrapped for a new terminal size, painted below a box over the
+/// conversation: a resize moves the old rows about, so they are all blanked.
+static BACKDROP: Mutex<Option<((usize, usize), Vec<String>)>> = Mutex::new(None);
+static BACKDROP_VERSION: AtomicUsize = AtomicUsize::new(0);
+
+/// `rows` are the latest messages, oldest first, wrapped for a terminal of `size`.
+pub(crate) fn set_backdrop(size: (usize, usize), rows: Vec<String>) {
+    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = Some((size, rows));
+    BACKDROP_VERSION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The dialog closed: the editor paints the conversation itself again.
+pub(crate) fn drop_backdrop() {
+    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Changes with every new backdrop, so an open dialog knows to draw again.
+pub(crate) fn backdrop_version() -> usize {
+    BACKDROP_VERSION.load(Ordering::Acquire)
+}
+
+/// Screen row (1-based) and text of each backdrop line: the newest that fit between
+/// the box and the bottom of the screen, a blank row below the box.
+fn backdrop_rows<'a>(rows: &'a [String], area: &std::ops::Range<usize>, height: usize) -> impl Iterator<Item = (usize, &'a String)> {
+    let first = area.end + 1;
+    let room = (height + 1).saturating_sub(first);
+    (first..).zip(&rows[rows.len().saturating_sub(room)..])
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -199,9 +227,17 @@ impl Modal {
         for y in old.filter(|y| !area.contains(y) && *y <= term.height) {
             frame.push_str(&format!("\x1b[{y};1H{blank}"));
         }
-        for (y, line) in area.zip(&lines) {
+        for (y, line) in area.clone().zip(&lines) {
             // The whole row is blanked, so nothing underneath shows beside the box.
             frame.push_str(&format!("\x1b[{y};1H{blank}\x1b[{y};{}H{line}", layout.left));
+        }
+        if self.over_chat
+            && let Some((wrapped_for, rows)) = BACKDROP.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && *wrapped_for == size
+        {
+            for (y, line) in backdrop_rows(rows, &area, term.height) {
+                frame.push_str(&format!("\x1b[{y};1H{blank}{line}{}", canvas::reset_seq()));
+            }
         }
         frame.push_str(&canvas::reset_seq());
         frame.push_str("\x1b[?2026l");
@@ -368,6 +404,15 @@ mod tests {
         assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (100, 30)), 5..20);
         assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (80, 24)), 1..25);
         assert_eq!(rows_to_blank(old, true, true, &(4..15), (80, 24)), 1..25);
+    }
+
+    #[test]
+    fn the_newest_messages_fill_the_space_below_the_box() {
+        let rows: Vec<String> = (1..=9).map(|n| n.to_string()).collect();
+        let shown: Vec<(usize, &String)> = backdrop_rows(&rows, &(2..7), 10).collect();
+        assert_eq!(shown, [(8, &rows[6]), (9, &rows[7]), (10, &rows[8])]);
+        assert_eq!(backdrop_rows(&rows, &(1..11), 10).count(), 0);
+        assert_eq!(backdrop_rows(&rows[..1], &(2..7), 24).collect::<Vec<_>>(), [(8, &rows[0])]);
     }
 
     #[test]

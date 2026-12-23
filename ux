@@ -1,0 +1,24 @@
+#!/bin/bash
+# ux <user> <command>. Each user has their own home folder, project folder and terminal; nothing is shared.
+#   start W H [typo args]   open typo in a W x H terminal     size W H      resize it
+#   type TEXT               type text (no Enter)              key K...      press keys: Enter Escape Tab BTab Up Down Left Right C-c M-c Space BSpace
+#   see                     print the screen as text          shot NAME     save a picture; prints its path (open it with Read)
+#   wait SECS REGEX         wait for text on the screen       click X Y     left click at column X, row Y (1 = first)
+#   quit                    close the terminal
+#   reset                   erase this user's home (a brand new computer)
+L=$(cd "$(dirname "$0")" && pwd); u=$1 c=$2; shift 2; U=$L/users/$u; H=$U/home; P=$U/project; mkdir -p "$H" "$P" "$U/shots"
+T="tmux -L naive-$u -f /dev/null"; nap(){ perl -e "select undef,undef,undef,$1"; }
+case $c in
+ start) w=$1 h=$2; shift 2; B=$L/bin; if [ -n "$TYPO_BIN" ]; then B=$U/bin; mkdir -p "$B"; ln -sf "$TYPO_BIN" "$B/typo"; fi; $T kill-session -t s 2>/dev/null
+  $T new-session -d -s s -x "$w" -y "$h" -c "$P" "env -i HOME=$H PATH=$B:$L/noopen:$(dirname "$(readlink -f "$(which node)")"):/usr/bin:/bin:/usr/sbin TERM=tmux-256color COLORTERM=truecolor LANG=en_US.UTF-8 SHELL=$(command -v bash) typo $*; echo; echo '[typo closed, exit code '\$?']'; exec cat"; nap 2.5 ;;
+ size) $T resize-window -t s -x "$1" -y "$2"; nap 1 ;;
+ key) for k in "$@"; do $T send-keys -t s "$k"; nap .35; done ;;
+ type) $T send-keys -t s -l -- "$*"; nap .5 ;;
+ paste) printf %s "$*" | $T load-buffer -b p -; $T paste-buffer -p -d -b p -t s; nap .5 ;;
+ click) $T send-keys -t s -l "$(printf '\033[<0;%d;%dM' "$1" "$2")"; $T send-keys -t s -l "$(printf '\033[<0;%d;%dm' "$1" "$2")"; nap .5 ;;
+ see) $T capture-pane -t s -p | sed 's/ *$//' ;;
+ shot) $T capture-pane -t s -p -e -N > "$U/shots/$1.ans"; (cd "$U/shots" && python3 "$L/px.py" "$U/shots/$1" "$U/shots/$1.ans" >/dev/null); ls "$U/shots/$1"*.png ;;
+ wait) for i in $(seq 1 $(($1*2))); do $T capture-pane -t s -p | grep -qE -- "$2" && { echo "seen after $((i/2))s"; exit; }; nap .5; done; echo "not seen in $1s: $2"; exit 1 ;;
+ quit) $T kill-session -t s ;;
+ reset) $T kill-session -t s 2>/dev/null; [ -n "$u" ] && rm -rf "$L/users/$u/home"; mkdir -p "$H" ;;
+esac

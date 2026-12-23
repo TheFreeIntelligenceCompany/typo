@@ -114,7 +114,7 @@ pub(crate) fn follow(cwd: &Path, base: String, jwt: String, args: &Value, result
 
     let mut resume_args = object! { job_id: job_id.as_str(), wait: true };
     if let Some(name) = args["name"].as_str().or_else(|| args["subject"].as_str()) {
-        if name.len() <= 60 {
+        if name.chars().count() <= 60 {
             resume_args["name"] = name.into();
         }
     }

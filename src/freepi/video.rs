@@ -478,7 +478,7 @@ fn resume_video(
     };
     let name = args["name"].as_str().unwrap_or("video");
     if let Some(name) = args["name"].as_str()
-        && name.len() > 60
+        && name.chars().count() > 60
     {
         return Err("resume_video `name` must be at most 60 characters".into());
     }
@@ -512,7 +512,7 @@ fn validate_create_input(args: &Value) -> Result<(), Error> {
         let value = args[field]
             .as_str()
             .ok_or_else(|| format!("create_video requires string `{field}`"))?;
-        if value.trim().is_empty() || value.len() > max {
+        if value.trim().is_empty() || value.chars().count() > max {
             return Err(
                 format!("create_video `{field}` must contain 1 to {max} characters").into(),
             );
@@ -541,7 +541,7 @@ fn validate_create_input(args: &Value) -> Result<(), Error> {
     }
     for beat in args["beats"].members() {
         let value = beat.as_str().ok_or("Each video beat must be a string")?;
-        if value.trim().is_empty() || value.len() > 200 {
+        if value.trim().is_empty() || value.chars().count() > 200 {
             return Err("Each video beat must contain 1 to 200 characters".into());
         }
     }
@@ -553,7 +553,7 @@ fn validate_create_input(args: &Value) -> Result<(), Error> {
     if !args["name"].is_null() && !args["name"].is_string() {
         return Err("create_video `name` must be a string".into());
     }
-    if args["name"].as_str().is_some_and(|s| s.len() > 60) {
+    if args["name"].as_str().is_some_and(|s| s.chars().count() > 60) {
         return Err("create_video `name` must be at most 60 characters".into());
     }
     for (field, max) in [
@@ -1841,5 +1841,16 @@ mod tests {
             audio: "ocean waves",
             avoid: "text and logos"
         }
+    }
+
+    #[test]
+    fn text_limits_count_characters_not_bytes() {
+        let long = "\u{65e5}".repeat(150);
+        let input = json::object! {
+            model: "m", subject: long.as_str(), camera: long.as_str(), setting: "s",
+            lighting: "l", style: "s", audio: "a", avoid: "v", duration_seconds: 5,
+            aspect_ratio: "16:9", beats: [long.as_str()], name: "\u{65e5}".repeat(60),
+        };
+        validate_create_input(&input).unwrap();
     }
 }

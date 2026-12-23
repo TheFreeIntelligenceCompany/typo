@@ -1027,6 +1027,15 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                 }
                 if !follow_up && crate::interactive::exit_word(&text) {
+                    // With background commands running, leaving asks first: the
+                    // session does that once the reply has stopped.
+                    if crate::background_shells::manager().running_count() > 0 {
+                        commands.push(text.clone());
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        hooks.cancel.abort();
+                        break;
+                    }
                     hooks.shutdown.store(true, Ordering::SeqCst);
                     hooks.cancel.abort();
                     break;

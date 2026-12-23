@@ -1227,6 +1227,14 @@ export class DefaultPackageManager {
         rmSync(markerPath, {force: true});
     }
 
+    // Without its own `.git`, git would act on whatever repository contains the
+    // directory and reset the user's work.
+    assertGitCheckout(targetDir) {
+        if (!existsSync(join(targetDir, ".git"))) {
+            throw new Error(`Expected a managed Git checkout: ${targetDir}`);
+        }
+    }
+
     async ensureGitRef(targetDir, fetchArgs, ref) {
         await this.runCommand("git", fetchArgs, {cwd: targetDir});
         const localHead = await this.runCommandCapture("git", ["rev-parse", "HEAD"],
@@ -1248,6 +1256,7 @@ export class DefaultPackageManager {
     async installGit(source, scope) {
         const targetDir = this.getGitInstallPath(source, scope);
         if (existsSync(targetDir)) {
+            this.assertGitCheckout(targetDir);
             if (source.ref) {
                 await this.ensureGitRef(targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
                 return;
@@ -1279,6 +1288,7 @@ export class DefaultPackageManager {
             await this.installGit(source, scope);
             return;
         }
+        this.assertGitCheckout(targetDir);
         if (source.ref) {
             await this.ensureGitRef(targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
             return;

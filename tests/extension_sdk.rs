@@ -244,3 +244,51 @@ fn a_failed_migration_keeps_the_original_session() {
     assert!(!result["error"].is_null(), "{}", result.dump());
     assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }
+
+/// A bare repository standing in for a remote, reached through `insteadOf`.
+fn remote(f: &Fixture) {
+    fs::create_dir(f.path("source")).unwrap();
+    f.git("source", &["init", "-q", "-b", "main"]);
+    f.write("source/extensions/e.js", "export default function () {}\n");
+    f.git("source", &["add", "."]);
+    f.git("source", &["commit", "-qm", "base"]);
+    f.git("source", &["tag", "v1"]);
+    f.write(
+        "gitconfig",
+        &format!(
+            "[url \"file://{}\"]\n\tinsteadOf = https://example.test/o/r\n",
+            f.path("source").display()
+        ),
+    );
+}
+
+/// `--offline` also stops the SDK from reaching the local remote.
+const MANAGER: &str = r#"delete process.env.PI_OFFLINE;
+    const agentDir = path.join(root, "agent");
+    const cwd = path.join(root, "work");
+    const settingsManager = sdk.SettingsManager.create(cwd, agentDir);
+    const pm = new sdk.DefaultPackageManager({cwd, agentDir, settingsManager});
+"#;
+
+#[test]
+fn a_leftover_directory_is_not_treated_as_a_package_checkout() {
+    let f = Fixture::new("leftover");
+    remote(&f);
+    f.git("work", &["init", "-q", "-b", "main"]);
+    f.write("work/mine.txt", "committed\n");
+    f.git("work", &["add", "mine.txt"]);
+    f.git("work", &["commit", "-qm", "mine"]);
+    f.git("work", &["remote", "add", "origin", f.path("source").to_str().unwrap()]);
+    f.git("work", &["fetch", "-q", "origin"]);
+    f.git("work", &["remote", "set-head", "origin", "main"]);
+    f.write("work/mine.txt", "uncommitted\n");
+    fs::create_dir_all(f.path("work/.pi/git/example.test/o/r")).unwrap();
+    let head = f.git("work", &["rev-parse", "HEAD"]);
+    let result = f.probe(
+        "",
+        &format!("{MANAGER}await pm.install(\"git:example.test/o/r\", {{local: true}});"),
+    );
+    assert!(!result["error"].is_null(), "{}", result.dump());
+    assert_eq!(f.git("work", &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read_to_string(f.path("work/mine.txt")).unwrap(), "uncommitted\n");
+}

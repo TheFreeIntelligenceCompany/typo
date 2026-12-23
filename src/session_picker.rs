@@ -340,10 +340,14 @@ fn is_draft_key(key: Key) -> bool {
 
 /// A key already on its way when an approval appeared is not an answer to it: an
 /// Enter meant for the message being typed must not allow a command. Keys that only
-/// deny or repaint still count.
+/// deny, move or repaint still count: a dropped arrow would leave Enter on "Allow once"
+/// for someone who had moved to "Deny".
 fn typed_ahead(since_opened: std::time::Duration, key: Key) -> bool {
     since_opened < std::time::Duration::from_millis(500)
-        && !matches!(key, Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize)
+        && !matches!(
+            key,
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize
+        )
 }
 
 pub struct ExtensionSelector {
@@ -3043,6 +3047,32 @@ mod approval_typing_tests {
         let (mut dialog, mut keys) = selector(false);
         assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
     }
+
+    #[test]
+    fn arrows_count_as_soon_as_a_question_opens() {
+        let (mut dialog, mut keys) = selector(false);
+        dialog.opened = std::time::Instant::now();
+        // Enter this early is no answer, but the way to "Deny" is not forgotten.
+        assert_eq!(press(&mut dialog, &mut keys, b"\x1b[B\x1b[B\r"), None);
+        assert!(dialog.early);
+        dialog.opened -= std::time::Duration::from_secs(5);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Deny"));
+    }
+
+    #[test]
+    fn a_long_change_can_be_read_to_its_end() {
+        let (mut dialog, mut keys) = selector(false);
+        let lines: Vec<_> = (1..=40).map(|n| format!("line {n}")).collect();
+        dialog.request["title"] = "Allow write?".into();
+        dialog.request["message"] = format!("{}\n\nAsk mode is on.", lines.join("\n")).into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
+        for _ in 0..40 {
+            assert_eq!(press(&mut dialog, &mut keys, b"\x1b[6~"), None);
+        }
+        assert_eq!(dialog.scroll + dialog.page, 40);
+        assert_eq!(dialog.index, 2);
+    }
 }
 
 #[cfg(test)]
@@ -3056,6 +3086,7 @@ mod typed_ahead_tests {
         assert!(typed_ahead(soon, Key::Enter));
         assert!(typed_ahead(soon, Key::Text('j')));
         assert!(!typed_ahead(soon, Key::Cancel));
+        assert!(!typed_ahead(soon, Key::Down));
         assert!(!typed_ahead(Duration::from_millis(600), Key::Enter));
     }
 }

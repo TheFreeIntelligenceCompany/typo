@@ -3084,9 +3084,7 @@ impl Live {
             "tool_execution_start" if generic_tool => {
                 if !id.is_empty() {
                     self.in_flight_tools.insert(id.to_owned());
-                    if compact_freepi {
-                        self.tool_args.insert(id.to_owned(), event["args"].clone());
-                    }
+                    self.tool_args.insert(id.to_owned(), event["args"].clone());
                     if let Some(name) = event["toolName"].as_str()
                         && let Some(label) = short_tool_label(name, &event["args"])
                     {
@@ -3122,11 +3120,7 @@ impl Live {
                 let was_parallel = self.in_flight_tools.len() > 1;
                 let started = !id.is_empty() && self.in_flight_tools.remove(id);
                 let stored_args = (!id.is_empty()).then(|| self.tool_args.remove(id)).flatten();
-                let args = if compact_freepi {
-                    stored_args.unwrap_or_else(|| event["args"].clone())
-                } else {
-                    event["args"].clone()
-                };
+                let args = stored_args.unwrap_or_else(|| event["args"].clone());
                 let name = event["toolName"].as_str().unwrap_or("tool");
                 let error = event["isError"] == true;
                 let call_label = if !id.is_empty() {
@@ -3453,6 +3447,23 @@ mod tests {
             let screen = send(&mut live, start("r6", "read", object! {path:"src/6.rs"}));
             assert!(screen.contains("src/5.rs · 2 lines") && screen.ends_with(" ● Read src/6.rs\n"), "{screen}");
         }
+    }
+
+    #[test]
+    fn a_result_never_lands_under_another_call() {
+        let mut live = Live::default();
+        let mut out = Vec::new();
+        for event in [
+            object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
+            object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
+            object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
+        ] {
+            live.render(&event, false, false, &Display::default(), &mut out).unwrap();
+        }
+        let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
+        let result = shown.find("Successfully wrote").unwrap();
+        let header = shown[..result].rfind('●').unwrap();
+        assert!(shown[header..result].contains("a.txt"), "{shown}");
     }
 
     #[test]

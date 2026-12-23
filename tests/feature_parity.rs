@@ -608,10 +608,10 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/freehand off\r")
         wait_for(b"Freehand mode OFF")
 
-        # 4. /tutorial -> /tutorial off (exact agent mode switch notices)
+        # 4. /tutorial needs a model, and says so instead of switching silently
         buf.clear()
         os.write(m, b"/tutorial\r")
-        wait_for(b"Agent mode: tutorial (builtin)")
+        wait_for(b"The tour needs a model.")
         buf.clear()
         os.write(m, b"/tutorial off\r")
         wait_for(b"Agent mode: default (off)")

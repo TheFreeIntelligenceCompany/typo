@@ -131,8 +131,9 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"/settings\r")
         wait_for(b"Settings")
+        buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[27;1:1u")
-        wait_for(b"Welcome to Typo!")
+        wait_for(b"Saved Ollama.")  # what was printed before stays
 
         # /clear resets session cleanly
         buf.clear()

@@ -17,6 +17,7 @@
 - **Fixed: a server you add cannot take the name of a provider Typo already knows.**
 - **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
 - **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
+- **Fixed: the arrow keys, `Home` and `End` move the cursor** in address, name and key fields.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

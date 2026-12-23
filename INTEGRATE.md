@@ -52,4 +52,4 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
 15. The provider list sits at the top of the screen while other dialogs keep their footer at the bottom. Use one place.
 16. Spelling: use American `color` in all product text.
 
-More may be appended below. The voice branch (`claude/voice-input`) is separate work: never merge it here.
+More may be appended below. The voice plan (`claude/voice-plan`) is separate work: never merge it here.

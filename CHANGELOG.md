@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/panel` no longer cuts the permission mode at 100 columns:** it reads `Run without asking`.
+
 - **The two hint rows in `/resume` and `/tree` are the same grey.**
 
 - **`/resume` marks the open session with `✓`.**

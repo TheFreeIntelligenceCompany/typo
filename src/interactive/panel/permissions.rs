@@ -10,7 +10,7 @@ pub(crate) const MODES: [PermissionMode; 4] =
 /// The mode in plain words, everywhere the same.
 pub(crate) fn sentence(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::Unrestricted => "Run everything without asking",
+        PermissionMode::Unrestricted => "Run without asking",
         PermissionMode::Ask => "Ask before edits and commands",
         PermissionMode::Auto => "Ask only when it looks risky",
         PermissionMode::ReadOnly => "Look only: no edits, no commands",

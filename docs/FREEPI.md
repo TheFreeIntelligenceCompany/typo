@@ -41,7 +41,7 @@ In an interactive FreePi session, ask for a short video and describe the subject
 
 Typo shows which balance the render will use, how many credits it costs and how many you have. Check whether the quote uses premium or purchased credits, then select **Render video** or **Cancel**. The submitted job has a price ceiling. An unattended prompt, print command or RPC client cannot approve a new video. Keep the job ID. You can wait for the result or continue working while Typo follows the job in the background.
 
-To collect an existing job after an interruption, ask Typo to use `resume_video` with its ID. This reads the existing job without submitting a second render. When it finishes, Typo saves the MP4 under `videos/` and shows the preview. If the service refunds a charge, the refund goes to premium credits even when the original charge used purchased credits. A timeout or cancellation of local polling does not cancel an already submitted job.
+To collect an existing job after an interruption, ask Typo to use `resume_video` with its ID. This reads the existing job without submitting a second render. When it finishes, Typo saves the MP4 under `videos/` and shows the preview. If the service refunds a charge, the refund goes to premium credits even when the original charge used purchased credits. A timeout or cancellation of local polling does not cancel an already submitted job. If `/new`, `/resume`, `/fork`, `/clone`, `/import` or a provider switch stops the background follow, Typo shows the job ID to use with `resume_video`.
 
 ## Privacy boundaries
 

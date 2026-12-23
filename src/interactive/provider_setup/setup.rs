@@ -141,8 +141,18 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         secret: false,
         options: false,
     };
+    // Another provider's name would put two look-alikes in every list.
+    let free = |typed: &str| {
+        match crate::provider_names::named(typed) {
+            Some(taken) if Some(taken) != crate::provider_names::named(current) => Err(format!(
+                "{} is a provider Typo already knows. Pick another name.",
+                crate::provider_names::display_name(taken)
+            )),
+            _ => endpoint::provider_id(typed).map(|_| ()),
+        }
+    };
     if !matches!(
-        field.read(&mut value, |s| endpoint::provider_id(s).map(|_| ()))?,
+        field.read(&mut value, free)?,
         Answer::Submit
     ) {
         return Ok(None);

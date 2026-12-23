@@ -121,3 +121,22 @@ fn a_fuzzy_edit_leaves_untouched_lines_alone() {
         "keep  \nsay \u{201c}hi\u{201d} \u{fb01} \u{bd}\nfoo \u{2014} bar\nchanged\nsay no\nend\t\n"
     );
 }
+
+#[test]
+fn settings_and_credentials_come_from_the_typo_agent_directory() {
+    let f = Fixture::new("agent-dir");
+    f.write("agent/auth.json", r#"{"x":{"type":"api_key","key":"k"}}"#);
+    f.write("agent/settings.json", r#"{"theme":"typo-theme"}"#);
+    let value = f.value(
+        r#"const settings = sdk.SettingsManager.create(process.cwd());
+        const theme = settings.getTheme();
+        settings.setTheme("light");
+        await settings.flush();
+        return {theme, key: sdk.readStoredCredential("x")?.key};"#,
+    );
+    assert_eq!(value["theme"], "typo-theme");
+    assert_eq!(value["key"], "k");
+    let saved = fs::read_to_string(f.path("agent/settings.json")).unwrap();
+    assert_eq!(json::parse(&saved).unwrap()["theme"], "light");
+    assert!(!f.path(".pi").exists());
+}

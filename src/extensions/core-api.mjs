@@ -265,7 +265,10 @@ function normalizeConfigPath(input) {
     return input.startsWith("file://") ? fileURLToPath(input) : input;
 }
 
+// The host has already resolved TYPO_AGENT_DIR and PI_CODING_AGENT_DIR.
 function getAgentDir() {
+    const hostDir = globalThis[Symbol.for("typo.agent-dir")];
+    if (hostDir) return normalizeConfigPath(hostDir);
     const envDir = process.env.PI_CODING_AGENT_DIR;
     return envDir ? normalizeConfigPath(envDir) : path.join(homedir(), ".pi", "agent");
 }

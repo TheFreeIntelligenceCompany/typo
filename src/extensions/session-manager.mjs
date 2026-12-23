@@ -55,10 +55,10 @@ function sessionResolvePath(input) {
 }
 
 function sessionAgentDir() {
-    const envDir = process.env.PI_CODING_AGENT_DIR;
-    if (envDir) return sessionNormalizePath(envDir);
     const hostDir = globalThis[Symbol.for("typo.agent-dir")];
     if (hostDir) return sessionNormalizePath(hostDir);
+    const envDir = process.env.PI_CODING_AGENT_DIR;
+    if (envDir) return sessionNormalizePath(envDir);
     return sessionPath.join(sessionHomedir(), ".pi", "agent");
 }
 

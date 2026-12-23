@@ -134,7 +134,7 @@ type HandleSessionAction<'a> = dyn FnMut(SessionAction) -> Result<Value, Error> 
 pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
     let manifest = fs::read_to_string(dir.join("package.json"))
         .ok()
-        .and_then(|s| json::parse(&s).ok());
+        .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok());
     if let Some(manifest) = manifest {
         let paths: Vec<_> = manifest["pi"]["extensions"]
             .members()

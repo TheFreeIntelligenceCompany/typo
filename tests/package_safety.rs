@@ -150,3 +150,23 @@ fn package_update_ignores_an_inherited_git_dir() {
     );
 }
 
+#[test]
+fn a_byte_order_mark_does_not_discard_the_package_manifest() {
+    let f = Fixture::new("bom");
+    f.write("pkg/package.json", "\u{feff}{\"pi\":{\"prompts\":[\"other\"]}}");
+    f.write("pkg/prompts/excluded.md", "no\n");
+    f.write("pkg/other/kept.md", "yes\n");
+    f.write("ext/package.json", "\u{feff}{\"pi\":{\"extensions\":[\"src/e.js\"]}}");
+    f.write(
+        "ext/src/e.js",
+        "export default (pi) => pi.registerCommand('from-manifest', {handler() {}});\n",
+    );
+    f.write("agent/settings.json", "{\"packages\":[\"../pkg\"]}");
+    let mut command = f.typo();
+    command.arg("-e").arg(f.path("ext"));
+    let names = f.command_names(command);
+    assert!(names.iter().any(|n| n == "kept"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "excluded"), "{names:?}");
+    assert!(names.iter().any(|n| n == "from-manifest"), "{names:?}");
+}
+

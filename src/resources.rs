@@ -1191,7 +1191,7 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     }
     // Plain settings also apply once trusted; without this line the prompt said
     // "Nothing in it that Typo would load" while asking for trust.
-    // Settings that choose or wrap a program run code, so they lead with the other
+    // Settings that choose or wrap a program, or load code, run code, so they lead with the other
     // code-running items instead of hiding in the plain list.
     const RUNS_CODE: [&str; 3] = ["shellCommandPrefix", "shellPath", "npmCommand"];
     // Packages and extension paths load code; entries that only disable do not.
@@ -1762,6 +1762,20 @@ mod tests {
             assert!(project_summary(&cwd)[0].0, "{folder} is listed as running code");
             fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    #[test]
+    fn settings_that_load_code_are_never_folded_into_the_and_more_list() {
+        let cwd = std::env::temp_dir().join(format!("typo-summary-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(cwd.join(".pi")).unwrap();
+        fs::write(
+            cwd.join(".pi/settings.json"),
+            r#"{"theme":"dark","retry":{},"compaction":{},"terminal":{},"packages":["npm:x"],"extensions":["x.ts"]}"#,
+        )
+        .unwrap();
+        let summary = project_summary(&cwd);
+        assert_eq!(summary[0], (true, "settings that run commands (packages, extensions)".to_owned()), "{summary:?}");
+        fs::remove_dir_all(&cwd).unwrap();
     }
 
     #[test]

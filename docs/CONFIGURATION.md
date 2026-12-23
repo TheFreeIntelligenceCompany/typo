@@ -57,6 +57,12 @@ Package commands (`typo list`, `typo remove`) keep working when a configured pac
 
 Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values is rejected.
 
+The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there.
+
+A project `sessionDir` is stricter: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
+
+At startup a legacy `commands/` directory is renamed to `prompts/`. For the project this happens before trust, so it is skipped when `.pi` or `.pi/commands` is a symlink.
+
 ## `settings.json`
 
 Common settings:
@@ -319,7 +325,11 @@ typo secret run GITHUB_TOKEN -- gh api user   # put it in a command's environmen
 typo secret rm GITHUB_TOKEN
 ```
 
-Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
+At the hidden prompt, Enter or Ctrl+D finishes, Backspace deletes a character, Ctrl+U clears the line and Ctrl+C cancels at once. Values of any length are kept whole. The prompt takes one line: pasting several (a PEM key, say) stores nothing and reads all of them, so none reaches your shell; use `--stdin` or `--clipboard` for those.
+
+Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. If `secrets.json` is a symlink (a dotfiles folder, say), the link is kept and its target is written; a link to a missing file is an error. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
+
+Vault values that show up in the output of a tool, or of a `!command` (or RPC `bash`) run by you, are replaced by `[secret NAME]` before the output is saved and sent to the model; what you see live on screen is unchanged. Values under 8 characters are left alone.
 
 The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unrestricted` included, and cannot run `typo secret get` (see the credential-file notes under Tool Permissions for what the shell check covers); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
 

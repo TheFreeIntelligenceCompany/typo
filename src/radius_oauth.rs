@@ -315,6 +315,24 @@ mod interactive {
         );
     }
 
+    /// The address the system opens for a device sign-in. A gateway must not
+    /// be able to launch a local file or another application's handler.
+    fn verification_url(raw: &str) -> Result<Url, Error> {
+        Url::parse(raw)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "https" | "http"))
+            .ok_or_else(|| "Untrusted verification URI in Radius OAuth response".into())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn radius_device_sign_in_only_opens_web_addresses() {
+        assert!(verification_url("https://accounts.invalid/device").is_ok());
+        for raw in ["file:///tmp/x", "vscode://command/run", "javascript:alert(1)"] {
+            assert!(verification_url(raw).is_err(), "{raw}");
+        }
+    }
+
     fn device(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
         let device = checked(request(
             gateway,
@@ -327,7 +345,7 @@ mod interactive {
             .chars()
             .filter(|c| !c.is_control())
             .collect::<String>();
-        let url = Url::parse(required(&device, "verification_uri")?)?;
+        let url = verification_url(required(&device, "verification_uri")?)?;
         let expires = device["expires_in"]
             .as_u64()
             .filter(|n| *n > 0)

@@ -254,3 +254,14 @@ fn a_settings_file_that_is_a_device_is_rejected() {
     assert!(!errors.contains("out of memory"), "{errors}");
 }
 
+#[test]
+fn a_symlinked_project_directory_is_not_migrated_before_trust() {
+    let f = Fixture::new("linked-pi");
+    f.write("victim/commands/mine.md", "mine\n");
+    std::os::unix::fs::symlink(f.path("victim"), f.path("work/.pi")).unwrap();
+    let mut command = f.typo();
+    command.arg("--no-approve");
+    f.commands(command);
+    assert!(f.path("victim/commands/mine.md").exists());
+    assert!(!f.path("victim/prompts").exists());
+}

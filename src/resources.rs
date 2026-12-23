@@ -299,6 +299,12 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
         let Some(directory) = directory else { continue };
         let commands = directory.join("commands");
         let prompts = directory.join("prompts");
+        // This runs before the trust decision, so a repository's link must not
+        // lead the rename outside the project.
+        let linked = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+        if label == "Project" && (linked(&directory) || linked(&commands)) {
+            continue;
+        }
         if !commands.exists() || prompts.exists() {
             continue;
         }

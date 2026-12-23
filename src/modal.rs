@@ -348,10 +348,11 @@ pub(crate) fn search(query: &str, width: usize) -> String {
 }
 
 pub(crate) fn search_with(query: &str, hint: &str, width: usize) -> String {
-    let room = width.saturating_sub("Search:  ".len()).max(1);
+    let room = width.saturating_sub("> Search:  ".len()).max(1);
     let shown = tail_ellipsis(&crate::session_list::clean(query), room);
     let ghost = if query.is_empty() { canvas::dim(hint) } else { String::new() };
-    format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
+    // Every text field starts with `›` (rule 14).
+    format!("{} {}{shown}\x1b[7m \x1b[27m{ghost}", canvas::accent("›"), canvas::muted("Search: "))
 }
 
 /// Plain text wrapped to the box and styled row by row. Control characters in it

@@ -35,5 +35,5 @@ They come from watching first-time users (December 2026). Check a new or changed
     the turn says so in the question. Only writing counts as typing, not a cursor key or a shortcut.
 14. **One layout.** Header rows (explanation, tabs, search), one blank row, then the list; extra keys
     and status below. Text a person must read to decide wraps and is never cut. A long path loses its
-    start, so the folder's name stays. Every text field starts with `›`. Text has a contrast of at
+    start, so the folder's name stays. Every text field, a search line included, starts with `›`. Text has a contrast of at
     least 4.5 in every bundled theme. Check at 60x18, 80x24, 100x30 and 120x36.

@@ -1211,7 +1211,7 @@ mod tests {
         let lines = plain(&footer, 400);
         crate::background_shells::manager().stop(&job.id).unwrap();
         let shown = lines.join("\n");
-        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background shell"] {
+        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
             assert!(shown.contains(name), "{name}: {shown:?}");
         }
         assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");

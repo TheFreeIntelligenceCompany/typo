@@ -1112,7 +1112,9 @@ pub fn image_fallback_in(
 ) -> String {
     let mut parts = Vec::new();
     if let Some(filename) = filename.filter(|name| !name.is_empty()) {
-        let display = shorten_image_path(filename);
+        // Both labels can come from a tool or MCP server and are printed as text.
+        // The URL below is safe: `file_url` percent-encodes control characters.
+        let display = crate::interactive::strip_ansi_and_controls(&shorten_image_path(filename), false);
         let absolute = std::path::Path::new(filename).is_absolute();
         if get_capabilities_in(env, None).hyperlinks && absolute {
             match file_url(filename) {
@@ -1123,6 +1125,7 @@ pub fn image_fallback_in(
             parts.push(display);
         }
     }
+    let mime_type = crate::interactive::strip_ansi_and_controls(mime_type, false);
     parts.push(format!("[{mime_type}]"));
     if let Some(dimensions) = dimensions {
         parts.push(format!("{}x{}", dimensions.width_px, dimensions.height_px));
@@ -1442,6 +1445,18 @@ mod tests {
             }
             assert!(render_image_with("iVBORw0KGgo+/=", dimensions, &options, protocol).is_some());
         }
+    }
+
+    #[test]
+    fn image_fallback_strips_escape_sequences_from_its_labels() {
+        let env: EnvLookup<'_> = &|_| None;
+        let fallback = image_fallback_in(
+            env,
+            "image/png\x1b]52;c;aGk=\x07\u{9d}52;c;aGk=\x07",
+            None,
+            Some("shot\x1b]52;c;aGk=\x07.png"),
+        );
+        assert_eq!(fallback, "[Image: shot.png [image/png]]");
     }
 
     fn text(value: &JsonValue) -> &str {

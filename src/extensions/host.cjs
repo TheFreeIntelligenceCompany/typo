@@ -6,7 +6,10 @@ const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { createInterface } = require("node:readline");
 const { isDeepStrictEqual } = require("node:util");
-const write = process.stdout.write.bind(process.stdout);
+// Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
+// starts with a record separator, which JSON text never contains unescaped.
+const rawWrite = process.stdout.write.bind(process.stdout);
+const write = frame => rawWrite("\x1e" + frame);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();

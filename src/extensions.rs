@@ -302,6 +302,30 @@ struct RequestRoute {
 
 type Routes = Arc<Mutex<Option<HashMap<u64, RequestRoute>>>>;
 
+/// Fail whatever waits for a frame that could not be parsed, such as one nested
+/// beyond the parser's depth limit.
+fn reject_frame(
+    line: &str,
+    routes: &Routes,
+    hook_replies: &Mutex<HashMap<u64, SyncSender<Value>>>,
+    hook_streams: &Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+) {
+    let number = |key: &str| -> Option<u64> {
+        let rest = &line[line.find(key)? + key.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit())?;
+        rest[..end].parse().ok()
+    };
+    // Ids lead the frame, so they are read without parsing the rest.
+    if line.starts_with("{\"requestId\":")
+        && let Some(id) = number("\"requestId\":")
+        && let Some(route) = routes.lock().unwrap().as_ref().and_then(|m| m.get(&id))
+    {
+        let _ = route.replies.send(object! {requestId:id,error:"Extension data could not be read: it is nested too deeply or is not valid JSON"});
+    } else if let Some(id) = number("\"hookId\":") {
+        hook_replies.lock().unwrap().remove(&id);
+        hook_streams.lock().unwrap().remove(&id);
+    }
+}
 
 #[derive(PartialEq)]
 struct RegistryVersion {
@@ -972,9 +996,26 @@ eval(source.toString('utf8'));"#,
         let faux_writer = Arc::clone(&input);
         std::thread::spawn(move || {
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(mut frame) = json::parse(&line) else {
+            let mut output = BufReader::new(stdout);
+            let mut bytes = Vec::new();
+            loop {
+                bytes.clear();
+                if !matches!(output.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
                     break;
+                }
+                // Anything before the frame marker is stray output.
+                let marker = bytes.iter().rposition(|&byte| byte == 0x1e);
+                let noise = &bytes[..marker.unwrap_or(bytes.len())];
+                if !noise.is_empty() {
+                    let _ = std::io::stderr().write_all(noise);
+                }
+                let Some(marker) = marker else { continue };
+                let Ok(line) = std::str::from_utf8(&bytes[marker + 1..]) else {
+                    continue;
+                };
+                let Ok(mut frame) = json::parse(line.trim_end()) else {
+                    reject_frame(line, &reader, &hook_reader, &hook_stream_reader);
+                    continue;
                 };
                 if frame["workingStatus"].is_object() {
                     #[cfg(any(unix, windows))]

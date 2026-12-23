@@ -171,6 +171,36 @@ fn a_handler_that_throws_nothing_does_not_end_the_host() {
 }
 
 #[test]
+fn output_written_past_the_console_does_not_end_the_host() {
+    let mut c = Client::new(
+        "stdout",
+        r#"pi.registerCommand("noisy", {handler: async () => {
+            execSync("echo line; printf partial", {stdio: "inherit"});
+            fs.writeSync(1, "raw");
+        }});"#,
+    );
+    assert_eq!(c.command("noisy")["success"], true);
+    c.ping();
+}
+
+#[test]
+fn a_value_nested_too_deeply_fails_only_its_own_request() {
+    let mut c = Client::new(
+        "depth",
+        r#"pi.registerCommand("deep", {handler: async () => {
+            let value = {};
+            for (let i = 0; i < 600; i++) value = {value};
+            pi.appendEntry("tree", value);
+        }});"#,
+    );
+    c.send(object! {type:"prompt",id:"deep",message:"/deep"});
+    c.until("the failed request", |f| {
+        f["type"] == "extension_error" || (f["id"] == "deep" && f["success"] == false)
+    });
+    c.ping();
+}
+
+#[test]
 fn killing_typo_does_not_orphan_the_host() {
     let mut c = Client::new(
         "orphan",

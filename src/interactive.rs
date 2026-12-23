@@ -2720,6 +2720,15 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
+    // Failed attempts that were tried again say nothing: only the last one is shown.
+    let retried: std::collections::HashSet<*const Value> = {
+        let messages: Vec<&Value> = entries.iter().map(|entry| &entry["message"]).filter(|m| m["role"].is_string()).collect();
+        messages
+            .windows(2)
+            .filter(|pair| transcript::retried(pair[0], Some(pair[1])))
+            .map(|pair| std::ptr::from_ref(pair[0]))
+            .collect()
+    };
     for entry in entries {
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
@@ -2743,6 +2752,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             continue;
         }
         let message = &entry["message"];
+        if retried.contains(&std::ptr::from_ref(message)) && message["content"].members().all(|block| block["type"] == "text" && block["text"].as_str().unwrap_or("").is_empty()) {
+            continue;
+        }
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }

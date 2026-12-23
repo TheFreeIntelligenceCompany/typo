@@ -225,6 +225,13 @@ pub(crate) fn notice_block(text: &str) -> String {
             }
             let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
             let first = if lead.is_empty() { " " } else { lead };
+            // A coloured line wraps with its colour, inside the same margin.
+            if line.contains('\x1b') && crate::width::visible_width(line) + 1 > width {
+                return crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(1))
+                    .into_iter()
+                    .map(|row| format!(" {row}"))
+                    .collect();
+            }
             if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
                 return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
             }
@@ -5865,6 +5872,10 @@ mod help_layout_tests {
     /// instead of running past the terminal edge.
     #[test]
     fn notice_block_indents_and_wraps_long_paths() {
+        let long = format!("\x1b[32m{}\x1b[39m", "word ".repeat(terminal_width() / 2));
+        for row in notice_block(&long).lines() {
+            assert!(row.starts_with(' ') && crate::width::visible_width(row) < terminal_width(), "{row:?}");
+        }
         let width = terminal_width();
         let path = format!("/{}", "segment/".repeat(width / 4));
         let block = notice_block(&format!("Session Info\n\nFile: {path}\n  Cached: 1"));

@@ -207,13 +207,20 @@ impl PermissionRule {
             {
                 return false;
             }
-            let candidate = arguments["path"]
-                .as_str()
-                .or_else(|| arguments["file_path"].as_str())
-                .unwrap_or("");
-            if candidate.is_empty()
-                || !alternatives(pat).iter().any(|pat| path_rule_matches(tool_name, pat, candidate, cwd, allow))
-            {
+            let candidates = path_arguments(arguments);
+            let covers = |(candidate, text): &(String, bool)| {
+                // Only a path given as text can be approved; a number still names a file to deny.
+                (*text || !allow)
+                    && !candidate.is_empty()
+                    && alternatives(pat).iter().any(|pat| path_rule_matches(tool_name, pat, candidate, cwd, allow))
+            };
+            // `deny` and `ask` need one path to match; `allow` must cover every one of them.
+            let matched = if allow {
+                !candidates.is_empty() && candidates.iter().all(covers)
+            } else {
+                candidates.iter().any(covers)
+            };
+            if !matched {
                 return false;
             }
         }
@@ -228,6 +235,27 @@ impl PermissionRule {
         }
         true
     }
+}
+
+/// Every file a call names, and whether each was given as text. The tools turn numbers and
+/// booleans into text before opening, and the media tools take several files.
+fn path_arguments(arguments: &Value) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut add = |value: &Value| {
+        if let Some(text) = value.as_str() {
+            found.push((text.to_owned(), true));
+        } else if !value.is_null() && !value.is_array() && !value.is_object() {
+            found.push((value.dump(), false));
+        }
+    };
+    add(if arguments["path"].is_null() { &arguments["file_path"] } else { &arguments["path"] });
+    for key in ["local_path", "image_path", "start_image", "end_image"] {
+        add(&arguments[key]);
+    }
+    for key in ["paths", "reference_images", "reference_videos"] {
+        arguments[key].members().for_each(&mut add);
+    }
+    found
 }
 
 /// The other names a call answers to for `deny` and `ask` rules and for hooks:
@@ -2236,6 +2264,23 @@ mod tests {
             assert!(!rule.matches_in("write", &json::object! {path:path}, &cwd, true), "{path}");
         }
         assert!(rule.matches_in("write", &json::object! {path:"@x"}, &cwd, true));
+    }
+
+    #[test]
+    fn path_rules_see_numeric_paths_and_every_media_file() {
+        let cwd = std::path::Path::new("/repo");
+        let rule = |path: &str| super::PermissionRule::from_json(&json::object! {path:path}).unwrap();
+        assert!(rule("1").matches_in("write", &json::object! {path:1}, cwd, false));
+        assert!(!rule("src/**").matches_in("write", &json::object! {path:1, file_path:"src/a"}, cwd, true));
+        for call in [
+            json::object! {paths:["ok.png", "private/a.png"]},
+            json::object! {reference_images:["private/a.png"]},
+            json::object! {start_image:"private/a.png"},
+        ] {
+            assert!(rule("private/**").matches_in("create_video", &call, cwd, false), "{call}");
+        }
+        let mixed = json::object! {paths:["src/a.png", "private/a.png"]};
+        assert!(!rule("src/**").matches_in("preview_media", &mixed, cwd, true));
     }
 
     #[test]

@@ -566,11 +566,11 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/settings\r")
         wait_for(b"Idle compaction")
         os.write(m, b"idle compaction")
-        wait_for(b"Idle compaction true")
+        wait_for(b"Idle compaction on")
         for value in (False, True):
             buf.clear()
             os.write(m, b"\r")
-            wait_for(b"Idle compaction " + str(value).lower().encode())
+            wait_for(b"Idle compaction " + (b"on" if value else b"off"))
             saved = json.loads((agent / "settings.json").read_text())
             assert saved["idleCompaction"] is value
             assert saved.get("compaction", {}).get("enabled", True) is True

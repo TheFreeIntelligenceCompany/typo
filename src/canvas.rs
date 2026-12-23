@@ -241,8 +241,13 @@ pub(crate) fn reset_seq() -> String {
 }
 
 /// Clear screen while filling every cell with the active canvas background/foreground.
+/// `ESC[2J` would also delete the images the terminal holds (Ghostty, Kitty), and the
+/// next repaint only places them again. So take images off the screen, keep their data,
+/// and erase from the top down.
 pub(crate) fn clear_screen_seq() -> String {
-    format!("{}\x1b[H\x1b[2J", reset_seq())
+    use crate::terminal_image::{ImageProtocol, delete_all_kitty_placements, get_capabilities};
+    let images = if get_capabilities().images == Some(ImageProtocol::Kitty) { delete_all_kitty_placements() } else { String::new() };
+    format!("{images}{}\x1b[H\x1b[J", reset_seq())
 }
 
 /// Ensure a rendered line preserves the active full-screen canvas background

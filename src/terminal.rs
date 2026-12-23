@@ -812,7 +812,15 @@ impl Terminal {
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
             crate::modal::forget();
+            crate::terminal_image::uploads_lost();
             write!(self.output, "\x1b[?1049h")?;
+        }
+        if parent == Some(Mode::FullscreenEditor)
+            && crate::terminal_image::get_capabilities().images == Some(crate::terminal_image::ImageProtocol::Kitty)
+        {
+            // Images draw over text, so they would cover this dialog. The view below
+            // places them again when it repaints.
+            write!(self.output, "{}", crate::terminal_image::delete_all_kitty_placements())?;
         }
         if self.mode == Mode::FullscreenEditor {
             // The fullscreen renderer paints absolute rows that can end exactly
@@ -883,6 +891,7 @@ impl Terminal {
                     #[cfg(not(unix))]
                     let input: Result<(), Error> = Ok(());
                     let screen = if alternate {
+                        crate::terminal_image::uploads_lost();
                         write!(self.output, "\x1b[?1049h").map_err(Error::from)
                     } else {
                         Ok(())
@@ -1921,7 +1930,7 @@ impl Terminal {
                 }
                 (Some(Mode::TreeSelector), _) => {
                     crate::modal::forget();
-                    "\x1b[2J\x1b[H\x1b[?2004h"
+                    "\x1b[H\x1b[J\x1b[?2004h"
                 }
                 _ => "\x1b[?2004h",
             };

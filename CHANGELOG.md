@@ -4,6 +4,7 @@
 
 - **Changed: a shorter start.** Typo no longer lists your context files, skills and prompts when it opens. To bring the lists back, set `/settings` → Quiet startup to `false`, or start with `--verbose`.
 - **New: the Freepi look.** `/theme freepi` (night) and `/theme freepi-day` (white) give each subagent its own bot, which moves while it works and sleeps while it waits. The top is one small header with the Freepi logo: the real image in terminals that show images (Ghostty, Kitty, WezTerm, Warp), blocks in other full-colour terminals, and `›π` in small windows or with limited colour. Each release opens with one full-colour card. `/card` shows the cards again.
+- **Fixed: images stay on screen.** Pictures no longer disappear after you close `/model`, `/settings` or another dialog, or return from an external editor. An image with text beside it is now cropped as it scrolls instead of vanishing.
 
 ## 0.1.25
 

@@ -2633,7 +2633,7 @@ impl Editor {
             input,
             |editor, _, _, _| {
                 // An external editor may have left its own screen behind.
-                write!(editor.term.output, "\x1b[H\x1b[2J")?;
+                write!(editor.term.output, "{}", crate::canvas::clear_screen_seq())?;
                 crate::modal::forget();
                 Ok(Vec::new())
             },

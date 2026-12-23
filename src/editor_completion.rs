@@ -232,6 +232,13 @@ impl Catalog {
         Self { cwd, limit: 5, ..Self::default() }
     }
 
+    /// The same, with one slash command to complete.
+    #[cfg(test)]
+    pub(crate) fn with_command(mut self, name: &str) -> Self {
+        self.entries.push((name.into(), String::new()));
+        self
+    }
+
     pub fn load(agent: &Agent) -> Self {
         let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
         let shown = |name: &str| match name {
@@ -1034,10 +1041,20 @@ impl Menu {
     pub fn should_apply(&self) -> bool {
         self.auto_apply && self.result["items"].len() == 1
     }
-    pub fn submit_after_apply(&self) -> bool {
-        self.result["prefix"]
-            .as_str()
-            .is_some_and(|p| p.starts_with('/'))
+    /// Whether Enter on this completion also submits the draft, given the
+    /// draft before the cursor: it does for a slash command's name or argument
+    /// in a one-line draft. A path also begins with `/`, and so may a message.
+    pub fn submit_after_apply(&self, before: &str) -> bool {
+        let line = before.trim_start();
+        let (Some(prefix), Some(command)) = (self.result["prefix"].as_str(), line.strip_prefix('/'))
+        else {
+            return false;
+        };
+        !before.contains('\n')
+            && (line == prefix.trim_start()
+                || command.split_once(' ').is_some_and(|(name, argument)| {
+                    !name.contains('/') && !prefix.starts_with('@') && argument == prefix
+                }))
     }
     pub fn visible(&self) -> bool {
         !self.result["items"].is_empty()

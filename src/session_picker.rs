@@ -2381,7 +2381,15 @@ pub fn select(
                         Session::load(path.clone()).and_then(|mut s| s.rename(&name))
                     };
                     match result {
-                        Ok(()) => items = scan(args, all)?,
+                        Ok(()) => {
+                            let renamed = path.clone();
+                            items = scan(args, all)?;
+                            // The new name can rank elsewhere; Enter must still open this one.
+                            selected = rows(&items, &filter)
+                                .iter()
+                                .position(|&(i, _)| items[i].path == renamed)
+                                .unwrap_or(selected);
+                        }
                         Err(e) => status = e.to_string(),
                     }
                 }

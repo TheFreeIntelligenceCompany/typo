@@ -743,7 +743,9 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
         } else {
             "Turn on"
         };
-        let login_label = if probe.installed {
+        let login_label = if probe.auth == crate::harness::HarnessAuthState::Ready {
+            format!("Sign in again with `{}`", spec.login_hint())
+        } else if probe.installed {
             format!("Sign in with `{}`", spec.login_hint())
         } else {
             "Check again".to_owned()

@@ -44,10 +44,10 @@ pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
             if let Ok(parsed) = json::parse(&out.stdout) {
                 let logged_in = parsed["loggedIn"].as_bool().unwrap_or(out.success());
                 if logged_in {
-                    let method = parsed["authMethod"]
+                    // `oauth_token` and friends are the CLI's words, not a person's.
+                    let method = parsed["subscriptionType"]
                         .as_str()
-                        .or_else(|| parsed["subscriptionType"].as_str())
-                        .unwrap_or("claude.ai");
+                        .map_or_else(|| "Signed in.".to_owned(), |plan| format!("Signed in ({plan} plan)."));
                     return HarnessProbeResult {
                         id: spec.id.clone(),
                         display_name: spec.display_name.clone(),
@@ -56,7 +56,7 @@ pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
                         installed: true,
                         version: Some(first_line(&ver)),
                         auth: HarnessAuthState::Ready,
-                        auth_detail: method.to_owned(),
+                        auth_detail: method,
                         enabled: spec.enabled,
                         login_hint: spec.login_hint(),
                     };

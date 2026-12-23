@@ -774,7 +774,7 @@ pub(super) fn login_account(
     login_with_method(agent, args, reference, sink, true)
 }
 
-const CLAUDE_CODE_NOTE: &str = "Claude Code uses your Claude subscription. Turn it on here, then ask Typo to give work to a claude agent.";
+const CLAUDE_CODE_NOTE: &str = "A subscription cannot power Typo's own chat; for that, go back and use an API key. Here, a chat model can hand tasks to Claude Code.";
 
 fn account_alias(reference: &str) -> Option<&'static str> {
     match reference.trim().to_ascii_lowercase().as_str() {
@@ -977,9 +977,9 @@ fn login_with_method(
             true
         } else if p.id == "anthropic" && !account_only && !custom_oauth.iter().any(|custom| custom == &p.id) {
             asked = true;
-            let options = ["Use my Claude subscription, through Claude Code", "Use an API key"].map(str::to_owned);
+            let options = ["Use an API key, to chat with Claude", "My Claude subscription, for tasks only"].map(str::to_owned);
             match select_provider("Connect Claude", &options, "")? {
-                Some(0) => {
+                Some(1) => {
                     let _esc = crate::modal::esc_says("back");
                     super::provider_setup::manage_harnesses(agent, CLAUDE_CODE_NOTE)?;
                     continue;

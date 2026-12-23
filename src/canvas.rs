@@ -430,6 +430,8 @@ mod tests {
                 ("success", 4.5, true),
                 ("warning", 4.5, false),
                 ("error", 4.5, false),
+                ("dim", 4.5, false),
+                ("bashMode", 4.5, false),
             ] {
                 for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {
                     let ratio = contrast(&token(key), background);

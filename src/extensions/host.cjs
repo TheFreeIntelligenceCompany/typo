@@ -4774,4 +4774,7 @@ function logUncaught(error) {
 }
 process.on("uncaughtException", logUncaught);
 process.on("unhandledRejection", logUncaught);
-createInterface({input:process.stdin, crlfDelay:Infinity}).on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))));
+createInterface({input:process.stdin, crlfDelay:Infinity})
+    .on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))))
+    // Typo closed the pipe or died; a live timer would otherwise keep Node running.
+    .on("close", () => process.exit(0));

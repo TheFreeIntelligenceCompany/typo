@@ -55,6 +55,8 @@ The trust prompt lists what the folder would load, items that run code first. Pr
 
 A project `sessionDir` is stricter: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
 
+At startup a legacy `commands/` directory is renamed to `prompts/`. For the project this happens before trust, so it is skipped when `.pi` or `.pi/commands` is a symlink.
+
 ## `settings.json`
 
 Common settings:

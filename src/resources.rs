@@ -282,6 +282,10 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
         let Some(directory) = directory else { continue };
         let commands = directory.join("commands");
         let prompts = directory.join("prompts");
+        // This runs before trust: a linked project folder would rename directories elsewhere.
+        if label == "Project" && (directory.is_symlink() || commands.is_symlink()) {
+            continue;
+        }
         if !commands.exists() || prompts.exists() {
             continue;
         }

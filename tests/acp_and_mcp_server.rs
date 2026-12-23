@@ -862,3 +862,240 @@ print("data: [DONE]\n")
     drop(mcp_in);
     assert!(mcp.wait().unwrap().success());
 }
+
+#[test]
+fn acp_server_keeps_reading_requests_while_a_turn_holds_the_agent() {
+    let env = TempEnv::new("acp-busy-turn");
+    env.write_mock_models();
+    // A provider that never answers: the kernel completes the TCP handshake and
+    // the turn's curl then waits forever, holding the session's agent.
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let models = env.agent_dir.join("models.json");
+    let text = fs::read_to_string(&models).unwrap().replace(
+        "https://local.test",
+        &format!("http://{}", provider.local_addr().unwrap()),
+    );
+    fs::write(&models, text).unwrap();
+
+    let mut child = env
+        .typo_cmd()
+        .args(["acp", "--offline", "--no-extensions", "--no-session", "--model", "local/mock-a"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            let _ = tx.send(json::parse(&line).expect("valid jsonrpc line"));
+        }
+    });
+    let mut reply = |id: u64| loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+            Ok(msg) if msg["id"].as_u64() == Some(id) => break msg,
+            Ok(_) => {}
+            Err(e) => {
+                let _ = child.kill();
+                panic!("no response to id={id}: {e}");
+            }
+        }
+    };
+    let cwd = env.work_dir.to_string_lossy().into_owned();
+    let mut request = |id: u64, method: &str, params: Value| {
+        send_json(
+            &mut stdin,
+            &object! { jsonrpc: "2.0", id: id, method: method, params: params },
+        );
+    };
+
+    request(1, "session/new", object! { cwd: cwd.as_str() });
+    let sid = reply(1)["result"]["sessionId"].as_str().unwrap().to_owned();
+    let sid = sid.as_str();
+    request(2, "session/prompt", object! { sessionId: sid, prompt: "hang" });
+    let _turn = provider.accept().unwrap();
+
+    request(3, "session/list", object! {});
+    let listed = reply(3);
+    assert!(
+        listed["result"]["sessions"].members().any(|s| s["sessionId"] == sid),
+        "{listed}"
+    );
+    request(4, "session/load", object! { sessionId: sid });
+    assert_eq!(reply(4)["result"]["sessionId"], sid);
+    for (id, method, params) in [
+        (5, "session/set_mode", object! { sessionId: sid, modeId: "read-only" }),
+        (6, "session/set_model", object! { sessionId: sid, modelId: "local/mock-b" }),
+        (7, "session/set_config_option", object! { sessionId: sid, configId: "mode", value: "auto" }),
+    ] {
+        request(id, method, params);
+        let refused = reply(id);
+        assert_eq!(refused["error"]["code"], -32000, "{method}: {refused}");
+    }
+    request(8, "session/cancel", object! { sessionId: sid });
+    assert_eq!(reply(2)["result"]["stopReason"], "cancelled");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+/// Run `typo mcp serve`, send every request, close stdin and collect the replies.
+fn mcp_exchange(env: &TempEnv, args: &[&str], requests: &[Value]) -> Vec<Value> {
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for request in requests {
+        send_json(&mut stdin, request);
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).expect("valid jsonrpc line"))
+        .collect()
+}
+
+#[test]
+fn mcp_session_reads_never_write_to_the_named_file() {
+    let env = TempEnv::new("mcp-read-only-session");
+    let empty = env.work_dir.join("__init__.py");
+    fs::write(&empty, "").unwrap();
+    let path = empty.to_string_lossy().into_owned();
+    let replies = mcp_exchange(
+        &env,
+        &["--read-only"],
+        &[
+            object! { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+                name: "typo_sessions", arguments: { action: "read", session_id: path.as_str() }
+            } },
+            object! { jsonrpc: "2.0", id: 2, method: "resources/read", params: {
+                uri: format!("typo://session/{path}")
+            } },
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(replies[1]["error"].is_object(), "{replies:?}");
+    assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+}
+
+#[test]
+fn mcp_serve_cancels_a_running_tool_call_and_answers_ping_during_it() {
+    let env = TempEnv::new("mcp-cancel");
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline", "--permission-mode", "unrestricted"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+    let bash = |id: u64, command: &str| {
+        object! { jsonrpc: "2.0", id: id, method: "tools/call", params: {
+            name: "bash", arguments: { command: command }
+        } }
+    };
+    let wait_for = |name: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !env.work_dir.join(name).exists() {
+            assert!(std::time::Instant::now() < deadline, "{name} never appeared");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let started = std::time::Instant::now();
+    send_json(&mut stdin, &bash(1, "touch started; sleep 30; touch marker"));
+    wait_for("started");
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 2, method: "ping" });
+    assert!(read_until_id(&mut reader, 2, &mut notes)["error"].is_null());
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    );
+    send_json(&mut stdin, &bash(3, "echo after"));
+    assert_eq!(read_until_id(&mut reader, 3, &mut notes)["result"]["isError"], false);
+    assert!(
+        !notes.iter().any(|n| n["id"] == 1),
+        "a cancelled request gets no response: {notes:?}"
+    );
+
+    // Closing stdin stops the call that is still running.
+    send_json(&mut stdin, &bash(4, "touch started-2; sleep 30; touch marker"));
+    wait_for("started-2");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(!env.work_dir.join("marker").exists());
+}
+
+#[test]
+fn mcp_typo_prompt_rejects_overrides_it_cannot_apply() {
+    let env = TempEnv::new("mcp-bad-override");
+    env.write_mock_models();
+    // The configured provider refuses connections: a turn that runs anyway
+    // reports a connection failure rather than the override.
+    let models = env.agent_dir.join("models.json");
+    let text = fs::read_to_string(&models)
+        .unwrap()
+        .replace("https://local.test", "http://127.0.0.1:9");
+    fs::write(&models, text).unwrap();
+    let call = |id: u64, key: &str, value: &str| {
+        let mut arguments = object! { prompt: "hi" };
+        arguments[key] = value.into();
+        object! { jsonrpc: "2.0", id: id, method: "tools/call", params: {
+            name: "typo_prompt", arguments: arguments
+        } }
+    };
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+    for (id, key, value) in [(1, "model", "nope/nope"), (2, "thinking", "enormous")] {
+        send_json(&mut stdin, &call(id, key, value));
+        let reply = read_until_id(&mut reader, id, &mut notes);
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(text.contains(value), "{reply}");
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_non_utf8_line_does_not_end_the_acp_or_mcp_server() {
+    let env = TempEnv::new("non-utf8");
+    for args in [&["acp", "--offline", "--no-extensions"][..], &["mcp", "serve", "--offline"]] {
+        let mut child = env
+            .typo_cmd()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        stdin.write_all(b"{\"text\":\"\xff\"}\n").unwrap();
+        send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 1, method: "ping" });
+        let reply = read_until_id(&mut reader, 1, &mut Vec::new());
+        assert!(reply["error"].is_null(), "{args:?}: {reply}");
+        drop(stdin);
+        assert!(child.wait().unwrap().success(), "{args:?}");
+    }
+}

@@ -1009,7 +1009,10 @@ impl Server {
                 sink.channel = Some(self.sender.clone());
                 sink.cancel = self.cancel.clone();
                 sink.queue = Some(self.queue.clone());
-                agent.reload(&args, &sink)?;
+                if let Err(error) = agent.reload(&args, &sink) {
+                    self.agent = Some(agent);
+                    return Err(error);
+                }
                 self.bind_preserving(agent, seq)?;
                 return Ok(object! {"__piStale":true});
             }

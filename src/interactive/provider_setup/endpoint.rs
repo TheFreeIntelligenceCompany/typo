@@ -237,6 +237,15 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
     })
 }
 
+/// Whether `typed`, read as `parsed`, says which format the server speaks. A plain address
+/// reads as Chat Completions only because nothing else was said.
+pub(super) fn names_format(typed: &str, parsed: &Endpoint) -> bool {
+    let path = typed.trim().trim_matches(['\'', '"']).trim_end_matches('/').to_ascii_lowercase();
+    parsed.api != OPENAI
+        || builtin(typed.trim()).is_some()
+        || ["/chat/completions", "/api/chat", "/api/tags", "/api/generate"].iter().any(|end| path.ends_with(end))
+}
+
 /// `http//host`, `https:/host` or `http:host`, written out the way it was meant.
 fn broken_scheme(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();

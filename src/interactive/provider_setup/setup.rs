@@ -160,7 +160,8 @@ fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
     Ok(select_provider(title, &items, "")?.map(|index| FORMATS[index].0))
 }
 
-fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
+/// `keep_format`: the format is a saved provider's, so a new address that names none keeps it.
+fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> Result<(), Error> {
     let shown = name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
     let choices = [
         format!("Name · {shown}"),
@@ -177,10 +178,13 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
             }
         }
         Some(1) => {
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
+            let mut typed = ep.base.clone();
+            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed)?.filter(|next| !next.base.is_empty()) {
                 // A name the user chose outlives a corrected address.
                 let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
-                *ep = Endpoint { id, ..next };
+                let keep = keep_format && !endpoint::names_format(&typed, &next);
+                let next = Endpoint { id, ..next };
+                *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
             }
         }
         Some(2) => {
@@ -201,7 +205,7 @@ fn edit_options(
     name: &mut Option<String>,
 ) -> Result<(), Error> {
     let previous = ep.clone();
-    options(ep, name)?;
+    options(ep, name, false)?;
     if ep.base != previous.base {
         raw.clear();
     }
@@ -221,7 +225,7 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
     let name = saved.provider["name"].as_str().unwrap_or_else(|| crate::provider_names::display_name(id)).to_owned();
     let mut after = before.clone();
     let mut renamed = Some(name.clone());
-    options(&mut after, &mut renamed)?;
+    options(&mut after, &mut renamed, true)?;
     let new_name = renamed.unwrap_or_else(|| name.clone());
     if new_name == name && after.base == before.base && after.api == before.api {
         return Ok(false);

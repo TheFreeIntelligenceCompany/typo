@@ -640,8 +640,8 @@ impl Drop for FileLookup {
 pub struct Menu {
     result: Value,
     selected: usize,
-    /// The row the user moved onto with the arrows.
-    chosen: Option<String>,
+    /// What was typed and the row the user moved onto with the arrows.
+    chosen: Option<(String, String)>,
     last: Option<(String, String)>,
     request: Option<(Arc<Host>, u64)>,
     files: Vec<FileLookup>,
@@ -1066,14 +1066,15 @@ impl Menu {
     pub fn navigate(&mut self, up: bool) {
         let n = self.result["items"].len();
         self.selected = (self.selected + if up { n - 1 } else { 1 }) % n;
-        self.chosen = self.result["items"][self.selected]["value"].as_str().map(str::to_owned);
+        let prefix = self.result["prefix"].as_str().unwrap_or("").to_owned();
+        self.chosen = self.result["items"][self.selected]["value"].as_str().map(|value| (prefix, value.to_owned()));
     }
     /// The selected row is only a look-alike of what was typed and the arrows were not used to
     /// pick it, so Enter must send the typed text instead.
     pub(crate) fn guesses(&self, before: &str) -> bool {
         let prefix = self.result["prefix"].as_str().unwrap_or("");
         let value = self.result["items"][self.selected]["value"].as_str().unwrap_or("");
-        if self.chosen.as_deref() == Some(value) {
+        if self.chosen.as_ref().is_some_and(|(p, v)| p == prefix && v == value) {
             return false;
         }
         let line = before.trim_start();
@@ -1288,6 +1289,15 @@ mod tests {
             menu.update(&catalog, typed, "", false, &Value::Null, None).unwrap();
             assert_eq!(menu.guesses(typed), guessed, "{typed}: {}", menu.result);
         }
+        // A row picked with the arrows is not a pick for something typed later.
+        menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
+        menu.navigate(false);
+        while menu.result["items"][menu.selected]["value"] != "theme" {
+            menu.navigate(false);
+        }
+        menu.dismiss();
+        menu.update(&catalog, "/thema", "", false, &Value::Null, None).unwrap();
+        assert!(menu.guesses("/thema"), "{}", menu.result);
         // A built-in comes before a skill that also matches.
         menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
         assert_eq!(menu.result["items"][0]["value"], "theme");

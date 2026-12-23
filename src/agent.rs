@@ -10163,6 +10163,18 @@ impl Agent {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
             }
             self.append_turn_input(input, sink, &mut new_messages)?;
+            // A `/goal clear` since the last request: say so before the model carries on.
+            let (notice, todos) = {
+                let mut list = self.todos.lock().unwrap();
+                (list.take_cancel_notice(), list.to_json())
+            };
+            if let Some(notice) = notice {
+                if let Some(session) = self.session.as_mut() {
+                    session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, todos)?;
+                }
+                let message = Self::custom_message(&object! {customType: "goal-cancelled", display: false, content: notice});
+                self.append_prompt_message(&message, sink, &mut new_messages)?;
+            }
             if user_prompt {
                 let rpc_custom = sink.queue.as_ref().map_or_else(Vec::new, |queue| {
                     std::mem::take(&mut queue.lock().unwrap().next_turn_custom)

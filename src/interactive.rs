@@ -1635,7 +1635,7 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
         #[cfg(any(unix, windows))]
-        "/panel" | "/tasks" | "/subagents" | "/peers" if let Some(target) = panel::parse(line) => match target {
+        "/panel" | "/tasks" | "/subagents" | "/peers" | "/shells" if let Some(target) = panel::parse(line) => match target {
             Ok((section, filter)) => panel::idle(agent, sink, section, filter, |agent, line| {
                 if let Some(args) = crate::mcp::command_arguments(line) {
                     return match agent.mcp_command(args, sink)? {
@@ -1943,15 +1943,12 @@ fn command(
                         state.max_continuations,
                         todos.format_summary()
                     ),
-                    None => format!(
-                        "No active goal. Start one with `/goal <objective>` (optional `--max N`).\n{}",
-                        todos.format_summary()
-                    ),
+                    None => crate::tasks_loop::NO_GOAL.to_owned(),
                 };
                 emit_notice(fullscreen, msg);
             } else if crate::tasks_loop::is_goal_clear(trimmed) {
-                let had = agent.goal.lock().unwrap().take().is_some();
-                emit_notice(fullscreen, if had { "Goal cleared." } else { "No active goal." });
+                let had = crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                emit_notice(fullscreen, if had { "Goal cleared. Its task list is removed." } else { crate::tasks_loop::NO_GOAL });
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
                 let mut objective = trimmed;
@@ -1973,6 +1970,9 @@ fn command(
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
+                if agent.goal.lock().unwrap().is_none() {
+                    agent.todos.lock().unwrap().remember_before_goal();
+                }
                 if let Some(old) = agent.goal.lock().unwrap().replace(state) {
                     emit_notice(
                         fullscreen,
@@ -2026,7 +2026,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "Loop {} scheduled [{}] (next in {}s): {}",
+                        "Loop {} scheduled [{}] (next in {}s): {}\nStop it in /panel > 4 Schedule > X.",
                         job.id,
                         job.schedule_raw,
                         job.next_fire_ms.saturating_sub(now_ms) / 1000,
@@ -2075,8 +2075,7 @@ fn command(
                     &agent.settings.shell.cwd,
                     Some(agent.prompt_resources.trusted),
                 )?;
-                let session_allowed = agent.permissions.session_allowed_tools.clone();
-                agent.permissions = crate::permissions::PermissionPolicy::load(
+                let loaded = crate::permissions::PermissionPolicy::load(
                     &agent_dir,
                     &agent.settings.shell.cwd,
                     agent.prompt_resources.trusted,
@@ -2085,11 +2084,8 @@ fn command(
                     res.setting("permissionClassifierModel").as_str(),
                     res.setting("permissionClassifierThreshold").as_f64(),
                 );
-                agent.permissions.session_allowed_tools = session_allowed;
-                emit_notice(
-                    fullscreen,
-                    format!("Reloaded permissions.\n{}", agent.permissions.format_summary()),
-                );
+                let said = agent.permissions.reloaded(loaded);
+                emit_notice(fullscreen, said);
             } else if trimmed.eq_ignore_ascii_case("save") {
                 let mode = agent.permissions.mode.as_str();
                 crate::resources::update_global_settings(|s| {
@@ -2106,7 +2102,7 @@ fn command(
                     msg.push_str(&format!("\nThis project's settings set permissionMode to `{project}`, which wins here."));
                 }
                 if let Some(flag) = agent.args.permission_mode.as_deref().filter(|m| *m != mode) {
-                    msg.push_str(&format!("\nThis run's --permission-mode `{flag}` still applies on /permissions reload."));
+                    msg.push_str(&format!("\nThis run was started with --permission-mode `{flag}`."));
                 }
                 emit_notice(fullscreen, msg);
             } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {

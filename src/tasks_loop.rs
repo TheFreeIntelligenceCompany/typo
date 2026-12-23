@@ -122,6 +122,26 @@ impl TodoItem {
 pub struct TodoList {
     pub items: Vec<TodoItem>,
     next_seq: usize,
+    /// Titles listed before the goal began; the rest is the goal's own.
+    before_goal: Vec<String>,
+    /// A goal the user cancelled, until the model has been told.
+    cancelled_goal: Option<String>,
+}
+
+pub(crate) const NO_GOAL: &str = "No goal yet. Start one with /goal <objective>.";
+
+/// The user cancels the goal: its task list goes with it, and the model hears of it once.
+pub(crate) fn cancel_goal(
+    todos: &std::sync::Mutex<TodoList>,
+    goal: &std::sync::Mutex<Option<GoalState>>,
+) -> bool {
+    // Lock order everywhere: todos, then goal (the editor draws both).
+    let mut todos = todos.lock().unwrap();
+    let Some(goal) = goal.lock().unwrap().take() else { return false };
+    let before = std::mem::take(&mut todos.before_goal);
+    todos.items.retain(|item| before.contains(&item.title));
+    todos.cancelled_goal = Some(goal.objective);
+    true
 }
 
 /// The `id` argument for `update`/`toggle`/`remove`: a string id or a
@@ -161,6 +181,17 @@ impl TodoList {
         }
     }
 
+    pub(crate) fn remember_before_goal(&mut self) {
+        self.before_goal = self.items.iter().map(|item| item.title.clone()).collect();
+    }
+
+    /// What to tell the model about a cancelled goal, once.
+    pub(crate) fn take_cancel_notice(&mut self) -> Option<String> {
+        self.cancelled_goal.take().map(|objective| {
+            format!("The user cancelled the goal \"{objective}\". Do not resume it or its tasks, even when a later message is scheduled or automatic.")
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let mut arr = array![];
         for item in &self.items {
@@ -178,6 +209,8 @@ impl TodoList {
         }
         self.items.clear();
         self.next_seq = 0;
+        self.before_goal.clear();
+        self.cancelled_goal = None;
         let Some(data) = latest else {
             return;
         };
@@ -314,7 +347,7 @@ impl TodoList {
 
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
-            return "Todo list is empty.".to_owned();
+            return "No todos yet. Add one with /todo add <title>.".to_owned();
         }
         let done = self
             .items
@@ -1081,7 +1114,7 @@ impl CronScheduler {
 
     pub fn format_list(&self, now_ms: u64) -> String {
         if self.jobs.is_empty() {
-            return "No active in-session loops / cron jobs.".to_owned();
+            return "Nothing is scheduled. Add one with /loop 30m <prompt>.".to_owned();
         }
         let mut lines = vec![format!("Active loops ({}):", self.jobs.len())];
         for job in self.jobs.values() {
@@ -1306,6 +1339,23 @@ mod tests {
             restored.items[0].note.as_deref(),
             Some("reproduced with unit test")
         );
+    }
+
+    #[test]
+    fn a_cleared_goal_takes_its_tasks_and_is_announced_once() {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        todos.lock().unwrap().execute(&object! {action: "add", title: "mine"}).unwrap();
+        todos.lock().unwrap().remember_before_goal();
+        let goal = std::sync::Mutex::new(Some(GoalState::new("make files".into(), 8)));
+        todos.lock().unwrap().execute(&object! {action: "add", title: "n1.txt"}).unwrap();
+        assert!(cancel_goal(&todos, &goal) && goal.lock().unwrap().is_none());
+        let mut todos_now = todos.lock().unwrap();
+        assert_eq!(todos_now.items.len(), 1);
+        assert_eq!(todos_now.items[0].title, "mine");
+        assert!(todos_now.take_cancel_notice().unwrap().contains("make files"));
+        assert!(todos_now.take_cancel_notice().is_none());
+        drop(todos_now);
+        assert!(!cancel_goal(&todos, &goal));
     }
 
     #[test]

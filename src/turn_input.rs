@@ -152,7 +152,7 @@ impl Hooks {
         let mut queued = 0;
         for message in &steering {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("Steering: {}", one_line(message))),
+                &dim(format!("Queued: {}", one_line(message))),
                 width,
             ));
             queued += 1;
@@ -172,7 +172,7 @@ impl Hooks {
                 } else if let Some(stop) = crate::working_indicator::slow_command() {
                     format!("↳ Read when the command ends · {stop} stops it and keeps your message · {} to edit", self.hint)
                 } else {
-                    format!("↳ Steering is read after this step · {} to edit all queued messages", self.hint)
+                    format!("↳ Read after this step · {} to edit all queued messages", self.hint)
                 }),
                 width,
             ));
@@ -865,6 +865,12 @@ fn open_panel(
         let session = active.journal.writer.lock().unwrap();
         crate::interactive::panel::Cost::of(&session.transcript)
     };
+    // One total: the footer's. The panel adds the running agents back itself.
+    let mut cost = cost;
+    if let Some(total) = editor.footer_cost() {
+        let agents = hooks.subagents.as_ref().and_then(|s| s.uncounted_usage(false));
+        cost.total = total - agents.and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+    }
     let changes = crate::interactive::panel::live(source, cost, asked, draft, commands);
     editor.mark_viewport_dirty();
     changes
@@ -1033,9 +1039,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         // goal turns finish.
                         if text.strip_prefix("/goal ").is_some_and(crate::tasks_loop::is_goal_clear) {
                             live.write(if editor.clear_goal() {
-                                "Goal cleared · the current turn finishes first"
+                                "Goal cleared. Its task list is removed; the current reply finishes first."
                             } else {
-                                "No active goal."
+                                crate::tasks_loop::NO_GOAL
                             });
                             editor.add_history(&text);
                             hooks.clear_draft();

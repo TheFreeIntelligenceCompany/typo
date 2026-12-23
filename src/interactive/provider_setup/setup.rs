@@ -90,18 +90,23 @@ pub(super) fn valid_key_for(id: &str, text: &str) -> Result<(), String> {
     })
 }
 
-fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, Error> {
+/// `current` is the address being replaced: leaving the field blank keeps it.
+fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Result<Option<Endpoint>, Error> {
+    let subtitle = current.map_or_else(
+        || "Paste its API address, or type a name like Groq, Ollama or LM Studio.".to_owned(),
+        |current| format!("Now {current}\nPaste the new address, or press Enter to keep this one."),
+    );
     let field = Field {
         title,
-        subtitle: "Paste its API address, or type a name like Groq, Ollama or LM Studio.",
-        placeholder: "localhost:11434 or https://…/v1",
+        subtitle: &subtitle,
+        placeholder: if current.is_some() { "New address" } else { "localhost:11434 or https://…/v1" },
         action: "next",
-        allow_blank: false,
+        allow_blank: current.is_some(),
         secret: false,
         options: false,
     };
     let valid = |s: &str| {
-        if known_provider(s).is_some() {
+        if s.is_empty() && current.is_some() || known_provider(s).is_some() {
             return Ok(());
         }
         endpoint::parse(s).map(|_| ()).map_err(|error| {
@@ -120,6 +125,9 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         note = problem;
     }
     if !matches!(field.read_with_note(value, valid, &note)?, Answer::Submit) {
+        return Ok(None);
+    }
+    if value.is_empty() {
         return Ok(None);
     }
     resolve(value).map(Some)
@@ -206,7 +214,7 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
             }
         }
         Some(1) => {
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
+            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut String::new(), Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
                 // A name the user chose outlives a corrected address.
                 let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
                 *ep = Endpoint { id, ..next };
@@ -261,9 +269,25 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         || saved.auth.is_object()
         || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
     if has_key && host(&after.base) != host(&before.base)
-        && !crate::session_picker::confirm(&format!("Send your {name} key to {}? Typo used it only with {} until now.", after.base, before.base))?
+        && !crate::session_picker::confirm(&format!("Send your {name} key to {}? It was saved for {}.", after.base, before.base))?
     {
         return Ok(false);
+    }
+    // A working address is not replaced by a dead one without saying so. No key is sent here.
+    if after.base != before.base && !resources::offline(args.offline) {
+        let Some(answer) = fetch(&after, "")? else {
+            return Ok(false);
+        };
+        let nothing = match answer {
+            Err(DiscoveryError::Unreachable) => Some("Nothing answered at"),
+            Err(DiscoveryError::WebPage) => Some("There is only a web page at"),
+            _ => None,
+        };
+        if let Some(nothing) = nothing
+            && !crate::session_picker::confirm(&format!("Save this address anyway? {nothing} {}. Esc keeps {}.", after.base, before.base))?
+        {
+            return Ok(false);
+        }
     }
     resources::update_json(&dir, "models.json", |doc| {
         let provider = &mut doc["providers"][id];
@@ -631,7 +655,7 @@ fn attempt(
     } else {
         // An address already typed in the provider list is not asked for again.
         let ready = !*from_field && (known_provider(typed).is_some() || endpoint::parse(typed).is_ok());
-        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed)? };
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed, None)? };
         *from_field = !ready && entered.is_some();
         let Some(ep) = entered else {
             return Ok(false);

@@ -29,7 +29,7 @@ typo trigger add deploy 'A deploy of {{body.service}} finished with {{body.statu
 typo trigger serve            # listens on 127.0.0.1:7717
 ```
 
-`add` stores a generated bearer token in the vault and shows it once on a terminal. Re-adding the same name updates the trigger but keeps its credentials, so existing callers keep working; pass `--token-secret` or `--hmac-secret` to change them. A secret named with those flags must already exist (`typo secret set NAME`). `typo trigger rm` also deletes the token `add` generated; a secret you named yourself stays in the vault. Other apps call:
+`add` stores a generated bearer token in the vault and shows it once on a terminal. A generated token never replaces an existing one: when two names would share a vault name (`a-b` and `a_b`), the later one gets a numbered name. Re-adding the same name updates the trigger but keeps its credentials, so existing callers keep working; pass `--token-secret` or `--hmac-secret` to change them. A secret named with those flags must already exist (`typo secret set NAME`). `typo trigger rm` also deletes the token `add` generated; a secret you named yourself stays in the vault. Other apps call:
 
 ```sh
 curl -X POST 'http://127.0.0.1:7717/trigger/deploy?wait=1' \

@@ -222,7 +222,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     if list.full {
         (body.rows, body.max_scroll) = pane(width, height);
     } else if width + 2 >= WIDE {
-        let left = (width * 45 / 100).min(70);
+        // The list widens, up to half, rather than cut a note.
+        let notes = list.items.iter().map(|i| 6 + visible_width(&clean(&i.title)) + visible_width(&clean(&i.note.1))).max().unwrap_or(0);
+        let left = (width * 45 / 100).max(notes.min(width / 2)).min(70);
         let right = width - left - 3;
         let rows = list_rows(list, left, height);
         body.hits = row_hits(&rows, left);

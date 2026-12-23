@@ -718,9 +718,9 @@ fn select_dialog_inner(
 fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
     use crate::canvas::{accent, muted};
     let (folder, every) = if all {
-        (muted("○ Current Folder | "), accent("◉ All"))
+        (muted("○ Current folder | "), accent("◉ All"))
     } else {
-        (accent("◉ Current Folder"), muted(" | ○ All"))
+        (accent("◉ Current folder"), muted(" | ○ All"))
     };
     let name = format!("   {}{}", muted("Name: "), accent(if named { "Named" } else { "All" }));
     let sort = format!("   {}{}", muted("Sort: "), accent(sort));
@@ -811,6 +811,17 @@ pub fn trust_options(cwd: &Path, current: Option<bool>) -> Vec<(Option<&Path>, b
     options
 }
 
+/// The parent choice on one row: its path loses the start, so the folder's name stays.
+fn fit_parent(option: &str, width: usize) -> String {
+    const HEAD: &str = "Trust the parent folder (";
+    match option.strip_prefix(HEAD).and_then(|rest| rest.strip_suffix(')')) {
+        Some(path) if option.width() > width => {
+            format!("{HEAD}{})", tail_ellipsis(&clean(path), width.saturating_sub(HEAD.len() + 1)))
+        }
+        _ => option.to_owned(),
+    }
+}
+
 /// Lines describing what a folder would load, for both trust prompts.
 pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     let items = crate::resources::project_summary(cwd);
@@ -890,7 +901,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
             summary.truncate(layout.rows.saturating_sub(shown));
             let explanation = modal::text(
-                "Do you trust this project? Trusting it lets Typo load and run what is in it.",
+                "Trusting it lets Typo load and run what is in it.",
                 w,
                 crate::canvas::muted,
             );
@@ -930,7 +941,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let first = (selected + 1).saturating_sub(visible);
         for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(visible) {
             let marker = if Some(i) == initial { "✓ " } else if initial.is_some() { "  " } else { "" };
-            modal.rows.push(modal::choice(&format!("{marker}{option}"), i == selected, w));
+            modal.rows.push(modal::choice(&format!("{marker}{}", fit_parent(option, w.saturating_sub(2 + marker.width()))), i == selected, w));
         }
         modal.draw(&mut term)?;
         match term.key()? {
@@ -1019,6 +1030,18 @@ pub(crate) fn price_label(id: &str, cost: &json::JsonValue) -> String {
     }
     let free = input == 0.0 && output == 0.0 && (id.ends_with(":free") || id.ends_with("/free"));
     if free { "free".into() } else { String::new() }
+}
+
+/// The input and output halves of a `price_label`, when it has both.
+fn price_parts(price: &str) -> Option<(&str, &str)> {
+    price.strip_suffix(" out")?.split_once(" in  ")
+}
+
+fn align_price(price: &str, (input_w, output_w): (usize, usize)) -> String {
+    match price_parts(price) {
+        Some((input, output)) => format!("{input:>input_w$} in  {output:>output_w$} out"),
+        None => price.to_owned(),
+    }
 }
 
 /// Outcome of the `/model` modal picker.
@@ -1158,7 +1181,7 @@ fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
     let short = ["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()];
     // Short words before anything goes, then whole items go.
     let mixed = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S default", cancel.as_str()];
-    [(long, &[0, 1, 2, 3, 4][..]), (long, &[0, 2, 3, 4]), (mixed, &[0, 1, 2, 3, 4]), (short, &[0, 1, 2, 3, 4]), (short, &[0, 2, 3, 4]), (short, &[2, 3, 4]), (short, &[2, 4]), (short, &[4])]
+    [(long, &[0, 1, 2, 3, 4][..]), (long, &[0, 2, 3, 4]), (mixed, &[0, 1, 2, 3, 4]), (mixed, &[0, 2, 3, 4]), (short, &[0, 1, 2, 3, 4]), (short, &[0, 2, 3, 4]), (short, &[2, 3, 4]), (short, &[2, 4]), (short, &[4])]
         .iter()
         .map(|(items, keep)| keep.iter().map(|&i| items[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| crate::width::visible_width(hint) <= inner_width)
@@ -1371,7 +1394,11 @@ pub fn select_model(
             let id_w = shown().map(|item| width_of(&item.display_id)).max().unwrap_or(0).min(id_room);
             let mut name_w = id_room.saturating_sub(id_w + 2);
             // The price is the first thing to go on a narrow screen.
-            let mut price_w = shown().map(|item| width_of(&item.price)).max().unwrap_or(0);
+            // Amounts are right-aligned, so `in` and `out` stand in one column each.
+            let amounts = shown().fold((0, 0), |(a, b), item| {
+                price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
+            });
+            let mut price_w = shown().map(|item| width_of(&align_price(&item.price, amounts))).max().unwrap_or(0);
             if price_w == 0 || inner_w < 70 || name_w < price_w {
                 price_w = 0;
             } else {
@@ -1388,7 +1415,7 @@ pub fn select_model(
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
                 }
                 if price_w > 0 {
-                    line.push_str(&format!("  {}", cell(&item.price, price_w)));
+                    line.push_str(&format!("  {}", cell(&align_price(&item.price, amounts), price_w)));
                 }
                 if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
@@ -2098,13 +2125,15 @@ fn delete_session(
 ) -> Result<Option<&'static str>, Error> {
     let original = identity(path)?;
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
-        return Err("Cannot delete the currently active session".into());
+        return Err("Cannot delete the currently active session.".into());
     }
     loop {
         let layout = Layout::of(term);
         let mut rows = modal::text(target, layout.width, crate::canvas::accent);
-        rows.truncate(layout.rows.saturating_sub(1).max(1));
-        rows.push(crate::canvas::muted("The conversation moves to the trash, or is deleted if there is none."));
+        // What is lost is read in full, in the same plain text as every confirmation.
+        let lost = modal::text("The conversation moves to the trash, or is deleted if there is none.", layout.width, plain);
+        rows.truncate(layout.rows.saturating_sub(lost.len()).max(1));
+        rows.extend(lost);
         Modal {
             rows,
             hint: term.selection_hint("delete", false),
@@ -2740,11 +2769,14 @@ mod tests {
         assert_eq!(price("a:free", 0.0, 0.0), "free");
         assert_eq!(price("local-model", 0.0, 0.0), "");
         assert_eq!(price_label("a", &json::JsonValue::Null), "");
+        // Both columns line up whatever the amounts.
+        assert_eq!(align_price(&price("a", 5.0, 25.0), (6, 6)), " $5.00 in  $25.00 out");
+        assert_eq!(align_price("free", (6, 6)), "free");
     }
 
     #[test]
     fn at_sixty_columns_the_model_footer_keeps_its_keys() {
-        assert_eq!(model_picker_hint("Esc", 52), "↑↓ move   Enter use   Ctrl+S default   Esc cancel");
+        assert_eq!(model_picker_hint("Esc", 52), "↑↓ move   Enter select   Ctrl+S default   Esc cancel");
     }
 
     #[test]
@@ -2802,6 +2834,12 @@ mod trust_tests {
         assert!(!first.last().unwrap().1, "never trust is last");
         let again = trust_options(cwd, Some(true));
         assert!(again.iter().all(|o| o.0.is_some()), "{again:?}");
+    }
+
+    #[test]
+    fn a_long_parent_folder_keeps_its_end() {
+        assert_eq!(fit_parent("Trust the parent folder (/home/ada/work/clients)", 40), "Trust the parent folder (…/work/clients)");
+        assert_eq!(fit_parent("Never trust this folder", 10), "Never trust this folder");
     }
 
     #[test]

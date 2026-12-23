@@ -42,13 +42,13 @@ typo --version
 typo --help
 ```
 
-## 2. Choose an account and color mode
+## 2. Choose an account and theme
 
-On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi** or **My own account or API key**. FreePi may use conversations for training. After you pick a color mode, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
+On the first ordinary interactive launch, Typo asks how to start. Choose **Free models with FreePi** or **My own account or API key**. FreePi may use conversations for training. After you pick a theme, Typo opens the sign-in for your choice. **Esc** skips the question and Typo asks again next time.
 
 **My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session.
 
-On your first interactive fullscreen launch, Typo displays a live-preview **Color Mode Picker** (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
+On your first interactive fullscreen launch, Typo displays a live-preview theme picker (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
 
 - **Obsidian** *(default)* — Pure black canvas with off-white text & electric cyan accents
 - **Ember** — Deep espresso dark canvas with warm cream text & amber accents
@@ -57,7 +57,7 @@ On your first interactive fullscreen launch, Typo displays a live-preview **Colo
 - **System** — Inherit your terminal's native background and color palette
 - **Freepi** and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
 
-Switch color modes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme system`).
+Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme system`).
 
 ### Adding or repairing a provider
 

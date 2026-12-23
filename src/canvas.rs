@@ -105,12 +105,12 @@ pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
     ),
     (
         "freepi",
-        "Freepi",
+        "FreePi",
         "Night canvas, blue accents, and a bot for each agent",
     ),
     (
         "freepi-day",
-        "Freepi Day",
+        "FreePi Day",
         "White canvas, blue accents, and a bot for each agent",
     ),
 ];
@@ -430,6 +430,8 @@ mod tests {
                 ("success", 4.5, true),
                 ("warning", 4.5, false),
                 ("error", 4.5, false),
+                ("dim", 4.5, false),
+                ("bashMode", 4.5, false),
             ] {
                 for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {
                     let ratio = contrast(&token(key), background);

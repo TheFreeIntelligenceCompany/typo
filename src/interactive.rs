@@ -1430,10 +1430,13 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
     let mut entries: Vec<_> = session.branch_entries().collect();
     entries.reverse();
     let messages = crate::session_message::project(entries)?;
-    let text = crate::session_message::last_assistant_text(messages.iter())
-        .ok_or("No agent messages to copy yet.")?;
+    // Nothing to copy is an empty state, not a failure: no error colour.
+    let Some(text) = crate::session_message::last_assistant_text(messages.iter()) else {
+        emit_notice(fullscreen, "No agent messages to copy yet.");
+        return Ok(());
+    };
     crate::clipboard::copy(&text)?;
-    emit_notice(fullscreen, "Copied last agent message to clipboard");
+    emit_notice(fullscreen, "Copied last agent message to clipboard.");
     Ok(())
 }
 
@@ -4083,7 +4086,8 @@ fn builtin_header(agent: &Agent) -> String {
         padded_card_row(&format!(" {badge_top}   {welcome}")),
         padded_card_row(&format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
         padded_card_row(""),
-        padded_card_row(&format!(" {} {}", key("Directory:"), printable(&cwd))),
+        // The end of a path names the project, so the start is what gets cut.
+        padded_card_row(&format!(" {} {}", key("Directory:"), crate::session_picker::tail_ellipsis(&printable(&cwd), inner.saturating_sub(14)))),
         padded_card_row(&format!(" {} {model_value}", key("Model:"))),
         padded_card_row(&format!(" {} {theme_value}", key("Theme:"))),
         bottom,

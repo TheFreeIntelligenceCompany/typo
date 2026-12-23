@@ -56,13 +56,13 @@ fn available_themes(agent: &Agent) -> Vec<String> {
 /// One line per theme, the same on first run and in `/theme`.
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
-        "obsidian" => Some("Black, off-white text, cyan accents"),
-        "freepi" => Some("Night, blue accents, a bot for each agent"),
-        "freepi-day" => Some("White, blue accents, a bot for each agent"),
-        "ember" => Some("Espresso, cream text, amber accents"),
-        "nord" => Some("Slate, frost text, ice-blue accents"),
-        "paper" => Some("Warm white, charcoal, cobalt accents"),
-        "system" => Some("Theme created from your terminal's colors"),
+        "obsidian" => Some("Black, off-white, cyan accents"),
+        "freepi" => Some("Night, blue, a bot per agent"),
+        "freepi-day" => Some("White, blue, a bot per agent"),
+        "ember" => Some("Espresso, cream, amber accents"),
+        "nord" => Some("Slate, frost, ice-blue accents"),
+        "paper" => Some("Warm white, charcoal, cobalt"),
+        "system" => Some("Your terminal's own colours"),
         "dark" => Some("Dark palette, terminal background"),
         "light" => Some("White, grey text, violet accents"),
         _ => None,
@@ -128,8 +128,8 @@ struct ThemeItem {
 /// A 3-cell chip in the theme's own canvas background and accent, so each mode is
 /// recognisable on any previewed canvas. `system` uses the terminal's own colours.
 fn swatch(agent: &Agent, id: &str) -> String {
-    let styled = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
-        && std::env::var("TERM").as_deref() != Ok("dumb");
+    // As the rest of the interactive screen: only a dumb terminal drops colour.
+    let styled = std::env::var("TERM").as_deref() != Ok("dumb");
     if !styled {
         return " ● ".into();
     }
@@ -181,7 +181,7 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
         ThemeItem {
             value: "/".into(),
             label: "  automatic".into(),
-            description: Some("Use separate themes for light and dark terminal appearance".into()),
+            description: Some("One for light, one for dark".into()),
             swatch: None,
         },
     ];
@@ -239,10 +239,13 @@ fn draw_theme_list(
     let intro = modal::text(intro, w, crate::canvas::muted);
     if !intro.is_empty() && intro.len() + 1 + items.len().min(3) <= layout.rows {
         modal.rows = intro;
-        modal.rows.push(String::new());
     }
     if let Some(query) = query {
         modal.rows.push(modal::search(query, w));
+    }
+    // One blank row between the header and the list, as in every other list.
+    if !modal.rows.is_empty() {
+        modal.rows.resize(modal.rows.len() + layout.gap, String::new());
     }
     let label_width = (items
         .iter()
@@ -264,7 +267,7 @@ fn draw_theme_list(
         modal.rows.push(crate::canvas::muted("No themes match. Ctrl+U clears the search."));
     }
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
-        let chip = item.swatch.as_deref().map(|chip| format!("{chip} "));
+        let chip = item.swatch.as_deref();
         let chip_width = if chip.is_some() { 4 } else { 0 };
         let room = w.saturating_sub(2 + chip_width);
         let mut label = clipped_ellipsis(&item.label, room);
@@ -284,13 +287,14 @@ fn draw_theme_list(
                 let chip = chip.replace("\x1b[0m", &crate::canvas::reset_seq());
                 if index == selected {
                     let pad = room.saturating_sub(unicode_width::UnicodeWidthStr::width(format!("{label}{detail}").as_str()));
+                    // The space after the chip is part of the selection bar.
                     format!(
                         "{}{chip}{}",
                         crate::canvas::selected_row("→ "),
-                        crate::canvas::selected_row(&format!("{label}{detail}{}", " ".repeat(pad)))
+                        crate::canvas::selected_row(&format!(" {label}{detail}{}", " ".repeat(pad)))
                     )
                 } else {
-                    format!("  {chip}{label}{}", crate::canvas::muted(&detail))
+                    format!("  {chip} {label}{}", crate::canvas::muted(&detail))
                 }
             }
         };
@@ -678,12 +682,12 @@ pub(super) fn onboarding_picker(
             .map(|keep| keep.iter().map(|&i| all[i].as_str()).collect::<Vec<_>>().join("   "))
             .find(|hint| unicode_width::UnicodeWidthStr::width(hint.as_str()) <= width)
             .unwrap_or_else(|| skip.clone());
-        let title = if width >= 34 { "Welcome to Typo · Color Mode" } else { "Color Mode" };
+        let title = if width >= 34 { "Welcome to Typo · Theme" } else { "Theme" };
         draw_theme_list(
             agent,
             &mut term,
             title,
-            "Choose a color mode to get started — change it anytime with /theme.",
+            "Choose a theme to get started. Change it any time with /theme.",
             &items,
             selected,
             &hint,

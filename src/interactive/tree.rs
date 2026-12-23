@@ -215,15 +215,13 @@ fn rows(session: &Session) -> Vec<Row> {
                     }
                     "assistant" if msg["stopReason"] == "error" => format!(
                         "assistant: {}",
-                        // What happened; what to do about it is in the chat.
-                        super::transcript::plain_saved_error(msg, None)
-                            .map(|said| said.split(". ").next().unwrap_or_default().to_owned())
-                            .unwrap_or_else(|| {
-                                flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
-                                    .chars()
-                                    .take(80)
-                                    .collect()
-                            })
+                        flat(&super::transcript::error_summary(
+                            msg["errorMessage"].as_str().unwrap_or("(error)"),
+                            msg["provider"].as_str().unwrap_or(""),
+                        ))
+                            .chars()
+                            .take(80)
+                            .collect::<String>()
                     ),
                     // Tool-call-only turns are structure, not content: hoist their children.
                     "assistant" => {
@@ -308,7 +306,8 @@ fn rows(session: &Session) -> Vec<Row> {
             text,
             tone,
             label: label.into(),
-            settings: matches!(
+            // The system prompt is bookkeeping, not a message anyone wrote.
+            settings: (kind == "message" && e["message"]["role"] == "system") || matches!(
                 kind,
                 "label"
                     | "context_edit"
@@ -554,10 +553,10 @@ fn select(
                             &[
                                 (crate::canvas::bold_accent, format!("Session tree · {}", modes[mode])),
                                 (crate::session_picker::plain, String::new()),
-                                (crate::session_picker::plain, format!("  → {}", row.text)),
-                                (crate::canvas::muted, "  Label (empty to remove):".to_owned()),
+                                (crate::session_picker::plain, format!("→ {}", row.text)),
+                                (crate::canvas::muted, "Label (empty to remove):".to_owned()),
                             ],
-                            "  > ",
+                            "› ",
                             &label_hint,
                             &row.label,
                             true,

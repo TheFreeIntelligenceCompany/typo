@@ -562,7 +562,13 @@ impl Footer {
         theme: &Markdown,
         status: Option<&str>,
     ) -> Vec<String> {
-        let pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
+        let mut pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
+        // A long path loses its start, so the folder, branch and name stay readable.
+        let after = self.git.branch.as_ref().map_or(0, |b| crate::width::visible_width(&clean(b)) + 3)
+            + self.session_name.as_ref().map_or(0, |n| crate::width::visible_width(&clean(n)) + 3);
+        if width.saturating_sub(after) >= 12 {
+            pwd_path = crate::session_picker::tail_ellipsis(&pwd_path, width - after);
+        }
         let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
             pwd_styled.push_str(&theme.paint("accent", &format!(" ({})", clean(branch))));

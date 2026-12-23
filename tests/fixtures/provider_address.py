@@ -73,6 +73,9 @@ with tempfile.TemporaryDirectory() as folder:
         send(f"\x15localhost:{port}\r")
         expect(b"Send your Relay key to")
         send("\r")
+        # Only a web page answers there, so saving it is a second, separate question.
+        expect(b"Save this address anyway?")
+        send("\r")
         expect(b"Type a model ID")
         moved = json.loads(models.read_text())["providers"]["relay"]
         assert moved["baseUrl"] == f"http://localhost:{port}", moved

@@ -482,22 +482,38 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
         "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
         strip_ansi_and_controls(&confirmation.summary, true)
     );
-    if select_dialog_with_message(
+    // With a few files, one can be put back alone, so an edit of the user's own survives.
+    let names: Vec<String> = confirmation.files.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    let mut choices = vec!["Cancel".to_owned(), "Restore files".to_owned()];
+    if (2..=6).contains(&names.len()) {
+        choices.extend(names.iter().map(|name| format!("Restore only {name}")));
+    }
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let chosen = select_dialog_with_message(
         &match confirmation.checkpoint.seq {
             checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
             seq => format!("Restore project files to checkpoint #{seq}?"),
         },
         Some(&message),
-        &["Cancel", "Restore files"],
+        &choices,
         None,
         false,
-    )?
-    .as_deref()
-        != Some("Restore files")
-    {
-        return Ok("Undo cancelled.".into());
+    )?;
+    let only = match chosen.as_deref() {
+        Some("Restore files") => None,
+        Some(choice) => match names.iter().position(|name| choice.strip_prefix("Restore only ") == Some(name)) {
+            Some(index) => Some(confirmation.files[index].as_str()),
+            None => return Ok("Undo cancelled.".into()),
+        },
+        None => return Ok("Undo cancelled.".into()),
+    };
+    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
+    if let Some(only) = only {
+        return Ok(format!(
+            "Restored only {}. /undo back brings back what this replaced.",
+            strip_ansi_and_controls(only, false)
+        ));
     }
-    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha)?;
     Ok(format!(
         "{}{} /undo back brings back what this replaced.",
         match result.restored.seq {

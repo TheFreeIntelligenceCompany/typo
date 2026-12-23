@@ -41,6 +41,8 @@ pub(crate) struct RestorePreview {
     pub checkpoint: Checkpoint,
     pub current_tree_sha: String,
     pub summary: String,
+    /// Every path a restore would write or remove.
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -343,6 +345,7 @@ pub(crate) fn preview(
     summary.extend(named("Remove", plan.removals.iter()));
     summary.extend(named("Not covered by undo, left as they are", plan.not_covered.iter()));
     Ok(Some(RestorePreview {
+        files: plan.writes.keys().chain(plan.removals.iter()).cloned().collect(),
         checkpoint,
         current_tree_sha: current.tree_sha,
         summary,
@@ -417,6 +420,7 @@ pub(crate) fn restore(
     session_id: &str,
     seq: u32,
     expected_current_tree: &str,
+    only: Option<&str>,
 ) -> Result<RestoreResult, Error> {
     let root = repo_root(cwd)?;
     let checkpoint = find(&root, session_id, seq)?;
@@ -435,7 +439,11 @@ pub(crate) fn restore(
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
     prune_recovery_refs(&root, &safe_session(session_id))?;
-    let plan = plan(&root, &checkpoint, &current)?;
+    let mut plan = plan(&root, &checkpoint, &current)?;
+    if let Some(only) = only {
+        plan.writes.retain(|path, _| path == only);
+        plan.removals.retain(|path| path == only);
+    }
     // Check everything up front so an unsafe path stops the undo untouched.
     for path in plan.removals.iter().chain(plan.writes.keys()) {
         if let Some(expected) = plan.expected.get(path) {
@@ -1735,7 +1743,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "later change\n").unwrap();
         fs::write(root.join("later.txt"), "later addition\n").unwrap();
         let preview = preview(&root, "session-1", 1).unwrap().unwrap();
-        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha).unwrap();
+        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha, None).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("tracked.txt")).unwrap(),
             "first turn\n"
@@ -1781,7 +1789,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
         let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();
         fs::write(root.join("tracked.txt"), "changed after confirmation\n").unwrap();
-        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha).is_err());
+        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha, None).is_err());
         assert_eq!(
             fs::read_to_string(root.join("ignored.txt")).unwrap(),
             "ignored secret\n"
@@ -1901,7 +1909,7 @@ mod tests {
 
     fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {
         let preview = preview(root, session, seq)?.ok_or("nothing to undo")?;
-        let result = restore(root, session, seq, &preview.current_tree_sha)?;
+        let result = restore(root, session, seq, &preview.current_tree_sha, None)?;
         Ok((preview.summary, result))
     }
 
@@ -1995,6 +2003,12 @@ mod tests {
         undo_to(&root, "s", BEFORE_LAST_UNDO).unwrap();
         assert_eq!(read(&root, "notes.txt"), "written by hand\n");
         assert_eq!(read(&root, "new.txt"), "new\n");
+        // One file alone: the other keeps what it has.
+        let preview = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(preview.files, ["notes.txt", "new.txt"]);
+        restore(&root, "s", 1, &preview.current_tree_sha, Some("new.txt")).unwrap();
+        assert!(!root.join("new.txt").exists());
+        assert_eq!(read(&root, "notes.txt"), "written by hand\n");
     }
 
     #[test]

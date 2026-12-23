@@ -2031,6 +2031,9 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
     if tool_name == "saveTool" {
         return format!("Save {} for every project?", visible_controls(arguments["name"].as_str().unwrap_or("this tool")));
     }
+    if tool_name == "background_shell" {
+        return if arguments["command"].is_string() { "Run this command in the background?" } else { "Allow changes to background commands?" }.into();
+    }
     if tool_name == "bash" && arguments["command"].is_string() {
         return format!("Allow {tool_name} to run this command?");
     }
@@ -2045,14 +2048,12 @@ fn runs_what_it_shows(tool_name: &str) -> bool {
 }
 
 /// What the call will do, so the user approves the content and not only the
-/// file name: the command, the first lines a write will create, or else the
-/// arguments themselves. Rows are clipped to the terminal and the row count
-/// leaves room for the question and the choices.
+/// file name: the command, the lines a write will create, or else the
+/// arguments themselves, wrapped to the width of the dialog.
 fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
-    let (width, height) = crate::interactive::terminal_dimensions();
-    // Grow with the terminal: a cut preview starts on Deny, so a fixed small cap
-    // would make every ordinary edit open on Deny with no way to read the rest.
-    let max_rows = height.saturating_sub(12).max(1);
+    let (width, _) = crate::interactive::terminal_dimensions();
+    // The dialog shows what fits and PgDn reads on; the cap only bounds the work.
+    let max_rows = 5000;
     // The dialog must not wrap these rows again. Two columns are the indent.
     let max_w = crate::modal::Layout::text_width(width).saturating_sub(2).max(6);
     let field = match tool_name {
@@ -2103,15 +2104,11 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         (None, None) if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
         (None, None) => return None,
     };
-    // What runs is wrapped, never clipped: a cut tail could hide anything, and
-    // wrapped rows count toward the "more lines" marker that starts on Deny.
-    let rows: Vec<String> = if runs_what_it_shows(tool_name) || tool_name == "subagent" {
-        text.lines()
-            .flat_map(|line| crate::wrap::wrap_text_with_ansi(&visible_controls(line), max_w))
-            .collect()
-    } else {
-        text.lines().map(visible_controls).collect()
-    };
+    // Wrapped, never clipped: a cut tail could hide anything.
+    let rows: Vec<String> = text
+        .lines()
+        .flat_map(|line| crate::wrap::wrap_text_with_ansi(&visible_controls(line), max_w))
+        .collect();
     let total = rows.len();
     let mut preview: Vec<String> = rows
         .iter()
@@ -2285,6 +2282,8 @@ fn session_choice(agent: bool, tool: &str) -> String {
         "edit" => "all file edits".to_owned(),
         "write" => "all file writes".to_owned(),
         "bash" | "powershell" => format!("all {tool} commands"),
+        "background_shell" => "all background commands".to_owned(),
+        "subagent" => "starting any agent".to_owned(),
         other => format!("all {other} calls"),
     };
     format!("Allow {what} {}", if agent { "by this agent" } else { "until you exit" })

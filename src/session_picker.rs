@@ -323,6 +323,7 @@ pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// Keys typed while an approval was open. The editor takes them back before it reads more.
 static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text is kept.";
+const EARLY_NOTE: &str = "This question just opened. Press Enter again to choose.";
 
 pub(crate) fn take_kept_keys() -> Vec<u8> {
     std::mem::take(&mut *KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()))
@@ -333,7 +334,7 @@ pub(crate) fn take_kept_keys() -> Vec<u8> {
 fn is_draft_key(key: Key) -> bool {
     !matches!(
         key,
-        Key::Up | Key::Down | Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
     )
 }
 
@@ -354,6 +355,11 @@ pub struct ExtensionSelector {
     index: usize,
     /// The last render had to cut the message to fit the terminal.
     cut: bool,
+    /// First row of a cut message on screen, and how many rows a page moves.
+    scroll: usize,
+    page: usize,
+    /// Enter came too soon after the question opened to be an answer to it.
+    early: bool,
     /// When the dialog opened, and whether it has been repainted since: a
     /// frame the editor was already drawing can land on top of the first paint.
     opened: std::time::Instant,
@@ -406,6 +412,9 @@ impl ExtensionSelector {
             options,
             index: initial,
             cut: false,
+            scroll: 0,
+            page: 1,
+            early: false,
             opened: std::time::Instant::now(),
             settled: false,
             backdrop: crate::modal::backdrop_version(),
@@ -459,7 +468,13 @@ impl ExtensionSelector {
         modal.title = title.lines().next().unwrap_or("Choose").to_owned();
         // Keep room for up to three options: on a short terminal the message (an
         // approval preview) is cut, not the choices.
-        let note = if self.typing { modal::text(TYPING_NOTE, w, crate::canvas::warning) } else { Vec::new() };
+        let note = if self.typing {
+            modal::text(TYPING_NOTE, w, crate::canvas::warning)
+        } else if self.early {
+            modal::text(EARLY_NOTE, w, crate::canvas::warning)
+        } else {
+            Vec::new()
+        };
         let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
         if !title_fits {
             // Too short to wrap the question and still show what is being asked
@@ -476,13 +491,35 @@ impl ExtensionSelector {
             } else {
                 ("", message.as_str())
             };
-            let mut rows = modal::text(preview, w, plain);
-            rows.extend(modal::text(reason, w, crate::canvas::muted));
+            let rows = modal::text(preview, w, plain);
+            let mut reason = modal::text(reason, w, crate::canvas::muted);
             let left = room.saturating_sub(modal.rows.len()).max(1);
-            cut = rows.len() > left;
-            modal.rows.extend(rows.into_iter().take(if cut { left.saturating_sub(1).max(1) } else { left }));
+            cut = rows.len() + reason.len() > left;
             if cut {
-                modal.rows.push(crate::canvas::warning("… more than fits here"));
+                // The reason stays under the part being read, unless that leaves too few rows to read.
+                let mut rows = rows;
+                if left < reason.len() + 5 {
+                    rows.append(&mut reason);
+                }
+                self.page = left.saturating_sub(reason.len() + 1).max(1);
+                self.scroll = self.scroll.min(rows.len().saturating_sub(self.page));
+                let below = rows.len().saturating_sub(self.scroll + self.page);
+                modal.rows.extend(rows.into_iter().skip(self.scroll).take(self.page));
+                let more = match below {
+                    0 => "The end. PgUp goes back up.".to_owned(),
+                    1 => "… 1 more line. PgDn shows it.".to_owned(),
+                    n => format!("… {n} more lines. PgDn shows them."),
+                };
+                // Why the safe choice is selected.
+                let why = format!("{more} Deny is selected until you choose.");
+                let safe = self.approval && !self.unpicked && self.request["cutDefault"].as_usize() == Some(self.index);
+                let more = if safe && below > 0 && why.width() <= w { why } else { more };
+                modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&more, w)));
+                modal.rows.append(&mut reason);
+            } else {
+                self.scroll = 0;
+                modal.rows.extend(rows);
+                modal.rows.extend(reason);
             }
         }
         self.cut = cut;
@@ -577,8 +614,13 @@ impl ExtensionSelector {
             key => key,
         };
         if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
+            if key == Key::Enter && !self.unpicked && !self.early {
+                self.early = true;
+                self.render()?;
+            }
             return Ok(None);
         }
+        self.early = false;
         // The first arrow picks a row. A cut preview picks the safe one.
         if self.unpicked && matches!(key, Key::Up | Key::Down) {
             self.unpicked = false;
@@ -592,6 +634,8 @@ impl ExtensionSelector {
         }
         let id = self.id().clone();
         match key {
+            Key::PageUp if self.cut => self.scroll = self.scroll.saturating_sub(self.page),
+            Key::PageDown if self.cut => self.scroll += self.page,
             Key::Up | Key::Text('k') => self.index = self.index.saturating_sub(1),
             Key::Down | Key::Text('j') => {
                 self.index = (self.index + 1).min(self.options.len().saturating_sub(1))
@@ -2956,6 +3000,9 @@ mod approval_typing_tests {
             options: ["Allow once", "Allow for this session", "Deny"].map(str::to_owned).to_vec(),
             index: 0,
             cut: false,
+            scroll: 0,
+            page: 1,
+            early: false,
             opened: std::time::Instant::now() - std::time::Duration::from_secs(5),
             settled: true,
             backdrop: 0,

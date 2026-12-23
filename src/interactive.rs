@@ -279,6 +279,35 @@ fn reload_draft(context: &Value, queued: &std::collections::VecDeque<String>) ->
 }
 
 /// Whether a provider is connected, even if no model is chosen yet.
+const MODE_ENTRY: &str = "typo.permission-mode";
+
+fn saved_mode(agent: &Agent) -> Option<crate::permissions::PermissionMode> {
+    let session = agent.session.as_ref()?;
+    let entry = session.transcript.iter().rev().find(|e| e["type"] == "custom" && e["customType"] == MODE_ENTRY)?;
+    crate::permissions::PermissionMode::parse(entry["data"]["mode"].as_str()?)
+}
+
+/// Remember the permission mode a turn ran in, so reopening the conversation can keep it.
+fn remember_mode(agent: &mut Agent) -> Result<(), Error> {
+    use crate::permissions::PermissionMode::Unrestricted;
+    let mode = agent.permissions.mode;
+    if saved_mode(agent).unwrap_or(Unrestricted) != mode
+        && let Some(session) = &mut agent.session
+    {
+        session.append_custom(MODE_ENTRY, json::object! {mode: mode.as_str()})?;
+    }
+    Ok(())
+}
+
+/// A reopened conversation never runs with fewer questions than it did before.
+fn keep_mode(agent: &mut Agent, fullscreen: bool) {
+    let Some(saved) = saved_mode(agent) else { return };
+    if saved.stricter(agent.permissions.mode) != agent.permissions.mode {
+        agent.permissions.mode = saved;
+        emit_notice(fullscreen, format!("This conversation used {} mode, so it still does. /permissions changes it.", saved.as_str()));
+    }
+}
+
 fn has_models(agent: &Agent) -> bool {
     crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
 }
@@ -2136,6 +2165,7 @@ fn command(
                         SessionDirectory::Fallback => "Resumed session in current cwd",
                     },
                 );
+                keep_mode(agent, fullscreen);
             }
         }
         "/thinking" => {
@@ -4577,6 +4607,9 @@ pub fn run(
     }
     #[cfg(any(unix, windows))]
     let mut idle_plan: Option<crate::idle_compaction::Plan> = None;
+    if agent.args.permission_mode.is_none() {
+        keep_mode(&mut agent, fullscreen);
+    }
     if let Some(draft) = handoff_draft {
         sink.edit_draft(crate::events::EditorChange::Set(draft));
     }
@@ -5785,6 +5818,8 @@ pub fn run(
         };
         #[cfg(any(unix, windows))]
         if ran_turn {
+            remember_mode(&mut agent)?;
+            freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
             // review. Do not open a selector over the resumed editor.
             if crate::freepi::dream::ready() {

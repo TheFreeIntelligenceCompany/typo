@@ -285,22 +285,24 @@ pub(crate) fn preview(
     if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() {
         return Ok(None);
     }
-    let mut summary = format!(
-        "{} file(s) to restore, {} to remove.",
-        plan.writes.len(),
-        plan.removals.len()
-    );
-    if !plan.not_covered.is_empty() {
+    let named = |names: Vec<&String>| {
         const SHOWN: usize = 10;
-        let mut names = plan.not_covered.iter().take(SHOWN).cloned().collect::<Vec<_>>();
-        if plan.not_covered.len() > SHOWN {
-            names.push(format!("and {} more", plan.not_covered.len() - SHOWN));
+        let mut said = names.iter().take(SHOWN).map(|name| name.as_str()).collect::<Vec<_>>().join(", ");
+        if names.len() > SHOWN {
+            said.push_str(&format!(", and {} more", names.len() - SHOWN));
         }
-        summary.push_str(&format!(
-            "\nNot covered by undo, left as they are: {}",
-            names.join(", ")
-        ));
-    }
+        said
+    };
+    let summary = [
+        ("Restore", plan.writes.keys().collect::<Vec<_>>()),
+        ("Remove", plan.removals.iter().collect()),
+        ("Not covered by undo, left as they are", plan.not_covered.iter().collect()),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(what, names)| format!("{what}: {}", named(names)))
+    .collect::<Vec<_>>()
+    .join("\n");
     Ok(Some(RestorePreview {
         checkpoint,
         current_tree_sha: current.tree_sha,
@@ -1738,7 +1740,7 @@ mod tests {
         assert!(!listing.contains("vault/"));
         // Nothing to write or remove, but the files undo cannot cover are named.
         let unchanged = preview(&root, "session-2", 1).unwrap().unwrap().summary;
-        assert!(unchanged.starts_with("0 file(s) to restore, 0 to remove."), "{unchanged}");
+        assert!(!unchanged.contains("Restore:") && !unchanged.contains("Remove:"), "{unchanged}");
         assert!(unchanged.contains(".typo/agent/credentials.json"), "{unchanged}");
         fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
         let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();

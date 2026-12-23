@@ -384,12 +384,31 @@ pub(super) fn shield_command(arg: &str) -> Result<String, Error> {
     .into())
 }
 
+const NO_GIT: &str = "Can't undo: this folder is not the root of a Git project, so earlier changes were not saved. Run !git init to make later changes undoable.";
+
+/// After a turn that wrote files where /undo cannot work: say so once, before it is needed.
+pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let wrote = || {
+        agent.session.as_ref().is_some_and(|s| {
+            s.branch_entries().any(|e| {
+                e["message"]["role"] == "toolResult"
+                    && e["message"]["isError"] != true
+                    && matches!(e["message"]["toolName"].as_str(), Some("edit" | "write"))
+            })
+        })
+    };
+    if !agent.settings.shell.cwd.join(".git").exists() && wrote() && !SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        emit_notice(fullscreen, "/undo can't take these changes back, because this folder is not a Git project. Run !git init to make later changes undoable.");
+    }
+}
+
 fn checkpoint_session(agent: &Agent) -> Result<&str, Error> {
     if !agent.prompt_resources.trusted || agent.permissions.mode == PermissionMode::ReadOnly {
         return Err("Undo needs a trusted project with write access. Run /trust or /permissions.".into());
     }
     if !agent.settings.shell.cwd.join(".git").exists() {
-        return Err("Undo needs the root of a Git project. Start Typo there, or run !git init.".into());
+        return Err(NO_GIT.into());
     }
     if agent
         .session
@@ -441,7 +460,10 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
             let time = crate::session::local_datetime(
                 (entry.created_at.max(0) as u64).saturating_mul(1000),
             );
-            format!("#{}  {time}  {}", entry.seq, &entry.commit_sha[..8])
+            match sent_after(agent, entry.created_at) {
+                Some(message) => format!("#{}  {time}  before \"{message}\"", entry.seq),
+                None => format!("#{}  {time}", entry.seq),
+            }
         })
         .collect();
     let seq = match arg.trim() {
@@ -453,7 +475,7 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
         }
         "" => {
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
-            let Some(selected) = select_dialog("Review a file checkpoint", &choices)? else {
+            let Some(selected) = select_dialog("Go back to how files were", &choices)? else {
                 return Ok("Undo cancelled.".into());
             };
             let index = labels
@@ -487,10 +509,32 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
         return Ok("Undo cancelled.".into());
     }
     let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha)?;
+    let removed = match result.removed_files {
+        0 => String::new(),
+        1 => " Removed 1 added file.".to_owned(),
+        n => format!(" Removed {n} added files."),
+    };
     Ok(format!(
-        "Restored checkpoint #{}. Removed {} added files. Recovery ref {}",
-        result.restored.seq, result.removed_files, result.pre_undo_ref
+        "Restored checkpoint #{}.{removed} Git keeps the files as they were before this undo in {}.",
+        result.restored.seq, result.pre_undo_ref
     ))
+}
+
+/// The start of the first message sent at or after `seconds`, which names a checkpoint
+/// better than its hash.
+fn sent_after(agent: &Agent, seconds: i64) -> Option<String> {
+    let mut sent: Vec<_> = agent
+        .session
+        .as_ref()?
+        .branch_entries()
+        .map(|e| &e["message"])
+        .filter(|m| m["role"] == "user" && m["timestamp"].as_i64().is_some_and(|ms| ms / 1000 >= seconds))
+        .collect();
+    sent.sort_by_key(|m| m["timestamp"].as_i64());
+    let content = &sent.first()?["content"];
+    let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()))?;
+    let line = strip_ansi_and_controls(text.lines().find(|line| !line.trim().is_empty())?, false);
+    Some(crate::session_picker::clipped_ellipsis(line.trim(), 40))
 }
 
 /// Leave a declined prompt in the editor. Never send it after a failed

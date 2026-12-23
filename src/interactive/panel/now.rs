@@ -54,9 +54,9 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         let noun = if counts.working == 1 { "agent" } else { "agents" };
         running(
             "agents".into(),
-            (Tone::Good, "●"),
+            (Tone::Warn, "●"),
             format!("{} {noun}", counts.working),
-            (Tone::Good, "working".into()),
+            (Tone::Warn, "working".into()),
             vec![Action::go("watch", Section::Agents, "")],
         );
     }

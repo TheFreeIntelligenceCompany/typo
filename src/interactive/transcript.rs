@@ -246,7 +246,8 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
         "aborted" => Some(printable(
             detail
                 .filter(|s| !matches!(*s, "Request was aborted" | "Request aborted"))
-                .unwrap_or("Operation aborted"),
+                .filter(|s| *s != "Operation aborted")
+                .unwrap_or("Stopped. Send a message to go on."),
         )),
         "error" => {
             let detail = detail.unwrap_or("Unknown error");
@@ -1703,7 +1704,19 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
         None => raw,
     };
     let mut detail = String::new();
-    for (key, value) in arguments.entries() {
+    // A background command reads as the command, not as its arguments.
+    let background = name == "background_shell";
+    let label = if background { "Background".to_owned() } else { label };
+    if background {
+        detail = ["action", "command", "id"]
+            .iter()
+            .filter(|key| **key != "action" || arguments["action"] != "start")
+            .filter_map(|key| arguments[*key].as_str())
+            .map(|text| printable(text.lines().next().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    for (key, value) in arguments.entries().filter(|_| !background) {
         // One header line: lists and objects as a size, not as raw JSON.
         let text = if let Some(s) = value.as_str() {
             s.lines().next().unwrap_or("").to_owned()
@@ -2454,6 +2467,8 @@ pub(crate) struct Live {
     rows: super::tool_rows::ToolRows,
     /// Calls shown in `rows` that have not finished.
     open_calls: std::collections::HashMap<String, (String, Value)>,
+    /// The call whose own header is the last thing printed: its result needs no header again.
+    under: Option<String>,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
     /// The last block printed in this run.
@@ -2519,6 +2534,7 @@ impl Live {
             }
             self.end_partial(false, out)?;
             self.gap(Block::Tool, out)?;
+            self.under = None;
             self.rows.start(id, name, &event["args"]);
             self.open_calls.insert(id.to_owned(), (name.to_owned(), event["args"].clone()));
             self.rows.paint(out)?;
@@ -2559,6 +2575,7 @@ impl Live {
             self.gap(Block::Tool, out)?;
             self.rows.start(id, &name, &args);
         }
+        self.under = None;
         self.rows.end(id, result, error);
         self.rows.paint(out)?;
         Ok(true)
@@ -2587,6 +2604,7 @@ impl Live {
             self.finish_stream(&mut out)?;
             if out.wrote {
                 self.rows.close();
+                self.under = None;
             }
             if self.tool_row(event, fullscreen, display, &mut out)? {
                 return out.flush();
@@ -2597,6 +2615,10 @@ impl Live {
         // The rows are no longer the last thing on screen.
         if out.wrote || kind == "agent_start" {
             self.rows.close();
+        }
+        // A progress line is erased again, so it changes nothing.
+        if out.wrote && kind != "tool_execution_update" {
+            self.under = (kind == "tool_execution_start").then(|| event["toolCallId"].as_str().unwrap_or("").to_owned());
         }
         result
     }
@@ -3098,9 +3120,7 @@ impl Live {
             }
             "tool_execution_end" if generic_tool => {
                 let was_parallel = self.in_flight_tools.len() > 1;
-                if !id.is_empty() {
-                    self.in_flight_tools.remove(id);
-                }
+                let started = !id.is_empty() && self.in_flight_tools.remove(id);
                 let stored_args = (!id.is_empty()).then(|| self.tool_args.remove(id)).flatten();
                 let args = if compact_freepi {
                     stored_args.unwrap_or_else(|| event["args"].clone())
@@ -3180,6 +3200,12 @@ impl Live {
                         })
                 };
                 if !output.is_empty() {
+                    // Another call was printed since this one started: say whose result this is.
+                    if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
+                        let header = render_bus_tool_call(name, &args, super::terminal_width())
+                            .unwrap_or_else(|| generic_header(&event["toolName"], &args));
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                    }
                     writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
             }
@@ -4015,7 +4041,7 @@ mod saved_blocks_tests {
         let message = json::object! {provider:"groq",errorMessage:"curl: (7) Failed to connect"};
         assert_eq!(
             plain_saved_error(&message, None).unwrap(),
-            "Could not reach Groq. Check your connection, or change its address in /provider."
+            "Could not reach Groq. Check its address in /provider."
         );
         let current = ("Groq".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
         assert_eq!(

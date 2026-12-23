@@ -873,11 +873,19 @@ fn attempt(
                 if models.len() == 1 { "" } else { "s" }
             ));
         }
-        if let Some(model) = selected
+        let silent = matches!(listing, Err(DiscoveryError::Unreachable)) && !offline;
+        if let (true, Some(_), Some(conn)) = (silent, selected, agent.connection.as_ref().filter(|c| c.provider != ep.id)) {
+            // Never move a working chat to a server that does not answer.
+            message.push_str(&format!(
+                " Nothing answers at {}, so you are still on {}. Start that server, then pick its model in /model.",
+                ep.base, conn.model
+            ));
+            agent.update_footer_providers()?;
+        } else if let Some(model) = selected
             && super::activate_model(agent, &ep.id, model, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
-            if matches!(listing, Err(DiscoveryError::Unreachable)) && !offline {
+            if silent {
                 message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }
         } else {

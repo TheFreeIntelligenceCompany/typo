@@ -657,6 +657,7 @@ impl Footer {
         } else {
             String::new()
         };
+        let (all, cost) = (stats.join(" "), stats.last().filter(|_| totals.cost != 0.).cloned());
         let mut left = if context_styled.is_empty() {
             // With no model there is no context to fill.
             if self.context_window > 0 {
@@ -688,23 +689,34 @@ impl Footer {
             _ => id,
         });
         let model_width = crate::width::visible_width(label);
-        if left_width + 2 + model_width > width {
+        // What Typo may do without asking is said at every width, before token counts.
+        const UNPROMPTED: &str = "runs without asking";
+        let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
             let mode = mode.unwrap_or_default();
-            for context in [context.as_str(), context.trim_end_matches(auto)] {
-                let short = format!("{mode}{}", theme.paint(tone, context));
-                let short_width = crate::width::visible_width(&short);
-                if short_width + 2 + model_width <= width {
-                    (left, left_width) = (short, short_width);
+            let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
+            let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
+            let bare = context.trim_end_matches(auto);
+            let shorter = [(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            'fit: for room in [unprompted, 0] {
+                if room == 0 && left_width + 2 + model_width <= width {
                     break;
+                }
+                for (stats, context) in shorter {
+                    let short = format!("{mode}{stats}{}", theme.paint(tone, context));
+                    let short_width = crate::width::visible_width(&short);
+                    if room + short_width + 2 + model_width <= width {
+                        (left, left_width) = (short, short_width);
+                        break 'fit;
+                    }
                 }
             }
         }
-        const UNPROMPTED: &str = "runs without asking";
-        if self.unprompted && UNPROMPTED.len() + 1 + left_width + 2 + model_width <= width {
+        if self.unprompted && unprompted + left_width + 2 + model_width <= width {
             left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
-            left_width += UNPROMPTED.len() + 1;
+            left_width += unprompted;
         }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));

@@ -311,6 +311,8 @@ typo secret run GITHUB_TOKEN -- gh api user   # put it in a command's environmen
 typo secret rm GITHUB_TOKEN
 ```
 
+At the hidden prompt, Enter or Ctrl+D finishes, Backspace deletes a character, Ctrl+U clears the line and Ctrl+C cancels at once. Values of any length are kept whole.
+
 Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
 
 The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unrestricted` included, and cannot run `typo secret get` (see the credential-file notes under Tool Permissions for what the shell check covers); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.

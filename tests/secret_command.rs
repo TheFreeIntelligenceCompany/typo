@@ -125,3 +125,94 @@ fn the_guide_lists_topics_and_rejects_unknown_ones() {
     assert!(text(&unknown.stderr).contains("Topics:"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Types at the hidden prompt of `typo secret set NAME` on a real terminal. The same shell then
+/// reads whatever is left in the terminal, as the user's shell would, and reports its modes.
+#[cfg(unix)]
+fn at_the_prompt(folder: &std::path::Path, name: &str, typed: &[u8]) -> String {
+    const DRIVER: &str = r#"
+import os, pty, select, signal, sys, time
+exe, name = sys.argv[1:]
+typed = sys.stdin.buffer.read()
+script = '"$0" secret set "$1"; echo "EXIT:$?"; IFS= read -r -t 1 rest; echo "LEFT:$rest:"; echo "MODES: $(stty -a | tr "\n" " ") "'
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp('bash', ['bash', '--norc', '-c', script, exe, name])
+out, sent, deadline = b'', False, time.time() + 20
+while time.time() < deadline:
+    want = [fd] if sent and typed else []
+    readable, writable, _ = select.select([fd], want, [], 0.05)
+    if readable:
+        try:
+            data = os.read(fd, 4096)
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    if writable:
+        typed = typed[os.write(fd, typed[:512]):]
+    if not sent and b'hidden): ' in out:
+        sent = True
+else:
+    os.killpg(pid, signal.SIGKILL)
+    out += b'TIMEOUT'
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+"#;
+    let mut child = Command::new("python3")
+        .args(["-I", "-c", DRIVER, env!("CARGO_BIN_EXE_typo"), name])
+        .env("TYPO_AGENT_DIR", folder.join("agent"))
+        .env("HOME", folder)
+        .env("TYPO_OFFLINE", "1")
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(typed).unwrap();
+    text(&child.wait_with_output().unwrap().stdout)
+}
+
+#[cfg(unix)]
+fn terminal_is_restored(screen: &str) -> bool {
+    screen.contains(" icanon ") && screen.contains(" echo ")
+}
+
+#[cfg(unix)]
+#[test]
+fn the_hidden_prompt_keeps_a_value_longer_than_a_terminal_line() {
+    let dir = scratch("long");
+    let value = "k".repeat(6000);
+    let screen = at_the_prompt(&dir, "LONG", format!("{value}\r").as_bytes());
+    assert!(screen.contains("Stored LONG (6000 characters)"), "{screen}");
+    assert!(!screen.contains("kkkk"), "echoed: {screen}");
+    assert_eq!(text(&typo(&dir, &["secret", "get", "LONG"], None).stdout), value);
+    assert!(terminal_is_restored(&screen), "{screen}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_cancels_the_hidden_prompt_without_waiting_for_enter() {
+    let dir = scratch("cancel");
+    let screen = at_the_prompt(&dir, "NOPE", b"half-typed\x03");
+    assert!(screen.contains("Cancelled.") && !screen.contains("TIMEOUT"), "{screen}");
+    assert!(!screen.contains("half-typed"), "{screen}");
+    assert!(!typo(&dir, &["secret", "get", "NOPE"], None).status.success());
+    assert!(terminal_is_restored(&screen), "{screen}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_hidden_prompt_still_edits_the_line() {
+    let dir = scratch("editing");
+    // Ctrl+U clears, Backspace removes one character (not one byte), Ctrl+D also finishes.
+    for (name, typed) in [("ENTER", "wrong\x15s3cretX\x7fé\x08-ok\r"), ("EOF", "s3cret-ok\x04")] {
+        let screen = at_the_prompt(&dir, name, typed.as_bytes());
+        assert!(screen.contains(&format!("Stored {name} (9 characters)")), "{screen}");
+        assert_eq!(text(&typo(&dir, &["secret", "get", name], None).stdout), "s3cret-ok");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

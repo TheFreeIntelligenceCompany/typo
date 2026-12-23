@@ -125,35 +125,66 @@ fn read_stdin() -> Result<String, Error> {
     Ok(text)
 }
 
-/// A line from the terminal with echo off, so a pasted secret is not shown. Echo and Ctrl+C
-/// handling are restored however the read ends; Ctrl+C is read as a cancel, not a signal, so the
-/// restore cannot be skipped.
+/// A line from the terminal with echo off, so a pasted secret is not shown. The terminal is read
+/// byte by byte: its own line editing stops at 4095 bytes and holds Ctrl+C back until Enter, so
+/// the few editing keys are handled here. Terminal modes are restored however the read ends;
+/// Ctrl+C is read as a cancel, not a signal, so the restore cannot be skipped. Unread input is
+/// discarded on restore, so none of it reaches the shell.
 #[cfg(unix)]
 fn read_hidden(prompt: &str) -> Result<String, Error> {
-    use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+    use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr};
     struct Restore<'a>(&'a fs::File, Termios);
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            let _ = tcsetattr(self.0, OptionalActions::Now, &self.1);
+            let _ = tcsetattr(self.0, OptionalActions::Flush, &self.1);
         }
     }
     let tty = fs::OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let saved = tcgetattr(&tty)?;
     let mut quiet = saved.clone();
-    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+    quiet
+        .local_modes
+        .remove(LocalModes::ECHO | LocalModes::ISIG | LocalModes::ICANON | LocalModes::IEXTEN);
+    quiet.special_codes[SpecialCodeIndex::VMIN] = 1;
+    quiet.special_codes[SpecialCodeIndex::VTIME] = 0;
     tcsetattr(&tty, OptionalActions::Flush, &quiet)?;
     let _restore = Restore(&tty, saved);
     let mut tty_out = &tty;
     write!(tty_out, "{prompt}")?;
     tty_out.flush()?;
-    let mut line = String::new();
-    let read = io::BufRead::read_line(&mut io::BufReader::new(&tty), &mut line);
+    let read = read_secret_line(&tty);
     let _ = writeln!(tty_out);
-    read?;
-    if line.contains('\u{3}') {
-        return Err("Cancelled.".into());
+    read
+}
+
+#[cfg(unix)]
+fn read_secret_line(mut tty: &fs::File) -> Result<String, Error> {
+    let mut line = Vec::new();
+    let mut chunk = [0; 4096];
+    'read: loop {
+        let count = match tty.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for &byte in &chunk[..count] {
+            match byte {
+                // Ctrl+C
+                3 => return Err("Cancelled.".into()),
+                // Ctrl+D or Enter
+                4 | b'\r' | b'\n' => break 'read,
+                // Ctrl+U
+                21 => line.clear(),
+                // Backspace removes one character, which may be several UTF-8 bytes.
+                8 | 127 => {
+                    while line.pop().is_some_and(|byte| byte & 0xc0 == 0x80) {}
+                }
+                _ => line.push(byte),
+            }
+        }
     }
-    Ok(line)
+    String::from_utf8(line).map_err(|_| "The value is not valid text".into())
 }
 
 #[cfg(not(unix))]

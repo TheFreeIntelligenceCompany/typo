@@ -7,6 +7,28 @@ use std::sync::Arc;
 use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 
+/// Other words for a command. They work but stay out of the `/` list.
+pub(crate) const ALIASES: &[&str] = &[
+    "status", "rename", "todos", "subagents", "wf", "mode", "clear", "exit", "skills", "cost", "price", "shortcuts", "keys",
+];
+
+/// The commands suggestions may name, without their other words.
+pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
+    BUILTINS
+        .iter()
+        .map(|(name, _)| *name)
+        // TIMP's commands exist only with --timp.
+        .filter(|name| {
+            !ALIASES.contains(name) && (crate::timp::enabled() || !["proof", "wallet", "timp", "keeper"].contains(name))
+        })
+        .chain(["mcp"])
+}
+
+#[cfg(target_os = "macos")]
+const COPY_CODE: &str = "[N|pick] — Copy a code block (Option+C) or choose one (Ctrl+Shift+X)";
+#[cfg(not(target_os = "macos"))]
+const COPY_CODE: &str = "[N|pick] — Copy a code block (Alt+C) or choose one (Ctrl+Shift+X)";
+
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
@@ -57,7 +79,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "keeper",
         "Show TIMP settlement keeper telemetry or Base Sepolia contract events",
     ),
-    ("copy-code", "[N|pick] — Copy a code block (Alt+C) or choose one (Ctrl+Shift+X)"),
+    ("copy-code", COPY_CODE),
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
@@ -107,7 +129,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("trust", "Save project trust decision for future sessions"),
     ("login", "<provider|guest> — Sign in with Codex, ChatGPT or a key"),
-    ("logout", "Remove provider authentication"),
+    ("logout", "Remove a provider's key or sign-in"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),
     ("compact", "Manually compact the session context"),
@@ -122,6 +144,12 @@ const BUILTINS: &[(&str, &str)] = &[
         "Hot-reload the Typo binary in-place while keeping running subagents alive",
     ),
     ("exit", "Exit typo"),
+    ("context", "Show how full the conversation is"),
+    ("skills", "Alias for /panel skills"),
+    ("cost", "Alias for /usage"),
+    ("price", "Alias for /usage"),
+    ("shortcuts", "Alias for /hotkeys"),
+    ("keys", "Alias for /hotkeys"),
     ("quit", "Quit typo"),
     // FreePi account commands last: on equal match scores Pi's own commands rank first.
     ("free", "[on|off|<model>] — Switch between FreePi and your own provider for this session"),
@@ -209,6 +237,7 @@ impl Catalog {
             .map(|&(n, d)| (n.to_string(), d.to_string()))
             .collect();
         let mut immediate: Vec<String> = entries.iter().map(|(n, _)| n.clone()).collect();
+        entries.retain(|(n, _)| !ALIASES.contains(&n.as_str()));
         let freepi_dream = crate::freepi::dream::available(agent);
         if freepi_dream {
             entries.push(("dream".into(), "[status | apply | discard | --dry-run | --reset] — Review sessions in the background".into()));
@@ -488,25 +517,27 @@ impl Catalog {
             };
             return suggestions(prefix, items);
         }
-        if command.contains('/') {
+        // A whole alias is what was meant; offering a look-alike would replace it.
+        if command.contains('/') || ALIASES.contains(&command) {
             return Value::Null;
         }
         let mut ranked = Vec::new();
         let query = command.to_lowercase();
         for (index, (name, _)) in self.entries.iter().enumerate() {
             let bare = name.strip_prefix("skill:").unwrap_or(name).to_lowercase();
+            let skill = name.starts_with("skill:");
+            let guess = !bare.starts_with(&query) && !name.to_lowercase().starts_with(&query);
             if let Some(score) = score_word(&bare, &query) {
-                ranked.push((false, score, index));
-            } else if name.starts_with("skill:")
-                && let Some(score) = score_word(&name.to_lowercase(), &query)
-            {
-                ranked.push((true, score, index));
+                ranked.push((skill, guess, false, score, index));
+            } else if skill && let Some(score) = score_word(&name.to_lowercase(), &query) {
+                ranked.push((skill, guess, true, score, index));
             }
         }
+        // Typo's own commands always come before skills.
         ranked.sort_unstable();
         let items = ranked
             .into_iter()
-            .map(|(_, _, i)| {
+            .map(|(.., i)| {
                 let (n, d) = &self.entries[i];
                 object! {value:n.as_str(),label:n.as_str(),description:d.as_str()}
             })
@@ -590,6 +621,8 @@ impl Drop for FileLookup {
 pub struct Menu {
     result: Value,
     selected: usize,
+    /// The row the user moved onto with the arrows.
+    chosen: Option<String>,
     last: Option<(String, String)>,
     request: Option<(Arc<Host>, u64)>,
     files: Vec<FileLookup>,
@@ -631,6 +664,7 @@ impl Default for Menu {
         Self {
             result: Value::Null,
             selected: 0,
+            chosen: None,
             last: None,
             request: None,
             files: Vec::new(),
@@ -1003,6 +1037,25 @@ impl Menu {
     pub fn navigate(&mut self, up: bool) {
         let n = self.result["items"].len();
         self.selected = (self.selected + if up { n - 1 } else { 1 }) % n;
+        self.chosen = self.result["items"][self.selected]["value"].as_str().map(str::to_owned);
+    }
+    /// The selected row is only a look-alike of what was typed and the arrows were not used to
+    /// pick it, so Enter must send the typed text instead.
+    pub(crate) fn guesses(&self, before: &str) -> bool {
+        let prefix = self.result["prefix"].as_str().unwrap_or("");
+        let value = self.result["items"][self.selected]["value"].as_str().unwrap_or("");
+        if self.chosen.as_deref() == Some(value) {
+            return false;
+        }
+        let line = before.trim_start();
+        let (typed, value) = match prefix.strip_prefix('/') {
+            Some(name) if !name.contains([' ', '/']) && line == prefix => (name, value),
+            // Settings named by one word; `/model` and `/login` stay searches.
+            None if ["/theme ", "/thinking ", "/permissions ", "/fast "].iter().any(|c| line.starts_with(c)) => (prefix, value),
+            _ => return false,
+        };
+        let (typed, value) = (typed.to_lowercase(), value.to_lowercase());
+        !value.starts_with(&typed) && !value.strip_prefix("skill:").is_some_and(|v| v.starts_with(&typed))
     }
     pub fn apply(
         &mut self,
@@ -1121,11 +1174,23 @@ impl Menu {
     pub fn rows(&self, catalog: &Catalog, width: usize, height: usize) -> Vec<String> {
         let items = &self.result["items"];
         let limit = if catalog.limit == 0 { 5 } else { catalog.limit };
-        let count = limit.min(height.saturating_sub(3)).min(items.len());
+        let mut count = limit.min(height.saturating_sub(3)).min(items.len());
+        // Rule 11: say how many there are when they do not all fit.
+        let more = count < items.len();
+        if more {
+            count = count.min(height.saturating_sub(4)).max(1);
+        }
         let start = self
             .selected
             .saturating_sub(count / 2)
             .min(items.len() - count);
+        // One description column, as wide as the longest name in the list (up to 30).
+        let column = items
+            .members()
+            .map(|item| UnicodeWidthStr::width(item["label"].as_str().unwrap_or("")))
+            .max()
+            .unwrap_or(0)
+            .clamp(16, 30);
         items
             .members()
             .enumerate()
@@ -1145,7 +1210,7 @@ impl Menu {
                 let raw = if description.is_empty() {
                     format!("{pointer}{label}")
                 } else {
-                    format!("{pointer}{label:<16}  {description}")
+                    format!("{pointer}{label:<column$}  {description}")
                 };
                 let mut clipped = crate::session_picker::clipped_ellipsis(&raw, width.saturating_sub(1));
                 if selected {
@@ -1155,7 +1220,7 @@ impl Menu {
                 if selected {
                     crate::canvas::selected_row(&clipped)
                 } else if !description.is_empty() {
-                    let prefix = format!("{pointer}{label:<16}");
+                    let prefix = format!("{pointer}{label:<column$}");
                     if let Some(rest) = clipped.strip_prefix(&prefix) {
                         format!("{prefix}{}", crate::canvas::dim(rest))
                     } else {
@@ -1165,6 +1230,7 @@ impl Menu {
                     clipped
                 }
             })
+            .chain(more.then(|| crate::canvas::dim(&format!("  ({}/{})", self.selected + 1, items.len()))))
             .collect()
     }
 }
@@ -1175,6 +1241,26 @@ mod tests {
     use json::object;
     use std::path::Path;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn enter_never_runs_a_command_that_was_only_guessed() {
+        let mut catalog = Catalog::default();
+        catalog.limit = 5;
+        catalog.immediate.clear();
+        catalog.entries = vec![
+            ("theme".into(), String::new()),
+            ("skill:migrate-thematic".into(), String::new()),
+            ("skill:haiku".into(), String::new()),
+        ];
+        let mut menu = Menu::default();
+        for (typed, guessed) in [("/th", false), ("/theme", false), ("/haiku", false), ("/thema", true), ("/mgrt", true)] {
+            menu.update(&catalog, typed, "", false, &Value::Null, None).unwrap();
+            assert_eq!(menu.guesses(typed), guessed, "{typed}: {}", menu.result);
+        }
+        // A built-in comes before a skill that also matches.
+        menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
+        assert_eq!(menu.result["items"][0]["value"], "theme");
+    }
 
     #[test]
     fn tab_on_an_empty_prompt_inserts_nothing_and_git_needs_typing() {

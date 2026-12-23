@@ -1000,10 +1000,10 @@ impl Editor {
                 return frame.clear(&mut self.term.output);
             }
         }
-        // Other slash commands echo as a `❯` line like prompts, instead of leaving the
-        // editor frame (and its cursor block) behind in scrollback.
+        // Other slash commands and `!` commands echo as a `❯` line like prompts, instead of
+        // leaving the editor frame (and its cursor block) behind in scrollback.
         if let Some(markdown) = &self.markdown
-            && source.starts_with('/')
+            && source.starts_with(['/', '!'])
             && !self.term.is_fullscreen()
         {
             let rendered =
@@ -2947,6 +2947,7 @@ impl Editor {
                         menu.navigate(matches!(menu_action, Key::Up));
                         key = Key::Edit(EditKey::RefreshWidgets);
                     }
+                    Key::Enter if key == Key::Enter && menu.guesses(&before) => menu.dismiss(),
                     Key::Scope | Key::Enter => {
                         undo.push((
                             before.clone(),
@@ -3303,6 +3304,15 @@ impl Editor {
                         return Ok(None);
                     }
                     self.last_interrupt = Some(now);
+                    if self.turn.is_none() {
+                        let hint = if before.is_empty() && after.is_empty() {
+                            "Press Ctrl+C again or Ctrl+D to exit."
+                        } else {
+                            "Input cleared. Ctrl+- brings it back."
+                        };
+                        let replaced = if before.is_empty() && after.is_empty() { "Press Ctrl+C again" } else { "Input cleared." };
+                        self.show_status_replacing(replaced, &crate::canvas::dim(hint));
+                    }
                     apply_changes(
                         vec![EditorChange::Set(String::new())],
                         &mut before,

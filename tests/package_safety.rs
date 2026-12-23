@@ -246,8 +246,8 @@ fn a_settings_file_that_is_a_device_is_rejected() {
     let f = Fixture::new("device-settings");
     fs::create_dir_all(f.path("work/.pi")).unwrap();
     std::os::unix::fs::symlink("/dev/zero", f.path("work/.pi/settings.json")).unwrap();
-    let mut command = f.limited("ulimit -v 4000000");
-    command.arg("--no-approve");
+    let mut command = f.limited("ulimit -v 4000000 2>/dev/null || true"); // macOS has no such limit
+    command.arg("--approve"); // an untrusted folder's settings are not read at all
     let output = f.commands(command);
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("not a regular file"), "{errors}");

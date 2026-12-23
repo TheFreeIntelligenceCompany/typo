@@ -231,21 +231,22 @@ fn read_secret_line(mut tty: &fs::File) -> Result<String, Error> {
 /// consumed, so the other lines of a paste never run in the user's shell.
 #[cfg(unix)]
 fn more_lines_follow(mut tty: &fs::File, read: &[u8]) -> Result<bool, Error> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::termios::{OptionalActions, SpecialCodeIndex, tcgetattr, tcsetattr};
     let content = |bytes: &[u8]| bytes.iter().any(|byte| !matches!(byte, b'\r' | b'\n'));
-    let quiet = Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+    // Reads now give up after 0.1 s of silence. `poll` cannot do this: macOS does not support it
+    // on `/dev/tty`. The caller restores the terminal.
+    let mut timed = tcgetattr(tty)?;
+    timed.special_codes[SpecialCodeIndex::VMIN] = 0;
+    timed.special_codes[SpecialCodeIndex::VTIME] = 1;
+    tcsetattr(tty, OptionalActions::Now, &timed)?;
     let mut more = content(read);
     let mut chunk = [0; 4096];
     loop {
-        match poll(&mut [PollFd::new(&tty, PollFlags::IN)], Some(&quiet)) {
+        match tty.read(&mut chunk) {
             Ok(0) => return Ok(more),
-            Ok(_) => {}
-            Err(rustix::io::Errno::INTR) => continue,
+            Ok(count) => more |= content(&chunk[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error.into()),
-        }
-        match tty.read(&mut chunk)? {
-            0 => return Ok(more),
-            count => more |= content(&chunk[..count]),
         }
     }
 }

@@ -14,6 +14,7 @@
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
+- **Fixed: on macOS, `typo secret set` no longer hangs after you press Enter.**
 - **Fixed: `/panel` never runs a filter configured inside a submodule just by looking.**
 - **Fixed: `/panel` commits the staged submodule you were shown**, not every other file, and commits nothing if the staged files changed while the dialog was open. A message rejected by a hook is kept.
 - **Fixed: every `/panel` row can be selected**, also when a path or a skill file is listed twice.

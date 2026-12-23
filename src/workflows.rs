@@ -1629,7 +1629,13 @@ mod tests {
         let held = lock_run(&agent_dir, &run.run_id).unwrap();
         assert!(lock_run(&agent_dir, &run.run_id).is_err(), "a live run is locked");
         drop(held);
-        let _held = lock_run(&agent_dir, &run.run_id).unwrap();
+        // A child another test is starting right now may still share the lock until it execs.
+        let _held = (0..100)
+            .find_map(|_| lock_run(&agent_dir, &run.run_id).ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                None
+            }))
+            .expect("a dead run is unlocked");
         let resumed = prepare_run(&spec, &BTreeMap::new(), Some(&run.run_id), &agent_dir).unwrap();
         assert_eq!(resumed.steps[0].status, "pending");
         let _ = fs::remove_dir_all(&agent_dir);

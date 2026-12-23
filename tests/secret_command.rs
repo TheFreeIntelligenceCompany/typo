@@ -348,7 +348,7 @@ fn a_shell_timeout_error_does_not_carry_a_vault_value() {
     let requests = [
         json::object! {jsonrpc:"2.0", id:1, method:"initialize", params:{protocolVersion:"2025-06-18", capabilities:{}, clientInfo:{name:"t", version:"1"}}},
         json::object! {jsonrpc:"2.0", method:"notifications/initialized"},
-        json::object! {jsonrpc:"2.0", id:2, method:"tools/call", params:{name:"bash", arguments:{command:command, timeout:3}}},
+        json::object! {jsonrpc:"2.0", id:2, method:"tools/call", params:{name:"bash", arguments:{command:command, timeout:1}}},
     ];
     let input = requests.map(|r| r.dump()).join("\n");
     child.stdin.take().unwrap().write_all(format!("{input}\n").as_bytes()).unwrap();

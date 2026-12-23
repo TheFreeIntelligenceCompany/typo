@@ -1583,12 +1583,34 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
     };
     agent.reload(args, sink)?;
     agent.settle_mcp(sink)?;
+    let mut message = message;
     // Whether it works is the next thing to know.
-    let failed = added.and_then(|name| {
-        let server = agent.mcp_view().0.into_iter().find(|server| server.name == name)?;
-        Some(format!("\n{name} {}", server.error?))
-    });
-    emit_notice(fullscreen, message + failed.as_deref().unwrap_or(""));
+    if let Some(name) = added {
+        // The shell's sign-in hint is replaced by what this server actually answered.
+        if let Some(at) = message.find("\nIf it requires sign-in:") {
+            message.truncate(at);
+        }
+        // A few seconds covers a server that fails or answers at once; a slower one is left to start.
+        let since = std::time::Instant::now();
+        let server = loop {
+            let server = agent.mcp_view().0.into_iter().find(|server| server.name == name);
+            if server.as_ref().is_none_or(|server| server.state != "starting") || since.elapsed().as_secs() >= 3 {
+                break server;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            agent.settle_mcp(sink)?;
+        };
+        if let Some(server) = server {
+            if server.state == "starting" {
+                message.push_str(&format!("\n{name} is still starting. /mcp shows its state."));
+            } else if let Some(error) = server.error {
+                message.push_str(&format!("\n{name}: {error}"));
+            } else if server.state == "needs sign-in" {
+                message.push_str(&format!("\n{name} needs sign-in. Run /mcp login {name}."));
+            }
+        }
+    }
+    emit_notice(fullscreen, message);
     Ok(())
 }
 
@@ -5600,6 +5622,8 @@ pub fn run(
                 let connected = provider_setup::connect(&mut agent, args, &sink);
                 sink.edit_draft(crate::events::EditorChange::Set(line));
                 match connected {
+                    // Saving a server without a model leaves nothing to send to yet.
+                    Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: press Enter to see the list again."),
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),

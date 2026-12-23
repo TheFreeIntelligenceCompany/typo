@@ -509,7 +509,8 @@ impl Registry {
             if entry.disabled {
                 actions.push(("Enable", "enable"));
             } else {
-                if entry.oauth_url.is_some() {
+                // A server that failed for another reason is not asking for a sign-in.
+                if entry.oauth_url.is_some() && !matches!(entry.failure, Some(ConnectionFailure::Failed(_))) {
                     actions.push(if connection.is_some() { ("Sign out", "logout") } else { ("Sign in", "login") });
                 }
                 if connection.is_some() {

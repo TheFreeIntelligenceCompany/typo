@@ -1611,7 +1611,7 @@ pub fn settings_menu(
             title: "Settings".into(),
             counter: position(selected, visible.len(), height),
             rows: vec![modal::search(&query, w)],
-            hint: term.selection_hint("change", true).replacen(" change   ", " change   ←→ back/next   ", 1),
+            hint: term.selection_hint("change", true).replacen(" change   ", " change   ←→ change value   ", 1),
             ..Modal::default()
         };
         modal.rows.resize(1 + layout.gap, String::new());

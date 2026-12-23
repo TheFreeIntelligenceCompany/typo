@@ -436,7 +436,7 @@ Use `read-only` or `ask` mode when these matter.
 
 ## Keybindings (`keybindings.json`)
 
-Override any editor or selector shortcut in `~/.typo/agent/keybindings.json` (apply live with `/reload`):
+Override any editor or selector shortcut in `~/.typo/agent/keybindings.json` (apply live with `/reload`). As in Pi, key names are not case-sensitive (`Ctrl+L` and `ctrl+l` are the same key):
 
 ```json
 {

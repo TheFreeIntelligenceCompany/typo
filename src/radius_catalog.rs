@@ -71,6 +71,7 @@ pub(crate) fn restore(dir: &Path, store: &Value, config: &mut Value) -> Result<(
         let base = cfg["baseUrl"].clone();
         cached.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
         for m in &mut cached {
+            crate::catalog::literal_remote_headers(m);
             if base.is_string() {
                 m["baseUrl"] = base.clone();
             }

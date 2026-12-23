@@ -1273,6 +1273,23 @@ pub(crate) fn resolve_refreshed_models(
     resolve_provider_models(provider, models, &registration, &configs, registry)
 }
 
+/// Header values in a fetched catalog are data from a server, not user
+/// configuration. Escape them so that loading one never runs `!command` or
+/// expands `$VARIABLE`; they are sent exactly as received.
+pub(crate) fn literal_remote_headers(model: &mut Value) {
+    let headers: Vec<(String, String)> = model["headers"]
+        .entries()
+        .filter_map(|(name, value)| Some((name.to_owned(), value.as_str()?.to_owned())))
+        .collect();
+    for (name, value) in headers {
+        let mut spec = value.replace('$', "$$");
+        if let Some(rest) = spec.strip_prefix('!') {
+            spec = format!("$!{rest}");
+        }
+        model["headers"][name.as_str()] = spec.into();
+    }
+}
+
 fn resolve_provider_models(
     provider: &str,
     models: &Value,

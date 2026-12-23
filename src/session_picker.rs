@@ -937,18 +937,22 @@ pub fn confirm(message: &str) -> Result<bool, Error> {
     let _esc = modal::esc_says("cancel");
     let message = clean_lines(message);
     let (title, body, verb) = confirm_parts(&message);
+    // The Enter that ended the step before must not answer this.
+    let opened = std::time::Instant::now();
+    let mut early = false;
     loop {
         let layout = Layout::of(&term);
         // A question too long for the border is repeated in the box, in full.
         let body = if title.width() + 2 > layout.width { &message } else { body };
         Modal {
-            rows: modal::text(body, layout.width, plain),
+            rows: modal::text(&if early { format!("{body}\n\n{EARLY_NOTE}") } else { body.to_owned() }, layout.width, plain),
             hint: term.selection_hint(&verb, false),
             tone: Tone::Caution,
             ..Modal::new(title.as_str())
         }
         .draw(&mut term)?;
         match term.key()? {
+            Key::Enter if typed_ahead(opened.elapsed(), Key::Enter) => early = true,
             Key::Enter => return Ok(true),
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(false),
             _ => {}

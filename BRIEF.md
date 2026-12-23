@@ -51,11 +51,9 @@ earlier first-time users stumbled on; most is fixed, so check before you act).
 - **pixels**: every dialog and screen at 120x36, 100x30, 80x24 and 60x18, in every theme: alignment, equal margins,
   cut text, contrast of at least 4.5, wide characters, resizing while open, colours missing (`NO_COLOR`,
   `TERM=xterm`). `px.py` measures these. Files: src/modal.rs, canvas.rs, width.rs, themes, footer.
-- **mend**: no walking. (a) Run every suite under tests/ on the branch and fix each real failure; two macOS failures
-  to look at are `shell_hooks_render_and_persist_in_both_editor_modes` and
-  `terminal_signals_restore_the_terminal_and_reap_shell_children` in tests/terminal.rs, both new since the safety
-  fixes to hooks and shells were merged (merge "cloud review: safety"). Decide whether the product or the script is
-  wrong. (b) Compare README, docs/, src/help.txt, src/guide/, `typo --describe` with the behaviour on this branch and
+- **mend**: no walking. (a) Run every suite under tests/ on the branch and fix each real failure; the earlier macOS failures
+  (`shell_hooks_render…`, `terminal_signals_restore…`, `secret_command`, `package_safety`) are fixed on
+  origin/ux/clear-everywhere, so merge it if you started before. (b) Compare README, docs/, src/help.txt, src/guide/, `typo --describe` with the behaviour on this branch and
   correct them, and complete the "Unreleased" part of the changelog from `git log origin/main..HEAD`.
   (c) Review `git diff origin/main...HEAD` as an adversary: lost data, leaked keys, hangs, two fixes that undo each
   other. Fix what you can prove with a test.

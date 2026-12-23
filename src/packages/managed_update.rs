@@ -210,6 +210,9 @@ pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>,
     cleanup_staging(&install.root);
 
     let releases = install.root.join("releases");
+    // `latest` is newer than the running release, so it is not the one in use.
+    lock.ensure_owned()?;
+    discard_broken_release(&releases, &latest)?;
     if reusable_release(&releases, &latest)?.is_some() {
         lock.ensure_owned()?;
         activate(&install.root, &latest)?;
@@ -735,6 +738,21 @@ fn sweep_standalone_staging(parent: &Path, older_than: Duration) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// Remove a release that is not current and fails verification, so that the
+/// download can replace it.
+fn discard_broken_release(releases: &Path, version: &str) -> Result<(), Error> {
+    let release_dir = releases.join(version);
+    let real_directory = fs::symlink_metadata(&release_dir).is_ok_and(|m| m.is_dir());
+    // Symlinks are left for `reusable_release` to refuse.
+    if real_directory
+        && reject_symlinks(&release_dir).is_ok()
+        && verify_release(&release_dir, version).is_err()
+    {
+        fs::remove_dir_all(&release_dir)?;
+    }
+    Ok(())
 }
 
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
@@ -1281,4 +1299,19 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_release_that_is_not_current_is_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("typo-broken-release-{}", std::process::id()));
+        let releases = dir.join("releases");
+        fs::create_dir_all(releases.join("9.9.9/bin")).unwrap();
+        discard_broken_release(&releases, "9.9.9").unwrap();
+        assert!(!releases.join("9.9.9").exists());
+        // Symlinks are still refused rather than removed.
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), releases.join("9.9.8")).unwrap();
+        discard_broken_release(&releases, "9.9.8").unwrap();
+        assert!(releases.join("9.9.8").exists() && dir.join("elsewhere").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

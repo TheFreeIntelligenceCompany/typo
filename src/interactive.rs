@@ -1664,6 +1664,7 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
     if words.first().is_some_and(|w| w == "add") && words.get(2).is_some_and(|w| w == "--" || w == "--url") {
         words.remove(2);
     }
+    let mut added = None;
     let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
         (Some("add"), Some(name), Some(option))
             if ["--env", "--cwd", "--header", "--bearer-token-env-var", "--exposure", "--description"].contains(&option.as_str()) =>
@@ -1675,7 +1676,13 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
             let typed = words[1..].join(" ");
             return Err(format!("Give the server a name first: /mcp add <name> {typed}").into());
         }
+        (Some("add"), Some(_), Some(target))
+            if target.contains("://") && !target.starts_with("http://") && !target.starts_with("https://") =>
+        {
+            return Err(format!("\"{target}\" is not a web address. Use http:// or https://. Nothing added.").into());
+        }
         (Some("add"), Some(name), Some(target)) => {
+            added = Some(name.clone());
             let separator = if target.starts_with("http://") || target.starts_with("https://") { "--url" } else { "--" };
             let mut edit = vec![name.clone(), separator.to_owned()];
             edit.extend_from_slice(&words[2..]);
@@ -1683,9 +1690,12 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
         }
         (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
             #[cfg(any(unix, windows))]
-            if !crate::session_picker::confirm(&format!(
-                "Remove {name}? Typo forgets this MCP server and its tools. /mcp add brings it back."
-            ))? {
+            // A name that is not there is answered at once, not asked about.
+            if agent.mcp_view().0.iter().any(|server| server.name == *name)
+                && !crate::session_picker::confirm(&format!(
+                    "Remove {name}? Typo forgets this MCP server and its tools. To get it back, add it again with /mcp add."
+                ))?
+            {
                 return Ok(());
             }
             crate::mcp::edit_command(&words[1..], false)?
@@ -1695,6 +1705,33 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
     };
     agent.reload(args, sink)?;
     agent.settle_mcp(sink)?;
+    let mut message = message;
+    // Whether it works is the next thing to know.
+    if let Some(name) = added {
+        // The shell's sign-in hint is replaced by what this server actually answered.
+        if let Some(at) = message.find("\nIf it requires sign-in:") {
+            message.truncate(at);
+        }
+        // A few seconds covers a server that fails or answers at once; a slower one is left to start.
+        let since = std::time::Instant::now();
+        let server = loop {
+            let server = agent.mcp_view().0.into_iter().find(|server| server.name == name);
+            if server.as_ref().is_none_or(|server| server.state != "starting") || since.elapsed().as_secs() >= 3 {
+                break server;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            agent.settle_mcp(sink)?;
+        };
+        if let Some(server) = server {
+            if server.state == "starting" {
+                message.push_str(&format!("\n{name} is still starting. /mcp shows its state."));
+            } else if let Some(error) = server.error {
+                message.push_str(&format!("\n{name}: {error}"));
+            } else if server.state == "needs sign-in" {
+                message.push_str(&format!("\n{name} needs sign-in. Run /mcp login {name}."));
+            }
+        }
+    }
     emit_notice(fullscreen, message);
     Ok(())
 }
@@ -3494,6 +3531,7 @@ fn agent_command(
         return Ok(());
     }
 
+    let had_chat = agent.has_conversation_turns() && agent.session.as_ref().is_some_and(|s| !s.path.as_os_str().is_empty());
     // Default: start a clean fresh session with the new agent's dedicated system prompt & tools.
     // With `--compact` / `--carry`, carry over a factual-only summary of what was being worked on.
     let handoff = if compact_handoff {
@@ -3539,6 +3577,12 @@ fn agent_command(
         " · fresh session + factual context carried over"
     } else {
         " · fresh session"
+    };
+    // The chat leaves the screen, so say where it went.
+    let ctx_note = if had_chat && handoff.is_none() {
+        format!("{ctx_note}. Your earlier chat is saved: /resume")
+    } else {
+        ctx_note.to_owned()
     };
     let notice = match activated {
         None => crate::canvas::muted(&format!("Agent mode: default (off){ctx_note}")),
@@ -5700,6 +5744,7 @@ pub fn run(
                 }
             }
         };
+        let tour_opening = line.starts_with("Start the Typo interactive tutorial");
         sink.hide_thinking = agent.settings.hide_thinking;
         sink.transcript_display = agent.settings.transcript_display.clone();
         sink.transcript_display.lock().unwrap().freepi = agent.connection.as_ref()
@@ -5746,8 +5791,9 @@ pub fn run(
                 let kept = ["/login", "/provider", "/model"].iter().fold(line.as_str(), |line, command| line.strip_suffix(command).unwrap_or(line));
                 sink.edit_draft(crate::events::EditorChange::Set(kept.to_owned()));
                 match connected {
-                    Ok(true) if agent.connection.is_some() => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
-                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. It can be sent once a model is loaded."),
+                    // Saving a server without a model leaves nothing to send to yet.
+                    Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
+                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
@@ -5908,6 +5954,12 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{shown}");
             }
+            // The tour's opening message was not typed by the reader: say what became of the tour.
+            let next_step = if tour_opening {
+                Some("The tour needs a working model. Start it or pick another with /model, then type /tutorial again. /tutorial off leaves the tour.")
+            } else {
+                next_step
+            };
             if crate::terminal::process_signal() == 0
                 && let Some(next_step) = next_step
             {

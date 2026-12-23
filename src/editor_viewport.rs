@@ -361,16 +361,32 @@ impl KittyCache {
     }
 }
 
-/// Insert each note after the messages of the turn it followed: before the next user
-/// prompt, or at the end.
+/// What the user started: a prompt, or a `!command`, which the session records like a
+/// message. A note belongs before whichever of these came after it.
+fn starts_turn((prompt, text): &(bool, String)) -> bool {
+    *prompt
+        || (text.contains('!')
+            && crate::transcript_search::strip_terminal_sequences(text)
+                .trim_start_matches('\n')
+                .starts_with(" ! "))
+}
+
+/// Insert each note after the messages of the turn it followed: before the next
+/// prompt or shell command, or at the end.
 fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(bool, String)> {
     let mut out = Vec::with_capacity(messages.len() + notes.len());
     let mut pending = notes.iter().peekable();
     let mut prompts = 0;
-    for message in messages {
-        if message.0 {
+    for mut message in messages {
+        if starts_turn(&message) {
+            let mut noted = false;
             while let Some((_, text)) = pending.next_if(|(at, _)| *at <= prompts) {
                 out.push((false, text.clone()));
+                noted = true;
+            }
+            // A prompt brings its own leading row; a shell command needs one here.
+            if noted && !message.0 && !message.1.starts_with('\n') {
+                message.1.insert(0, '\n');
             }
             prompts += 1;
         }
@@ -629,13 +645,13 @@ impl Viewport {
     /// Record a notice already shown as part of a turn's output, so a resize reload
     /// puts it back after that turn.
     pub fn remember_note(&mut self, text: &str) {
-        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
         self.notes.push((prompts, text.replace('\r', "")));
     }
 
     /// Append a command notice that a resize must not lose.
     pub fn append_note(&mut self, text: &str) {
-        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
         self.push(false, text);
         if let Some((_, pushed)) = self.messages.last() {
             self.notes.push((prompts, pushed.clone()));
@@ -2953,4 +2969,17 @@ mod tests {
         assert!(previous < next);
     }
 
+}
+
+#[cfg(test)]
+mod note_order_tests {
+    use super::with_notes;
+
+    #[test]
+    fn a_shell_command_stays_below_the_notices_printed_before_it() {
+        let messages = vec![(false, "header".to_owned()), (false, " \x1b[1m! ls\x1b[0m\n   a.txt".to_owned())];
+        let out = with_notes(messages, &[(0, " help".to_owned())]);
+        let texts: Vec<_> = out.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["header", " help", "\n \x1b[1m! ls\x1b[0m\n   a.txt"]);
+    }
 }

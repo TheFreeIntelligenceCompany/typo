@@ -67,7 +67,10 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
         dim("A skill is a SKILL.md file with instructions Typo follows when a task matches. Ask for one in the chat:"),
         plain("  Write a skill for how we release this project."),
         plain(""),
-        dim("Or write one yourself in ~/.typo/agent/skills/<name>/SKILL.md, then /reload."),
+        dim("Or write one yourself in ~/.typo/agent/skills/<name>/SKILL.md, then /reload. It starts:"),
+        plain("  ---"),
+        plain("  description: When to use this skill"),
+        plain("  ---"),
     ];
     if !ctx.src.trusted {
         lines.extend([plain(""), (Tone::Warn, "This project is not trusted, so its own skills are ignored. /trust changes that.".to_owned())]);

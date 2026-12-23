@@ -9,6 +9,12 @@
 - **`/mcp` shows why a server failed and can remove it.** The server's screen has the whole error and a Remove row, Exposure says what each choice means and marks the current one, Esc goes back one screen, and `/mcp add` with the name left out asks for it.
 - **A message that starts with something like a mistyped command can be sent.** It is held once with the suggestion; a second Enter sends it.
 - **Small things for a first visit:** `/skills` appears in the `/` list and the empty Skills tab says where to write one; `/exti` and `/colour` get a suggestion; the theme search says when nothing matches; at 60 columns the retry line keeps `Esc to stop`; stopping a retry says `Stopped trying.`; the footer shows no context figure until there is a model.
+- **`!command` output appears below what was already on screen.** After `/help` or a notice it was drawn above them, out of sight.
+- **MCP changes say what happened.** Changing exposure or turning a server on or off is confirmed; adding a server that cannot start says why at once; a mistyped web address adds nothing; removing an unknown name is answered without asking.
+- **A tour that cannot reach its model says so,** and how to try again or leave it.
+- **An MCP server that is switched off reads as that.** Raw `curl` text no longer lands on the screen, the server says `Nothing answered at <host>`, and Sign in is offered only when it could help.
+- **Wording:** `←→ change value` in settings; the empty Skills tab shows the `description:` lines a skill needs; a message kept while a server is saved without a model no longer says Enter will send it.
+- **Entering or leaving the tour says where your chat went** (`/resume`).
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`. `/login deep-seek` opens DeepSeek too.
   - The key screen says where to make a key, and notices when you paste another provider's key.

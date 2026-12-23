@@ -488,8 +488,9 @@ impl Registry {
                     let name = &entry.server.name;
                     match &entry.failure {
                         // A missing program says so in the row itself.
-                        Some(ConnectionFailure::Failed(error)) if !entry.disabled && error.starts_with("could not start") => {
-                            format!("{name} · {error}")
+                        Some(ConnectionFailure::Failed(error)) if !entry.disabled && (error.starts_with("could not start") || error.starts_with("Nothing answered")) => {
+                            // What to do about it is on the server's own screen.
+                            format!("{name} · {}", error.split(". ").next().unwrap_or(error))
                         }
                         // The default exposure goes without saying.
                         _ if entry.exposure == "codemode" => format!("{name} · {}", self.state_of(entry)),
@@ -508,7 +509,8 @@ impl Registry {
             if entry.disabled {
                 actions.push(("Enable", "enable"));
             } else {
-                if entry.oauth_url.is_some() {
+                // A server that failed for another reason is not asking for a sign-in.
+                if entry.oauth_url.is_some() && !matches!(entry.failure, Some(ConnectionFailure::Failed(_))) {
                     actions.push(if connection.is_some() { ("Sign out", "logout") } else { ("Sign in", "login") });
                 }
                 if connection.is_some() {
@@ -554,7 +556,7 @@ impl Registry {
                     }
                     "exposure" => {
                         const CHOICES: [(&str, &str); 4] = [
-                            ("codemode", "from Code Mode scripts (default)"),
+                            ("codemode", "used by scripts it writes (default)"),
                             ("deferred", "found when needed"),
                             ("direct", "listed from the start"),
                             ("hidden", "not shown to the model"),
@@ -590,7 +592,18 @@ impl Registry {
                 }
             }
         };
-        self.change_option(&name, key, value, definitions, model_only)
+        // Say what changed: the list closes, and a server that fails would otherwise
+        // answer a change with nothing but its old error.
+        let done = if key == "exposure" {
+            format!("Exposure of {name} is now {}.", value.as_str().unwrap_or_default())
+        } else {
+            let on = if value.as_bool() == Some(true) { "on" } else { "off" };
+            format!("MCP server \"{name}\" is {on}.")
+        };
+        Ok(Some(match self.change_option(&name, key, value, definitions, model_only)? {
+            Some((level, problem)) => (level, format!("{done}\n{problem}")),
+            None => ("info", done),
+        }))
     }
 
     fn state_of(&self, entry: &ServerStatus) -> &'static str {

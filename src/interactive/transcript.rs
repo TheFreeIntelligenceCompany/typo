@@ -2421,6 +2421,8 @@ pub(crate) struct Live {
     pub(crate) shown_error: Option<String>,
     /// Attempts already made at the current request.
     retries: u32,
+    /// Why it is being tried again.
+    retry_error: String,
 }
 
 impl Live {
@@ -2595,7 +2597,10 @@ impl Live {
             self.finish_stream(&mut out)?;
         }
         match kind {
-            "auto_retry_start" => self.retries = event["attempt"].as_u64().unwrap_or(0) as u32,
+            "auto_retry_start" => {
+                self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
+                self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+            }
             "auto_retry_end" => self.retries = 0,
             _ => {}
         }
@@ -2613,7 +2618,8 @@ impl Live {
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
             // Esc while waiting to try again is not a failure to report.
-            let stopped = (detail == "Retry cancelled").then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
+            let cancelled = detail == "Retry cancelled";
+            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
             let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
@@ -2626,7 +2632,10 @@ impl Live {
                     &wrapped(&clean)
                 )))
             )?;
-            if self.shown_error.is_none() {
+            // The turn then ends with the attempt's own error, which stopping has answered.
+            if cancelled {
+                self.shown_error = Some(std::mem::take(&mut self.retry_error));
+            } else if self.shown_error.is_none() {
                 self.shown_error = Some(detail.to_owned());
             }
             return out.flush();

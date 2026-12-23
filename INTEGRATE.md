@@ -37,3 +37,19 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
    the same way everywhere it happens. Keep the test `a_result_never_lands_under_another_call`.
 7. The status line says `runs without asking`; a new user cannot tell what runs. Use `tools run without asking` where it
    fits, and keep the short form only where it does not.
+8. Item 6 is confirmed on the newest build, and people read it as two writes: the file is written once, but the call shows
+   twice with its preview. In the repeat, leave the preview out and mark it as the result. In fullscreen, where the screen
+   is redrawn anyway, put the result under its first header instead if that is a small change.
+9. `/undo` in a folder that is not a Git project prints two messages that say the same thing, one of them red. Print one.
+   Also check that `tell_no_undo` (src/interactive/freepi.rs) really shows after the first turn that writes a file there,
+   in fullscreen too: a user saw it only when they ran `/undo`.
+10. `/sign` finds nothing. Make "sign out" find `/logout`.
+11. Esc twice in an empty chat says `No messages yet. Send one, then /tree shows its branches.` Say nothing there.
+12. `/model`: mark the model in use with `✓`, as rule 11 of docs/UX_RULES.md says (it only shows `default`).
+13. Search fields: some start with `›`, some do not (theme and model lists). Follow rule 14 everywhere.
+14. `/panel` at 60 columns drops the names of tabs 2-7 without a sign. Keep short names or show which tab is open and how
+    to reach the others. `Nothing is running` is printed twice on one screen: once is enough.
+15. The provider list sits at the top of the screen while other dialogs keep their footer at the bottom. Use one place.
+16. Spelling: use American `color` in all product text.
+
+More may be appended below. The voice branch (`claude/voice-input`) is separate work: never merge it here.

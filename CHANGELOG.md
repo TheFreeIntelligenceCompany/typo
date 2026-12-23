@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: colours are right in terminals without 24-bit colour.** With `COLORTERM` unset, Typo uses the 256-colour palette, with the same text contrast.
 - **`/resume` keeps each session's age at 60 columns.**
 - **The footer says `planning` while a `/plan` waits for you,** beside the permission mode. It goes when you say to build, or once a file is changed.
 - **`/undo` says how many files each checkpoint would change.**

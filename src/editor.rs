@@ -2377,7 +2377,7 @@ impl Editor {
         if self.footer.as_ref().is_some_and(|f| f.is_freepi())
             && std::env::var_os("NO_COLOR").is_none()
         {
-            return Some(("\x1b[38;2;167;152;226m".to_owned(), "\x1b[39m".to_owned()));
+            return Some((crate::canvas::fg_color([167, 152, 226]), "\x1b[39m".to_owned()));
         }
         Some(base.clone())
     }

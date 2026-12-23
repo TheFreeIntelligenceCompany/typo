@@ -145,10 +145,8 @@ fn swatch(agent: &Agent, id: &str) -> String {
             })
         })
         .unwrap_or(0xffffff);
-    format!(
-        "\x1b[48;2;{};{};{}m\x1b[38;2;{};{};{}m ● \x1b[0m",
-        bg[0], bg[1], bg[2], accent >> 16, (accent >> 8) & 255, accent & 255
-    )
+    let [_, r, g, b] = accent.to_be_bytes();
+    format!("{}{} ● \x1b[0m", crate::canvas::bg_color([bg[0], bg[1], bg[2]]), crate::canvas::fg_color([r, g, b]))
 }
 
 fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {

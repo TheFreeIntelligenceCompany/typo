@@ -33,7 +33,8 @@ use std::{
     collections::{HashMap, HashSet},
     io::{self, BufRead, BufReader, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 
 const SUPPORTED_VERSIONS: &[&str] = &[
@@ -42,6 +43,13 @@ const SUPPORTED_VERSIONS: &[&str] = &[
     "2025-03-26",
     "2024-11-05",
 ];
+
+/// How long queued calls may finish after stdin closes, so that piping requests
+/// into the server still gets replies, before they are cancelled.
+const EOF_GRACE: Duration = Duration::from_secs(2);
+
+/// Requests accepted and not yet answered, keyed by their JSON-RPC id.
+type InFlight = Arc<Mutex<HashMap<String, Cancellation>>>;
 
 const SERVE_HELP: &str = r#"Usage:
   typo mcp serve [options]
@@ -161,46 +169,103 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let Some(cfg) = ServeConfig::parse(args)? else {
         return Ok(());
     };
-    let stdin = io::stdin();
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(cfg, BufReader::new(stdin.lock()), stdout)
+    serve_stdio(cfg, BufReader::new(io::stdin()), stdout)
 }
 
-pub(crate) fn serve_stdio<R: BufRead>(
+pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     cfg: ServeConfig,
-    mut reader: R,
+    reader: R,
     writer: Box<dyn Write + Send>,
 ) -> Result<(), Error> {
     let out = Arc::new(Mutex::new(writer));
     let mut state = McpServerState::new(cfg)?;
+    let in_flight = InFlight::default();
+    let (queue, requests) = mpsc::channel();
+    let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
+    // Tool calls block this thread, so stdin is read on its own: cancellations
+    // and pings have to get through while a call runs.
+    std::thread::Builder::new()
+        .name("typo-mcp-stdin".into())
+        .spawn(move || read_requests(reader, &reader_out, &reader_in_flight, queue))?;
+    for request in requests {
+        let (req, cancel): (Value, Cancellation) = request?;
+        if cancel.aborted() {
+            continue;
+        }
+        state.cancel = cancel.clone();
+        let reply = state.handle_request(&req, &out);
+        in_flight.lock().unwrap().remove(&req["id"].dump());
+        // MCP: a cancelled request gets no response.
+        if let Some(reply) = reply
+            && !cancel.aborted()
+        {
+            let _ = write_frame(&out, &reply);
+        }
+    }
+    state.shutdown();
+    Ok(())
+}
+
+fn read_requests<R: BufRead>(
+    mut reader: R,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    in_flight: &InFlight,
+    queue: mpsc::Sender<Result<(Value, Cancellation), io::Error>>,
+) {
     let mut line = String::new();
     loop {
         line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => {
+                let _ = queue.send(Err(error));
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         let Ok(req) = json::parse(trimmed) else {
-            let _ = write_frame(&out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
+            let _ = write_frame(out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
             continue;
         };
         if !req.is_object() {
             let _ = write_frame(
-                &out,
+                out,
                 &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
             );
             continue;
         }
-        if let Some(reply) = state.handle_request(&req, &out) {
-            let _ = write_frame(&out, &reply);
+        if req["method"] == "notifications/cancelled" {
+            let id = req["params"]["requestId"].dump();
+            if let Some(cancel) = in_flight.lock().unwrap().get(&id) {
+                cancel.abort();
+            }
+            continue;
+        }
+        if req["method"] == "ping" && !req["id"].is_null() {
+            let _ = write_frame(out, &jsonrpc_result(req["id"].clone(), object! {}));
+            continue;
+        }
+        let cancel = Cancellation::default();
+        if !req["id"].is_null() {
+            in_flight
+                .lock()
+                .unwrap()
+                .insert(req["id"].dump(), cancel.clone());
+        }
+        if queue.send(Ok((req, cancel))).is_err() {
+            return;
         }
     }
-    state.shutdown();
-    Ok(())
+    drop(queue);
+    std::thread::sleep(EOF_GRACE);
+    for cancel in in_flight.lock().unwrap().values() {
+        cancel.abort();
+    }
 }
 
 struct McpServerState {
@@ -211,6 +276,8 @@ struct McpServerState {
     shell: crate::shell::Settings,
     sessions: HashMap<String, Agent>,
     todos: TodoList,
+    /// Cancels the request being handled.
+    cancel: Cancellation,
 }
 
 impl McpServerState {
@@ -244,6 +311,7 @@ impl McpServerState {
             shell,
             sessions: HashMap::new(),
             todos: TodoList::default(),
+            cancel: Cancellation::default(),
         })
     }
 
@@ -520,7 +588,6 @@ impl McpServerState {
     }
 
     fn check_direct_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
-        let cancel = Cancellation::default();
         match self.policy.evaluate_static(tool_name, args) {
             PolicyVerdict::Allow { .. } => Ok(()),
             PolicyVerdict::Deny { reason } => Err(reason),
@@ -540,7 +607,7 @@ impl McpServerState {
                     &self.cfg.cwd,
                     Some("MCP client tool call"),
                     &self.resources.providers(),
-                    &cancel,
+                    &self.cancel,
                 ) {
                     ClassifierVerdict::AutoApprove { .. } => Ok(()),
                     ClassifierVerdict::EscalateToAsk { reason } => Err(format!(
@@ -568,9 +635,8 @@ impl McpServerState {
                 if let Err(reason) = self.check_direct_tool_permission(name, args) {
                     return tool_err(&reason);
                 }
-                let cancel = Cancellation::default();
                 let model = Value::new_object();
-                match tools::execute(name, args.clone(), &cancel, &model, false, &self.shell) {
+                match tools::execute(name, args.clone(), &self.cancel, &model, false, &self.shell) {
                     Ok(res) => {
                         let is_err = res["isError"] == true;
                         let mut text_parts = Vec::new();
@@ -698,6 +764,8 @@ impl McpServerState {
             }
         });
 
+        sink.cancel = self.cancel.clone();
+
         let outcome = agent.prompt(effective_prompt, Vec::new(), &mut sink);
         if let Err(err) = outcome
             && !err.is::<crate::agent::AssistantFailure>()
@@ -773,8 +841,7 @@ impl McpServerState {
     fn tool_typo_classify(&self, args: &Value) -> Value {
         let providers = self.resources.providers();
         let default_cls = self.resources.setting("defaultClassifierModel").as_str();
-        let cancel = Cancellation::default();
-        match decision::execute_tool(args, default_cls, &providers, &cancel) {
+        match decision::execute_tool(args, default_cls, &providers, &self.cancel) {
             Ok(res) => {
                 let text = res["content"][0]["text"].as_str().unwrap_or("");
                 if res["isError"] == true {

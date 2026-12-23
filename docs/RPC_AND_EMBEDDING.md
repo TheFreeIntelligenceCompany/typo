@@ -169,6 +169,7 @@ typo mcp serve --read-only
 ```
 
 - **Protocol coverage:** MCP `2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`, including `ping`, `logging/setLevel`, `resources/templates/list`, `completion/complete`, and `notifications/*`.
+- **Cancellation:** `ping` is answered while a tool call runs, and `notifications/cancelled` stops the matching `typo_prompt` or tool call (no response is sent for it). Closing stdin gives queued calls two seconds to finish, then cancels them.
 - **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`), `typo_classify` (System-1 batch/single classifier), `typo_todo`, `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`).
 - **Resources & Templates:** `typo://sessions`, `typo://models`, `typo://permissions`, `typo://session/<id>` (and template `typo://session/{session_id}`).
 - **Prompts:** `typo_goal` plus discovered prompt templates from `~/.typo/agent/prompts` and trusted `.pi/prompts`.

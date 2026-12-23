@@ -987,3 +987,54 @@ fn mcp_session_reads_never_write_to_the_named_file() {
     assert!(replies[1]["error"].is_object(), "{replies:?}");
     assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
 }
+
+#[test]
+fn mcp_serve_cancels_a_running_tool_call_and_answers_ping_during_it() {
+    let env = TempEnv::new("mcp-cancel");
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline", "--permission-mode", "unrestricted"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+    let bash = |id: u64, command: &str| {
+        object! { jsonrpc: "2.0", id: id, method: "tools/call", params: {
+            name: "bash", arguments: { command: command }
+        } }
+    };
+    let wait_for = |name: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !env.work_dir.join(name).exists() {
+            assert!(std::time::Instant::now() < deadline, "{name} never appeared");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let started = std::time::Instant::now();
+    send_json(&mut stdin, &bash(1, "touch started; sleep 30; touch marker"));
+    wait_for("started");
+    send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 2, method: "ping" });
+    assert!(read_until_id(&mut reader, 2, &mut notes)["error"].is_null());
+    send_json(
+        &mut stdin,
+        &object! { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    );
+    send_json(&mut stdin, &bash(3, "echo after"));
+    assert_eq!(read_until_id(&mut reader, 3, &mut notes)["result"]["isError"], false);
+    assert!(
+        !notes.iter().any(|n| n["id"] == 1),
+        "a cancelled request gets no response: {notes:?}"
+    );
+
+    // Closing stdin stops the call that is still running.
+    send_json(&mut stdin, &bash(4, "touch started-2; sleep 30; touch marker"));
+    wait_for("started-2");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(!env.work_dir.join("marker").exists());
+}

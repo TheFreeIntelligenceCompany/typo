@@ -479,109 +479,130 @@ impl Registry {
                 &b.server.name,
             ))
         });
-        let labels: Vec<_> = servers
-            .iter()
-            .map(|entry| {
-                let name = &entry.server.name;
-                let state = if entry.disabled {
-                    "disabled"
-                } else if matches!(entry.failure, Some(ConnectionFailure::NeedsAuth)) {
-                    "needs sign-in"
-                } else if self
-                    .connections
-                    .iter()
-                    .any(|connection| connection.server.name == *name)
-                {
-                    "connected"
-                } else if entry.failure.is_some() {
-                    "failed"
-                } else {
-                    "starting"
-                };
-                // A missing program says so in the row itself.
-                match &entry.failure {
-                    Some(ConnectionFailure::Failed(error)) if state == "failed" && error.starts_with("could not start") => {
-                        format!("{name} · {error}")
-                    }
-                    _ => format!("{name} · {state} · {}", entry.exposure),
-                }
-            })
-            .collect();
-        let Some(selected) = select_provider("MCP servers", &labels, "")? else {
-            return Ok(None);
-        };
-        let entry = servers[selected];
-        let name = entry.server.name.clone();
-        let mut actions = Vec::new();
-        if entry.disabled {
-            actions.push(("Enable", "enable"));
-        } else {
-            if entry.oauth_url.is_some() {
-                if self
-                    .connections
-                    .iter()
-                    .any(|connection| connection.server.name == name)
-                {
-                    actions.push(("Sign out", "logout"));
-                } else {
-                    actions.push(("Sign in", "login"));
-                }
-            }
-            if self
-                .connections
+        // Esc goes back one screen: from a server's choices to the list, and from a
+        // choice's own list to the server.
+        let (name, key, value) = 'list: loop {
+            let labels: Vec<_> = servers
                 .iter()
-                .any(|connection| connection.server.name == name)
-            {
-                actions.push(("Tools", "tools"));
-            }
-            actions.extend([
-                ("Reconnect", "reconnect"),
-                ("Exposure", "exposure"),
-                ("Disable", "disable"),
-            ]);
-        }
-        let labels: Vec<_> = actions
-            .iter()
-            .map(|(label, _)| (*label).to_owned())
-            .collect();
-        let Some(selected) = select_provider(&format!("MCP server {name}"), &labels, "")? else {
-            return Ok(None);
-        };
-        let (key, value) = match actions[selected].1 {
-            "tools" => {
-                let mut tools = self
-                    .connections
-                    .iter()
-                    .find(|connection| connection.server.name == name)
-                    .map(|connection| connection.client.offered_tools.clone())
-                    .unwrap_or_default();
-                tools.sort();
-                if tools.is_empty() {
-                    tools.push("The server offers no tools.".into());
-                }
-                select_provider(&format!("Tools of {name}"), &tools, "")?;
+                .map(|entry| {
+                    let name = &entry.server.name;
+                    match &entry.failure {
+                        // A missing program says so in the row itself.
+                        Some(ConnectionFailure::Failed(error)) if !entry.disabled && error.starts_with("could not start") => {
+                            format!("{name} · {error}")
+                        }
+                        _ => format!("{name} · {}", self.state_of(entry)),
+                    }
+                })
+                .collect();
+            let closes = crate::modal::esc_says("close");
+            let Some(selected) = select_provider("MCP servers", &labels, "")? else {
                 return Ok(None);
+            };
+            let entry = &servers[selected];
+            let name = entry.server.name.clone();
+            let connection = self.connections.iter().find(|connection| connection.server.name == name);
+            let mut actions = Vec::new();
+            if entry.disabled {
+                actions.push(("Enable", "enable"));
+            } else {
+                if entry.oauth_url.is_some() {
+                    actions.push(if connection.is_some() { ("Sign out", "logout") } else { ("Sign in", "login") });
+                }
+                if connection.is_some() {
+                    actions.push(("Tools", "tools"));
+                }
+                actions.extend([
+                    ("Reconnect", "reconnect"),
+                    ("Exposure (how the model sees its tools)", "exposure"),
+                    ("Disable", "disable"),
+                ]);
             }
-            "enable" => ("enabled", Value::from(true)),
-            "disable" => ("enabled", Value::from(false)),
-            "exposure" => {
-                let choices = ["codemode", "deferred", "direct", "hidden"].map(str::to_owned);
-                let Some(selected) = select_provider(&format!("Exposure of {name}"), &choices, "")?
-                else {
-                    return Ok(None);
+            if entry.server.scope != "extension" {
+                actions.push(("Remove", "remove"));
+            }
+            let labels: Vec<_> = actions
+                .iter()
+                .map(|(label, _)| (*label).to_owned())
+                .collect();
+            // The whole error, where the list row had room for its start only.
+            let mut title = format!("MCP server {name}");
+            if let Some(ConnectionFailure::Failed(error)) = &entry.failure
+                && !entry.disabled
+            {
+                let error: String = error.chars().take(300).collect();
+                title = format!("{title}\n{error}");
+            }
+            drop(closes);
+            let _back = crate::modal::esc_says("back");
+            loop {
+                let Some(selected) = select_provider(&title, &labels, "")? else {
+                    continue 'list;
                 };
-                ("exposure", Value::from(choices[selected].as_str()))
-            }
-            action => {
-                return Ok(self.command_notice(
-                    &format!("{action} {name}"),
-                    definitions,
-                    true,
-                    model_only,
-                ));
+                match actions[selected].1 {
+                    "tools" => {
+                        let mut tools = connection
+                            .map(|connection| connection.client.offered_tools.clone())
+                            .unwrap_or_default();
+                        tools.sort();
+                        if tools.is_empty() {
+                            tools.push("The server offers no tools.".into());
+                        }
+                        select_provider(&format!("Tools of {name}"), &tools, "")?;
+                    }
+                    "exposure" => {
+                        const CHOICES: [(&str, &str); 4] = [
+                            ("codemode", "from Code Mode scripts (default)"),
+                            ("deferred", "found when needed"),
+                            ("direct", "listed from the start"),
+                            ("hidden", "not shown to the model"),
+                        ];
+                        let current = CHOICES.iter().position(|(key, _)| *key == entry.exposure);
+                        let choices: Vec<_> = CHOICES
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (key, what))| {
+                                format!("{key:<9} {what}{}", if Some(i) == current { " ✓" } else { "" })
+                            })
+                            .collect();
+                        if let Some(selected) = crate::session_picker::select_provider_at(
+                            &format!("Exposure of {name}"),
+                            &choices,
+                            "",
+                            current,
+                        )? {
+                            break 'list (name, "exposure", Value::from(CHOICES[selected].0));
+                        }
+                    }
+                    "enable" => break 'list (name, "enabled", Value::from(true)),
+                    "disable" => break 'list (name, "enabled", Value::from(false)),
+                    // Removing reloads the session, which the caller does.
+                    "remove" => {
+                        let local = if entry.server.scope == "project" { " --local" } else { "" };
+                        return Ok(Some(("remove", format!("remove {name}{local}"))));
+                    }
+                    action => {
+                        let command = format!("{action} {name}");
+                        return Ok(self.command_notice(&command, definitions, true, model_only));
+                    }
+                }
             }
         };
         self.change_option(&name, key, value, definitions, model_only)
+    }
+
+    fn state_of(&self, entry: &ServerStatus) -> &'static str {
+        if entry.disabled {
+            "disabled"
+        } else if matches!(entry.failure, Some(ConnectionFailure::NeedsAuth)) {
+            "needs sign-in"
+        } else if self.connections.iter().any(|connection| connection.server.name == entry.server.name) {
+            "connected"
+        } else if entry.failure.is_some() {
+            "failed"
+        } else {
+            "starting"
+        }
     }
 
     pub(crate) fn command_notice(

@@ -6,6 +6,7 @@
 - **`!command` and `!!command` run before you connect a provider.** They used to open the provider list instead.
 - **`/tutorial` with nothing connected says the tour needs a model** and how to connect one, instead of switching silently. The first-run tip about the tour appears once a model is connected.
 - **Changing the theme no longer wipes what was printed**, such as the `/help` list, from the fullscreen chat.
+- **`/mcp` shows why a server failed and can remove it.** The server's screen has the whole error and a Remove row, Exposure says what each choice means and marks the current one, Esc goes back one screen, and `/mcp add` with the name left out asks for it.
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
   - The key screen says where to make a key, and notices when you paste another provider's key.

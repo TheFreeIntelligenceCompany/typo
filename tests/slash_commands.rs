@@ -360,7 +360,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 #[cfg(unix)]
 #[test]
-fn a_shell_command_runs_with_nothing_connected() {
+fn a_shell_command_and_mcp_add_work_with_nothing_connected() {
     let script = r#"
 import os, pty, select, subprocess, sys, tempfile, time
 with tempfile.TemporaryDirectory() as folder:
@@ -378,6 +378,9 @@ with tempfile.TemporaryDirectory() as folder:
     wait_for(b"not connected")
     os.write(m, b"!echo shell-$((40+2))\r")
     wait_for(b"shell-42")
+    os.write(m, b"/mcp add npx -y some-package\r")
+    wait_for(b"Give the server a name first")
+    assert not os.path.exists(os.path.join(folder, "mcp.json"))
     p.kill()
     p.wait()
 "#;

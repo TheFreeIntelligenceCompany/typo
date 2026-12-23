@@ -1535,20 +1535,25 @@ fn context_line(agent: &Agent) -> String {
 fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &Events) -> Result<(), Error> {
     let words = crate::workflows::split_shell_words(arg);
     let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
+        // The name was left out, so the program was read as the name.
+        (Some("add"), Some(name), Some(target)) if name.starts_with('-') || target.starts_with('-') => {
+            let typed = words[1..].join(" ");
+            return Err(format!("Give the server a name first: /mcp add <name> {typed}").into());
+        }
         (Some("add"), Some(name), Some(target)) => {
             let separator = if target.starts_with("http://") || target.starts_with("https://") { "--url" } else { "--" };
             let mut edit = vec![name.clone(), separator.to_owned()];
             edit.extend_from_slice(&words[2..]);
             crate::mcp::edit_command(&edit, true)?
         }
-        (Some("remove"), Some(name), None) => {
+        (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
             #[cfg(any(unix, windows))]
             if !crate::session_picker::confirm(&format!(
                 "Remove {name}? Typo forgets this MCP server and its tools. /mcp add brings it back."
             ))? {
                 return Ok(());
             }
-            crate::mcp::edit_command(std::slice::from_ref(name), false)?
+            crate::mcp::edit_command(&words[1..], false)?
         }
         (Some("add"), ..) => return Err("Usage: /mcp add <name> <command or URL>".into()),
         _ => return Err("Usage: /mcp remove <name>".into()),
@@ -1647,6 +1652,17 @@ fn command(
                 && agent.extension_commands().resolve(line).is_none() =>
         {
             mcp_edit(agent, args, arg, fullscreen, sink)?;
+        }
+        "/mcp"
+            if arg.is_empty()
+                && agent.mcp_status().is_some()
+                && agent.extension_commands().resolve(line).is_none() =>
+        {
+            match agent.mcp_command("", sink)? {
+                Some(("remove", edit)) => mcp_edit(agent, args, &edit, fullscreen, sink)?,
+                Some((_, said)) if !said.is_empty() => emit_notice(fullscreen, said),
+                _ => {}
+            }
         }
         #[cfg(any(unix, windows))]
         // FreePi takes text reports at its own endpoint, as free-pi-cli does.

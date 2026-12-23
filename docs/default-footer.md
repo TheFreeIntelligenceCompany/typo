@@ -24,7 +24,7 @@ modes.
   matching Pi's `FooterComponent` replacement semantics. An empty custom footer
   also suppresses the built-in footer and statuses.
 - Extension status text is sorted by key, whitespace-sanitized, joined, and
-  truncated with a dim ellipsis.
+  truncated with a dim ellipsis. A path too long for the line loses its start first (`…`), so the folder, branch and session name stay readable (Typo differs from Pi here).
 
 ## Parity rules implemented from upstream
 

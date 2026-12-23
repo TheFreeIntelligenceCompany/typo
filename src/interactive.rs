@@ -3948,7 +3948,8 @@ fn builtin_header(agent: &Agent) -> String {
         padded_card_row(&format!(" {badge_top}   {welcome}")),
         padded_card_row(&format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
         padded_card_row(""),
-        padded_card_row(&format!(" {} {}", key("Directory:"), printable(&cwd))),
+        // The end of a path names the project, so the start is what gets cut.
+        padded_card_row(&format!(" {} {}", key("Directory:"), crate::session_picker::tail_ellipsis(&printable(&cwd), inner.saturating_sub(14)))),
         padded_card_row(&format!(" {} {model_value}", key("Model:"))),
         padded_card_row(&format!(" {} {theme_value}", key("Theme:"))),
         bottom,

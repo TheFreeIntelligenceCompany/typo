@@ -1054,6 +1054,11 @@ impl<'a> Document<'a> {
         if self.line.is_empty() || self.line == self.base_style {
             return;
         }
+        self.push_line();
+    }
+    /// Wrap the pending line into rows with its quote and list prefixes, even
+    /// when it is blank.
+    fn push_line(&mut self) {
         self.begin();
         let quote = self.painted("QuoteBorder", "│ ").repeat(self.quotes);
         let indent = " ".repeat(self.items.len().saturating_sub(1) * 4);
@@ -1309,9 +1314,12 @@ impl<'a> Document<'a> {
                 TagEnd::CodeBlock => {
                     if let Some(code) = self.code.take() {
                         let first = self.lines.len();
-                        for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
-                            self.span("CodeBlock", "", l);
-                            self.flush();
+                        // Every source line is a row, blank ones too; an empty block has none.
+                        if !code.is_empty() {
+                            for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
+                                self.span("CodeBlock", "", l);
+                                self.push_line();
+                            }
                         }
                         let band = self.theme.token_bg("toolPendingBg");
                         if !band.is_empty() {
@@ -1549,6 +1557,19 @@ mod tests {
             }
         }
         assert!(markdown.render_untransformed(source, 16).starts_with('┌'));
+    }
+
+    #[test]
+    fn unstyled_code_blocks_keep_their_blank_lines() {
+        let markdown = Markdown { styled: false, hyperlinks: false, ..Default::default() };
+        for (source, expected) in [
+            ("```\n\na\n\n\nb\n```", "\na\n\n\nb"),
+            ("> ```\n> a\n>\n> b\n> ```", "│ a\n│ \n│ b"),
+            ("- ```\n  a\n\n  b\n  ```", "- a\n  \n  b"),
+            ("```\n```", ""),
+        ] {
+            assert_eq!(markdown.render_untransformed(source, 40), expected, "{source:?}");
+        }
     }
 
     #[test]

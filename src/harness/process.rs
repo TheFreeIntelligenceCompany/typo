@@ -102,11 +102,13 @@ pub fn terminate_process_group(pid: u32, grace: Duration) {
     };
     let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::TERM);
     let _ = rustix::process::kill_process(pgid, rustix::process::Signal::TERM);
+    // The group, not the leader: the leader may exit and be reaped while others ignore TERM.
+    let alive = || rustix::process::test_kill_process_group(pgid).is_ok() || crate::bus::pid_alive(pid);
     let deadline = Instant::now() + grace;
-    while Instant::now() < deadline && crate::bus::pid_alive(pid) {
+    while Instant::now() < deadline && alive() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    if crate::bus::pid_alive(pid) {
+    if alive() {
         let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
         let _ = rustix::process::kill_process(pgid, rustix::process::Signal::KILL);
     }
@@ -221,4 +223,44 @@ pub fn run_bounded_probe(
         stderr,
         timed_out,
     })
+}
+
+/// These use real shells standing in for nothing: the subject is process groups and pipes.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+
+    fn shell(script: &str) -> Child {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        configure_isolated_process_group(&mut cmd);
+        cmd.spawn().unwrap()
+    }
+
+    fn gone(pid: i32) -> bool {
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        (0..200).any(|_| {
+            // A killed process whose new parent has not collected it yet is gone too.
+            let dead = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()))
+                .is_ok_and(|stat| stat.contains(") Z "));
+            dead || rustix::process::test_kill_process(pid).is_err() || {
+                std::thread::sleep(Duration::from_millis(10));
+                false
+            }
+        })
+    }
+
+    #[test]
+    fn a_grandchild_that_ignores_term_is_killed_even_after_the_leader_is_reaped() {
+        let mut child = shell("(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait");
+        let pid = child.id();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let reaper = std::thread::spawn(move || child.wait());
+        terminate_process_group(pid, Duration::from_millis(300));
+        reaper.join().unwrap().unwrap();
+        assert!(gone(line.trim().parse().unwrap()));
+    }
 }

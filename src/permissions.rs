@@ -412,7 +412,10 @@ fn path_pattern_forms(pattern: &str, lexical_cwd: &Path) -> (String, String) {
 ///   path that misses falls back to the mode's normal handling (ask or classifier), so being
 ///   strict here never blocks work. A bare `*` or `**` still allows every path.
 fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allow: bool) -> bool {
-    let escapes = raw.replace('\\', "/").split('/').any(|seg| seg == "..");
+    // The tools drop a leading `@` and decode `file://` URLs, so look at what they will open.
+    let opened = raw.strip_prefix('@').unwrap_or(raw);
+    let encoded_url = opened.to_ascii_lowercase().starts_with("file:") && opened.contains('%');
+    let escapes = encoded_url || opened.replace('\\', "/").split('/').any(|seg| seg == "..");
     // A path with `..` never matches an `allow` rule, not even a bare `*`.
     if allow && (escapes || matches!(pattern, "*" | "**")) {
         return !escapes;
@@ -2223,6 +2226,16 @@ mod tests {
         assert!(!deny.matches_in("background_shell", &start, std::path::Path::new("/"), true), "allow stays narrow");
         let stop = json::object! {action:"stop", command:"git push"};
         assert!(!deny.matches_in("background_shell", &stop, std::path::Path::new("/"), false));
+    }
+
+    #[test]
+    fn a_wildcard_allow_rule_does_not_cover_disguised_parent_paths() {
+        let rule = super::PermissionRule::from_json(&json::object! {tool:"write", path:"*"}).unwrap();
+        let cwd = std::env::temp_dir();
+        for path in ["@../x", "file:///tmp/a/%2e%2e/x"] {
+            assert!(!rule.matches_in("write", &json::object! {path:path}, &cwd, true), "{path}");
+        }
+        assert!(rule.matches_in("write", &json::object! {path:"@x"}, &cwd, true));
     }
 
     #[test]

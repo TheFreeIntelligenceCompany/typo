@@ -628,14 +628,17 @@ fn choose(
                 false,
                 false,
                 |id| {
-                    if id.len() > 512 || id.chars().any(char::is_whitespace) {
+                    let id = super::bare_id(id);
+                    if id.is_empty() {
+                        Err("Enter a model ID.".into())
+                    } else if id.len() > 512 || id.chars().any(char::is_whitespace) {
                         Err("Enter one model ID without spaces.".into())
                     } else {
                         Ok(())
                     }
                 },
             )? {
-                return Ok(Manual(id));
+                return Ok(Manual(super::bare_id(&id).to_owned()));
             }
         } else {
             return Ok(actions.swap_remove(index));

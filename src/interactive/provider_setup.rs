@@ -69,6 +69,11 @@ pub(super) fn prompt_field_validated(
     Ok(matches!(prompt.read(&mut value, validate)?, Answer::Submit).then_some(value))
 }
 
+/// A model ID as typed or pasted, without the quotes and spaces around it.
+fn bare_id(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || "\"'`\u{201c}\u{201d}\u{2018}\u{2019}".contains(c))
+}
+
 pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>, Error> {
     let subtitle = if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
@@ -707,16 +712,18 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         return Ok(false);
     };
     let (provider_id, provider_name) = &entries[index];
-    let Some(model_id) = prompt_field(
+    let Some(model_id) = prompt_field_validated(
         &format!("Add a model · {provider_name}"),
         "Type the model ID from the provider's documentation.",
         "such as qwen3:32b",
         false,
         false,
+        |id| if bare_id(id).is_empty() { Err("Enter a model ID.".into()) } else { Ok(()) },
     )?
     else {
         return Ok(false);
     };
+    let model_id = bare_id(&model_id).to_owned();
     let Some(ctx_str) = prompt_field_validated(
         &format!("Context window · {model_id}"),
         "How many tokens the model can read at once. Press Enter for 200000.",
@@ -1448,5 +1455,16 @@ mod field_tests {
         assert_eq!(super::byte_at("héllo", 9), 0);
         assert_eq!(super::edited("abcdef", 1, 4, false), "a\x1b[7mb\x1b[27mcd");
         assert_eq!(super::edited("abcdef", 5, 4, true), "•••\x1b[7m•\x1b[27m");
+    }
+}
+
+#[cfg(test)]
+mod model_id_tests {
+    #[test]
+    fn quotes_and_spaces_around_a_model_id_are_dropped() {
+        for typed in ["\"qwen3:32b\"", " 'qwen3:32b' ", "`qwen3:32b`", "\u{201c}qwen3:32b\u{201d}", "\" qwen3:32b \""] {
+            assert_eq!(super::bare_id(typed), "qwen3:32b", "{typed}");
+        }
+        assert_eq!(super::bare_id("\"\""), "");
     }
 }

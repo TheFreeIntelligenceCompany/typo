@@ -1029,7 +1029,12 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
-        let done = match select_provider(title, &options, "")? {
+        let picked = {
+            let _esc = crate::modal::esc_says("close");
+            select_provider(title, &options, "")?
+        };
+        let _esc = crate::modal::esc_says("back");
+        let done = match picked {
             None => return Ok(false),
             Some(index) if index < saved.len() => provider_menu(agent, args, sink, &saved[index])?,
             Some(index) => match index - saved.len() {

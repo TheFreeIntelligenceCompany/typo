@@ -90,9 +90,9 @@ pub(super) fn valid_key_for(id: &str, text: &str) -> Result<(), String> {
     })
 }
 
-fn endpoint_field(value: &mut String) -> Result<Option<Endpoint>, Error> {
+fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, Error> {
     let field = Field {
-        title: "Add a provider",
+        title,
         subtitle: "Paste its API address, or type a name like Groq, Ollama or LM Studio.",
         placeholder: "localhost:11434 or https://…/v1",
         action: "next",
@@ -167,7 +167,9 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
         format!("Address · {}", ep.base),
         format!("API format · {}", format_name(ep.api)),
     ];
-    match select_provider(&format!("Options · {shown}"), &choices, "")? {
+    let picked = select_provider(&format!("Options · {shown}"), &choices, "")?;
+    let _esc = crate::modal::esc_says("back");
+    match picked {
         Some(0) => {
             if let Some(typed) = read_name(&shown)? {
                 ep.id = endpoint::provider_id(&typed)?;
@@ -175,7 +177,7 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>) -> Result<(), Error> {
             }
         }
         Some(1) => {
-            if let Some(next) = endpoint_field(&mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
+            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut ep.base.clone())?.filter(|next| !next.base.is_empty()) {
                 // A name the user chose outlives a corrected address.
                 let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
                 *ep = Endpoint { id, ..next };
@@ -553,7 +555,7 @@ pub(super) fn run(
     } else {
         // An address already typed in the provider list is not asked for again.
         let ready = known_provider(typed).is_some() || endpoint::parse(typed).is_ok();
-        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field(&mut typed.to_owned())? };
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", &mut typed.to_owned())? };
         let Some(ep) = entered else {
             return Ok(false);
         };
@@ -779,6 +781,8 @@ pub(super) fn run(
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
                 message.push_str(" Load its models from /provider when it is ready.");
+            } else if agent.connection.is_none() {
+                message.push_str(" Use /model to choose one.");
             } else {
                 message.push_str(" Use /model to switch.");
             }

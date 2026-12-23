@@ -72,9 +72,11 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Address \xc2\xb7 Relay")
         send(f"\x15localhost:{port}\r")
         expect(b"Send your Relay key to")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("\r")
         # Only a web page answers there, so saving it is a second, separate question.
         expect(b"Save this address anyway?")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("\r")
         expect(b"Type a model ID")
         moved = json.loads(models.read_text())["providers"]["relay"]

@@ -5795,7 +5795,7 @@ impl Agent {
         }
         if crate::hot_reload::is_harness_tool(name) {
             return match name {
-                "save_capability" => self.execute_save_capability(arguments),
+                "save_capability" => self.execute_save_capability(arguments, sink),
                 "reload_harness" => self.execute_reload_harness(arguments, sink),
                 _ => Err(format!("Unknown harness tool {name}").into()),
             };
@@ -5953,6 +5953,7 @@ impl Agent {
         reason: &str,
         record_window: bool,
         detail: Option<&str>,
+        cancel: &crate::provider::Cancellation,
     ) -> Result<(), Error> {
         use crate::hot_reload::HotReloadPolicy;
         match self.settings.hot_reload_policy {
@@ -5998,7 +5999,15 @@ impl Agent {
                 let title = format!("{action_label}: {reason}{sub_note}");
                 let choices = ["Allow once", "Allow for this session", "Deny"];
                 crate::sound::play_attention(crate::sound::Cue::Success);
-                match crate::session_picker::select_dialog_with_message(&title, detail, &choices, None, false)? {
+                // A tool approval dialog: a typed-ahead Enter is not an answer.
+                match crate::session_picker::approval_dialog(
+                    &title,
+                    detail.unwrap_or_default(),
+                    &choices,
+                    2,
+                    false,
+                    &|| cancel.aborted(),
+                )? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {
                         if is_binary_exec {
@@ -6293,7 +6302,11 @@ impl Agent {
         })
     }
 
-    fn execute_save_capability(&mut self, arguments: Value) -> Result<Value, Error> {
+    fn execute_save_capability(
+        &mut self,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
         let kind = arguments["kind"]
             .as_str()
             .unwrap_or("")
@@ -6312,6 +6325,7 @@ impl Agent {
                 "save_capability blocked by policy",
                 false,
                 None,
+                &sink.cancel,
             )?;
         } else if scope == "user" || scope == "global" || kind == "plugin" || kind == "extension" {
             self.authorize_hot_reload(
@@ -6320,6 +6334,7 @@ impl Agent {
                 &format!("writes executable/global capability `{name}`"),
                 false,
                 None,
+                &sink.cancel,
             )?;
         }
         let agent_dir = resources::agent_dir()?;
@@ -6373,7 +6388,7 @@ impl Agent {
         let surviving = self.subagents.running_count();
         match mode.as_str() {
             "resources" | "" => {
-                self.authorize_hot_reload("Hot-reload resources", false, &reason, true, None)?;
+                self.authorize_hot_reload("Hot-reload resources", false, &reason, true, None, &sink.cancel)?;
                 let args = self.args.clone();
                 if let Err(err) = self.reload(&args, sink) {
                     let msg = format!(
@@ -6482,7 +6497,7 @@ impl Agent {
                     "Binary: {}",
                     crate::interactive::strip_ansi_and_controls(&target_bin.to_string_lossy(), true)
                 );
-                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true, Some(&shown))?;
+                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true, Some(&shown), &sink.cancel)?;
                 let verified_version = match crate::hot_reload::verify_binary(&target_bin) {
                     Ok(v) => v,
                     Err(diag) => {
@@ -11282,6 +11297,23 @@ sys.stdout.buffer.write(out)
         );
         // The dialog wraps a long path, so look for its start and the link's target.
         assert!(seen.contains("Binary: /") && seen.contains("real-binary"), "{seen}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_typed_ahead_enter_does_not_approve_a_hot_reload() {
+        if let Some(dir) = std::env::var_os("TYPO_TEST_DIALOG_DIR") {
+            let mut agent = agent(std::path::Path::new(&dir));
+            agent.set_interactive_prompt_available(true);
+            answer(reload(&mut agent, object! {mode:"resources"}));
+            return;
+        }
+        let dir = temp("reload-dialog");
+        let seen = on_terminal(
+            "agent::tool_guard_tests::a_typed_ahead_enter_does_not_approve_a_hot_reload",
+            &dir,
+        );
+        assert!(seen.contains("ANSWER denied"), "{seen}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

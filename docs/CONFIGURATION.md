@@ -290,11 +290,11 @@ An interactive Typo checks GitHub for a newer release at most every 12 hours, on
 | `install.sh` / `install.ps1` (managed `releases/` folder) | the verified release is installed and made current |
 | a plain copy of the program (for example in `~/.local/bin`) | the verified release replaces the file, atomically |
 | Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade free-typo-code`, `npm i -g free-typo-code@latest`, `cargo install --locked --force free-typo-code`) |
-| a Cargo build output (`target/debug`, `target/release`) | nothing |
+| a Cargo build output (`target/debug`, `target/release`, or any directory Cargo holds a `.cargo-lock` in) | nothing |
 
 Open sessions keep running the old program until you type `/reload`, which switches to the new one and keeps your session. Downloads are checked against the release's SHA-256 manifest. Many sessions starting together do not all check: one takes a lock and the rest skip. The last check is kept in `update-state.json`.
 
-Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now. It skips a development build (`target/debug` or `target/release`), and when the update server cannot be reached it says so with curl's error.
+Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now. It skips a development build (any Cargo output directory), and when the update server cannot be reached it says so with curl's error.
 
 ## Secrets (`typo secret`) and `typo guide`
 
@@ -355,7 +355,7 @@ Configure hot-reload permissions in `settings.json` (or `/settings`):
 
 - `hotReloadPolicy`: `"ask"` (default — prompts interactively), `"auto"` (autonomous for RL / self-improvement loops with a 5-minute circuit breaker), or `"deny"`.
 - `allowSelfBinaryExec`: when `hotReloadPolicy` is `"auto"`, opt in to allowing `reload_harness(mode: "exec")` to swap the running Typo binary in-place (verified with `--version` before `exec()`).
-- Binary hot-restart: Typo shows `↻ New typo binary ready on disk` and `/reload` switches to it, keeping the session. A newer build counts when it is a file rebuilt or reinstalled at the running path (`cargo build`, `cargo install`, npm), a newer release made current in a managed install (`install.sh`, `typo update --self`), or, on an explicit `/reload`, a newer `typo` found on `PATH` (Homebrew). Development builds under `target/debug` or `target/release` are never replaced by an installed release, and an older release never replaces a newer one. Unix and macOS only. `/reload-app` forces the restart even when nothing changed. Running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
+- Binary hot-restart: Typo shows `↻ New typo binary ready on disk` and `/reload` switches to it, keeping the session. A newer build counts when it is a file rebuilt or reinstalled at the running path (`cargo build`, `cargo install`, npm), a newer release made current in a managed install (`install.sh`, `typo update --self`), or, on an explicit `/reload`, a newer `typo` found on `PATH` (Homebrew). Development builds (any Cargo output directory) are never replaced by an installed release, only a copy running from inside a managed install moves to that install's current release, `PATH` entries that are empty or relative are ignored, and an older release never replaces a newer one. Unix and macOS only. `/reload-app` forces the restart even when nothing changed. Running background subagents stay alive in isolated process groups and automatically reconnect to Typo's Tree Bus.
 
 ## Official External CLI Harnesses (`harnesses.json`)
 

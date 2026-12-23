@@ -272,9 +272,13 @@ fn program_name() -> &'static str {
     if cfg!(windows) { "typo.exe" } else { "typo" }
 }
 
-/// A Cargo build output (`target/debug` or `target/release`) is a development build:
-/// it is never replaced by an installed release.
-fn is_development_build(path: &Path) -> bool {
+/// A Cargo build output is a development build: it is never replaced by an
+/// installed release. Cargo locks each output directory with `.cargo-lock`, which
+/// also identifies custom target directories, target triples and profiles.
+pub(crate) fn is_development_build(path: &Path) -> bool {
+    if path.parent().is_some_and(|dir| dir.join(".cargo-lock").is_file()) {
+        return true;
+    }
     let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_owned()).collect();
     parts
         .windows(2)
@@ -961,4 +965,16 @@ mod tests {
         up.join(target.strip_prefix("/").unwrap())
     }
 
+    #[test]
+    fn any_cargo_output_directory_is_a_development_build() {
+        let root = std::env::temp_dir().join(format!("typo-cargo-out-{}", std::process::id()));
+        for profile in ["x86_64-unknown-linux-gnu/release", "dist"] {
+            let dir = root.join("elsewhere").join(profile);
+            fs::create_dir_all(&dir).unwrap();
+            assert!(!super::is_development_build(&dir.join("typo")));
+            fs::write(dir.join(".cargo-lock"), "").unwrap();
+            assert!(super::is_development_build(&dir.join("typo")), "{profile}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

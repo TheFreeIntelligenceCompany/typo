@@ -157,6 +157,19 @@ impl PermissionRule {
         })
     }
 
+    /// An `allow` entry, only when every part of it is understood. A misspelled key or a value
+    /// of the wrong type would otherwise drop a condition and approve far more than written.
+    fn from_allow_json(v: &Value) -> Option<Self> {
+        let understood = v.is_string()
+            || (["tool", "path", "command"].iter().any(|key| v.has_key(key))
+                && v.entries().all(|(key, value)| {
+                    key == "reason"
+                        || (matches!(key, "tool" | "path" | "command")
+                            && value.as_str().is_some_and(|s| !s.trim().is_empty()))
+                }));
+        understood.then(|| Self::from_json(v)).flatten()
+    }
+
     /// Match as a `deny`/`ask` rule, resolving relative paths against the process directory.
     pub fn matches(&self, tool_name: &str, arguments: &Value) -> bool {
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -1403,7 +1416,7 @@ impl PermissionPolicy {
             for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members().filter_map(PermissionRule::from_json) {
+            for rule in global["allow"].members().filter_map(PermissionRule::from_allow_json) {
                 policy.allow.push(rule);
             }
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
@@ -2100,6 +2113,25 @@ mod tests {
                 matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissions.json")),
                 "{broken}: {verdict:?}"
             );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn allow_rules_that_are_not_understood_approve_nothing() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-allow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for rule in [
+            r#"{"tool":"bash","command":["git *"]}"#,
+            r#"{"tool":"bash","commands":"git *"}"#,
+            r#"{"tool":"bash","command":""}"#,
+            r#"{"tool":"bash","path":["src/**"]}"#,
+            r#"{}"#,
+        ] {
+            std::fs::write(dir.join("permissions.json"), format!(r#"{{"mode":"ask","allow":[{rule}]}}"#)).unwrap();
+            let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
+            let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
+            assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

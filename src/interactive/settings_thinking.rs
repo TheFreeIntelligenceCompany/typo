@@ -326,7 +326,7 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                     cursor = 0;
                 }
                 Key::Paste => {
-                    query.push_str(&term.paste()?);
+                    query.push_str(&term.paste_line()?);
                     cursor = 0;
                 }
                 Key::Erase => {

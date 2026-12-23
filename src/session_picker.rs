@@ -1712,7 +1712,7 @@ pub fn settings_menu(
                 selected = 0;
             }
             Key::Paste => {
-                query.push_str(&term.paste()?);
+                query.push_str(&term.paste_line()?);
                 selected = 0;
             }
             Key::WordErase => {
@@ -1911,6 +1911,13 @@ fn select_preference(
                     retain_selection = rows.get(cursor).map(|r| r.0);
                 }
                 query.clear();
+                cursor = 0;
+            }
+            Key::Paste => {
+                if thinking {
+                    retain_selection = rows.get(cursor).map(|r| r.0);
+                }
+                query.push_str(&term.paste_line()?);
                 cursor = 0;
             }
             _ => {}
@@ -2405,6 +2412,10 @@ pub fn select(
                 filter.query.push(c);
                 selected = 0;
             }
+            Key::Paste => {
+                filter.query.push_str(&term.paste_line()?);
+                selected = 0;
+            }
             Key::Resize
             | Key::TreeFilter(_)
             | Key::ModelsEnable(_)
@@ -2417,7 +2428,6 @@ pub fn select(
             | Key::Mouse(_)
             | Key::Ignore
             | Key::Edit(_)
-            | Key::Paste
             | Key::Left
             | Key::Right
             | Key::Home

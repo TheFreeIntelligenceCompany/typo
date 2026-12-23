@@ -256,7 +256,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 continue;
             }
             Key::Paste => {
-                query.push_str(t.paste()?.trim());
+                query.push_str(t.paste_line()?.trim());
                 continue;
             }
             Key::Erase => {

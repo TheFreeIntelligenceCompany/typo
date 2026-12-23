@@ -460,6 +460,10 @@ fn select(r: &Resources, mut global: Vec<Item>, mut project: bool) -> Result<(),
                 query.pop();
                 index = 0;
             }
+            Key::Paste => {
+                query.push_str(&terminal.paste_line()?);
+                index = 0;
+            }
             Key::Clear => {
                 query.clear();
                 index = 0;

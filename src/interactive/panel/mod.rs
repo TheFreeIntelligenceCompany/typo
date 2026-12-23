@@ -771,7 +771,8 @@ impl Panel {
                 Key::Enter if !text.trim().is_empty() => {
                     git.state().draft.clone_from(text);
                     git.state().working = Some("Committing…");
-                    git.ask(git::Job::Commit(text.trim().to_owned()));
+                    let staged_only = matches!(&git.state().status, Some(Ok(s)) if s.files.iter().any(git::File::staged));
+                    git.ask(git::Job::Commit(text.trim().to_owned(), staged_only));
                     return Ok(());
                 }
                 key => type_into(text, term, key)?,

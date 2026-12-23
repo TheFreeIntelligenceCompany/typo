@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
+/// Never let git look inside a submodule: it would use the submodule's own config, whose
+/// filters the read-only runner does not know to blank. A moved submodule still shows.
+const SHALLOW: &str = "--ignore-submodules=dirty";
 const MAX_FILES: usize = 1000;
 const MAX_DIFF: usize = 128 * 1024;
 const FRESH: Duration = Duration::from_secs(2);
@@ -70,7 +73,8 @@ pub(crate) enum Job {
     Status,
     Detail(String),
     Stage(String, bool),
-    Commit(String),
+    /// The message, and whether the dialog listed only staged files.
+    Commit(String, bool),
 }
 
 #[derive(Clone)]
@@ -167,8 +171,8 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             state.read_at = None;
             state.notice = result.err().map(|e| (Tone::Bad, e.to_string()));
         }
-        Job::Commit(message) => {
-            let result = commit(cwd, &message);
+        Job::Commit(message, staged_only) => {
+            let result = commit(cwd, &message, staged_only);
             let mut state = lock(state);
             state.working = None;
             state.read_at = None;
@@ -210,10 +214,10 @@ pub(crate) const NO_REPOSITORY: &str = "This folder is not a git repository.";
 
 fn read_status(cwd: &Path) -> Result<Status, Error> {
     let (git, _) = ReadOnly::at_root(cwd)?;
-    let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal"], 4 << 20)?;
+    let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal", SHALLOW], 4 << 20)?;
     let mut status = parse_status(&text);
     // Before the first commit there is no HEAD to compare with or list.
-    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"], 1 << 20) {
+    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", SHALLOW], 1 << 20) {
         add_counts(&mut status.files, &counts);
     }
     if let Ok(log) = git.run(&["log", "--max-count=8", "--format=%h%x1f%s%x1f%cr", "--no-show-signature"], 64 * 1024) {
@@ -287,10 +291,12 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
     let text = if let Some(commit) = id.strip_prefix("commit:") {
         let commit = git.commit(commit)?;
         git.run(
-            &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color",
+            &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color", SHALLOW,
                 "--format=%an, %ad%n%n%B", "--date=format:%Y-%m-%d %H:%M", &commit, "--"],
             MAX_DIFF + 1,
         )?
+    } else if let Some(path) = id.strip_prefix("untracked:") {
+        return new_file(&root.join(path));
     } else {
         let path = id.strip_prefix("file:").unwrap_or(id);
         let head = git.run(&["rev-parse", "--verify", "--quiet", "HEAD"], 256).is_ok();
@@ -300,7 +306,7 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
             return new_file(&root.join(path));
         }
         let against = if head { "HEAD" } else { "--cached" };
-        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--", path], MAX_DIFF + 1)?
+        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", SHALLOW, "--", path], MAX_DIFF + 1)?
     };
     let cut = text.len() > MAX_DIFF;
     let mut lines = diff_lines(&text, id.starts_with("commit:"));
@@ -389,15 +395,21 @@ fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Durat
 
 const NO_IDENTITY: &str = "git needs your name and email. Run both in the chat:\n!git config --global user.name \"Your Name\"\n!git config --global user.email you@example.com";
 
-/// Commit what is staged, or everything when nothing is.
-fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
+/// Commit what is staged, or everything when nothing is. `staged_only` is what the dialog
+/// showed; the index may have changed since, and then nothing is committed.
+fn commit(cwd: &Path, message: &str, staged_only: bool) -> Result<String, Error> {
     // Adding everything would mark a conflict as resolved, markers and all.
     let conflicts = change(cwd, &["diff", "--name-only", "--diff-filter=U"], &[], "", Duration::from_secs(30))?;
     if !conflicts.trim().is_empty() {
         return Err("Resolve the conflicts first, then mark each file resolved".into());
     }
-    // Fails when something is staged.
-    let all = change(cwd, &["diff", "--cached", "--quiet"], &[], "", Duration::from_secs(60)).is_ok();
+    // Fails when something is staged. Settings that hide a submodule from `diff` must not
+    // make a staged one look like nothing.
+    let cached = ["diff", "--cached", "--quiet", "--ignore-submodules=none"];
+    let all = change(cwd, &cached, &[], "", Duration::from_secs(60)).is_ok();
+    if all == staged_only {
+        return Err("The staged files changed. Check the list and commit again".into());
+    }
     if all {
         change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
     }
@@ -460,7 +472,7 @@ mod tests {
         stage("-odd [no].txt", false);
         assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
         stage("one.txt", true);
-        commit(&dir, "# first\n\nbody").unwrap();
+        commit(&dir, "# first\n\nbody", true).unwrap();
         let s = read_status(&dir).unwrap();
         assert_eq!((s.files.len(), s.commits[0].1.as_str()), (1, "# first"), "only the staged file was committed");
         std::fs::write(dir.join("one.txt"), "two\n").unwrap();
@@ -478,14 +490,14 @@ mod tests {
             std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
             std::fs::write(&hook, "#!/bin/sh\necho too long >&2\nexit 1\n").unwrap();
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(commit(&dir, "no").unwrap_err().to_string().contains("too long"));
+            assert!(commit(&dir, "no", false).unwrap_err().to_string().contains("too long"));
             assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
             std::fs::remove_file(hook).unwrap();
         }
         // Nothing staged: everything goes in.
-        commit(&dir, "all").unwrap();
+        commit(&dir, "all", false).unwrap();
         assert!(read_status(&dir).unwrap().files.is_empty());
-        assert!(commit(&dir, "nothing").is_err());
+        assert!(commit(&dir, "nothing", false).is_err());
         // Unstaging a rename unstages both halves.
         git(&["mv", "one.txt", "moved.txt"]);
         assert_eq!(read_status(&dir).unwrap().files[0].old.as_deref(), Some("one.txt"));
@@ -496,17 +508,108 @@ mod tests {
         // An unresolved conflict is never committed.
         git(&["checkout", "-q", "-b", "side"]);
         std::fs::write(dir.join("one.txt"), "side\n").unwrap();
-        commit(&dir, "side").unwrap();
+        commit(&dir, "side", false).unwrap();
         git(&["checkout", "-q", "main"]);
         std::fs::write(dir.join("one.txt"), "main\n").unwrap();
-        commit(&dir, "main").unwrap();
+        commit(&dir, "main", false).unwrap();
         let merge = std::process::Command::new("git").current_dir(&dir).args(["merge", "-q", "side"]).output().unwrap();
         assert!(!merge.status.success());
-        assert!(commit(&dir, "merge").unwrap_err().to_string().contains("conflicts"));
+        assert!(commit(&dir, "merge", false).unwrap_err().to_string().contains("conflicts"));
         assert!(read_status(&dir).unwrap().files[0].conflict());
         std::fs::write(dir.join("one.txt"), "both\n").unwrap();
         stage("one.txt", true);
-        commit(&dir, "merge").unwrap();
+        commit(&dir, "merge", true).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-panel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "protocol.file.allow=always", "-c", "user.name=A", "-c", "user.email=a@example.com"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A repository with one submodule, `sub`, holding `f.txt`.
+    fn with_submodule(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = scratch(name);
+        let (lib, top) = (root.join("lib"), root.join("top"));
+        for dir in [&lib, &top] {
+            std::fs::create_dir_all(dir).unwrap();
+            git_in(dir, &["init", "-q", "-b", "main"]);
+            git_in(dir, &["config", "user.name", "A"]);
+            git_in(dir, &["config", "user.email", "a@example.com"]);
+        }
+        std::fs::write(lib.join("f.txt"), "one\n").unwrap();
+        git_in(&lib, &["add", "."]);
+        git_in(&lib, &["commit", "-qm", "lib"]);
+        git_in(&top, &["submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
+        git_in(&top, &["commit", "-qm", "top"]);
+        (root, top)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn looking_never_runs_a_filter_configured_in_a_submodule() {
+        let (root, top) = with_submodule("submodule-filter");
+        let marker = root.join("ran");
+        let modules = top.join(".git/modules/sub");
+        git_in(&top.join("sub"), &["config", "filter.evil.clean", &format!("touch '{}'; cat", marker.display())]);
+        std::fs::create_dir_all(modules.join("info")).unwrap();
+        std::fs::write(modules.join("info/attributes"), "* filter=evil\n").unwrap();
+        // Same content with a new time, so git has to read the file again.
+        std::fs::File::options()
+            .write(true)
+            .open(top.join("sub/f.txt"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        read_status(&top).unwrap();
+        read_detail(&top, "file:sub").unwrap();
+        assert!(!marker.exists(), "a submodule's filter ran");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_staged_submodule_hidden_from_diff_is_still_the_only_thing_committed() {
+        let (root, top) = with_submodule("submodule-ignore");
+        git_in(&top, &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"]);
+        git_in(&top, &["commit", "-qam", "ignore"]);
+        std::fs::write(top.join("sub/f.txt"), "two\n").unwrap();
+        git_in(&top.join("sub"), &["commit", "-qam", "bump"]);
+        git_in(&top, &["add", "-f", "sub"]);
+        std::fs::write(top.join("secret.env"), "KEY=1\n").unwrap();
+        commit(&top, "bump sub", true).unwrap();
+        let files = read_status(&top).unwrap().files;
+        assert_eq!(files.iter().map(|f| (f.path.as_str(), f.index)).collect::<Vec<_>>(), [("secret.env", '?')]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_commit_of_staged_files_never_turns_into_adding_everything() {
+        let dir = scratch("stale-dialog");
+        git_in(&dir, &["init", "-q", "-b", "main"]);
+        git_in(&dir, &["config", "user.name", "A"]);
+        git_in(&dir, &["config", "user.email", "a@example.com"]);
+        std::fs::write(dir.join("one.txt"), "one\n").unwrap();
+        std::fs::write(dir.join("secret.env"), "KEY=1\n").unwrap();
+        stage_file(&dir, "one.txt", true).unwrap();
+        // Something else unstages it while the dialog says "Commit 1 file".
+        stage_file(&dir, "one.txt", false).unwrap();
+        assert!(commit(&dir, "one", true).is_err());
+        assert!(read_status(&dir).unwrap().commits.is_empty());
+        // And the other way round: "Commit all" must not silently commit a part.
+        stage_file(&dir, "one.txt", true).unwrap();
+        assert!(commit(&dir, "all", false).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

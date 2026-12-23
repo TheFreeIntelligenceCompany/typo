@@ -1702,7 +1702,7 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
         (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
             #[cfg(any(unix, windows))]
             // A name that is not there is answered at once, not asked about.
-            if agent.mcp_view().0.iter().any(|server| server.name == *name)
+            if (agent.mcp_view().0.iter().any(|server| server.name == *name) || crate::mcp::defined(scope.is_some(), name)?)
                 && !crate::session_picker::confirm(&format!(
                     "Remove {name}? Typo forgets this MCP server and its tools. To get it back, add it again with /mcp add."
                 ))?

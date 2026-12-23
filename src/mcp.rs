@@ -210,6 +210,17 @@ pub fn run(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Whether the file `mcp remove` would edit holds this server. A project that is not
+/// trusted keeps its servers out of the loaded list, yet they can still be removed.
+pub(crate) fn defined(local: bool, name: &str) -> Result<bool, Error> {
+    let (dir, scope) = if local {
+        (env::current_dir()?.join(".pi"), "project")
+    } else {
+        (std::path::absolute(config_resources::agent_dir()?)?, "global")
+    };
+    Ok(list::definition_in(&dir, scope, name).is_some())
+}
+
 /// `mcp add` and `mcp remove`, returning what to say.
 pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> {
     const HTTP: &[&str] = &[

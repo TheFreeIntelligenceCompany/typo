@@ -1626,6 +1626,57 @@ fn frontmatter_parse_error(yaml: &str, error: yaml_rust::ScanError) -> Error {
     result.into()
 }
 
+/// The YAML loader copies an anchored value at every alias, so a few lines can ask
+/// for billions of values. Count what loading would build first.
+fn check_alias_expansion(source: &str) -> Result<(), Error> {
+    use yaml_rust::parser::{Event, MarkedEventReceiver, Parser};
+    #[derive(Default)]
+    struct Count {
+        open: Vec<(usize, u64)>,
+        anchors: std::collections::HashMap<usize, u64>,
+        total: u64,
+    }
+    impl Count {
+        fn add(&mut self, anchor: usize, size: u64) {
+            if anchor > 0 {
+                self.anchors.insert(anchor, size);
+            }
+            let total = match self.open.last_mut() {
+                Some((_, total)) => total,
+                None => &mut self.total,
+            };
+            *total = total.saturating_add(size);
+        }
+    }
+    impl MarkedEventReceiver for Count {
+        fn on_event(&mut self, event: Event, _: yaml_rust::scanner::Marker) {
+            match event {
+                Event::Scalar(_, _, anchor, _) => self.add(anchor, 1),
+                Event::Alias(anchor) => {
+                    let size = self.anchors.get(&anchor).copied().unwrap_or(1);
+                    self.add(0, size);
+                }
+                Event::SequenceStart(anchor) | Event::MappingStart(anchor) => {
+                    self.open.push((anchor, 1));
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some((anchor, size)) = self.open.pop() {
+                        self.add(anchor, size);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut count = Count::default();
+    // A syntax error is reported by the loader, with its position.
+    let _ = Parser::new(source.chars()).load(&mut count, true);
+    if count.total > 100_000 {
+        return Err("YAML aliases expand to too many values".into());
+    }
+    Ok(())
+}
+
 fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
     use yaml_rust::{Yaml, YamlLoader};
     let text = text
@@ -1647,6 +1698,7 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
             terminated = format!("{yaml}\n");
             &terminated
         };
+        check_alias_expansion(source)?;
         let fields = YamlLoader::load_from_str(source)
             .map_err(|error| frontmatter_parse_error(yaml, error))?
             .into_iter()
@@ -1816,6 +1868,7 @@ mod tests {
         }
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
     }
+
     #[test]
     fn settings_that_load_code_are_marked_in_the_trust_summary() {
         let root = std::env::temp_dir().join(format!("typo-trust-code-{}-{}", std::process::id(), crate::session::millis()));

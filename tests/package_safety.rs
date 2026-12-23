@@ -255,6 +255,22 @@ fn a_settings_file_that_is_a_device_is_rejected() {
 }
 
 #[test]
+fn a_yaml_alias_bomb_in_a_skill_does_not_abort_typo() {
+    let f = Fixture::new("alias-bomb");
+    let mut bomb = "---\nname: bomb\ndescription: d\na0: &a0 [x,x,x,x,x,x,x,x,x,x]\n".to_owned();
+    for level in 1..10 {
+        let aliases = vec![format!("*a{}", level - 1); 10].join(",");
+        bomb.push_str(&format!("a{level}: &a{level} [{aliases}]\n"));
+    }
+    bomb.push_str("---\nbody\n");
+    f.write("agent/skills/bomb/SKILL.md", &bomb);
+    f.write("agent/skills/fine/SKILL.md", "---\nname: fine\ndescription: &d d\nagain: *d\n---\n");
+    let names = f.command_names(f.limited("ulimit -v 4000000"));
+    assert!(names.iter().any(|n| n == "skill:fine"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "skill:bomb"), "{names:?}");
+}
+
+#[test]
 fn a_symlinked_project_directory_is_not_migrated_before_trust() {
     let f = Fixture::new("linked-pi");
     f.write("victim/commands/mine.md", "mine\n");

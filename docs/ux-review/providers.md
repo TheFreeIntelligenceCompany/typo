@@ -47,11 +47,9 @@ Smaller wording: `added, no key saved`; `Change the key` once a key was typed; `
 ## Still open
 
 - Typing a provider's name in "Your providers" finds nothing instead of offering to connect it.
-- Adding a second provider makes its model the next start's model without saying so.
 - With nothing connected, the "was removed" warning points at `/model` (which opens the provider list) while the welcome card says `/login`.
 - The first screen does not say what FreePi is beyond the training notice. Consent and legal wording were left alone.
 - The footer's `runs without asking`, `(auto-compact)` and `(detached)` confused several walkers. They belong to the shared footer.
-- `Checking with …` has no spinner or seconds counter, and can sit for several seconds on a slow server.
 - The in-use provider moves to the top of "Your providers", which can catch a habitual `Down Enter`.
 - A command typed inside "Your providers" becomes a search.
 - The `/model` picker and provider search have no cursor movement (the setup fields now do).
@@ -63,3 +61,42 @@ Smaller wording: `added, no key saved`; `Change the key` once a key was typed; `
 - Any successful sign-in to a hosted provider or account: there are no keys or accounts here, and outside hosts are mostly blocked.
 - Ollama and LM Studio actually running: neither could be installed.
 - A real expired key from a hosted provider. A wrong key was tested against the keyed local server, Anthropic and Google.
+
+## Final round (`claude/ux-final-providers`)
+
+Started from `origin/ux/clear-everywhere`. Every item was reproduced or checked in the source before it was changed.
+
+| Before | After |
+|---|---|
+| `deep-seek`, `mistrel`, `antropik`, `gemeni` found no provider | Punctuation is ignored, one wrong letter is accepted; a miss says `No provider matches` |
+| Connecting a second provider changed what the next start used | The default stays, and the message says what the next start uses |
+| `Checking with …` did not move | A spinner and seconds; `Esc stop` returns to the typed key |
+| A quoted model ID kept its quotes | Quotes and spaces are dropped |
+| FreePi without a network showed `curl` text | `Could not reach FreePi (host). Check your connection, then try again.` |
+| `Ctrl+C` on `Leave without saving?` returned to the key | It leaves |
+| `Connect a provider` said `Esc cancel` where Esc went back | `Esc back`, or `Esc close` from the message box; from `/model` it returns to the models |
+| Replacing a key promised a check a silent server cannot give | The field says you choose; the row is `Save the key anyway` |
+| `Esc` on `Remove <name>?` went back two levels | It stays on the provider; the list says `Removed <name>.` |
+| The first session showed `off` or `low`, a restart `medium` | Both show the same level |
+
+The walk then found, and this round fixed: a default whose provider was signed out was still promised for the next
+start; a provider could take another's name; a signed-out server still read as in use with nothing missing; a keyless
+server was listed as `API key`.
+
+**A reported MCP hang was not found** (read in the source, not run): only the event-stream `GET` has no total time
+limit, nothing waits for it, and closing the server kills its `curl`.
+
+Walked at 100x30 and 60x18 against two real llama.cpp servers (one requiring a key) with a tiny untrained model,
+because model downloads are blocked here: the protocol is real, the replies are gibberish.
+
+Still open from this walk:
+
+- A keyless server picked from the connect list still opens a key field that needs a key; `Esc` leaves it.
+- A provider's own key screen (Groq and other known providers) drops a typed key on `Esc` without asking.
+- `/sign` and `/remove` suggest no command, and `/logout` removes one key at a time.
+- `grock` finds nothing: `grok` has four letters, under the five the search forgives.
+- Renaming returns to the chat, while removing stays on the list.
+- The no-key error names `/login`, `/provider` and `/setup`.
+
+Not seen: any successful hosted sign-in, FreePi itself (its consent was not accepted), Ollama and LM Studio running,
+macOS and Windows.

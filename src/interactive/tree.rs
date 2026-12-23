@@ -215,7 +215,10 @@ fn rows(session: &Session) -> Vec<Row> {
                     }
                     "assistant" if msg["stopReason"] == "error" => format!(
                         "assistant: {}",
-                        flat(msg["errorMessage"].as_str().unwrap_or("(error)"))
+                        flat(&super::transcript::error_summary(
+                            msg["errorMessage"].as_str().unwrap_or("(error)"),
+                            msg["provider"].as_str().unwrap_or(""),
+                        ))
                             .chars()
                             .take(80)
                             .collect::<String>()
@@ -303,7 +306,8 @@ fn rows(session: &Session) -> Vec<Row> {
             text,
             tone,
             label: label.into(),
-            settings: matches!(
+            // The system prompt is bookkeeping, not a message anyone wrote.
+            settings: (kind == "message" && e["message"]["role"] == "system") || matches!(
                 kind,
                 "label"
                     | "context_edit"

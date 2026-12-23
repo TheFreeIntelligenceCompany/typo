@@ -181,6 +181,20 @@ pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> St
     }
 }
 
+/// A failed reply for a one-line list: the sentence the chat shows, never raw JSON.
+pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
+    let name = match provider {
+        "" => "The provider",
+        id => crate::provider_names::display_name(id),
+    };
+    // A list has no address at hand, so an unreachable server is only named.
+    if status_of(raw).is_none() && is_transport(&raw.to_ascii_lowercase()) {
+        return format!("Could not reach {name}.");
+    }
+    plain_error(raw, Some(&(name.to_owned(), String::new())))
+        .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
+}
+
 fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
@@ -3899,6 +3913,14 @@ mod renderer_text_tests {
             let line = super::response_stats_line_for_width(&extreme, &md, 80).expect("line");
             assert!(!line.is_empty());
         }
+    }
+
+    #[test]
+    fn a_failed_reply_in_a_list_is_a_sentence() {
+        let raw = r#"401 {"type":"error","error":{"type":"authentication_error"}}"#;
+        assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Replace it in /provider.");
+        assert_eq!(super::error_summary("curl: (7) Failed to connect", "groq"), "Could not reach Groq.");
+        assert_eq!(super::error_summary("boom", ""), "Error: boom");
     }
 
     #[test]

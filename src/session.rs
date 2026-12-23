@@ -1583,7 +1583,7 @@ impl Session {
         let mut options = OpenOptions::new();
         // Windows cannot lock an append-only handle. Seek while holding the
         // lock so validation and the following write use the same end offset.
-        options.write(true);
+        options.read(true).write(true);
         if self.size == 0 {
             options.create_new(true);
         }
@@ -1611,7 +1611,7 @@ impl Session {
         };
         file.lock()?;
         if file.seek(SeekFrom::End(0))? != self.size {
-            return Err("Session changed in another process".into());
+            self.adopt_renames(&mut file)?;
         }
         if let Err(error) = file
             .write_all(self.pending.as_bytes())
@@ -1627,6 +1627,35 @@ impl Session {
         }
         self.size += self.pending.len() as u64;
         self.pending.clear();
+        Ok(())
+    }
+    /// Another process may rename an open session from `/resume`. Take in those
+    /// lines and keep the current branch; any other appended data is a conflict.
+    fn adopt_renames(&mut self, file: &mut fs::File) -> Result<(), Error> {
+        const CONFLICT: &str = "Session changed in another process";
+        let mut added = Vec::new();
+        file.seek(SeekFrom::Start(self.size))?;
+        file.read_to_end(&mut added)?;
+        let added = String::from_utf8(added).map_err(|_| CONFLICT)?;
+        if !added.ends_with('\n') {
+            return Err(CONFLICT.into());
+        }
+        let renames = added
+            .lines()
+            .map(|line| {
+                json::parse(line)
+                    .ok()
+                    .filter(|e| e["type"] == "session_info" && e["id"].is_string())
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(CONFLICT)?;
+        // They precede the entries still waiting to be written.
+        let waiting = self.pending.lines().filter(|line| !line.is_empty()).count();
+        let at = self.transcript.len().saturating_sub(waiting);
+        self.ids
+            .extend(renames.iter().filter_map(|e| e["id"].as_str().map(str::to_owned)));
+        self.transcript.splice(at..at, renames);
+        self.size += added.len() as u64;
         Ok(())
     }
 }
@@ -2534,5 +2563,37 @@ mod write_tests {
         setrlimit(Resource::Fsize, unlimited.clone()).unwrap();
         session.record(&user("third")).unwrap();
         assert_lines_parse(&session.path, 3);
+    }
+
+    #[test]
+    fn a_rename_from_another_process_does_not_block_saving() {
+        let dir = dir("foreign-rename");
+        let mut open = Session::fresh(None, &dir, Some(&dir), None).unwrap();
+        open.record(&user("first")).unwrap();
+        let mut other = Session::load(open.path.clone()).unwrap();
+        other.rename("renamed elsewhere").unwrap();
+
+        open.record(&user("second")).unwrap();
+        assert_eq!(open.name(), Some("renamed elsewhere"));
+        open.record(&user("third")).unwrap();
+        assert_lines_parse(&open.path, 5);
+        let reloaded = Session::load(open.path.clone()).unwrap();
+        assert_eq!(reloaded.name(), Some("renamed elsewhere"));
+        // The open session keeps its branch: the rename is not an ancestor of its messages.
+        let branch: Vec<_> = reloaded
+            .branch_entries()
+            .map(|e| e["message"]["content"].to_string())
+            .collect();
+        assert_eq!(branch, ["third", "second", "first"]);
+
+        // Any other appended data is still a conflict.
+        other.record(&user("from elsewhere")).unwrap_err();
+        let mut other = Session::load(open.path.clone()).unwrap();
+        other.record(&user("from elsewhere")).unwrap();
+        assert_eq!(
+            open.record(&user("fourth")).unwrap_err().to_string(),
+            "Session changed in another process"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -863,7 +863,8 @@ pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path
 pub(crate) fn is_credential_file(path: &Path, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
     let Ok(lexical) = crate::path_input::resolve(Path::new("/"), path) else { return false };
-    CredentialStore::new(agent_dir).is_file(&real_path(&lexical))
+    let real = real_path(&lexical);
+    is_ssh_private_key(&lexical) || is_ssh_private_key(&real) || CredentialStore::new(agent_dir).is_file(&real)
 }
 
 /// Is `path` a credential file, or (for tools that search recursively) the folder holding them?
@@ -885,11 +886,22 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     };
     let store = CredentialStore::new(agent_dir);
     let real = real_path(&resolved);
-    if store.is_file(&real) || (recursive && store.is_dir(&real)) {
+    if store.is_file(&real) || is_ssh_private_key(&real) || (recursive && store.is_dir(&real)) {
         return true;
     }
-    reading
-        && crate::tools::read_path(cwd, path).is_ok_and(|opened| opened != resolved && store.is_file(&real_path(&opened)))
+    // A relative name inside `.ssh`, or a symlink, only shows once resolved.
+    is_ssh_private_key(&resolved)
+        || reading
+            && crate::tools::read_path(cwd, path).is_ok_and(|opened| {
+                let real = real_path(&opened);
+                opened != resolved && (store.is_file(&real) || is_ssh_private_key(&real))
+            })
+}
+
+/// `~/.ssh/id_*` except the public halves.
+fn is_ssh_private_key(path: &Path) -> bool {
+    let text = normalize_lexical_path(&path.to_string_lossy()).to_ascii_lowercase();
+    text.contains("/.ssh/id_") && !text.ends_with(".pub")
 }
 
 /// Direct access to credential files. Unlike the rest of the safety floor this holds in every
@@ -2808,6 +2820,24 @@ mod tests {
             let verdict = credential_violation_in("bash", &object! {command: command.as_str()}, &home, Some(&agent));
             assert!(verdict.is_some(), "{command}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_private_keys_are_refused_however_they_are_named() {
+        let (root, agent, work) = credential_sandbox("ssh");
+        let ssh = root.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("id_ed25519"), "k").unwrap();
+        std::os::unix::fs::symlink(ssh.join("id_ed25519"), work.join("innocent")).unwrap();
+        for (path, cwd) in [("innocent", &work), ("id_ed25519", &ssh)] {
+            let verdict = credential_violation_in("read", &object! {path: path}, cwd, Some(&agent));
+            assert!(verdict.is_some(), "{path}");
+        }
+        // `grep` drops results by this test.
+        assert!(is_credential_file(&ssh.join("id_ed25519"), Some(&agent)));
+        assert!(!is_credential_file(&ssh.join("id_ed25519.pub"), Some(&agent)));
         std::fs::remove_dir_all(root).unwrap();
     }
 

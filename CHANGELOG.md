@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The footer says `planning` while a `/plan` waits for you,** beside the permission mode. It goes when you say to build, or once a file is changed.
 - **`/undo` says how many files each checkpoint would change.**
 - **The thinking level you pick stays.** `off`, or any level chosen with `/thinking` or `Shift+Tab`, is remembered for that model instead of coming back as `medium` after a restart. `Ctrl+S` in `/thinking` still sets the default for other models.
 - **Fixed: a leftover `Enter` no longer answers a yes/no question** such as removing a key or leaving without saving. In its first half second the question says to press `Enter` again, as approvals do.

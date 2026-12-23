@@ -23,6 +23,45 @@ pub(crate) fn typed_plan(prompt: &str) -> Option<String> {
     let what = flat(prompt).strip_prefix(&flat(head))?.strip_suffix(&flat(tail))?.trim().to_owned();
     Some(format!("/plan {what}").trim_end().to_owned())
 }
+/// Whether a message tells Typo to stop planning and build.
+pub(crate) fn go_ahead(text: &str) -> bool {
+    let said = text.trim().to_lowercase();
+    let said = said.trim_end_matches(['.', '!', ' ']);
+    matches!(said, "yes" | "y" | "ok" | "okay" | "yes please" | "go" | "do it" | "proceed" | "lgtm")
+        || ["build it", "build this", "go ahead"]
+            .iter()
+            .any(|start| said.strip_prefix(start).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)))
+}
+
+/// Whether the conversation, newest entry first, is still planning: a `/plan <what>` was sent,
+/// and since then nobody said to build and no file was changed. Plan mode is an instruction
+/// to the model, so this is read from the conversation and nothing else is stored.
+pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> bool {
+    for message in newest_first.map(|entry| &entry["message"]) {
+        let content = &message["content"];
+        if message["role"] == "user" {
+            let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()));
+            let Some(text) = text else { continue };
+            if typed_plan(text).is_some_and(|typed| typed != "/plan") {
+                return true;
+            }
+            if go_ahead(text) {
+                return false;
+            }
+        } else if message["role"] == "assistant"
+            && content.members().any(|part| {
+                part["type"] == "toolCall"
+                    && matches!(part["name"].as_str(), Some("edit" | "write"))
+                    // The one file planning may write is the plan itself.
+                    && !part["arguments"]["path"].as_str().is_some_and(|path| path.to_lowercase().contains("plan"))
+            })
+        {
+            return false;
+        }
+    }
+    false
+}
+
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
 const MODE: u32 = 0o644;
@@ -262,7 +301,24 @@ mod tests {
 
 #[cfg(test)]
 mod typed_plan_tests {
-    use super::{PLAN, typed_plan};
+    use super::{PLAN, go_ahead, planning, typed_plan};
+
+    #[test]
+    fn planning_lasts_until_a_go_ahead_or_a_changed_file() {
+        let plan = PLAN.splitn(3, "---").nth(2).unwrap().trim().replace("$ARGUMENTS", "a divide function");
+        let user = |text: &str| json::object! {message: {role: "user", content: [{type: "text", text: text}]}};
+        let call = |name: &str, path: &str| {
+            json::object! {message: {role: "assistant", content: [{type: "toolCall", name: name, arguments: {path: path}}]}}
+        };
+        let on = |oldest_first: &[&json::JsonValue]| planning(oldest_first.iter().rev().copied());
+        let (start, read, saved) = (user(&plan), call("read", "src/lib.rs"), call("write", "PLAN.md"));
+        let change = user("yes, but in another file");
+        assert!(on(&[&start, &read, &saved, &change]));
+        assert!(!on(&[&start, &user("Build it.")]));
+        assert!(!on(&[&start, &call("edit", "src/lib.rs")]));
+        assert!(!on(&[&user("hello")]));
+        assert!(!go_ahead("go away") && !go_ahead("build itself") && go_ahead("go ahead, please"));
+    }
 
     #[test]
     fn an_expanded_plan_prompt_reads_as_it_was_typed() {

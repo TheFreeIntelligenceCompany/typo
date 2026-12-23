@@ -720,7 +720,14 @@ pub(crate) fn run(
     editor.commands = crate::editor_completion::Catalog::load(agent);
     editor.set_shortcuts(&agent.extension_commands().shortcuts);
     editor.set_widget_host(agent.extension_commands().widget_host());
-    editor.set_footer(crate::footer::Footer::from_agent(agent));
+    let mut footer = crate::footer::Footer::from_agent(agent);
+    // The conversation does not hold this message yet, and it may start or end planning.
+    if prompt.starts_with("/plan ") {
+        footer.planning = true;
+    } else if crate::builtin_files::go_ahead(&prompt) {
+        footer.planning = false;
+    }
+    editor.set_footer(footer);
     let external = agent.settings.external_editor.clone();
     sink.hide_thinking = agent.settings.hide_thinking;
     sink.transcript_display = agent.settings.transcript_display.clone();

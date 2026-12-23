@@ -9,6 +9,7 @@
   - You can name a server while you add it, and change its name, address or format later in `/provider`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
   - Choosing **Anthropic / Claude** offers your Claude subscription (through Claude Code) or an API key.
+- **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts. A reply that stops half way now says so in plain words.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

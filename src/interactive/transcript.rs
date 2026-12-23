@@ -158,6 +158,9 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
         Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
         Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
         Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
+        None if lower.contains("stream ended without") => {
+            format!("{name} stopped before finishing its reply. Try again, or choose another model with /model.")
+        }
         None if is_transport(&lower) => {
             let host = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
             let host = host.split(['/', '?', '#']).next().unwrap_or(host);
@@ -177,6 +180,7 @@ pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> St
     match status_of(raw) {
         Some(429) => format!("{name} is limiting your requests"),
         None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
+        None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
         _ => format!("No answer from {name}"),
     }
 }
@@ -3953,6 +3957,11 @@ mod saved_blocks_tests {
             plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
             "This model is not available from Groq. Choose another with /model."
         );
+        assert_eq!(
+            plain_error("Stream ended without finish_reason", Some(&local)).unwrap(),
+            "Acme stopped before finishing its reply. Try again, or choose another model with /model."
+        );
+        assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
         assert_eq!(plain_error("500: boom", Some(&groq)), None);
         assert_eq!(plain_error("401: expired", None), None);
         assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");

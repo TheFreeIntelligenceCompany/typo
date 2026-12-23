@@ -116,7 +116,10 @@ fn capture_with_snapshots(
     let mut tail = Vec::new();
     let mut carry = Vec::new();
     let mut escapes = AnsiState::default();
-    let mut log = None;
+    // The full-output log is a convenience: failing to create or write it (no space,
+    // no temporary directory) drops the log, never the command or its output.
+    let mut log: Option<(PathBuf, File)> = None;
+    let mut log_failed = false;
     let mut newlines = 0;
     let mut total_bytes = 0;
     let mut raw_bytes = 0;
@@ -168,11 +171,11 @@ fn capture_with_snapshots(
         } else {
             escapes.strip(&decoded)
         };
-        if tool && log.is_none() {
+        if tool && log.is_none() && !log_failed {
             raw_prefix.extend_from_slice(&buffer[..len]);
         }
-        if tool && let Some((_, file)) = &mut log {
-            File::write_all(file, &buffer[..len])?;
+        if tool {
+            log_failed |= !append(&mut log, &buffer[..len]);
         }
         if !text.is_empty() || (!tool && len > 0) {
             callback(&text);
@@ -188,20 +191,17 @@ fn capture_with_snapshots(
         let lines = newlines + usize::from(!ended_with_newline);
         // User shell commands spill by raw size, but truncate only the sanitized output.
         if log.is_none()
+            && !log_failed
             && (total_bytes > MAX_BYTES || lines > MAX_LINES || (!tool && raw_bytes > MAX_BYTES))
         {
-            let (path, mut file) = output_file(tool_name.unwrap_or("bash"))?;
-            if tool {
-                file.write_all(&raw_prefix)?;
-                raw_prefix.clear();
-            } else {
-                file.write_all(&tail)?;
-            }
-            log = Some((path, file));
+            log = output_file(tool_name.unwrap_or("bash")).ok();
+            let prefix = if tool { &raw_prefix } else { &tail };
+            log_failed = !append(&mut log, prefix) || log.is_none();
+            raw_prefix = Vec::new();
         }
         if !text.is_empty() {
-            if !tool && let Some((_, file)) = &mut log {
-                file.write_all(text.as_bytes())?;
+            if !tool {
+                log_failed |= !append(&mut log, text.as_bytes());
             }
             tail.extend_from_slice(text.as_bytes());
             // Keep the byte before the window and an optional trailing newline.
@@ -226,9 +226,6 @@ fn capture_with_snapshots(
             break;
         }
     }
-    if let Some((_, file)) = &mut log {
-        file.flush()?;
-    }
     Ok(capture_snapshot(
         &tail,
         total_bytes,
@@ -238,6 +235,18 @@ fn capture_with_snapshots(
         log.as_ref().map(|(path, _)| path.as_path()),
         tool,
     ))
+}
+
+/// Add to the full-output log, if there is one. False, and no log any more, when
+/// the write fails: a log that misses output must not be offered as the full one.
+fn append(log: &mut Option<(PathBuf, File)>, bytes: &[u8]) -> bool {
+    let Some((path, file)) = log else { return true };
+    if file.write_all(bytes).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(path);
+    *log = None;
+    false
 }
 
 fn capture_snapshot(
@@ -869,10 +878,12 @@ fn display_tool_output(result: &Value, empty: &str) -> String {
         .to_owned();
     let t = &result["truncation"];
     if let Some(end) = t["totalLines"].as_usize() {
-        let path = &result["fullOutputPath"];
+        let path = result["fullOutputPath"]
+            .as_str()
+            .map_or_else(String::new, |path| format!(". Full output: {path}"));
         if t["lastLinePartial"] == true {
             text.push_str(&format!(
-                "\n\n[Showing last {} of line {end} (line is {}). Full output: {path}]",
+                "\n\n[Showing last {} of line {end} (line is {}){path}]",
                 size(t["outputBytes"].as_usize().unwrap()),
                 size(result["lastLineBytes"].as_usize().unwrap())
             ));
@@ -884,7 +895,7 @@ fn display_tool_output(result: &Value, empty: &str) -> String {
                 ""
             };
             text.push_str(&format!(
-                "\n\n[Showing lines {start}-{end} of {end}{limit}. Full output: {path}]"
+                "\n\n[Showing lines {start}-{end} of {end}{limit}{path}]"
             ));
         }
     }
@@ -904,7 +915,8 @@ fn decode_bytes(bytes: &[u8]) -> String {
 fn structured_output(result: &Value) -> Result<Value, Error> {
     const LIMIT: usize = 1024 * 1024;
     let Some(path) = result["fullOutputPath"].as_str() else {
-        return Ok(object! {output:result["output"].clone(),truncated:false});
+        // Truncated with no path: the log could not be written.
+        return Ok(object! {output:result["output"].clone(),truncated:result["truncated"].clone()});
     };
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -1039,7 +1051,10 @@ pub(crate) fn tool_with_output_updates(
         response["isError"] = true.into();
     }
     if result["truncation"].is_object() {
-        response["details"] = object! {truncation:result["truncation"].clone(),fullOutputPath:result["fullOutputPath"].clone()};
+        response["details"] = object! {truncation:result["truncation"].clone()};
+        if result.has_key("fullOutputPath") {
+            response["details"]["fullOutputPath"] = result["fullOutputPath"].clone();
+        }
     }
     Ok(response)
 }
@@ -1047,6 +1062,49 @@ pub(crate) fn tool_with_output_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_full_output_log_that_cannot_be_written_does_not_cost_the_command_or_its_output() {
+        const CHILD: &str = "TYPO_TEST_LOG_FAILURE";
+        if std::env::var_os(CHILD).is_some() {
+            let cancel = crate::provider::Cancellation::default();
+            let done = std::env::current_dir().unwrap().join("done");
+            let script = format!("seq 1 40000; sleep 0.3; seq 40001 40100; touch {}", done.display());
+            let result = tool(false, &Settings::default(), &script, None, &cancel).unwrap();
+            assert!(done.exists(), "the command was not allowed to finish");
+            std::fs::remove_file(done).unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.ends_with("40100\n\n[Showing lines 38101-40100 of 40100]"), "{}", &text[text.len() - 200..]);
+            assert!(!result["details"].has_key("fullOutputPath"), "{}", result["details"].dump());
+            assert_eq!(result["details"]["truncation"]["totalLines"], 40100);
+            assert_eq!(result["structuredContent"]["truncated"], true);
+            let user = run(&Settings::default(), "seq 1 40000", None, &cancel, |_| {}).unwrap();
+            assert_eq!((user["exitCode"].as_i64(), user.has_key("fullOutputPath")), (Some(0), false));
+            println!("log failure checked");
+            return;
+        }
+        // Real failures in a child of this test binary: no temporary directory to create the
+        // log in, and a file size limit that fails the writes to it.
+        let dir = std::env::temp_dir().join(format!("typo-log-failure-{}", crate::session::uuid().unwrap()));
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        for (setup, tmp) in [(":", dir.join("missing")), ("trap '' XFSZ; ulimit -f 64", logs.clone())] {
+            let out = std::process::Command::new("sh")
+                .args(["-c", &format!("{setup}; exec \"$0\" --exact --nocapture \"$1\"")])
+                .arg(std::env::current_exe().unwrap())
+                .arg("shell::tests::a_full_output_log_that_cannot_be_written_does_not_cost_the_command_or_its_output")
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("TMPDIR", &tmp)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("log failure checked"), "{setup}: {said}{}", String::from_utf8_lossy(&out.stderr));
+        }
+        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0, "a partial log was left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn shell_path_preserves_empty_entries_when_prepending_agent_bin() {

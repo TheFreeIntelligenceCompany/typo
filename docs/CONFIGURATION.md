@@ -112,6 +112,8 @@ Common settings:
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
 
+Long shell output is cut to its last 2000 lines or 50 KB and saved whole to a log in the temporary directory. If that log cannot be created or written (no space, no temporary directory), the command still runs to the end and the cut output is returned without a log path.
+
 ### Journals
 
 Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. This is separate from the automatic local checkpoint below.

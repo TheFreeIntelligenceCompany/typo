@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/undo` says how many files each checkpoint would change.**
 - **The thinking level you pick stays.** `off`, or any level chosen with `/thinking` or `Shift+Tab`, is remembered for that model instead of coming back as `medium` after a restart. `Ctrl+S` in `/thinking` still sets the default for other models.
 - **Fixed: a leftover `Enter` no longer answers a yes/no question** such as removing a key or leaving without saving. In its first half second the question says to press `Enter` again, as approvals do.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.

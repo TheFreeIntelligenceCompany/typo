@@ -482,14 +482,24 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
     if let Some(recovery) = checkpoints::recovery(cwd, session)? {
         shown.insert(0, recovery);
     }
+    let counts = checkpoints::change_counts(cwd, &shown);
     let labels: Vec<_> = shown
         .iter()
-        .map(|entry| match entry.seq {
-            checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}", time(entry)),
-            seq => match sent_after(agent, entry.created_at) {
-                Some(message) => format!("#{seq}  {}  before \"{message}\"", time(entry)),
-                None => format!("#{seq}  {}", time(entry)),
-            },
+        .zip(counts)
+        .map(|(entry, count)| {
+            let changes = match count {
+                Some(0) => "  no changes".to_owned(),
+                Some(1) => "  1 file".to_owned(),
+                Some(n) => format!("  {n} files"),
+                None => String::new(),
+            };
+            match entry.seq {
+                checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
+                seq => match sent_after(agent, entry.created_at) {
+                    Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
+                    None => format!("#{seq}  {}{changes}", time(entry)),
+                },
+            }
         })
         .collect();
     let seq = match arg.trim() {

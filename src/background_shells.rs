@@ -696,7 +696,7 @@ pub(crate) fn tool_definition() -> json::JsonValue {
                     },
                     "id": {
                         "type": "string",
-                        "description": "Background shell ID returned by `start`, e.g. `bg-1` (required for `status`, `wait`, `stop`)."
+                        "description": "Background shell ID returned by `start`, e.g. `sh-1` (required for `status`, `wait`, `stop`)."
                     },
                     "tail_lines": {
                         "type": "integer",

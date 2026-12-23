@@ -169,3 +169,8 @@ mod tests {
         assert!((r.missed_cost - 3600. * 0.000008).abs() < 1e-12);
     }
 }
+
+/// A cost as every screen shows it.
+pub(crate) fn money(cost: f64) -> String {
+    format!("${cost:.3}")
+}

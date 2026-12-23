@@ -333,7 +333,7 @@ mod session_picker {
         current: Option<usize>,
     ) -> Result<Option<(usize, bool)>, crate::Error> {
         let indices: Vec<_> = (0..labels.len()).collect();
-        choose("Thinking Level", labels, &indices, current, true)
+        choose("Thinking level", labels, &indices, current, true)
     }
     pub fn select_model(
         labels: &[String],

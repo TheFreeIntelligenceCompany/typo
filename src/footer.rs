@@ -142,6 +142,8 @@ pub(crate) struct Footer {
     /// Shown only when it is not the default (`unrestricted`), so a user sees
     /// at a glance that tools will ask, be classified, or be refused.
     permission_mode: Option<&'static str>,
+    /// Everything runs without a question: said in words, and only when it fits.
+    unprompted: bool,
     freehand: bool,
     active_agent: Option<String>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
@@ -460,6 +462,7 @@ impl Footer {
             permission_mode: Some(agent.permissions.mode)
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
                 .map(crate::permissions::PermissionMode::as_str),
+            unprompted: agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
             subagents: Some(agent.subagents.clone()),
@@ -606,8 +609,8 @@ impl Footer {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
             stats.push(format!(
-                "${:.3}{}",
-                totals.cost,
+                "{}{}",
+                crate::usage::money(totals.cost),
                 if self.subscription { " (sub)" } else { "" }
             ));
         }
@@ -618,7 +621,7 @@ impl Footer {
         } else {
             format!("{percent_value:.1}")
         };
-        let auto = if self.auto_compact { " (auto)" } else { "" };
+        let auto = if self.auto_compact { " (auto-compact)" } else { "" };
         let context = if percent == "?" {
             format!(
                 "?/{}{auto}",
@@ -667,11 +670,20 @@ impl Footer {
         if left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
-            let short = format!("{}{}", mode.unwrap_or_default(), theme.paint(tone, &context));
-            let short_width = crate::width::visible_width(&short);
-            if short_width + 2 + model_width <= width {
-                (left, left_width) = (short, short_width);
+            let mode = mode.unwrap_or_default();
+            for context in [context.as_str(), context.trim_end_matches(auto)] {
+                let short = format!("{mode}{}", theme.paint(tone, context));
+                let short_width = crate::width::visible_width(&short);
+                if short_width + 2 + model_width <= width {
+                    (left, left_width) = (short, short_width);
+                    break;
+                }
             }
+        }
+        const UNPROMPTED: &str = "runs without asking";
+        if self.unprompted && UNPROMPTED.len() + 1 + left_width + 2 + model_width <= width {
+            left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
+            left_width += UNPROMPTED.len() + 1;
         }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
@@ -1113,6 +1125,7 @@ mod tests {
             price: Price::Free,
             service_tier: None,
             permission_mode: None,
+            unprompted: false,
             freehand: false,
             active_agent: None,
             subagents: None,
@@ -1242,7 +1255,7 @@ mod tests {
             lines[0],
             format!("~{}project (main) • Demo", std::path::MAIN_SEPARATOR)
         );
-        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto)";
+        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto-compact)";
         assert_eq!(
             lines[1],
             format!(
@@ -1318,7 +1331,7 @@ mod tests {
         footer.auto_compact = false;
         let line = &plain(&footer, 120)[1];
         assert!(line.contains("?/1.0k"), "{line}");
-        assert!(!line.contains("(auto)"), "{line}");
+        assert!(!line.contains("(auto-compact)"), "{line}");
     }
 
     #[test]

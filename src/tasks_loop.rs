@@ -462,11 +462,17 @@ pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
 
 /// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
 pub(crate) fn goal_label(prompt: &str) -> Option<String> {
+    if let Some(label) = crate::skills::skill_label(prompt) {
+        return Some(label);
+    }
     goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
 }
 
 /// `goal_label` for text already flattened to one line (session lists).
 pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
+    if let Some(label) = crate::skills::skill_label(flat) {
+        return Some(label);
+    }
     let template = GoalState::new(String::new(), 1).initial_prompt();
     let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (head, tail) = template.split_once("Objective: ")?;

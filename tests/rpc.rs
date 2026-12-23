@@ -2813,7 +2813,11 @@ fn rpc_thinking_controls_clamp_cycle_and_record_effective_changes() {
         c.cmd("get_available_thinking_levels")["data"]["levels"],
         json::array!["low", "high", "max"]
     );
-    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "low");
+    // The model without thinking did not lose the level: it comes back, clamped.
+    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "high");
+    c.send(object! {"type":"set_thinking_level",level:"low",id:"lower"});
+    assert_eq!(c.next()["level"], "low");
+    assert_eq!(c.until("id", "lower")["success"], true);
     c.send(object! {"type":"set_thinking_level",level:"medium",id:"change"});
     assert_eq!(c.next()["level"], "high");
     assert_eq!(c.until("id", "change")["success"], true);

@@ -8,7 +8,7 @@ Typo keeps global configuration in `~/.typo/agent/` by default.
 
 Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** in `/settings` to change automatic selection for future launches. When you have no saved model, Typo prefers an available FreePi account. If you explicitly choose Free Mode and FreePi is unavailable, Typo waits for you to sign in or choose a personal account. It never substitutes a personal key for that choice. Set it to `false` to exclude both FreePi providers from automatic selection, including saved FreePi defaults. You can still select FreePi explicitly.
 
-The first model you choose with `/model` is saved as the default. Later choices last for the session unless you press **Ctrl+S** in the picker.
+`/model` shows each model's price per million tokens when the catalog knows it. `/favourites` (also `/favorites` or `/scoped-models`) picks your Favourite models: **Enter** adds or removes, **Ctrl+S** saves, **Esc** discards unsaved changes. Ctrl+P switches between them, and a `/model` search with no favourite match searches every model. The first model you choose with `/model` is saved as the default. Later choices last for the session unless you press **Ctrl+S** in the picker.
 
 With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted.
 

@@ -53,6 +53,7 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     names
 }
 
+/// One line per theme, the same on first run and in `/theme`.
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
         "obsidian" => Some("Black, off-white text, cyan accents"),
@@ -115,6 +116,7 @@ impl ThemeState {
     }
 }
 
+#[derive(Clone)]
 struct ThemeItem {
     value: String,
     label: String,
@@ -221,13 +223,14 @@ fn draw_theme_list(
     items: &[ThemeItem],
     selected: usize,
     hint: &str,
+    // The search line of a list the user can filter.
+    query: Option<&str>,
 ) -> Result<(), Error> {
     let md = Markdown::for_agent(agent);
     let layout = Layout::of(term);
     let w = layout.width;
     let mut modal = Modal {
         title: title.into(),
-        counter: format!("({}/{})", selected + 1, items.len()),
         hint: hint.into(),
         min_rows: layout.rows,
         ..Modal::default()
@@ -238,6 +241,9 @@ fn draw_theme_list(
         modal.rows = intro;
         modal.rows.push(String::new());
     }
+    if let Some(query) = query {
+        modal.rows.push(modal::search(query, w));
+    }
     let label_width = (items
         .iter()
         .map(|item| unicode_width::UnicodeWidthStr::width(item.label.as_str()))
@@ -247,6 +253,10 @@ fn draw_theme_list(
     .clamp(12, 32);
     let room = layout.rows.saturating_sub(modal.rows.len()).max(1);
     let visible = items.len().min(10).min(room);
+    // First run has no search line, and a position there reads as a step.
+    if query.is_some() {
+        modal.counter = crate::session_picker::position(selected, items.len(), visible);
+    }
     let start = selected
         .saturating_sub(visible / 2)
         .min(items.len() - visible);
@@ -321,6 +331,57 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
     sample
 }
 
+/// The rows of `items` that the search keeps, in their own order.
+fn matching(items: &[ThemeItem], query: &str) -> Vec<usize> {
+    (0..items.len())
+        .filter(|&i| crate::session_picker::filter_score(query, &items[i].value).is_some())
+        .collect()
+}
+
+/// Type to filter, move and choose. `None` on Esc; previews as the cursor moves.
+#[allow(clippy::too_many_arguments)]
+fn pick_theme(
+    agent: &mut Agent,
+    term: &mut Terminal,
+    title: &str,
+    intro: &str,
+    items: &[ThemeItem],
+    mut selected: usize,
+    hint: &str,
+    preview: &dyn Fn(&mut Agent, &str),
+) -> Result<Option<String>, Error> {
+    let mut query = String::new();
+    loop {
+        let rows = matching(items, &query);
+        let shown: Vec<_> = rows.iter().map(|&i| items[i].clone()).collect();
+        let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
+        draw_theme_list(agent, term, title, intro, &shown, at, hint, Some(&query))?;
+        let next = match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
+            Key::Up if !rows.is_empty() => rows[(at + rows.len() - 1) % rows.len()],
+            Key::Down if !rows.is_empty() => rows[(at + 1) % rows.len()],
+            Key::Enter if !rows.is_empty() => return Ok(Some(items[rows[at]].value.clone())),
+            Key::Text(c) => {
+                query.push(c);
+                matching(items, &query).first().copied().unwrap_or(selected)
+            }
+            Key::Erase => {
+                query.pop();
+                selected
+            }
+            Key::Clear => {
+                query.clear();
+                selected
+            }
+            _ => continue,
+        };
+        if next != selected {
+            selected = next;
+            preview(agent, &items[selected].value);
+        }
+    }
+}
+
 fn draw_automatic(
     agent: &Agent,
     term: &mut Terminal,
@@ -350,7 +411,7 @@ fn draw_automatic(
     let layout = Layout::of(term);
     let w = layout.width;
     let mut modal = Modal {
-        title: "Automatic Theme".into(),
+        title: "Automatic theme".into(),
         hint: back_hint(term, "change"),
         min_rows: layout.rows,
         ..Modal::default()
@@ -380,41 +441,23 @@ fn nested_theme_menu(
 ) -> Result<Option<String>, Error> {
     let (title, description, current) = if light {
         (
-            "Light Theme",
+            "Light theme",
             "Select the theme to use for light terminal appearance",
             &state.light,
         )
     } else {
         (
-            "Dark Theme",
+            "Dark theme",
             "Select the theme to use for dark terminal appearance",
             &state.dark,
         )
     };
     let items = theme_items(&state.available, current);
-    let mut selected = state
-        .available
-        .iter()
-        .position(|name| name == current)
-        .unwrap_or(0);
-    loop {
-        draw_theme_list(agent, term, title, description, &items, selected, &back_hint(term, "select"))?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
-            Key::Up => {
-                selected = (selected + state.available.len() - 1) % state.available.len();
-                let preview = state.available[selected].clone();
-                preview_theme(agent, &preview, &state.available);
-            }
-            Key::Down => {
-                selected = (selected + 1) % state.available.len();
-                let preview = state.available[selected].clone();
-                preview_theme(agent, &preview, &state.available);
-            }
-            Key::Enter => return Ok(Some(state.available[selected].clone())),
-            _ => {}
-        }
-    }
+    let selected = state.available.iter().position(|name| name == current).unwrap_or(0);
+    let hint = back_hint(term, "select");
+    pick_theme(agent, term, title, description, &items, selected, &hint, &|agent, name| {
+        preview_theme(agent, name, &state.available)
+    })
 }
 
 pub(super) fn select(
@@ -478,59 +521,30 @@ pub(super) fn select(
     loop {
         if state.mode == ThemeMode::Single {
             let items = single_items(&state);
-            let mut selected = items
-                .iter()
-                .position(|item| item.value == state.single)
-                .unwrap_or(0);
-            loop {
-                draw_theme_list(
-                    agent,
-                    term,
-                    "Theme",
-                    "Select a theme, or choose automatic to follow terminal appearance.",
-                    &items,
-                    selected,
-                    &term.selection_hint("select", true),
-                )?;
-                match term.key()? {
-                    Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
-                        agent.settings.theme_preview = None;
-                        return Ok(None);
-                    }
-                    Key::Up => {
-                        selected = (selected + items.len() - 1) % items.len();
-                        let preview = if items[selected].value == "/" {
-                            state.pair()
-                        } else {
-                            items[selected].value.clone()
-                        };
-                        preview_theme(agent, &preview, &state.available);
-                    }
-                    Key::Down => {
-                        selected = (selected + 1) % items.len();
-                        let preview = if items[selected].value == "/" {
-                            state.pair()
-                        } else {
-                            items[selected].value.clone()
-                        };
-                        preview_theme(agent, &preview, &state.available);
-                    }
-                    Key::Enter => {
-                        let next = items[selected].value.clone();
-                        if next == "/" {
-                            state.mode = ThemeMode::Automatic;
-                            let preview = state.pair();
-                            preview_theme(agent, &preview, &state.available);
-                            break;
-                        }
-                        state.single = next.clone();
-                        agent.settings.theme_preview = None;
-                        let saved = apply(agent, sink, setting, &next)?;
-                        return Ok(Some(saved));
-                    }
-                    _ => {}
-                }
+            let selected = items.iter().position(|item| item.value == state.single).unwrap_or(0);
+            let hint = term.selection_hint("select", true);
+            let pair = state.pair();
+            let chosen = pick_theme(
+                agent,
+                term,
+                "Theme",
+                "Select a theme, or choose automatic to follow terminal appearance.",
+                &items,
+                selected,
+                &hint,
+                &|agent, name| preview_theme(agent, if name == "/" { &pair } else { name }, &state.available),
+            )?;
+            agent.settings.theme_preview = None;
+            let Some(next) = chosen else { return Ok(None) };
+            if next == "/" {
+                state.mode = ThemeMode::Automatic;
+                let preview = state.pair();
+                preview_theme(agent, &preview, &state.available);
+                continue;
             }
+            state.single = next.clone();
+            let saved = apply(agent, sink, setting, &next)?;
+            return Ok(Some(saved));
         } else {
             let mut selected = 0usize;
             loop {
@@ -623,10 +637,11 @@ pub(super) fn onboarding_picker(
     let items: Vec<ThemeItem> = crate::canvas::CURATED_THEMES
         .iter()
         .filter(|(id, _, _)| available.iter().any(|name| name == id))
-        .map(|(id, name, desc)| ThemeItem {
+        .map(|(id, _, desc)| ThemeItem {
             value: (*id).to_owned(),
-            label: (*name).to_owned(),
-            description: Some((*desc).to_owned()),
+            // The name you would type after /theme.
+            label: (*id).to_owned(),
+            description: Some(builtin_description(id).unwrap_or(desc).to_owned()),
             swatch: Some(swatch(agent, id)),
         })
         .collect();
@@ -639,21 +654,21 @@ pub(super) fn onboarding_picker(
     preview_theme(agent, &items[selected].value, &available);
     loop {
         // Hint items in priority order; only whole items that fit are shown.
-        let items_hint = [
-            format!("{} save", term.key_label(Key::Enter, "Enter")),
-            format!("{} skip", term.key_label(Key::Cancel, "Esc")),
+        let save = format!("{} save", term.key_label(Key::Enter, "Enter"));
+        let skip = format!("{} skip", term.key_label(Key::Cancel, "Esc"));
+        // Esc is last. When narrow, the colour-blind key goes first, then the move keys.
+        let all = [
             "↑↓ preview".to_owned(),
+            save.clone(),
             format!("c color-blind: {}", if agent.settings.color_blind { "on" } else { "off" }),
+            skip.clone(),
         ];
         let width = Layout::of(&term).width;
-        let mut hint = String::new();
-        for item in &items_hint {
-            let piece = if hint.is_empty() { item.clone() } else { format!("   {item}") };
-            if unicode_width::UnicodeWidthStr::width(format!("{hint}{piece}").as_str()) > width {
-                break;
-            }
-            hint.push_str(&piece);
-        }
+        let hint = [&[0, 1, 2, 3][..], &[0, 1, 3], &[1, 3]]
+            .iter()
+            .map(|keep| keep.iter().map(|&i| all[i].as_str()).collect::<Vec<_>>().join("   "))
+            .find(|hint| unicode_width::UnicodeWidthStr::width(hint.as_str()) <= width)
+            .unwrap_or_else(|| skip.clone());
         let title = if width >= 34 { "Welcome to Typo · Color Mode" } else { "Color Mode" };
         draw_theme_list(
             agent,
@@ -663,6 +678,7 @@ pub(super) fn onboarding_picker(
             &items,
             selected,
             &hint,
+            None,
         )?;
         match term.key()? {
             Key::Cancel => {

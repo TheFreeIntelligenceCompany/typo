@@ -50,14 +50,15 @@ fn footer_follows_the_rule(hint: &str) -> bool {
             && !item.split(' ').any(|word| word == "to")
     };
     let esc_last = items.iter().enumerate().all(|(i, item)| match item.strip_prefix("Esc ") {
-        Some(word) => i + 1 == items.len() && !word.contains(' '),
+        Some(word) => i + 1 == items.len() && (!word.contains(' ') || word == "discard changes"),
         None => true,
     });
     items.iter().all(plain) && esc_last
 }
 
-/// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
-static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
+/// Screen rows (1-based) of the box on screen, and the terminal size it was drawn for,
+/// so the next one can clear what it leaves uncovered.
+static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
@@ -181,14 +182,10 @@ impl Modal {
         let area = layout.top..layout.top + lines.len();
         let blank = format!("{}\x1b[2K", canvas::reset_seq());
         let mut frame = String::from("\x1b[?2026h\x1b[?25l");
-        let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace(area.clone());
+        let size = (term.width, term.height);
+        let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace((area.clone(), size));
         // Cutting through what is underneath leaves half-boxes above and below this one.
-        let old = if self.over_chat {
-            // Only what is below stays: the latest messages, with a blank row between.
-            1..old.map_or(area.end, |old| old.end).max(area.end) + 1
-        } else {
-            old.filter(|_| CLEARED.load(Ordering::Acquire)).unwrap_or(1..term.height + 1)
-        };
+        let old = rows_to_blank(old, CLEARED.load(Ordering::Acquire), self.over_chat, &area, size);
         CLEARED.store(!self.over_chat, Ordering::Release);
         for y in old.filter(|y| !area.contains(y) && *y <= term.height) {
             frame.push_str(&format!("\x1b[{y};1H{blank}"));
@@ -201,6 +198,27 @@ impl Modal {
         frame.push_str("\x1b[?2026l");
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()
+    }
+}
+
+/// The rows a frame blanks outside its own box.
+fn rows_to_blank(
+    old: Option<(std::ops::Range<usize>, (usize, usize))>,
+    cleared: bool,
+    over_chat: bool,
+    area: &std::ops::Range<usize>,
+    size: (usize, usize),
+) -> std::ops::Range<usize> {
+    let all = 1..size.1 + 1;
+    // After a resize the terminal has moved rows about: nothing known about them holds.
+    if old.as_ref().is_some_and(|(_, was)| *was != size) {
+        return all;
+    }
+    if over_chat {
+        // Only what is below stays: the latest messages, with a blank row between.
+        1..old.map_or(area.end, |(old, _)| old.end).max(area.end) + 1
+    } else {
+        old.filter(|_| cleared).map_or(all, |(old, _)| old)
     }
 }
 
@@ -221,7 +239,7 @@ pub(crate) fn take_stale() -> bool {
 
 /// Where the hint of the box on screen starts, as zero-based row and column.
 pub(crate) fn hint_row(layout: Layout) -> Option<(usize, usize)> {
-    let area = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let (area, _) = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     // The hint is the row above the bottom edge, after the border and one space.
     Some((area.end.checked_sub(3)?, layout.left + 1))
 }
@@ -322,6 +340,14 @@ mod tests {
         ] {
             assert!(!footer_follows_the_rule(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_resize_blanks_the_whole_screen() {
+        let old = Some((5..20, (100, 30)));
+        assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (100, 30)), 5..20);
+        assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (80, 24)), 1..25);
+        assert_eq!(rows_to_blank(old, true, true, &(4..15), (80, 24)), 1..25);
     }
 
     #[test]

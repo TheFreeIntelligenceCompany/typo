@@ -1250,6 +1250,8 @@ fn select_model(
                     search_name,
                     display_id,
                     display_name,
+                    // FreePi says what a model costs in credits, in its badge.
+                    price: if is_free_provider { String::new() } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                 }
             })
@@ -1804,7 +1806,7 @@ fn command(
                         } else {
                             "  "
                         };
-                        let badge = if level == default { " default" } else { "" };
+                        let badge = if level == default { " · default" } else { "" };
                         format!(
                             "{check}{level:<7}  {}{badge}",
                             crate::thinking::description(level)
@@ -1844,7 +1846,7 @@ fn command(
             }
         }
         #[cfg(any(unix, windows))]
-        "/scoped-models" if arg.trim().is_empty() => {
+        "/scoped-models" | "/favorites" | "/favourites" if arg.trim().is_empty() => {
             scoped_models::show(agent)?;
             agent.update_footer_providers()?;
         }
@@ -3397,6 +3399,8 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "?"
             | "settings"
             | "scoped-models"
+            | "favorites"
+            | "favourites"
             | "status"
             | "usage"
             | "panel"
@@ -3509,7 +3513,7 @@ fn slash_help_text() -> String {
     section(&mut out, "Quick Start & Appearance");
     row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
     row(&mut out, "/login, /logout", "Connect a provider, or sign out");
-    row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
+    row(&mut out, "/model, /favourites", "Select or add a model; pick favourites for Ctrl+P");
     row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
     section(&mut out, "Sessions, Agents & Peers");
@@ -4982,6 +4986,8 @@ pub fn run(
                                     | "/logout"
                                     | "/model"
                                     | "/scoped-models"
+                                    | "/favorites"
+                                    | "/favourites"
                                     | "/dream"
                                     | "/resume"
                                     | "/tree"
@@ -5036,6 +5042,8 @@ pub fn run(
                                 | "logout"
                                 | "model"
                                 | "scoped-models"
+                                | "favorites"
+                                | "favourites"
                                 | "settings"
                                 | "theme"
                                 | "thinking"

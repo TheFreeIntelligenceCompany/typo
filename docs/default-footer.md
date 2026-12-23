@@ -35,8 +35,12 @@ modes.
 - Context is `(input + output + cacheRead + cacheWrite) / contextWindow` on the
   active branch. Unknown post-compaction usage renders `?/<window>`.
 - Stats line: `↑in ↓out Rcache Wcache CHrate $cost` (or `(sub)`), then the
-  context percentage, then ` (auto)` when auto-compaction is enabled. Warning
-  is above 70%, error above 90%.
+  context percentage, then ` (auto-compact)` when auto-compaction is enabled.
+  Warning is above 70%, error above 90%. On a narrow footer the short form
+  drops ` (auto-compact)` before it gives up the model name.
+- Permission mode, in front: `ask mode` (or `auto`, `read-only`), or
+  `runs without asking` for `unrestricted`, which is the first thing dropped
+  when the line does not fit.
 - Right side: model id, ` • <thinking>` for reasoning models, and
   ` → <physical model> • <level>` when a virtual model routed elsewhere.
   The provider prefix `(provider)` appears only when more than one provider is

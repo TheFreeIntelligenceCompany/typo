@@ -802,7 +802,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
             summary.truncate(layout.rows.saturating_sub(shown));
             let explanation = modal::text(
-                "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                "Do you trust this project? Trusting it lets Typo load and run what is in it.",
                 w,
                 crate::canvas::muted,
             );
@@ -868,8 +868,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         let layout = Layout::of(&term);
         let w = layout.width;
         let mut modal = Modal {
-            title: "Fork from Message".into(),
-            counter: format!("({}/{})", selected + 1, messages.len()),
+            title: "Fork from a message".into(),
             hint: term.selection_hint("fork", true),
             ..Modal::default()
         };
@@ -878,6 +877,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
             modal.rows.push(String::new());
         }
         let count = layout.rows.saturating_sub(modal.rows.len()).clamp(1, messages.len());
+        modal.counter = position(selected, messages.len(), count);
         let start = selected.saturating_sub(count / 2).min(messages.len() - count);
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
             let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
@@ -906,7 +906,26 @@ pub struct ModelPickerItem {
     pub display_id: String,
     /// Name and display-only badges shown beside the ID.
     pub display_name: String,
+    /// `$0.60 in  $2.50 out` per million tokens, `free`, or empty when unknown.
+    pub price: String,
     pub scoped: bool,
+}
+
+/// The price column of `/model`, from a catalog `cost` (dollars per million tokens).
+/// Custom models default to all zeros, so only an id that says so is called free.
+pub(crate) fn price_label(id: &str, cost: &json::JsonValue) -> String {
+    let (Some(input), Some(output)) = (cost["input"].as_f64(), cost["output"].as_f64()) else {
+        return String::new();
+    };
+    if input > 0.0 || output > 0.0 {
+        let money = |value: f64| {
+            let text = format!("{value:.3}");
+            format!("${}", text.strip_suffix('0').unwrap_or(&text))
+        };
+        return format!("{} in  {} out", money(input.max(0.0)), money(output.max(0.0)));
+    }
+    let free = input == 0.0 && output == 0.0 && (id.ends_with(":free") || id.ends_with("/free"));
+    if free { "free".into() } else { String::new() }
 }
 
 /// Outcome of the `/model` modal picker.
@@ -1035,14 +1054,26 @@ fn initial_model_tab(
 }
 
 fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
-    // Whole hints go when the box is narrow; what stays keeps its wording.
     let cancel = format!("{cancel_key} cancel");
-    let all = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S set default", cancel.as_str()];
-    [&[0, 1, 2, 3, 4][..], &[1, 2, 3, 4], &[1, 2, 4], &[2, 4], &[4]]
+    let long = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S use and set default", cancel.as_str()];
+    let short = ["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()];
+    // Short words before anything goes, then whole items go.
+    let mixed = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S default", cancel.as_str()];
+    [(long, &[0, 1, 2, 3, 4][..]), (long, &[0, 2, 3, 4]), (mixed, &[0, 1, 2, 3, 4]), (short, &[0, 1, 2, 3, 4]), (short, &[0, 2, 3, 4]), (short, &[2, 3, 4]), (short, &[2, 4]), (short, &[4])]
         .iter()
-        .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
+        .map(|(items, keep)| keep.iter().map(|&i| items[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| crate::width::visible_width(hint) <= inner_width)
         .unwrap_or(cancel)
+}
+
+/// `label` padded to `width` columns, so what follows lines up.
+pub(crate) fn column(label: &str, width: usize) -> String {
+    format!("{label}{}", " ".repeat(width.saturating_sub(label.width())))
+}
+
+/// `(3/40)`, only when the list does not fit on screen.
+pub(crate) fn position(cursor: usize, total: usize, visible: usize) -> String {
+    if total <= visible { String::new() } else { format!("({}/{total})", cursor + 1) }
 }
 
 fn active_provider_chip(label: &str, inner_width: usize) -> String {
@@ -1096,7 +1127,7 @@ pub fn select_model(
         tabs.insert(0, (ALL_TAB_KEY.to_owned(), "All".to_owned()));
     }
     const ADD_TAB_KEY: &str = "__add_provider__";
-    tabs.push((ADD_TAB_KEY.to_owned(), "+ Add provider".to_owned()));
+    tabs.push((ADD_TAB_KEY.to_owned(), "+ Connect a provider".to_owned()));
 
     let mut active_tab: usize = 0;
     if let Some((best_tab, model_query)) = initial_model_tab(items, &tabs, only_scoped, &query) {
@@ -1116,10 +1147,15 @@ pub fn select_model(
             .map(|(k, _)| k.as_str())
             .unwrap_or("");
 
+        // A search that no favourite matches looks through every model by itself.
+        let widened = only_scoped
+            && !query.is_empty()
+            && model_picker_rows(items, ALL_TAB_KEY, true, &filter).is_empty();
+        let favourites_only = only_scoped && !widened;
         let rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
-            model_picker_rows(items, active_key, only_scoped, &filter)
+            model_picker_rows(items, active_key, favourites_only, &filter)
         };
 
         if highlight_current {
@@ -1145,7 +1181,7 @@ pub fn select_model(
             .min(rows.len().saturating_sub(list_h));
         let mut modal = Modal {
             title: "Select model".into(),
-            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            counter: position(cursor, rows.len(), list_h),
             min_rows: layout.rows,
             ..Modal::default()
         };
@@ -1189,11 +1225,14 @@ pub fn select_model(
         modal.rows.push(tab_bar);
         modal.rows.push(modal::search(&query, inner_w));
         if has_scope {
-            modal.rows.push(crate::canvas::dim(&format!(
-                "Scope: {}   {} switch",
-                if only_scoped { "scoped" } else { "all" },
-                term.scope_key_label()
-            )));
+            let key = term.scope_key_label();
+            modal.rows.push(crate::canvas::dim(&if widened {
+                "No favourite matches. Showing all models.".to_owned()
+            } else if only_scoped {
+                format!("Showing: favourites ({})   {key} all models", items.iter().filter(|it| it.scoped).count())
+            } else {
+                format!("Showing: all models   {key} favourites")
+            }));
         }
         if spaced {
             modal.rows.push(String::new());
@@ -1208,13 +1247,13 @@ pub fn select_model(
                 crate::canvas::muted,
             ));
             modal.rows.push(String::new());
-            modal.rows.push(modal::choice("Add a provider", true, inner_w));
+            modal.rows.push(modal::choice("Connect a provider", true, inner_w));
         } else if rows.is_empty() {
-            let elsewhere = model_picker_rows(items, ALL_TAB_KEY, only_scoped, &filter).len();
+            let elsewhere = model_picker_rows(items, ALL_TAB_KEY, favourites_only, &filter).len();
             let hint = if elsewhere > 0 {
                 format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
             } else {
-                "No matching models. Ctrl+U clears the search. ← opens + Add provider.".to_owned()
+                "No matching models. Ctrl+U clears the search. ← connects a provider.".to_owned()
             };
             modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
         } else {
@@ -1231,7 +1270,14 @@ pub fn select_model(
             };
             let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
             let id_w = shown().map(|item| width_of(&item.display_id)).max().unwrap_or(0).min(id_room);
-            let name_w = id_room.saturating_sub(id_w + 2);
+            let mut name_w = id_room.saturating_sub(id_w + 2);
+            // The price is the first thing to go on a narrow screen.
+            let mut price_w = shown().map(|item| width_of(&item.price)).max().unwrap_or(0);
+            if price_w == 0 || inner_w < 70 || name_w < price_w {
+                price_w = 0;
+            } else {
+                name_w = name_w.saturating_sub(price_w + 2);
+            }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);
                 format!("{text}{}", " ".repeat(width.saturating_sub(width_of(&text))))
@@ -1241,6 +1287,9 @@ pub fn select_model(
                 let mut line = cell(&item.display_id, id_w);
                 if provider_w > 0 {
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
+                }
+                if price_w > 0 {
+                    line.push_str(&format!("  {}", cell(&item.price, price_w)));
                 }
                 if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
@@ -1392,7 +1441,7 @@ pub fn select_thinking(
 ) -> Result<Option<(usize, bool)>, Error> {
     select_preference(
         crate::terminal::Mode::ThinkingSelector,
-        "Thinking Level",
+        "Thinking level",
         labels,
         &[],
         &mut String::new(),
@@ -1460,9 +1509,9 @@ pub fn settings_menu(
         let label_col = rows.iter().map(|row| row.label.width()).max().unwrap_or(16).min(w * 3 / 5);
         let mut modal = Modal {
             title: "Settings".into(),
-            counter: if visible.is_empty() { String::new() } else { format!("({}/{})", selected + 1, visible.len()) },
+            counter: position(selected, visible.len(), height),
             rows: vec![modal::search(&query, w)],
-            hint: term.selection_hint("change", true),
+            hint: term.selection_hint("change", true).replacen(" change   ", " change   ←→ previous/next   ", 1),
             ..Modal::default()
         };
         modal.rows.resize(1 + layout.gap, String::new());
@@ -1471,13 +1520,19 @@ pub fn settings_menu(
             let label = clipped_ellipsis(row.label, label_col);
             let pad = " ".repeat(label_col.saturating_sub(label.width()) + 2);
             let suffix = if matches!(row.choices, SettingChoices::Submenu) { " ›" } else { "" };
-            let value = clipped_ellipsis(&row.current, w.saturating_sub(label_col + 4 + suffix.width()));
+            // Switches read on and off; what is stored stays as it was.
+            let current = match row.current.as_str() {
+                "true" => "on",
+                "false" => "off",
+                other => other,
+            };
+            let value = clipped_ellipsis(current, w.saturating_sub(label_col + 4 + suffix.width()));
             modal.rows.push(if cursor == selected {
                 modal::choice(&format!("{label}{pad}{value}{suffix}"), true, w)
             } else {
                 format!("  {label}{pad}{}", match value.as_str() {
-                    "true" | "on" => crate::canvas::success(&value),
-                    "false" | "off" => crate::canvas::dim(&value),
+                    "on" => crate::canvas::success(&value),
+                    "off" => crate::canvas::dim(&value),
                     _ => crate::canvas::accent(&format!("{value}{suffix}")),
                 })
             });
@@ -1665,8 +1720,6 @@ fn select_preference(
         let mut title_lines = title.lines();
         let mut modal = Modal {
             title: title_lines.next().unwrap_or("Choose").trim_end_matches(':').to_owned(),
-            // A short list is all on screen; counting it is noise.
-            counter: if rows.is_empty() || labels.len() <= 8 { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
             hint: term.selection_hint("select", true),
             ..Modal::default()
         };
@@ -1682,8 +1735,8 @@ fn select_preference(
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(
-                "Scope: {}   {} switch",
-                if only_scoped { "scoped" } else { "all" },
+                "Showing: {}   {} switch",
+                if only_scoped { "favourites" } else { "all" },
                 term.scope_key_label()
             )));
         }
@@ -1692,6 +1745,7 @@ fn select_preference(
         }
         let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
         modal.min_rows = modal.rows.len() + labels.len();
+        modal.counter = position(cursor, rows.len(), height);
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
@@ -1772,7 +1826,7 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     // the session being renamed (its first message).
     let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
     let head: [HeadRow; 2] = [
-        (crate::canvas::bold_accent, "Rename Session".into()),
+        (crate::canvas::bold_accent, "Rename session".into()),
         (crate::canvas::muted, clean(context)),
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
@@ -2017,13 +2071,17 @@ pub(crate) fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Ve
 }
 
 /// Pi's empty-state copy for the session selector.
-fn empty_message(all: bool, named: bool, named_key: &str) -> String {
+fn empty_message(all: bool, named: bool, searching: bool, named_key: &str) -> String {
+    if searching && !named {
+        let folders = if all { "" } else { " Tab shows all folders." };
+        return format!("No sessions match. Ctrl+U clears the search.{folders}");
+    }
     match (named, all) {
         (true, true) => format!("No named sessions found. Press {named_key} to show all."),
         (true, false) => format!(
             "No named sessions in this folder. Press {named_key} to show all, or Tab to view all."
         ),
-        (false, true) => "No sessions found".to_owned(),
+        (false, true) => "No sessions yet. Send a message to start one.".to_owned(),
         (false, false) => "No sessions in this folder. Tab shows all.".to_owned(),
     }
 }
@@ -2068,8 +2126,8 @@ pub fn select(
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let mut modal = Modal {
-            title: "Resume Session".into(),
-            counter: if list.is_empty() { String::new() } else { format!("({}/{})", selected + 1, list.len()) },
+            title: "Resume a session".into(),
+            counter: position(selected, list.len(), count),
             rows: vec![resume_header(all, order, filter.named, w), modal::search(&filter.query, w)],
             hint: term.selection_hint("open", true),
             ..Modal::default()
@@ -2140,7 +2198,7 @@ pub fn select(
         }
         if list.is_empty() {
             let named_key = term.key_label(Key::Named, "Ctrl+N");
-            let empty = empty_message(all, filter.named, named_key);
+            let empty = empty_message(all, filter.named, !filter.query.is_empty(), named_key);
             modal.rows.extend(modal::text(&empty, w, crate::canvas::muted));
         }
         while modal.rows.len() < layout.rows.saturating_sub(hint_rows) {
@@ -2300,11 +2358,12 @@ mod tests {
 
     #[test]
     fn resume_empty_states_use_pi_copy() {
-        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in this folder. Tab shows all.");
+        assert_eq!(empty_message(false, false, false, "Ctrl+N"), "No sessions in this folder. Tab shows all.");
         // empty_message(all, named, key)
-        assert_eq!(empty_message(true, false, "Ctrl+N"), "No sessions found");
-        assert_eq!(empty_message(true, true, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
-        assert!(empty_message(false, true, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+        assert_eq!(empty_message(true, false, false, "Ctrl+N"), "No sessions yet. Send a message to start one.");
+        assert_eq!(empty_message(true, true, false, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
+        assert!(empty_message(false, true, false, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+        assert_eq!(empty_message(true, false, true, "Ctrl+N"), "No sessions match. Ctrl+U clears the search.");
     }
 
     #[test]
@@ -2388,6 +2447,7 @@ mod tests {
             search_name: name.to_lowercase(),
             display_id: id.into(),
             display_name: name.into(),
+            price: String::new(),
             scoped: true,
         }
     }
@@ -2541,6 +2601,27 @@ mod tests {
         assert_eq!(parts("Sign out of FreePi? You can sign in again."), expect("Sign out of FreePi?", "You can sign in again.", "sign out"));
         assert_eq!(parts("Store a key in auth.json. No request is made. Continue?"), expect("Store a key in auth.json?", "No request is made.", "store"));
         assert_eq!(parts("Press Enter when AWS is ready"), expect("Continue?", "Press Enter when AWS is ready", "continue"));
+    }
+
+    #[test]
+    fn prices_are_per_million_and_unknown_is_blank() {
+        let price = |id, input: f64, output: f64| price_label(id, &json::object! {input: input, output: output});
+        assert_eq!(price("a", 0.6, 2.5), "$0.60 in  $2.50 out");
+        assert_eq!(price("a", 0.075, 15.0), "$0.075 in  $15.00 out");
+        assert_eq!(price("a:free", 0.0, 0.0), "free");
+        assert_eq!(price("local-model", 0.0, 0.0), "");
+        assert_eq!(price_label("a", &json::JsonValue::Null), "");
+    }
+
+    #[test]
+    fn at_sixty_columns_the_model_footer_keeps_its_keys() {
+        assert_eq!(model_picker_hint("Esc", 52), "↑↓ move   Enter use   Ctrl+S default   Esc cancel");
+    }
+
+    #[test]
+    fn a_list_that_fits_is_not_counted() {
+        assert_eq!(position(0, 3, 10), "");
+        assert_eq!(position(2, 40, 10), "(3/40)");
     }
 
     #[test]

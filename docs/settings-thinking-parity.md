@@ -32,7 +32,7 @@ always target the global user `settings.json`, matching Pi's
 
 ## Submenu
 
-1. **Per-Model Thinking Level** — `Step 1/2 · Select a model to configure`
+1. **Thinking level · per model** — `Step 1/2 · Select a model to configure`
    - Model rows are labeled `<id> [<provider>]`.
    - When an override exists, its level is shown on the row.
    - The current model is first, then the configured default model, then the
@@ -41,7 +41,7 @@ always target the global user `settings.json`, matching Pi's
      and override level. `Enter` selects; `Esc` returns.
    - With no models available, the list shows `No models available` and
      `Log in to a provider or configure an API key first`.
-2. **Thinking Level for `<id> [<provider>]`** —
+2. **Thinking level · `<id> [<provider>]`** —
    `Step 2/2 · Select default thinking level for this model`
    - The active level has a check mark.
    - Levels use the same descriptions as the thinking selector.

@@ -5,13 +5,13 @@ pub const LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh
 
 pub fn description(level: &str) -> &'static str {
     match level {
-        "off" => "No reasoning",
+        "off" => "No reasoning: fastest, cheapest",
         "minimal" => "Very brief reasoning (~1k tokens)",
         "low" => "Light reasoning (~2k tokens)",
         "medium" => "Moderate reasoning (~8k tokens)",
-        "high" => "Deep reasoning (~16k tokens)",
-        "xhigh" => "Extra-high reasoning (~32k tokens)",
-        "max" => "Maximum reasoning",
+        "high" => "Deep (~16k tokens): slower, costs more",
+        "xhigh" => "Extra deep (~32k tokens): slower still",
+        "max" => "Deepest: slowest, costs most",
         _ => "",
     }
 }

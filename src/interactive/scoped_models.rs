@@ -84,6 +84,8 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
     let mut t = Terminal::open(Mode::ScopedModels)?;
     let mut cursor = 0usize;
     let mut query = String::new();
+    // What Esc goes back to: the list as it was opened, or as last saved.
+    let mut kept = agent.scope.clone();
     let mut dirty = false;
     let mut saved = false;
     loop {
@@ -110,24 +112,24 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let status = if dirty {
             Some(crate::canvas::warning(&format!("Unsaved changes ({save})")))
         } else if saved {
-            Some(crate::canvas::success("Model selection saved"))
+            Some(crate::canvas::success("Favourites saved."))
         } else {
             None
         };
         let mut modal = Modal {
-            title: "Model Configuration".into(),
-            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            title: "Favourite models".into(),
             min_rows: layout.rows,
             ..Modal::default()
         };
+        let chosen = enabled.as_ref().map_or(0, Vec::len);
         // The status takes the intro's place, so the list never moves.
         if layout.rows >= 5 {
             modal.rows.push(status.unwrap_or_else(|| {
-                let intro = format!("Models to cycle through. {save} keeps them.");
-                crate::canvas::muted(if crate::width::visible_width(&intro) <= w {
-                    &intro
+                let intro = format!("{chosen} chosen. Ctrl+P switches between them; {save} saves.");
+                crate::canvas::muted(&if crate::width::visible_width(&intro) <= w {
+                    intro
                 } else {
-                    "Models to cycle through"
+                    format!("{chosen} chosen for Ctrl+P")
                 })
             }));
         }
@@ -173,11 +175,12 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             Vec::new()
         };
         let height = layout.rows.saturating_sub(modal.rows.len() + footer.len()).max(1);
+        modal.counter = crate::session_picker::position(cursor, rows.len(), height);
         let start = cursor
             .saturating_sub(height / 2)
             .min(rows.len().saturating_sub(height));
         for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
-            let check = if i < available && (enabled.is_none() || set.contains(&i)) {
+            let check = if set.contains(&i) {
                 "✓ "
             } else {
                 "  "
@@ -189,27 +192,34 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             modal.rows.push(modal::choice(&format!("{check}{}", super::printable(&label)), n == cursor, w));
         }
         if rows.is_empty() {
-            modal.rows.push(crate::canvas::muted("No matching models"));
+            modal.rows.push(crate::canvas::muted("No models match. Ctrl+U clears the search."));
         }
         // The notes stay at the bottom while a search narrows the list.
         while modal.rows.len() + footer.len() < layout.rows {
             modal.rows.push(String::new());
         }
         modal.rows.extend(footer);
+        let esc = if dirty { "discard changes" } else { "close" };
         modal.hint = [
-            format!("↑↓ move   Enter toggle   {save} save   {cancel} close"),
-            format!("Enter toggle   {save} save   {cancel} close"),
-            format!("Enter toggle   {cancel} close"),
+            format!("↑↓ move   Enter add/remove   {save} save   {cancel} {esc}"),
+            format!("Enter add/remove   {save} save   {cancel} {esc}"),
+            format!("Enter add/remove   {cancel} {esc}"),
         ]
         .into_iter()
         .find(|hint| crate::width::visible_width(hint) <= w)
-        .unwrap_or_else(|| format!("{cancel} close"));
+        .unwrap_or_else(|| format!("{cancel} {esc}"));
         modal.draw(&mut t)?;
         let key = t.key()?;
         let item = rows.get(cursor).map(|&(_, i)| i);
         match key {
-            Key::Cancel | Key::Eof => return Ok(()),
-            Key::Interrupt if query.is_empty() => return Ok(()),
+            Key::Cancel | Key::Eof => {
+                agent.scope = kept;
+                return Ok(());
+            }
+            Key::Interrupt if query.is_empty() => {
+                agent.scope = kept;
+                return Ok(());
+            }
             Key::Interrupt | Key::Clear => {
                 query.clear();
                 continue;
@@ -270,6 +280,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                 agent
                     .extension_commands()
                     .settings_changed(settings, &[&["enabledModels"]])?;
+                kept = agent.scope.clone();
                 saved = true;
                 dirty = false;
                 continue;
@@ -317,24 +328,21 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
                             .enumerate()
                             .filter_map(|(i, m)| (m["provider"] == model["provider"]).then_some(i))
                             .collect();
-                        let on = enabled.is_some() && !targets.iter().all(|i| set.contains(i));
+                        let on = !targets.iter().all(|i| set.contains(i));
                         (targets, on)
                     }
                     _ => {
                         let Some(i) = item else { continue };
-                        (vec![i], enabled.is_some() && !set.contains(&i))
+                        (vec![i], !set.contains(&i))
                     }
                 };
-                let list = enabled.get_or_insert_with(|| (0..available).collect());
+                let list = enabled.get_or_insert_with(Vec::new);
                 if enable {
                     let mut existing: HashSet<_> = list.iter().copied().collect();
                     for i in targets {
                         if existing.insert(i) {
                             list.push(i);
                         }
-                    }
-                    if list.len() == available && list.iter().all(|i| *i < available) {
-                        enabled = None;
                     }
                 } else {
                     let removed: HashSet<_> = targets.into_iter().collect();

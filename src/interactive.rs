@@ -1853,10 +1853,8 @@ fn command(
         #[cfg(any(unix, windows))]
         "/theme" => {
             if let Some(theme) = settings::theme_command(agent, sink, arg)? {
-                emit_notice(
-                    fullscreen,
-                    crate::canvas::success(&format!("Theme: {theme}")),
-                );
+                // Unpainted: a colour baked in here would outlive the theme.
+                emit_notice(fullscreen, format!("Theme: {theme}."));
             }
         }
         #[cfg(any(unix, windows))]

@@ -26,6 +26,35 @@ fn relative_rpc_directory(path: &Path) -> PathBuf {
     directory
 }
 
+/// The project's `sessionDir` decides where transcripts are written, so it counts only when trust
+/// was already decided before this run; the trust prompt comes after the session is chosen.
+fn project_session_dir(
+    args: &Args,
+    launch_cwd: &Path,
+    agent: &Path,
+    global: &json::JsonValue,
+) -> Result<Option<String>, Error> {
+    if args.project_trust_override == Some(false) {
+        return Ok(None);
+    }
+    let cwd = launch_cwd.canonicalize()?;
+    let local = resources::runtime_settings(&cwd.join(".pi"));
+    let Some(directory) = local["sessionDir"].as_str() else {
+        return Ok(None);
+    };
+    let trusted = match args.project_trust_override {
+        Some(decision) => decision,
+        None => {
+            let store = resources::config(agent, "trust.json")?;
+            match resources::saved_trust(&store, &cwd)? {
+                Some((_, decision)) => decision,
+                None => global["defaultProjectTrust"] == "always",
+            }
+        }
+    };
+    Ok(trusted.then(|| directory.to_owned()))
+}
+
 fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error> {
     if !args.no_session {
         let configured = if let Some(dir) = args.session_dir.as_ref().filter(|dir| !dir.is_empty())
@@ -42,10 +71,10 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
         {
             Some(dir)
         } else {
-            let global = resources::runtime_settings(&resources::agent_dir()?);
-            let local = resources::runtime_settings(&launch_cwd.join(".pi"));
-            local["sessionDir"]
-                .as_str()
+            let agent = resources::agent_dir()?;
+            let global = resources::runtime_settings(&agent);
+            project_session_dir(args, launch_cwd, &agent, &global)?
+                .as_deref()
                 .or_else(|| global["sessionDir"].as_str())
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)

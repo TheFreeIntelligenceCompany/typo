@@ -51,6 +51,8 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 
 Project-local overrides live in `<project>/.pi/` (gated by project trust unless `--approve` is passed or `defaultProjectTrust` is configured).
 
+A project `sessionDir` is stricter: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
+
 ## `settings.json`
 
 Common settings:

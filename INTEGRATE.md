@@ -56,5 +56,14 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
 18. `/model`, type `nano`: image models come first with nothing showing why, some with a blank price. Rank matches in the
     model ID first, and show `no price` where the price is unknown.
 19. First-start theme screen at 60x18: pressing `c` changes nothing you can see. Show `c color-blind: on` / `off`.
+20. `/panel` Now, "This session": `Changes  6 files changed` counts files that were there before the session (a new Git project
+    without a commit). Do not call them this session's. Count what this session changed, and give the Git total its own
+    label, for example `Not committed  6 files`. Check what `C commit all` includes and say it before committing.
+21. One agent shows as `helper-a`, `Helper A`, `Agent 1` and `sa-1`. Show one name, the one the person or model gave, with
+    its number, in chat, `/agents`, `/panel` and results.
+22. A stopped agent's row is cut at 100x30: `stopped  before it ans…`. Use `stopped  no answer`.
+23. `/panel` Cost keeps `agents still to be added $0.001` after every agent finished. Fold it into the agents row.
+24. A background command is called `background command`, `shell`, `sh-1` and `/shells`. In text for people say
+    "background command 1"; keep the command name `/shells`.
 
 More may be appended below. The voice plan (`claude/voice-plan`) is separate work: never merge it here.

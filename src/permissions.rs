@@ -179,7 +179,15 @@ impl PermissionRule {
     /// `allow` selects the conservative path matching used for `allow` rules (see
     /// [`path_rule_matches`]); `deny` and `ask` rules pass `false`.
     fn matches_in(&self, tool_name: &str, arguments: &Value, cwd: &Path, allow: bool) -> bool {
-        if !glob_matches(&self.tool, tool_name) {
+        // `deny` and `ask` also read `{a,b}` lists, which the glob matcher does not.
+        let alternatives = |pattern: &str| {
+            let mut all = vec![pattern.to_owned()];
+            if !allow {
+                all.extend(expand_braces(pattern).unwrap_or_default());
+            }
+            all
+        };
+        if !alternatives(&self.tool).iter().any(|tool| glob_matches(tool, tool_name)) {
             return false;
         }
         if let Some(pat) = &self.path {
@@ -198,7 +206,9 @@ impl PermissionRule {
                 .as_str()
                 .or_else(|| arguments["file_path"].as_str())
                 .unwrap_or("");
-            if candidate.is_empty() || !path_rule_matches(tool_name, pat, candidate, cwd, allow) {
+            if candidate.is_empty()
+                || !alternatives(pat).iter().any(|pat| path_rule_matches(tool_name, pat, candidate, cwd, allow))
+            {
                 return false;
             }
         }
@@ -213,6 +223,27 @@ impl PermissionRule {
         }
         true
     }
+}
+
+/// Why a `deny` or `ask` entry could never apply. Ignoring it would leave open what the user
+/// meant to close.
+fn unusable_restriction(file: &Value) -> Option<String> {
+    for list in ["deny", "ask"] {
+        for entry in file[list].members() {
+            if PermissionRule::from_json(entry).is_none() {
+                return Some(format!("a \"{list}\" entry is neither a tool name nor a rule object"));
+            }
+            let tool = entry.as_str().or_else(|| entry["tool"].as_str());
+            for pattern in [tool, entry["path"].as_str()].into_iter().flatten() {
+                for alternative in expand_braces(pattern.trim()).unwrap_or_default() {
+                    if glob::Pattern::new(&alternative).is_err() {
+                        return Some(format!("\"{list}\" has an invalid glob `{pattern}`"));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Whether a `deny` rule keeps `file` from being read or searched. `grep` over a folder asks
@@ -1469,6 +1500,7 @@ impl PermissionPolicy {
                         .into_iter()
                         .find(|key| !value[*key].is_null() && !value[*key].is_array())
                         .map(|key| format!("\"{key}\" must be a list"))
+                        .or_else(|| unusable_restriction(value))
                 }
             }
         };
@@ -2132,6 +2164,19 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deny_rules_that_could_never_match_are_not_silently_ignored() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-deny-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for rule in [r#"{"tool":"read","path":"**.pem"}"#, r#"{"tool":"read","path":"*.{pem,key}"}"#, "7"] {
+            std::fs::write(dir.join("permissions.json"), format!(r#"{{"deny":[{rule}]}}"#)).unwrap();
+            let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
+            let verdict = policy.evaluate_static("read", &json::object! {path:"a.pem"});
+            assert!(matches!(verdict, super::PolicyVerdict::Deny { .. }), "{rule}: {verdict:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

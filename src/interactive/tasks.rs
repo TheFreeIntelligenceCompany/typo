@@ -1253,7 +1253,8 @@ fn render(
         keys.push(("M message", 2));
     }
     if working {
-        keys.push(("X stop", 2));
+        // Outlasts the other keys: a narrow terminal must still say how to stop.
+        keys.push(("X stop", 1));
     }
     if many {
         keys.push(("Shift+X stop all", 4));

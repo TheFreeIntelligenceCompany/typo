@@ -20,6 +20,7 @@
 - **A goal that ends with no task list says nothing was checked**, instead of `Goal complete`.
 - **`/plan` stays as you typed it** in the conversation and in session lists, also after a resize or `/resume`.
 - **Leaving Typo says what happens to background commands:** `/quit` asks first, the `Ctrl+C` hint counts them, and the goodbye names the ones it stopped.
+- **The footer names background commands and `/shells` first,** without an age that stopped counting while Typo waited.
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.

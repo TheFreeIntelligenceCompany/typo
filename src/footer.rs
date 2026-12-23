@@ -833,14 +833,13 @@ impl Footer {
             } else {
                 short_cmd
             };
-            let elapsed = crate::background_shells::format_runtime(latest.elapsed());
+            // No age: the footer is not redrawn while Typo waits, so it would freeze.
+            // The key comes before the command, which a narrow terminal cuts.
             if running_shells.len() == 1 {
-                parts.push(format!(
-                    "1 background shell: {short_cmd} ({elapsed}) · /shells"
-                ));
+                parts.push(format!("1 background command · /shells · {short_cmd}"));
             } else {
                 parts.push(format!(
-                    "{} background shells (latest: {short_cmd}, {elapsed}) · /shells",
+                    "{} background commands · /shells · latest: {short_cmd}",
                     running_shells.len()
                 ));
             }

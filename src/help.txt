@@ -58,7 +58,7 @@ Terminal media and FreePi commands
   /mcp remove <name>          Remove an MCP server
   exit, quit, :q, bye         Leave, like /quit
   /proof                      Inspect the last verified private-model response
-  /undo [list|N]              Review or restore a project file checkpoint
+  /undo [list|back|N]         Restore a file checkpoint; back takes the last undo back
   /secret-shield [on|off|status|clear]  Mask recognized secrets sent to FreePi
   /spend-bonus-credits [ask|auto]       Choose when to use saved credits
   /drive                      Manage your FreePi Agent Drive

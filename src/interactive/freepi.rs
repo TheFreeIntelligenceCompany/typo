@@ -434,48 +434,59 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
     if entries.is_empty() {
         return Ok("Nothing to undo yet. Typo saves a checkpoint before each message you send.".into());
     }
-    let labels: Vec<_> = entries
+    let time = |entry: &checkpoints::Checkpoint| {
+        crate::session::local_datetime((entry.created_at.max(0) as u64).saturating_mul(1000))
+    };
+    // Newest first, with what the last undo replaced above them.
+    let mut shown: Vec<_> = entries.iter().rev().cloned().collect();
+    if let Some(recovery) = checkpoints::recovery(cwd, session)? {
+        shown.insert(0, recovery);
+    }
+    let labels: Vec<_> = shown
         .iter()
-        .rev()
-        .map(|entry| {
-            let time = crate::session::local_datetime(
-                (entry.created_at.max(0) as u64).saturating_mul(1000),
-            );
-            format!("#{}  {time}  {}", entry.seq, &entry.commit_sha[..8])
+        .map(|entry| match entry.seq {
+            checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}", time(entry)),
+            seq => format!("#{seq}  {}", time(entry)),
         })
         .collect();
     let seq = match arg.trim() {
         "list" => {
             return Ok(format!(
-                "File checkpoints\n{}\nUse /undo N to review a restore.",
+                "File checkpoints\n{}\nUse /undo N to review a restore, /undo back to take the last one back.",
                 labels.join("\n")
             ));
         }
         "" => {
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
-            let Some(selected) = select_dialog("Review a file checkpoint", &choices)? else {
+            let Some(selected) = select_dialog("Put files back to how they were at", &choices)? else {
                 return Ok("Undo cancelled.".into());
             };
             let index = labels
                 .iter()
                 .position(|l| l == &selected)
                 .ok_or("Unknown checkpoint.")?;
-            entries[entries.len() - 1 - index].seq
+            shown[index].seq
         }
-        n => n.parse::<u32>().map_err(|_| "Usage: /undo [list|N]")?,
+        "back" if shown[0].seq == checkpoints::BEFORE_LAST_UNDO => checkpoints::BEFORE_LAST_UNDO,
+        "back" => return Ok("There is no undo to take back. /undo lists the checkpoints.".into()),
+        n => n
+            .parse::<u32>()
+            .ok()
+            .filter(|&n| n != checkpoints::BEFORE_LAST_UNDO)
+            .ok_or("Usage: /undo [list|back|N]")?,
     };
     let Some(confirmation) = checkpoints::preview(cwd, session, seq)? else {
         return Ok("Project files already match that checkpoint.".into());
     };
     let message = format!(
-        "{}\nThis replaces changed files and removes files added since the checkpoint. Typo saves a recovery snapshot first.",
+        "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
         strip_ansi_and_controls(&confirmation.summary, true)
     );
     if select_dialog_with_message(
-        &format!(
-            "Restore project files to checkpoint #{}?",
-            confirmation.checkpoint.seq
-        ),
+        &match confirmation.checkpoint.seq {
+            checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
+            seq => format!("Restore project files to checkpoint #{seq}?"),
+        },
         Some(&message),
         &["Cancel", "Restore files"],
         None,
@@ -488,8 +499,16 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
     }
     let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha)?;
     Ok(format!(
-        "Restored checkpoint #{}. Removed {} added files. Recovery ref {}",
-        result.restored.seq, result.removed_files, result.pre_undo_ref
+        "{}{} /undo back brings back what this replaced.",
+        match result.restored.seq {
+            checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
+            seq => format!("Restored checkpoint #{seq}."),
+        },
+        match result.removed_files {
+            0 => String::new(),
+            1 => " Removed 1 added file.".to_owned(),
+            n => format!(" Removed {n} added files."),
+        }
     ))
 }
 

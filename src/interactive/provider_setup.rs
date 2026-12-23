@@ -415,9 +415,14 @@ pub(super) fn default_note(agent: &Agent) -> Result<String, Error> {
         super::printable(&model),
         super::printable(&crate::provider_names::shown_name(&provider))
     );
-    let lead = if usable { "Next start still uses" } else { "Your default is still" };
+    let lead = if usable {
+        format!("Next start still uses {start}")
+    } else {
+        // Its key is gone or its server is: a restart picks another model on its own.
+        format!("Your default, {start}, cannot be used now")
+    };
     let change = if current.is_some() { "makes this one the default" } else { "changes it" };
-    Ok(format!(" {lead} {start}; Ctrl+S in /model {change}."))
+    Ok(format!(" {lead}; Ctrl+S in /model {change}."))
 }
 
 fn activate_model(
@@ -1258,6 +1263,12 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                 let keyless = disk["providers"][id]["apiKey"] == "local" && !auth[id].is_object();
                 match &agent.connection {
                     Some(c) if c.provider == id && unchecked => format!("in use · {} · key not checked", c.model),
+                    // Signed out while still selected: say the key is gone.
+                    Some(c) if c.provider == id && !auth[id].is_object() && !keyless && !environment.contains(&id)
+                        && !disk["providers"][id].has_key("apiKey") && disk["providers"][id]["typoSetup"] == true =>
+                    {
+                        format!("in use · {} · no key saved", c.model)
+                    }
                     Some(c) if c.provider == id => format!("in use · {}", c.model),
                     _ if environment.contains(&id) => "key from your environment".into(),
                     _ if unchecked => "key saved, not checked".into(),

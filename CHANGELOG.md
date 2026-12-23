@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A default that cannot be used is named as such** instead of promising that the next start still uses it.
+
 - **`Checking with …` moves and counts the seconds,** and `Esc stop` returns to the key you typed.
 - **The first session with a provider shows the thinking level a restart shows,** instead of `off` or `low` until you restart.
 

@@ -96,11 +96,12 @@ fn parse_since(text: &str) -> Result<Option<u64>, Error> {
     if text == "all" {
         return Ok(None);
     }
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
+    let split = text.char_indices().next_back().map_or(0, |(index, _)| index);
+    let (number, unit) = text.split_at(split);
     let number: u64 = number.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("Cannot read --since {text}: use a number and h or d, or all"))?;
     match unit {
-        "h" => Ok(Some(number * 3_600_000)),
-        "d" => Ok(Some(number * DAY_MS)),
+        "h" => Ok(Some(number.saturating_mul(3_600_000))),
+        "d" => Ok(Some(number.saturating_mul(DAY_MS))),
         _ => Err(format!("Cannot read --since {text}: use a number and h or d, or all").into()),
     }
 }
@@ -407,6 +408,12 @@ fn percent(part: usize, whole: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn since_rejects_multibyte_units_and_saturates_huge_windows() {
+        assert!(parse_since("7д").is_err());
+        assert_eq!(parse_since("1000000000000d").unwrap(), Some(u64::MAX));
+    }
 
     fn line(value: Value) -> String {
         value.dump()

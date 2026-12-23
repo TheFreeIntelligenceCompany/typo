@@ -256,7 +256,8 @@ pub fn parse_window(text: &str) -> Result<(Option<u64>, String), Error> {
     if trimmed.len() < 2 {
         return Err(format!("Invalid window `{text}`: use e.g. 10m, 15m, 1h, 24h, 7d, or all").into());
     }
-    let (num_str, unit) = trimmed.split_at(trimmed.len() - 1);
+    let split = trimmed.char_indices().next_back().map_or(0, |(index, _)| index);
+    let (num_str, unit) = trimmed.split_at(split);
     let n: u64 = num_str
         .parse()
         .ok()
@@ -1239,6 +1240,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_ending_in_a_multibyte_character_is_an_error() {
+        for text in ["résumé", "10м", "1д", "é"] {
+            assert!(parse_window(text).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn periodic_journal_is_opt_in_by_default() {

@@ -212,12 +212,14 @@ pub(crate) fn search_with(query: &str, hint: &str, width: usize) -> String {
     format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
 }
 
-/// Plain text wrapped to the box and styled row by row.
+/// Plain text wrapped to the box and styled row by row. Control characters in it
+/// (a session name, a transcript line) never reach the terminal.
 pub(crate) fn text(body: &str, width: usize, style: fn(&str) -> String) -> Vec<String> {
     body.lines()
+        .map(crate::session_list::clean)
         .flat_map(|line| match line.trim() {
             "" => vec![String::new()],
-            _ => crate::session_picker::wrap_with_hang(line, "", "", width),
+            _ => crate::session_picker::wrap_with_hang(&line, "", "", width),
         })
         .map(|line| style(&line))
         .collect()
@@ -247,6 +249,15 @@ mod tests {
                 }
                 assert!(layout.left + layout.outer - 1 <= w, "{w}x{h}");
             }
+        }
+    }
+
+    #[test]
+    fn body_text_cannot_drive_the_terminal() {
+        // A tree label target or a session name can hold anything a model or a file said.
+        let body = "→ assistant: hi \x1b]52;c;eA==\x07\u{9b}2J\rthere\nsecond \x1b[2J line";
+        for row in text(body, 80, str::to_owned) {
+            assert!(!row.chars().any(char::is_control), "{row:?}");
         }
     }
 

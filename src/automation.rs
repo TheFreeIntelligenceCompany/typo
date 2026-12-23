@@ -603,7 +603,7 @@ fn job_table(jobs: &[Job]) -> String {
 }
 
 pub(crate) fn parse_duration(text: &str) -> Option<u64> {
-    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000)
+    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000).filter(|seconds| *seconds > 0)
 }
 
 // ---------------------------------------------------------------------------------------------

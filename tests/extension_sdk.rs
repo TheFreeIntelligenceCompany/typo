@@ -224,3 +224,23 @@ fn a_dangling_session_link_does_not_hide_other_sessions() {
     );
     assert_eq!(value, "real");
 }
+
+#[test]
+fn a_failed_migration_keeps_the_original_session() {
+    let f = Fixture::new("migration");
+    let mut text = V1.to_owned();
+    for _ in 0..400 {
+        text.push_str(r#"{"type":"message","timestamp":"2025-01-01T00:00:03.000Z","message":{"role":"user","content":""#);
+        text.push_str(&"x".repeat(500));
+        text.push_str("\",\"timestamp\":3}}\n");
+    }
+    let file = f.write("old.jsonl", &text);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    // The file size limit makes the rewrite fail part way, as a full disk would.
+    let result = f.probe(
+        "ulimit -f 100",
+        r#"sdk.SessionManager.open(path.join(root, "old.jsonl"));"#,
+    );
+    assert!(!result["error"].is_null(), "{}", result.dump());
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}

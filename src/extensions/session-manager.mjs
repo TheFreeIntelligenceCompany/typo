@@ -8,10 +8,14 @@ import {
     closeSync as sessionCloseSync,
     createReadStream as sessionCreateReadStream,
     existsSync as sessionExistsSync,
+    fsyncSync as sessionFsyncSync,
     mkdirSync as sessionMkdirSync,
     openSync as sessionOpenSync,
     readSync as sessionReadSync,
     readdirSync as sessionReaddirSync,
+    realpathSync as sessionRealpathSync,
+    renameSync as sessionRenameSync,
+    rmSync as sessionRmSync,
     statSync as sessionStatSync,
     writeFileSync as sessionWriteFileSync,
 } from "node:fs";
@@ -598,13 +602,29 @@ export class SessionManager {
 
     _rewriteFile() {
         if (!this.persist || !this.sessionFile) return;
-        const fd = sessionOpenSync(this.sessionFile, "w");
+        // Written beside the target and renamed over it, so a crash or a full
+        // disk leaves the previous history.
+        let target = this.sessionFile;
+        let mode = 0o600;
+        if (sessionExistsSync(target)) {
+            target = sessionRealpathSync(target);
+            mode = sessionStatSync(target).mode & 0o777;
+        }
+        const temporary = `${target}.${process.pid}.tmp`;
         try {
-            for (const entry of this.fileEntries) {
-                sessionWriteFileSync(fd, `${JSON.stringify(entry)}\n`);
+            const fd = sessionOpenSync(temporary, "wx", mode);
+            try {
+                for (const entry of this.fileEntries) {
+                    sessionWriteFileSync(fd, `${JSON.stringify(entry)}\n`);
+                }
+                sessionFsyncSync(fd);
+            } finally {
+                sessionCloseSync(fd);
             }
-        } finally {
-            sessionCloseSync(fd);
+            sessionRenameSync(temporary, target);
+        } catch (error) {
+            sessionRmSync(temporary, {force: true});
+            throw error;
         }
     }
 

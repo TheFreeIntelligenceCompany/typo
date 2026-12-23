@@ -705,6 +705,7 @@ pub(crate) fn run(
     sink: &mut Events,
     editor: &mut Editor,
     prompt: String,
+    commands_allowed: bool,
     images: Vec<Value>,
     prepared: Option<crate::rpc::Prompt>,
 ) -> Result<Turn, Error> {
@@ -761,7 +762,7 @@ pub(crate) fn run(
     hooks.stream().extend(pending);
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
-    let shell = prepared.is_none() && prompt.starts_with('!');
+    let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
     let message = shell.then(|| crate::working_indicator::swap_message("Running"));
     crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while

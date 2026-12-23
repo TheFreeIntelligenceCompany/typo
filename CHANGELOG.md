@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a command-line prompt that starts with `!` is sent to the model, not run as a shell command,** and a reload's continuation text never runs as a `!` or `/` command.
 - **Fixed: a long reason can no longer push `Binary:` or *Deny* off a reload approval.** The reason is one clipped line, a title that does not fit is cut, and the question then starts on *Deny*.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.

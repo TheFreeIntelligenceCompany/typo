@@ -1514,6 +1514,15 @@ pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
 }
 
+/// A reload's continuation is the model's text: it is sent, never run as a `!` or `/` command.
+fn continuation_as_prompt(text: String) -> String {
+    if text.trim_start().starts_with(['!', '/']) || exit_word(&text) {
+        format!("Continue: {text}")
+    } else {
+        text
+    }
+}
+
 /// The script of a `!command` or `!!command` line, and whether to keep it from the model.
 fn shell_script(line: &str) -> Option<(&str, bool)> {
     let (script, exclude) = match line.strip_prefix("!!") {
@@ -4728,7 +4737,7 @@ pub fn run(
         sink.edit_draft(crate::events::EditorChange::Set(draft));
     }
     if let Some(cont) = handoff_continue {
-        pending_commands.push_back(cont);
+        pending_commands.push_back(continuation_as_prompt(cont));
     }
     // The first-run choice leads straight to connecting that provider.
     if agent.connection.is_none()
@@ -4944,6 +4953,8 @@ pub fn run(
         }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let mut run_as_shell = false;
+        // A prompt from the command line is text for the model, even when it starts with `!`.
+        let from_command_line = initial_prompt.is_some();
         let line = match initial_prompt {
             Some(prompt) => prompt,
             None => {
@@ -5882,7 +5893,7 @@ pub fn run(
                 continue;
             }
             Ok(false) if run_as_shell => {
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, Vec::new(), None);
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
                     flush_notices(&mut editor);
@@ -5936,7 +5947,7 @@ pub fn run(
                 }
                 let unsent = agent.connection.is_none().then(|| line.clone());
                 let expanded = agent.settings.transcript_display.lock().unwrap().expanded;
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, !from_command_line, std::mem::take(&mut images), prepared);
                 // Ctrl+O during the turn changed only later calls. Apply it to the earlier ones.
                 if agent.settings.transcript_display.lock().unwrap().expanded != expanded {
                     let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
@@ -6311,6 +6322,18 @@ mod command_words_tests {
             assert_eq!(missing_attachment(text, &dir), Some(dir.join(path).to_string_lossy().into_owned()));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    #[test]
+    fn a_reload_continuation_is_never_a_command() {
+        for text in ["!touch marker", "!!touch marker", "/permissions", "  !ls", "quit", "bye"] {
+            let sent = super::continuation_as_prompt(text.to_owned());
+            assert!(super::shell_script(&sent).is_none() && !sent.trim_start().starts_with('/') && !super::exit_word(&sent), "{sent}");
+        }
+        assert_eq!(super::continuation_as_prompt("Carry on".into()), "Carry on");
     }
 }
 

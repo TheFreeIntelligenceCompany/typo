@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
+/// Never let git look inside a submodule: it would use the submodule's own config, whose
+/// filters the read-only runner does not know to blank. A moved submodule still shows.
+const SHALLOW: &str = "--ignore-submodules=dirty";
 const MAX_FILES: usize = 1000;
 const MAX_DIFF: usize = 128 * 1024;
 const FRESH: Duration = Duration::from_secs(2);
@@ -200,10 +203,10 @@ pub(crate) const NO_REPOSITORY: &str = "This folder is not a git repository.";
 
 fn read_status(cwd: &Path) -> Result<Status, Error> {
     let (git, _) = ReadOnly::at_root(cwd)?;
-    let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal"], 4 << 20)?;
+    let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal", SHALLOW], 4 << 20)?;
     let mut status = parse_status(&text);
     // Before the first commit there is no HEAD to compare with or list.
-    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"], 1 << 20) {
+    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", SHALLOW], 1 << 20) {
         add_counts(&mut status.files, &counts);
     }
     if let Ok(log) = git.run(&["log", "--max-count=8", "--format=%h%x1f%s%x1f%cr", "--no-show-signature"], 64 * 1024) {
@@ -277,7 +280,7 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
     let text = if let Some(commit) = id.strip_prefix("commit:") {
         let commit = git.commit(commit)?;
         git.run(
-            &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color",
+            &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color", SHALLOW,
                 "--format=%an, %ad%n%n%B", "--date=format:%Y-%m-%d %H:%M", &commit, "--"],
             MAX_DIFF + 1,
         )?
@@ -290,7 +293,7 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
             return new_file(&root.join(path));
         }
         let against = if head { "HEAD" } else { "--cached" };
-        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--", path], MAX_DIFF + 1)?
+        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", SHALLOW, "--", path], MAX_DIFF + 1)?
     };
     let cut = text.len() > MAX_DIFF;
     let mut lines = diff_lines(&text, id.starts_with("commit:"));
@@ -496,5 +499,62 @@ mod tests {
         stage("one.txt", true);
         commit(&dir, "merge").unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-panel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "protocol.file.allow=always", "-c", "user.name=A", "-c", "user.email=a@example.com"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A repository with one submodule, `sub`, holding `f.txt`.
+    fn with_submodule(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = scratch(name);
+        let (lib, top) = (root.join("lib"), root.join("top"));
+        for dir in [&lib, &top] {
+            std::fs::create_dir_all(dir).unwrap();
+            git_in(dir, &["init", "-q", "-b", "main"]);
+            git_in(dir, &["config", "user.name", "A"]);
+            git_in(dir, &["config", "user.email", "a@example.com"]);
+        }
+        std::fs::write(lib.join("f.txt"), "one\n").unwrap();
+        git_in(&lib, &["add", "."]);
+        git_in(&lib, &["commit", "-qm", "lib"]);
+        git_in(&top, &["submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
+        git_in(&top, &["commit", "-qm", "top"]);
+        (root, top)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn looking_never_runs_a_filter_configured_in_a_submodule() {
+        let (root, top) = with_submodule("submodule-filter");
+        let marker = root.join("ran");
+        let modules = top.join(".git/modules/sub");
+        git_in(&top.join("sub"), &["config", "filter.evil.clean", &format!("touch '{}'; cat", marker.display())]);
+        std::fs::create_dir_all(modules.join("info")).unwrap();
+        std::fs::write(modules.join("info/attributes"), "* filter=evil\n").unwrap();
+        // Same content with a new time, so git has to read the file again.
+        std::fs::File::options()
+            .write(true)
+            .open(top.join("sub/f.txt"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        read_status(&top).unwrap();
+        read_detail(&top, "file:sub").unwrap();
+        assert!(!marker.exists(), "a submodule's filter ran");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

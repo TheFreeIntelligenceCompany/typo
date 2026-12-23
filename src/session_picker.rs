@@ -811,6 +811,17 @@ pub fn trust_options(cwd: &Path, current: Option<bool>) -> Vec<(Option<&Path>, b
     options
 }
 
+/// The parent choice on one row: its path loses the start, so the folder's name stays.
+fn fit_parent(option: &str, width: usize) -> String {
+    const HEAD: &str = "Trust the parent folder (";
+    match option.strip_prefix(HEAD).and_then(|rest| rest.strip_suffix(')')) {
+        Some(path) if option.width() > width => {
+            format!("{HEAD}{})", tail_ellipsis(&clean(path), width.saturating_sub(HEAD.len() + 1)))
+        }
+        _ => option.to_owned(),
+    }
+}
+
 /// Lines describing what a folder would load, for both trust prompts.
 pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     let items = crate::resources::project_summary(cwd);
@@ -890,7 +901,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
             summary.truncate(layout.rows.saturating_sub(shown));
             let explanation = modal::text(
-                "Do you trust this project? Trusting it lets Typo load and run what is in it.",
+                "Trusting it lets Typo load and run what is in it.",
                 w,
                 crate::canvas::muted,
             );
@@ -930,7 +941,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let first = (selected + 1).saturating_sub(visible);
         for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(visible) {
             let marker = if Some(i) == initial { "✓ " } else if initial.is_some() { "  " } else { "" };
-            modal.rows.push(modal::choice(&format!("{marker}{option}"), i == selected, w));
+            modal.rows.push(modal::choice(&format!("{marker}{}", fit_parent(option, w.saturating_sub(2 + marker.width()))), i == selected, w));
         }
         modal.draw(&mut term)?;
         match term.key()? {
@@ -2804,6 +2815,12 @@ mod trust_tests {
         assert!(!first.last().unwrap().1, "never trust is last");
         let again = trust_options(cwd, Some(true));
         assert!(again.iter().all(|o| o.0.is_some()), "{again:?}");
+    }
+
+    #[test]
+    fn a_long_parent_folder_keeps_its_end() {
+        assert_eq!(fit_parent("Trust the parent folder (/home/ada/work/clients)", 40), "Trust the parent folder (…/work/clients)");
+        assert_eq!(fit_parent("Never trust this folder", 10), "Never trust this folder");
     }
 
     #[test]

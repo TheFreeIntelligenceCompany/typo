@@ -698,16 +698,25 @@ impl Footer {
         });
         // The thinking level goes where the model goes: token counts make room for both,
         // at every width alike.
-        let thinking = self.model.as_ref().filter(|model| model.reasoning).map_or_else(String::new, |model| {
+        let mut thinking = self.model.as_ref().filter(|model| model.reasoning).map_or_else(String::new, |model| {
             match clean(model.thinking.as_deref().unwrap_or("off")).as_str() {
                 "off" => " • thinking off".to_owned(),
                 level => format!(" • {level}"),
             }
         });
-        let model_width = crate::width::visible_width(label) + crate::width::visible_width(&thinking);
         // What Typo may do without asking is said at every width, before token counts.
         const UNPROMPTED: &str = "runs without asking";
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        let label_width = crate::width::visible_width(label);
+        let mut model_width = label_width + crate::width::visible_width(&thinking);
+        if self.planning
+            && self.unprompted
+            && unprompted + "planning ".len() + 2 + model_width > width
+        {
+            // Both words for what Typo may do outrank the level.
+            thinking.clear();
+            model_width = label_width;
+        }
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));

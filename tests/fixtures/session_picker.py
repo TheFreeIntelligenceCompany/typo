@@ -169,20 +169,20 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"test-one " in plain(screen) and b"test-two " in plain(screen), screen
                 os.write(master, b"\x1b[B")
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen, screen
+                assert "→  test-two".encode() in plain(screen), screen
                 # A seven-row window fits a single model. The filtered selection survives
                 # both shrinking and expanding the selector without any keystrokes.
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 7, 48, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen and b"test-one " not in plain(screen), screen
+                assert "→  test-two".encode() in plain(screen) and b"test-one " not in plain(screen), screen
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen and b"test-one " in plain(screen), screen
+                assert "→  test-two".encode() in plain(screen) and b"test-one " in plain(screen), screen
                 os.write(master, b"\r")
                 until(b"Model: test-two")
                 os.write(master, b"/model\r")
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen, screen
+                assert "→ ✓ test-two".encode() in plain(screen), screen
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"

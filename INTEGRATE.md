@@ -51,5 +51,10 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
     to reach the others. `Nothing is running` is printed twice on one screen: once is enough.
 15. The provider list sits at the top of the screen while other dialogs keep their footer at the bottom. Use one place.
 16. Spelling: use American `color` in all product text.
+17. `/model` at 60 and 70 columns shows no prices, and at 60 the title note and the `←→ provider` hint are gone too. Keep a
+    short price (`$0.05/$0.40`) and cut the model ID with `…` instead.
+18. `/model`, type `nano`: image models come first with nothing showing why, some with a blank price. Rank matches in the
+    model ID first, and show `no price` where the price is unknown.
+19. First-start theme screen at 60x18: pressing `c` changes nothing you can see. Show `c color-blind: on` / `off`.
 
 More may be appended below. The voice plan (`claude/voice-plan`) is separate work: never merge it here.

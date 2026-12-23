@@ -168,12 +168,18 @@ fn read_secret_line(mut tty: &fs::File) -> Result<String, Error> {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error.into()),
         };
-        for &byte in &chunk[..count] {
+        for (index, &byte) in chunk[..count].iter().enumerate() {
             match byte {
                 // Ctrl+C
                 3 => return Err("Cancelled.".into()),
-                // Ctrl+D or Enter
-                4 | b'\r' | b'\n' => break 'read,
+                // Ctrl+D
+                4 => break 'read,
+                b'\r' | b'\n' => {
+                    if more_lines_follow(tty, &chunk[index + 1..count])? {
+                        return Err("The pasted value has more than one line, so nothing was stored. Pipe it in with --stdin, or copy it and use --clipboard.".into());
+                    }
+                    break 'read;
+                }
                 // Ctrl+U
                 21 => line.clear(),
                 // Backspace removes one character, which may be several UTF-8 bytes.
@@ -185,6 +191,30 @@ fn read_secret_line(mut tty: &fs::File) -> Result<String, Error> {
         }
     }
     String::from_utf8(line).map_err(|_| "The value is not valid text".into())
+}
+
+/// Whether anything but line endings follows the first newline: `read` already holds the start of
+/// it, the rest is taken from the terminal until it has been quiet for a moment. All of it is
+/// consumed, so the other lines of a paste never run in the user's shell.
+#[cfg(unix)]
+fn more_lines_follow(mut tty: &fs::File, read: &[u8]) -> Result<bool, Error> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let content = |bytes: &[u8]| bytes.iter().any(|byte| !matches!(byte, b'\r' | b'\n'));
+    let quiet = Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+    let mut more = content(read);
+    let mut chunk = [0; 4096];
+    loop {
+        match poll(&mut [PollFd::new(&tty, PollFlags::IN)], Some(&quiet)) {
+            Ok(0) => return Ok(more),
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+        match tty.read(&mut chunk)? {
+            0 => return Ok(more),
+            count => more |= content(&chunk[..count]),
+        }
+    }
 }
 
 #[cfg(not(unix))]

@@ -216,3 +216,21 @@ fn the_hidden_prompt_still_edits_the_line() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_pasted_value_with_several_lines_is_refused_and_none_of_it_reaches_the_shell() {
+    let dir = scratch("multiline");
+    // Longer than one read, so part of the paste is still in the terminal at the first newline.
+    let paste = format!("-----BEGIN KEY-----\nLEAKED-{}\n-----END KEY-----\n", "z".repeat(9000));
+    let screen = at_the_prompt(&dir, "KEY", paste.as_bytes());
+    assert!(screen.contains("more than one line") && screen.contains("--stdin"), "{screen}");
+    assert!(screen.contains("LEFT::") && !screen.contains("LEAKED"), "{screen}");
+    assert!(!typo(&dir, &["secret", "get", "KEY"], None).status.success());
+    assert!(terminal_is_restored(&screen), "{screen}");
+
+    // A single pasted line that ends in CR LF is still one line.
+    let screen = at_the_prompt(&dir, "ONE", b"only-line\r\n");
+    assert!(screen.contains("Stored ONE (9 characters)"), "{screen}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

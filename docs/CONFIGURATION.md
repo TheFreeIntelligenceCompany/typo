@@ -311,7 +311,7 @@ typo secret run GITHUB_TOKEN -- gh api user   # put it in a command's environmen
 typo secret rm GITHUB_TOKEN
 ```
 
-At the hidden prompt, Enter or Ctrl+D finishes, Backspace deletes a character, Ctrl+U clears the line and Ctrl+C cancels at once. Values of any length are kept whole.
+At the hidden prompt, Enter or Ctrl+D finishes, Backspace deletes a character, Ctrl+U clears the line and Ctrl+C cancels at once. Values of any length are kept whole. The prompt takes one line: pasting several (a PEM key, say) stores nothing and reads all of them, so none reaches your shell; use `--stdin` or `--clipboard` for those.
 
 Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
 

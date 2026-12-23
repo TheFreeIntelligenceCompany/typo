@@ -1323,6 +1323,7 @@ fn complete_inner(
         let mut retry = false;
         let mut server_delay = None;
         let mut saw_http_error = false;
+        let mut response_accepted = false;
         let mut response_skill_profile = None;
         let response;
         {
@@ -1333,6 +1334,7 @@ fn complete_inner(
                 let accepted = head
                     .as_ref()
                     .is_some_and(|(status, _, _)| (200..300).contains(status));
+                response_accepted |= accepted;
                 if let Some((status, reason, headers)) = head {
                     response_skill_profile = freepi_skill_profile_from_response(
                         &connection.provider,
@@ -1499,7 +1501,10 @@ fn complete_inner(
         if response.is_ok() {
             return response;
         }
-        if !retry && !(codex && !saw_http_error && attempt < max_retries) {
+        if !retry
+            && !(codex
+                && codex_transport_retry(saw_http_error, response_accepted, attempt, max_retries))
+        {
             return response;
         }
         let max_delay = connection.provider_retries.max_delay_ms;
@@ -1875,6 +1880,18 @@ fn post_with_headers<T>(
 #[cfg(test)]
 mod upstream_tool_choice_tests;
 
+/// Codex retries a request whose response never arrived. Once a response was
+/// accepted, its events are already in the reply (and may hold tool calls), so
+/// a second attempt would append to them and run those calls twice.
+fn codex_transport_retry(
+    saw_http_error: bool,
+    response_accepted: bool,
+    attempt: u32,
+    max_retries: u32,
+) -> bool {
+    !saw_http_error && !response_accepted && attempt < max_retries
+}
+
 /// curl names the proxy URL in some errors, with or without a `scheme://` and sometimes in
 /// quotes; hide everything before the last `@` of any word, so `user:password@` never shows.
 fn redact_url_credentials(text: &str) -> String {
@@ -2094,5 +2111,18 @@ mod transcript_tests {
         }
         drop(first);
         assert!(!first_path.exists());
+    }
+}
+
+#[cfg(test)]
+mod codex_retry_tests {
+    use super::codex_transport_retry;
+
+    #[test]
+    fn a_reply_that_started_streaming_is_not_requested_again() {
+        assert!(codex_transport_retry(false, false, 0, 1));
+        assert!(!codex_transport_retry(false, true, 0, 1));
+        assert!(!codex_transport_retry(true, false, 0, 1));
+        assert!(!codex_transport_retry(false, false, 1, 1));
     }
 }

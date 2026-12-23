@@ -618,32 +618,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             .unwrap_or(200_000)
     };
 
-    resources::update_json(&dir, "models.json", |doc| {
-        if !doc["providers"].is_object() {
-            doc["providers"] = Value::new_object();
-        }
-        let mut entry = if doc["providers"][provider_id.as_str()].is_object() {
-            doc["providers"][provider_id.as_str()].clone()
-        } else {
-            Value::new_object()
-        };
-        if !entry["models"].is_array() {
-            entry["models"] = Value::new_array();
-        }
-        let exists = entry["models"]
-            .members()
-            .any(|m| m["id"].as_str() == Some(model_id.as_str()));
-        if !exists {
-            entry["models"].push(object! {
-                id: model_id.as_str(),
-                name: model_id.as_str(),
-                contextWindow: context_window,
-                maxTokens: 16384
-            })?;
-        }
-        doc["providers"][provider_id.as_str()] = entry;
-        Ok(())
-    })?;
+    add_model_definition(&dir, &provider_id, &model_id, context_window)?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
     let mut switched = activate_model(agent, provider_id, &model_id, sink)?;
     if !switched {
@@ -1221,5 +1196,57 @@ mod provider_selection_regressions {
             ("west".to_owned(), "Gateway".to_owned()),
         ];
         assert_eq!(resolve_provider_reference(&entries, "Gateway"), None);
+    }
+}
+/// Add a model to a provider in `models.json`. A model that is already listed
+/// leaves the file, and its comments, alone.
+fn add_model_definition(
+    dir: &std::path::Path,
+    provider_id: &str,
+    model_id: &str,
+    context_window: u64,
+) -> Result<(), Error> {
+    let read = || resources::config(dir, "models.json");
+    resources::update_json_if(dir, "models.json", read, |doc| {
+        if !doc["providers"].is_object() {
+            doc["providers"] = Value::new_object();
+        }
+        let mut entry = if doc["providers"][provider_id].is_object() {
+            doc["providers"][provider_id].clone()
+        } else {
+            Value::new_object()
+        };
+        if !entry["models"].is_array() {
+            entry["models"] = Value::new_array();
+        }
+        let exists = entry["models"]
+            .members()
+            .any(|m| m["id"].as_str() == Some(model_id));
+        if !exists {
+            entry["models"].push(object! {
+                id: model_id,
+                name: model_id,
+                contextWindow: context_window,
+                maxTokens: 16384
+            })?;
+        }
+        doc["providers"][provider_id] = entry;
+        Ok(!exists)
+    })?;
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod add_model_tests {
+    #[test]
+    fn adding_a_listed_model_leaves_the_file_and_its_comments_alone() {
+        let dir = std::env::temp_dir().join(format!("typo-add-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "{\n  // my server\n  \"providers\": {\"local\": {\"models\": [{\"id\": \"m\"}]}}\n}\n";
+        std::fs::write(dir.join("models.json"), text).unwrap();
+        super::add_model_definition(&dir, "local", "m", 8000).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("models.json")).unwrap(), text);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -164,11 +164,29 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
             let host = host.rsplit('@').next().unwrap_or(host);
             let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
             let first = if local { "Start it" } else { "Check your connection" };
-            format!("Could not reach {name} ({host}). {first}, or change its address in /provider.")
+            let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
+            format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
         }
         _ => return None,
     };
     Some(text)
+}
+
+/// [`plain_error`] for a saved reply, which names the provider that was asked and
+/// not the one in use now. The current address is only known for the current one.
+pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    let Some(id) = message["provider"].as_str() else {
+        return plain_error(raw, endpoint);
+    };
+    if crate::freepi::is_freepi_provider(id) {
+        return None;
+    }
+    let name = crate::provider_names::display_name(id);
+    match endpoint.filter(|(current, _)| current == name) {
+        Some(current) => plain_error(raw, Some(current)),
+        None => plain_error(raw, Some(&(name.to_owned(), String::new()))),
+    }
 }
 
 /// The same failure in a few words, for the line shown while trying again.
@@ -192,7 +210,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
         )),
         "error" => {
             let detail = detail.unwrap_or("Unknown error");
-            Some(wrapped(&plain_error(detail, endpoint).map_or_else(
+            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
                 |text| printable(&text),
             )))
@@ -3931,7 +3949,21 @@ mod renderer_text_tests {
 
 #[cfg(test)]
 mod saved_blocks_tests {
-    use super::{Block, plain_error, retry_reason, saved_blocks};
+    use super::{Block, plain_error, plain_saved_error, retry_reason, saved_blocks};
+
+    #[test]
+    fn a_saved_failure_names_the_provider_that_was_asked() {
+        let message = json::object! {provider:"groq",errorMessage:"curl: (7) Failed to connect"};
+        assert_eq!(
+            plain_saved_error(&message, None).unwrap(),
+            "Could not reach Groq. Check your connection, or change its address in /provider."
+        );
+        let current = ("Groq".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        assert_eq!(
+            plain_saved_error(&message, Some(&current)).unwrap(),
+            "Could not reach Groq (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+    }
 
     #[test]
     fn a_failed_request_says_what_happened_and_what_to_do() {

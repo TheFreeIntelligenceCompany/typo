@@ -18,6 +18,7 @@ They come from watching first-time users (December 2026). Check a new or changed
    *Agent* for a helper that works for you. *Favourites* for the short list of models.
 8. **Errors say what happened and what to do next,** in one sentence each, naming one command. No raw
    `curl` or `os error` text. Keep what the user typed so it can be corrected.
+   A saved failure reads the same when resumed or listed in `/tree`, and names the provider that was asked.
    `Could not reach Acme (127.0.0.1:9999). Start it, or change its address in /provider.`
 9. **Close to a match, ask; never guess.** A mistyped name changes nothing and suggests:
    `No theme "blorp". Did you mean ember?` Common other names for a thing are found by search.

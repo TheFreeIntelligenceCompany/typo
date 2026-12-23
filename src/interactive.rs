@@ -2656,6 +2656,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     let mut display = agent.settings.transcript_display.lock().unwrap().clone();
     display.freepi = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+    display.endpoint = endpoint(agent);
     let compact = !display.expanded && crate::freepi::tool_view::mode(display.freepi)
         != crate::freepi::tool_view::Mode::Full;
     let markdown = markdown::Markdown::for_agent(agent);
@@ -2718,6 +2719,23 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         output.push(item);
         true
     };
+    // A failure that was tried again is followed by the next reply; only the last one is said,
+    // as in the live transcript.
+    let replies: Vec<&Value> = entries
+        .iter()
+        .filter(|entry| entry["type"] == "message")
+        .map(|entry| &entry["message"])
+        .collect();
+    let retried: std::collections::HashSet<*const Value> = replies
+        .windows(2)
+        .filter(|pair| {
+            pair[0]["role"] == "assistant"
+                && pair[0]["stopReason"] == "error"
+                && pair[1]["role"] == "assistant"
+                && crate::retry::retryable(pair[0]["errorMessage"].as_str().unwrap_or(""))
+        })
+        .map(|pair| std::ptr::from_ref(pair[0]))
+        .collect();
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
     for entry in entries {
@@ -2742,7 +2760,14 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
             continue;
         }
-        let message = &entry["message"];
+        let mut message = &entry["message"];
+        let without_error;
+        if retried.contains(&std::ptr::from_ref(message)) {
+            let mut copy = message.clone();
+            copy.remove("stopReason");
+            without_error = copy;
+            message = &without_error;
+        }
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }

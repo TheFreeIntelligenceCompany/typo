@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A failed request reads the same when you come back to it.** `/resume` and `/tree` say what happened in plain words instead of the raw `curl` text, and a request that was tried again shows its failure once.
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
   - The key screen says where to make a key, and notices when you paste another provider's key.

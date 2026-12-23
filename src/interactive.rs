@@ -5528,7 +5528,7 @@ pub fn run(
                 Err(error)
             }
             // With nothing connected the message cannot go anywhere yet: connect first, keep it.
-            Ok(false) if agent.connection.is_none() && !has_models(&agent)
+            Ok(false) if !run_as_shell && agent.connection.is_none() && !has_models(&agent)
                 && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
             {
                 let connected = provider_setup::connect(&mut agent, args, &sink);

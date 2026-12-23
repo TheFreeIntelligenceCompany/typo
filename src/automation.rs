@@ -674,7 +674,7 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
     let name = new.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
     let job = Job {
         id: new_id(), name, schedule: new.schedule.trim().to_owned(), prompt, cwd, model: new.model, permission_mode: new.permission_mode,
-        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
+        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs.filter(|n| *n > 0), runs: 0, created_ms: now, next_fire_ms: next, last: None,
     };
     with_store(|store| {
         // `show`, `rm` and the rest accept a name, which must then pick out one job.
@@ -716,6 +716,9 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     with_store(|store| {
         if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
             j.runs += 1;
+            if j.max_runs.is_some_and(|max| j.runs >= max) {
+                j.enabled = false;
+            }
         }
         Ok(())
     })?;

@@ -646,6 +646,11 @@ fn select(
                     query.pop();
                     continue;
                 }
+                Key::Paste => {
+                    folded.clear();
+                    query.push_str(&term.paste_line()?);
+                    continue;
+                }
                 _ => continue,
             }
             selected_id = visible

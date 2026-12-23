@@ -770,3 +770,15 @@ fn first_start_remembers_free_mode_or_own_account() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn pasted_line_breaks_never_confirm_in_a_selector() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/selector_paste.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

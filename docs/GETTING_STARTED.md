@@ -70,6 +70,8 @@ Typo checks every key with the provider before saving it, and a rejected key bri
 
 `/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key or remove it. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
+Pasting into a searchable list adds the text to its search with line breaks removed. A paste never selects or changes anything by itself.
+
 For account sign-in, use `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
 
 See [Provider setup and credential storage](CONFIGURATION.md#provider-setup-and-credential-storage) for API formats, offline setup and key storage.

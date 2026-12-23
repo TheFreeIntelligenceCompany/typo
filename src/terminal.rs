@@ -835,10 +835,10 @@ impl Terminal {
             // reason and re-enables it when leaving.
             write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
         }
+        // Selectors bracket pastes too: unmarked, a pasted line break is Enter.
+        write!(self.output, "\x1b[?2004h")?;
         if self.mode.is_selector() {
-            write!(self.output, "\x1b[?2004l\x1b[?25l")?;
-        } else {
-            write!(self.output, "\x1b[?2004h")?;
+            write!(self.output, "\x1b[?25l")?;
         }
         if parent.is_none() {
             // The outermost terminal owns the one physical console; nested
@@ -1412,6 +1412,12 @@ impl Terminal {
     }
     pub fn paste(&mut self) -> Result<String, Error> {
         Ok(Self::normalize_paste(&self.paste_bytes()?))
+    }
+    /// A paste for a one-line search field. Pi's `Input` drops the line breaks.
+    pub(crate) fn paste_line(&mut self) -> Result<String, Error> {
+        let mut text = self.paste()?;
+        text.retain(|c| c != '\n');
+        Ok(text)
     }
     pub(crate) fn normalize_paste(bytes: &[u8]) -> String {
         static CONTROL_LETTER: std::sync::LazyLock<regex_lite::Regex> =

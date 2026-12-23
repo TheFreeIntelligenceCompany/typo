@@ -19,6 +19,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Shell text as drawn. The command, its label and its output can hold
+/// terminal sequences; what is executed and stored is not changed.
+fn clean(text: &str) -> String {
+    super::strip_ansi_and_controls(text, false)
+}
+
 fn clip_cells(text: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
@@ -51,7 +57,7 @@ fn pad_cells(text: &str, width: usize) -> String {
 }
 
 fn wrap_two_lines(text: &str, first_w: usize, second_w: usize) -> (String, Option<String>) {
-    let single = text.replace('\n', " ");
+    let single = clean(text);
     if crate::width::visible_width(&single) <= first_w {
         return (single, None);
     }
@@ -87,13 +93,7 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
         .filter(|s| !s.is_empty())
     {
         let snap = mgr.spawn(false, &agent.settings.shell, cmd, None)?;
-        super::emit_notice(
-            fullscreen,
-            format!(
-                "Started background shell {} ({}) — run /shells to inspect or stop.",
-                snap.id, snap.label
-            ),
-        );
+        super::emit_notice(fullscreen, started_notice(&snap));
         return Ok(());
     }
 
@@ -137,7 +137,7 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
                     s.id,
                     s.status.label(),
                     background_shells::format_runtime(s.elapsed()),
-                    s.label,
+                    clean(&s.label),
                     s.total_lines
                 )
             })
@@ -148,6 +148,14 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
     }
 
     open_drawer()
+}
+
+fn started_notice(snap: &ShellSnapshot) -> String {
+    format!(
+        "Started background shell {} ({}) — run /shells to inspect or stop.",
+        snap.id,
+        clean(&snap.label)
+    )
 }
 
 fn open_drawer() -> Result<(), Error> {
@@ -272,7 +280,7 @@ fn render_detail_drawer(
     // Title & kind ("shell")
     lines.push(format!(
         " {lav}{bold}{}{reset}",
-        clip_cells(&snap.label, inner)
+        clip_cells(&clean(&snap.label), inner)
     ));
     lines.push(format!(" {}", crate::canvas::dim("shell")));
     lines.push(String::new());
@@ -283,7 +291,7 @@ fn render_detail_drawer(
         ShellStatus::Exited(0) => crate::canvas::success("done (exit 0)"),
         ShellStatus::Exited(c) => crate::canvas::warning(&format!("exited ({c})")),
         ShellStatus::Stopped => crate::canvas::muted("stopped"),
-        ShellStatus::Failed(e) => crate::canvas::error(&format!("failed ({e})")),
+        ShellStatus::Failed(e) => crate::canvas::error(&format!("failed ({})", clean(e))),
     };
     lines.push(format!(" {}  {status_val}", crate::canvas::bold_accent("Status: ")));
     lines.push(format!(
@@ -331,8 +339,8 @@ fn render_detail_drawer(
         let visible_slice = &snap.output_lines[start..end];
 
         for row_idx in 0..output_rows {
-            let text = visible_slice.get(row_idx).map(String::as_str).unwrap_or("");
-            let cell = pad_cells(text, box_inner);
+            let text = visible_slice.get(row_idx).map_or_else(String::new, |line| clean(line));
+            let cell = pad_cells(&text, box_inner);
             lines.push(format!(
                 " {} {cell} {}",
                 crate::canvas::dim("│"),
@@ -414,7 +422,7 @@ fn render_list_drawer(
             "{prefix}{glyph} {}  {}  {}  ({} lines)",
             snap.id,
             background_shells::format_runtime(snap.elapsed()),
-            snap.label,
+            clean(&snap.label),
             snap.total_lines
         );
         let cell = pad_cells(&row, inner);
@@ -434,4 +442,36 @@ fn render_list_drawer(
         ))
     ));
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_text_is_drawn_without_terminal_controls() {
+        // 7-bit and C1 forms of OSC and CSI, as a command or its output can hold them.
+        let hostile = |name: &str| format!("{name}\x1b]0;pwned\x07\u{9d}0;c1\u{9c}\u{9b}2J\u{85}\r");
+        let snap = ShellSnapshot {
+            id: "sh-1".into(),
+            label: hostile("label"),
+            command: format!("{}\nsecond", hostile("command")),
+            cwd: ".".into(),
+            status: ShellStatus::Failed(hostile("reason")),
+            started_at: Instant::now(),
+            finished_at: None,
+            output_lines: vec![hostile("output")],
+            total_lines: 1,
+        };
+        let mut rows = render_detail_drawer(&snap, 200, 40, 0);
+        rows.extend(render_list_drawer(std::slice::from_ref(&snap), 0, 200, 40));
+        rows.push(started_notice(&snap));
+        let shown = rows.join("\n");
+        for name in ["label", "command", "second", "reason", "output", "Started background shell sh-1"] {
+            assert!(shown.contains(name), "{name}: {shown:?}");
+        }
+        for bad in ["pwned", "c1", "2J", "\x07", "\r", "\u{85}", "\u{9b}", "\u{9c}", "\u{9d}"] {
+            assert!(!shown.contains(bad), "{bad:?}: {shown:?}");
+        }
+    }
 }

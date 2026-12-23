@@ -708,6 +708,10 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     println!("Running {} ({})…", job.id, job.name);
     let started = crate::session::millis();
     let record = execute(&spec_for(&job))?;
+    if record.status.starts_with("skipped") {
+        println!("{}", record.status);
+        return Ok(ExitCode::FAILURE);
+    }
     record_result(&job.id, &record, started)?;
     with_store(|store| {
         if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {

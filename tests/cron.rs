@@ -206,3 +206,31 @@ fn a_skipped_run_does_not_pause_a_job_at_its_run_limit() {
     assert!(jobs["jobs"][0]["last"].is_null());
     drop(held);
 }
+
+#[test]
+fn a_manual_run_that_is_skipped_is_neither_counted_nor_recorded() {
+    let env = Env::new("skip-manual");
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--max-runs", "1"]);
+    let id = env.jobs()["jobs"][0]["id"].as_str().unwrap().to_owned();
+    let _held = hold_run_lock(&env, &id);
+    let output = env.typo(&["run", "hi"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("skipped"));
+    let job = &env.jobs()["jobs"][0];
+    assert_eq!((job["runs"].as_u64(), job["enabled"].as_bool()), (Some(0), Some(true)));
+    assert!(job["last"].is_null(), "{job:#}");
+}
+
+#[test]
+fn manual_runs_stop_at_the_run_limit_and_a_limit_of_zero_means_none() {
+    let env = Env::new("limit");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "once", "--max-runs", "1"]);
+    env.out(&["add", "1h", "say hi", "--name", "always", "--max-runs", "0"]);
+    env.out(&["run", "once"]);
+    assert_eq!(env.jobs()["jobs"][0]["enabled"], false);
+    env.make_due_from(1);
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the run", |j| j["jobs"][1]["last"]["status"].is_string());
+    assert_eq!(jobs["jobs"][1]["enabled"], true);
+    assert!(jobs["jobs"][1]["maxRuns"].is_null());
+}

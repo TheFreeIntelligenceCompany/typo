@@ -1665,6 +1665,9 @@ pub fn evaluate_classifier_answers(response: &Value, threshold: f64) -> Classifi
     }
 }
 
+/// Longest serialized arguments `auto` mode sends to the classifier; a longer call is asked about.
+const CLASSIFIER_ARGUMENT_LIMIT: usize = 32_000;
+
 /// Run Layer 2 System-1 classifier evaluation for a tool call. Always fails
 /// closed (`EscalateToAsk`) on missing classifier, network error, or timeout.
 pub(crate) fn classify_tool_call(
@@ -1677,6 +1680,16 @@ pub(crate) fn classify_tool_call(
     providers: &ProviderRegistrations,
     cancel: &Cancellation,
 ) -> ClassifierVerdict {
+    // The classifier must see the whole call: a harmless start could hide a dangerous end.
+    let arguments = arguments.dump();
+    if arguments.len() > CLASSIFIER_ARGUMENT_LIMIT {
+        return ClassifierVerdict::EscalateToAsk {
+            reason: format!(
+                "The call is too long for the System-1 classifier to check ({} bytes, limit {CLASSIFIER_ARGUMENT_LIMIT})",
+                arguments.len()
+            ),
+        };
+    }
     let model = match decision::resolve_classifier_model(
         policy.classifier_model.as_deref(),
         default_classifier,
@@ -1689,18 +1702,9 @@ pub(crate) fn classify_tool_call(
             };
         }
     };
-    let mut args_preview = arguments.dump();
-    if args_preview.len() > 2000 {
-        let mut cut = 2000;
-        while !args_preview.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        args_preview.truncate(cut);
-        args_preview.push_str("...[truncated]");
-    }
     let state = object! {
         tool: tool_name,
-        arguments: args_preview,
+        arguments: arguments,
         cwd: cwd.to_string_lossy().as_ref(),
         recent_user_intent: recent_intent.unwrap_or(""),
     };
@@ -2310,6 +2314,25 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_call_too_long_to_classify_in_full_is_not_auto_approved() {
+        let command = format!("echo {} ; git push --force", "a".repeat(40_000));
+        let verdict = classify_tool_call(
+            &PermissionPolicy::default(),
+            None,
+            "bash",
+            &object! { command: command },
+            std::path::Path::new("/"),
+            None,
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(
+            matches!(&verdict, ClassifierVerdict::EscalateToAsk { reason } if reason.contains("too long")),
+            "{verdict:?}"
+        );
     }
 
     #[test]

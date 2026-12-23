@@ -271,10 +271,10 @@ fn interrupting_a_run_stops_the_headless_typo_it_started() {
     use rustix::process::{Pid, Signal, kill_process, test_kill_process};
     use std::os::unix::fs::PermissionsExt;
     let env = Env::new("interrupt");
-    // The hook's parent is the headless typo, whose id it writes down before waiting.
+    // The hook runs under a shell of the headless typo, whose id it writes down before waiting.
     let pid_file = env.dir.join("headless.pid");
     let script = env.dir.join("block.sh");
-    std::fs::write(&script, format!("#!/bin/sh\necho $PPID > {}\ncat >/dev/null\nsleep 60\nexit 2\n", pid_file.display())).unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\nps -o ppid= -p $PPID > {}\ncat >/dev/null\nsleep 60\nexit 2\n", pid_file.display())).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(env.dir.join("agent/settings.json"), format!(r#"{{"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"command":"{}"}}]}}]}}}}"#, script.display())).unwrap();
     env.out(&["add", "1h", "slow", "--name", "slow"]);

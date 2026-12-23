@@ -265,6 +265,19 @@ fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::at
     terminal.replay_component_input(typed);
 }
 
+/// The draft a hot reload hands to the new program.
+/// Messages still waiting to be sent come first, as when dequeued.
+fn reload_draft(context: &Value, queued: &std::collections::VecDeque<String>) -> String {
+    let draft = ["before", "after"]
+        .map(|part| context[part].as_str().unwrap_or_default())
+        .concat();
+    let mut queued: Vec<&str> = queued.iter().map(String::as_str).collect();
+    if !draft.trim().is_empty() || queued.is_empty() {
+        queued.push(&draft);
+    }
+    queued.join("\n\n")
+}
+
 /// Whether a provider is connected, even if no model is chosen yet.
 fn has_models(agent: &Agent) -> bool {
     crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
@@ -4502,7 +4515,7 @@ pub fn run(
                 } else {
                     // The event callback borrows `sink` mutably.
                     let shutdown = sink.shutdown_handle();
-                    editor.read(
+                    let typed_line = editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
                     || shutdown.load(std::sync::atomic::Ordering::Relaxed) || crate::terminal::process_signal() != 0,
@@ -4813,7 +4826,10 @@ pub fn run(
                         }
                         sink.take_editor_changes()
                     },
-                    )?
+                    )?;
+                    // The editor is empty now; what its events last reported is stale.
+                    sink.set_editor_cursor(String::new(), String::new());
+                    typed_line
                 };
                 #[cfg(not(any(unix, windows)))]
                 let edited = {
@@ -5023,7 +5039,7 @@ pub fn run(
                                 original_args: args.raw_args.clone(),
                                 subagent_state_path,
                                 active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
-                                composer_draft: String::new(),
+                                composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                                 scroll_offset: 0,
                                 continue_prompt: req.continue_prompt,
                                 reload_reason: req.reason,
@@ -5445,7 +5461,7 @@ pub fn run(
                         original_args: args.raw_args.clone(),
                         subagent_state_path,
                         active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
-                        composer_draft: String::new(),
+                        composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                         scroll_offset: 0,
                         continue_prompt: req.continue_prompt,
                         reload_reason: req.reason,
@@ -5581,6 +5597,17 @@ mod help_layout_tests {
         assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
         assert_eq!(*lines.last().unwrap(), "  Cached: 1");
         assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
+    }
+
+    #[test]
+    fn reload_draft_keeps_the_live_draft_and_queued_messages() {
+        let context = json::object! {before:"half ",after:"typed"};
+        assert_eq!(reload_draft(&context, &Default::default()), "half typed");
+        let queued = ["first".to_owned(), "/second".to_owned()].into();
+        assert_eq!(reload_draft(&context, &queued), "first\n\n/second\n\nhalf typed");
+        let empty = json::object! {before:"",after:""};
+        assert_eq!(reload_draft(&empty, &queued), "first\n\n/second");
+        assert_eq!(reload_draft(&empty, &Default::default()), "");
     }
 
     #[test]

@@ -1313,14 +1313,25 @@ fn select_model(
         } else if !target_is_freepi {
             // Two providers can serve a model of the same name.
             let provider = model["provider"].as_str().unwrap_or("");
-            emit_notice(
-                fullscreen,
-                format!(
-                    "Model: {} on {}.",
-                    printable(&agent.selected()?.model),
-                    printable(&crate::provider_names::shown_name(provider))
-                ),
+            let mut note = format!(
+                "Model: {} on {}.",
+                printable(&agent.selected()?.model),
+                printable(&crate::provider_names::shown_name(provider))
             );
+            // A switch lasts for this session, so say so before someone relies on it.
+            let settings = crate::resources::config(&crate::resources::agent_dir()?, "settings.json");
+            if let Ok(settings) = settings
+                && let (Some(default_provider), Some(default_model)) =
+                    (settings["defaultProvider"].as_str(), settings["defaultModel"].as_str())
+                && (default_provider != provider || default_model != agent.selected()?.model)
+            {
+                note.push_str(&format!(
+                    " Next start uses {} on {}; Ctrl+S in /model makes this one the default.",
+                    printable(default_model),
+                    printable(&crate::provider_names::shown_name(default_provider))
+                ));
+            }
+            emit_notice(fullscreen, note);
         }
     }
     Ok(())

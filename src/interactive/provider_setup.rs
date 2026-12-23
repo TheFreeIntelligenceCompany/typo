@@ -1227,7 +1227,12 @@ fn provider_menu(
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));
     }
     let labels: Vec<_> = choices.iter().map(|(label, _)| (*label).to_owned()).collect();
-    let Some(index) = select_provider(&provider.name, &labels, "")? else {
+    // Two servers can offer the same models: the address tells them apart.
+    let title = match resources::config(&resources::agent_dir()?, "models.json")?["providers"][id]["baseUrl"].as_str() {
+        Some(address) => format!("{}\n{}", provider.name, super::printable(address)),
+        None => provider.name.clone(),
+    };
+    let Some(index) = select_provider(&title, &labels, "")? else {
         return Ok(false);
     };
     let done = match choices[index].1 {

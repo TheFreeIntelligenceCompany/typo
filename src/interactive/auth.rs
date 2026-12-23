@@ -977,7 +977,7 @@ fn login_with_method(
             true
         } else if p.id == "anthropic" && !account_only && !custom_oauth.iter().any(|custom| custom == &p.id) {
             asked = true;
-            let options = ["Use an API key, to chat with Claude", "My Claude subscription (runs Claude Code, not this chat)"].map(str::to_owned);
+            let options = ["Use an API key, to chat with Claude", "My Claude subscription (Claude Code, not this chat)"].map(str::to_owned);
             match select_provider("Connect Claude", &options, "")? {
                 Some(1) => {
                     let _esc = crate::modal::esc_says("back");

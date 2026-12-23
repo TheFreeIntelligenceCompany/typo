@@ -313,7 +313,7 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         return Ok(true);
     }
     // A new address is worth trying at once.
-    run(agent, args, sink, Some(id), Action::Models, "")
+    run(agent, args, sink, Some(id), Action::Models, "The new address is saved.")
 }
 
 pub(super) fn fetch(
@@ -499,6 +499,7 @@ fn choose(
     name: &str,
     current: Option<&str>,
     has_key: bool,
+    note: &str,
 ) -> Result<Choice, Error> {
     use Choice::*;
     let mut options = Vec::new();
@@ -530,6 +531,10 @@ fn choose(
         Err(DiscoveryError::WebPage) => format!("That is a web page\n{} answered with a page for people, not a list of models. Look for the API address in the provider's documentation; it often ends in /v1.", ep.base),
         Err(DiscoveryError::Http(404 | 405) | DiscoveryError::Invalid) => format!("This provider does not list its models\n{} answered. Type the model ID from its documentation.", ep.base),
         Err(DiscoveryError::Http(status)) => format!("The provider returned an error (HTTP {status})\n{} could not list its models.", ep.base),
+    };
+    let title = match note {
+        "" => title,
+        note => format!("{title}\n{note}"),
     };
     let mut add = |name: &str, value| {
         options.push(name.to_owned());
@@ -607,6 +612,7 @@ pub(super) fn run(
     sink: &Events,
     id: Option<&str>,
     action: Action,
+    // What was typed to get here; when reloading models, a line to show above the choices.
     typed: &str,
 ) -> Result<bool, Error> {
     let mut typed = typed.to_owned();
@@ -826,8 +832,11 @@ fn attempt(
             Choice::Save
         } else {
             {
-            let current = agent.connection.as_ref().map(|c| c.model.as_str());
-            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current, !key.is_empty())?
+            let current = agent.connection.as_ref().map(|c| {
+                format!("{} on {}", c.model, crate::provider_names::shown_name(&c.provider))
+            });
+            let note = if action == Action::Models { typed.as_str() } else { "" };
+            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current.as_deref(), !key.is_empty(), note)?
         }
         };
         issue.clear();

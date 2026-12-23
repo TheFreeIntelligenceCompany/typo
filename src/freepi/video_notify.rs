@@ -47,6 +47,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn stopping_workers_says_which_paid_jobs_are_unfinished() {
+        state().lock().unwrap().workers.push(Worker {
+            id: u64::MAX,
+            cancel: Default::default(),
+            handle: None,
+            completed: false,
+            cwd: PathBuf::from("project"),
+            job_id: JOB_ID.into(),
+            base: "https://example.invalid".into(),
+            token_fingerprint: [0; 32],
+        });
+        stop();
+        let notices = std::mem::take(&mut state().lock().unwrap().notices);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].job_id, JOB_ID);
+        assert!(notices[0].result["content"][0]["text"].as_str().unwrap().contains("resume_video"));
+    }
+
     const JOB_ID: &str = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
 }
 
@@ -75,6 +94,10 @@ struct Worker {
     cancel: crate::provider::Cancellation,
     handle: Option<JoinHandle<()>>,
     completed: bool,
+    cwd: PathBuf,
+    job_id: String,
+    base: String,
+    token_fingerprint: [u8; 32],
 }
 
 #[derive(Default)]
@@ -114,7 +137,7 @@ pub(crate) fn follow(cwd: &Path, base: String, jwt: String, args: &Value, result
 
     let mut resume_args = object! { job_id: job_id.as_str(), wait: true };
     if let Some(name) = args["name"].as_str().or_else(|| args["subject"].as_str()) {
-        if name.len() <= 60 {
+        if name.chars().count() <= 60 {
             resume_args["name"] = name.into();
         }
     }
@@ -176,6 +199,10 @@ pub(crate) fn follow(cwd: &Path, base: String, jwt: String, args: &Value, result
         cancel,
         handle: Some(handle),
         completed: false,
+        cwd,
+        job_id,
+        base,
+        token_fingerprint: fingerprint,
     });
 }
 
@@ -202,7 +229,8 @@ pub(crate) fn drain() -> Vec<(PathBuf, String, Value)> {
         .collect()
 }
 
-/// Cancel and join all video workers and discard notices before logout or exit.
+/// Cancel and join all video workers. Each unfinished paid job leaves a notice
+/// naming it; `drain` drops that notice if the account has changed, as on logout.
 pub(crate) fn stop() {
     let _stop_guard = STOP_GATE
         .get_or_init(|| Mutex::new(()))
@@ -212,7 +240,22 @@ pub(crate) fn stop() {
         let mut state = state().lock().unwrap_or_else(|e| e.into_inner());
         state.stopping = true;
         state.epoch = state.epoch.wrapping_add(1);
-        state.notices.clear();
+        let unfinished = state
+            .workers
+            .iter()
+            .filter(|w| !w.completed)
+            .map(|w| Notice {
+                cwd: w.cwd.clone(),
+                job_id: w.job_id.clone(),
+                result: failure_result(
+                    "Typo stopped following this video.",
+                    &w.job_id.as_str().into(),
+                ),
+                base: w.base.clone(),
+                token_fingerprint: w.token_fingerprint,
+            })
+            .collect::<Vec<_>>();
+        state.notices.extend(unfinished);
         let cancellations = state
             .workers
             .iter()
@@ -236,7 +279,6 @@ pub(crate) fn stop() {
     }
     let mut state = state().lock().unwrap_or_else(|e| e.into_inner());
     state.workers.clear();
-    state.notices.clear();
     state.stopping = false;
     drop(state);
     crate::freepi::bump_ui_revision();

@@ -386,17 +386,17 @@ pub(super) fn shield_command(arg: &str) -> Result<String, Error> {
 
 fn checkpoint_session(agent: &Agent) -> Result<&str, Error> {
     if !agent.prompt_resources.trusted || agent.permissions.mode == PermissionMode::ReadOnly {
-        return Err("Checkpoints need a trusted project with write access.".into());
+        return Err("Undo needs a trusted project with write access. Run /trust or /permissions.".into());
     }
     if !agent.settings.shell.cwd.join(".git").exists() {
-        return Err("Open the root of a Git project to use checkpoints.".into());
+        return Err("Undo needs the root of a Git project. Start Typo there, or run !git init.".into());
     }
     if agent
         .session
         .as_ref()
         .is_none_or(|s| s.path.as_os_str().is_empty())
     {
-        return Err("Checkpoints need a saved session.".into());
+        return Err("Undo needs a saved session. Start Typo without --no-session.".into());
     }
     id(agent)
 }
@@ -410,7 +410,13 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
         let seq = items.last().map_or(1, |last| last.seq.saturating_add(1));
         checkpoints::capture(cwd, session, seq)
     });
-    if let Err(e) = result {
+    // Say why once, not before every message, as in a project too large to save.
+    static REPORTED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    if let Err(e) = result
+        && let Ok(mut reported) = REPORTED.lock()
+        && *reported != e.to_string()
+    {
+        *reported = e.to_string();
         emit_notice(
             fullscreen,
             format!(
@@ -426,7 +432,7 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
     let cwd = &agent.settings.shell.cwd;
     let entries = checkpoints::list(cwd, session)?;
     if entries.is_empty() {
-        return Ok("No file checkpoints for this session yet.".into());
+        return Ok("Nothing to undo yet. Typo saves a checkpoint before each message you send.".into());
     }
     let labels: Vec<_> = entries
         .iter()
@@ -498,6 +504,8 @@ pub(super) fn before_send(
     decisions: &mut super::TrustDecisions,
 ) -> Result<bool, Error> {
     if !active(agent) {
+        // Checkpoints are local Git refs, so /undo works with every provider.
+        capture(agent, fullscreen);
         return Ok(true);
     }
     let action = if crate::resources::offline(args.offline) {

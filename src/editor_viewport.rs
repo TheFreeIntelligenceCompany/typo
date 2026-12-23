@@ -492,11 +492,15 @@ impl Viewport {
             let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
             #[cfg(not(any(unix, windows)))]
             let help: Option<String> = None;
-            self.rows
-                .extend(display_rows(help.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
-                    message: i,
-                    content,
-                }));
+            let source = help.as_deref().unwrap_or(text);
+            self.rows.extend(display_rows(source, width).into_iter().map(|content| Row {
+                message: i,
+                // Rows are read from the stored message, so a new layout carries its own text.
+                content: match (&help, content) {
+                    (Some(_), DisplayRow::Plain(range)) => DisplayRow::Styled(source[range].to_owned()),
+                    (_, content) => content,
+                },
+            }));
         }
     }
 
@@ -2372,6 +2376,22 @@ fn background_sequence(params: &str) -> Option<Option<String>> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod help_reflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_help_layout_is_not_read_from_the_old_message() {
+        let help = crate::interactive::help_notice();
+        let stored = format!("{}x", crate::interactive::HELP_MARK);
+        let mut viewport = Viewport::new(vec![(false, stored.clone())], Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        viewport.reflow(60);
+        let shown: Vec<_> = viewport.rows.iter().map(|row| row.content.text(&stored).to_owned()).collect();
+        let expected: Vec<_> = display_rows(&help, 60).iter().map(|row| row.text(&help).to_owned()).collect();
+        assert_eq!(shown, expected);
+    }
 }
 
 #[cfg(test)]

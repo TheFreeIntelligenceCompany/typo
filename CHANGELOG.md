@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: Enter no longer runs a look-alike command** because its row was picked with the arrows for something typed earlier.
+- **Fixed: a resize after `/help` in a terminal without styling no longer crashes** the fullscreen view.
 - **Fixed: a message ending in `/model`, `/provider` or `/login` is no longer cut** while a provider is being connected.
 - **Fixed: `/import` keeps the imported conversation's stricter permission mode,** and a mode that cannot be saved no longer quits Typo.
 - **Fixed: the edit tool that extensions import refuses repeated text** that ends in a space, instead of changing the first copy.

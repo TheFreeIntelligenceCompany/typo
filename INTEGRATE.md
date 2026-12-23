@@ -18,7 +18,7 @@ Final message: head commit, pull request link, branches merged, exact test resul
 
 ## After the merge: small findings still open (first integration run)
 
-Found by first-time users on a real model. All are on top of `ux/clear-everywhere` 951b38c, which already holds the
+Found by first-time users on a real model. All are on top of `ux/clear-everywhere` its head, which already holds the
 fixes for results landing under another call, long approvals (PgUp/PgDn), early arrow keys, `/undo` wording and
 keeping ask mode on reopening. Do not undo those. Check each item still exists before you change it; skip any a
 `claude/ux-*` branch already fixed. Commit each fix alone, with a test where there is logic, and a CHANGELOG line.
@@ -46,5 +46,4 @@ The second run only does what the first left.
     which models repeat to the user. Keep the indent; word the hint so it is only for the model.
 15. In a folder that is neither trusted nor a Git project, Typo says `!git init` makes later changes undoable, but `/undo`
     also needs trust (`tell_no_undo` and `checkpoint_session` in src/interactive/freepi.rs). Name everything missing at once.
-16. Check on screen that a conversation left in ask mode reopens in ask mode, with its notice (`keep_mode` in
-    src/interactive.rs), for `--session`, `--continue` and `/resume`, and that `--permission-mode` still wins. Add a test.
+16. Done already: ask mode on reopening (tests/undo.rs covers it).

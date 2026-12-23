@@ -26,8 +26,9 @@ fn relative_rpc_directory(path: &Path) -> PathBuf {
     directory
 }
 
-/// The project's `sessionDir` decides where transcripts are written, so it counts only when trust
-/// was already decided before this run; the trust prompt comes after the session is chosen.
+/// The project's `sessionDir` decides where transcripts are written. The session is chosen
+/// before the trust prompt, so until trust is decided only a folder inside the project counts;
+/// a distrusted project chooses nothing.
 pub(crate) fn project_session_dir(
     trust_override: Option<bool>,
     launch_cwd: &Path,
@@ -43,16 +44,31 @@ pub(crate) fn project_session_dir(
         return Ok(None);
     };
     let trusted = match trust_override {
-        Some(decision) => decision,
+        Some(decision) => Some(decision),
         None => {
             let store = resources::config(agent, "trust.json")?;
-            match resources::saved_trust(&store, &cwd)? {
-                Some((_, decision)) => decision,
-                None => global["defaultProjectTrust"] == "always",
-            }
+            resources::saved_trust(&store, &cwd)?
+                .map(|(_, decision)| decision)
+                .or((global["defaultProjectTrust"] == "always").then_some(true))
         }
     };
-    Ok(trusted.then(|| directory.to_owned()))
+    let allowed = trusted.unwrap_or_else(|| stays_inside(&cwd, directory));
+    Ok(allowed.then(|| directory.to_owned()))
+}
+
+/// Is `directory` a plain path below `cwd`, with no `..`, `~` or symlink leading elsewhere?
+fn stays_inside(cwd: &Path, directory: &str) -> bool {
+    let Ok(path) = path_input::normalize(directory) else { return false };
+    let mut reached = cwd.to_path_buf();
+    !directory.starts_with('~')
+        && path.components().all(|part| match part {
+            std::path::Component::CurDir => true,
+            std::path::Component::Normal(name) => {
+                reached.push(name);
+                !reached.is_symlink()
+            }
+            _ => false,
+        })
 }
 
 fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error> {

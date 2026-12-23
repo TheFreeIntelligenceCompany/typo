@@ -114,15 +114,15 @@ with tempfile.TemporaryDirectory() as folder:
     try:
         expect(b"\x1b[7m \x1b[0m",60)
         command("/scoped-models")
-        expect(b"Model Configuration")
+        expect(b"Favourite models")
         key(b"kappa")
-        expect(b"(1/2)")
+        expect("→ ✓ kappa-one [r]".encode())
         key(b"\x1b[B")
-        expect(b"(2/2)")
+        expect("→ ✓ kappa-two [r]".encode())
         key(b"\x1b[1;3A") # Past the hidden zed
         expect(b"Unsaved changes")
         key(b"\r\x13") # Toggle the row under the cursor and save
-        expect(b"Model selection saved")
+        expect(b"Favourites saved.")
         assert json.loads(settings.read_text())["enabledModels"]==["r/kappa-one","r/zed"],settings.read_text()
         close()
         command("/quit")

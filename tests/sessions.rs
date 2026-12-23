@@ -1387,7 +1387,11 @@ fn an_untrusted_project_cannot_choose_where_sessions_are_written() {
     let (project, agent) = (root.join("project"), root.join("agent"));
     fs::create_dir_all(project.join(".pi")).unwrap();
     fs::create_dir_all(&agent).unwrap();
-    fs::write(project.join(".pi/settings.json"), r#"{"sessionDir":"chosen-by-project"}"#).unwrap();
+    let outside = root.join("chosen-by-project");
+    let choose = |directory: &str| {
+        fs::write(project.join(".pi/settings.json"), json::object! {sessionDir: directory}.dump()).unwrap();
+    };
+    choose(outside.to_str().unwrap());
     let session_file = |flags: &[&str]| {
         use std::io::Write;
         let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
@@ -1432,4 +1436,12 @@ fn an_untrusted_project_cannot_choose_where_sessions_are_written() {
     fs::remove_file(agent.join("settings.json")).unwrap();
     saved(true);
     assert!(honoured(session_file(&[])), "saved trust");
+
+    // Before trust is decided, only a folder inside the project counts.
+    fs::remove_file(agent.join("trust.json")).unwrap();
+    choose("../chosen-by-project");
+    assert!(!honoured(session_file(&[])), "undecided, climbing out");
+    choose("chosen-by-project");
+    assert!(honoured(session_file(&[])), "undecided, inside");
+    assert!(!honoured(session_file(&["--no-approve"])), "refused, inside");
 }

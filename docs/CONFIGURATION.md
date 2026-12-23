@@ -59,7 +59,7 @@ Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 valu
 
 The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there. Claude Code settings in the folder (`.claude/settings.json`, `.claude/settings.local.json`) are named too: a Claude Code agent that Typo starts follows them only in a trusted folder.
 
-A project `sessionDir` is stricter than in Pi: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
+A project `sessionDir` is stricter than in Pi, because the session is chosen before the trust prompt. A distrusted project (`--no-approve` or a saved refusal) chooses nothing. Until trust is decided, only a plain folder inside the project counts; anywhere else needs `--approve`, a saved decision in `trust.json` or `defaultProjectTrust: "always"`.
 
 At startup a legacy `commands/` directory is renamed to `prompts/`. For the project this happens before trust, so it is skipped when `.pi` or `.pi/commands` is a symlink.
 

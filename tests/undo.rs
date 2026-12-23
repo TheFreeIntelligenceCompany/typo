@@ -1,0 +1,72 @@
+#![cfg(unix)]
+//! `/undo` in a real terminal with a provider that is not FreePi.
+
+use std::process::Command;
+
+const SCRIPT: &str = r##"
+import fcntl, json, os, pathlib, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+exe = sys.argv[1]
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian","retry":{"enabled":false}}')
+    # Nothing listens on port 9: the send fails for real, after the checkpoint.
+    (agent / "models.json").write_text(json.dumps({"providers": {"local": {"baseUrl": "http://127.0.0.1:9/v1", "api": "openai-completions", "apiKey": "none", "models": [{"id": "m"}]}}}))
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    git = lambda *a: subprocess.run(["git", *a], cwd=work, env=env, check=True, capture_output=True, text=True).stdout
+    git("init", "-q", "-b", "main"); git("config", "user.name", "A"); git("config", "user.email", "a@example.com")
+    (work / "one.txt").write_text("one\n"); git("add", "."); git("commit", "-qm", "first")
+    m, s = pty.openpty()
+    fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+    p = subprocess.Popen([exe, "--approve", "--provider", "local", "--model", "m"], stdin=s, stdout=s, stderr=s, env=env, cwd=work, preexec_fn=os.setsid, close_fds=True)
+    os.close(s)
+    buf, asked = bytearray(), set()
+    answers = {b"\x1b[?u": b"\x1b[?7u\x1b[?1;2c", b"\x1b]10;?": b"\x1b]10;rgb:ecea/e4e4/e4e4\x1b\\", b"\x1b]11;?": b"\x1b]11;rgb:0000/0000/0000\x1b\\"}
+    plain = lambda: re.sub(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))", "", buf.decode("utf8", "replace"))
+    def wait(*needles, timeout=20):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if all(n in plain() for n in needles): return
+            if select.select([m], [], [], 0.05)[0]:
+                buf.extend(os.read(m, 65536))
+                for q, a in answers.items():
+                    if q in buf and q not in asked: asked.add(q); os.write(m, a)
+        raise AssertionError(f"no {needles} in {plain()[-3000:]}")
+    def send(keys, *needles):
+        buf.clear(); os.write(m, keys if isinstance(keys, bytes) else keys.encode()); wait(*needles)
+    def run(line, *needles):
+        send(line, line.split()[0])
+        time.sleep(0.3)
+        send("\r", *needles)
+    try:
+        wait("/help commands")
+        run("/undo", "Nothing to undo yet. Typo saves a checkpoint before each message you send.")
+        run("change one", "change one")
+        end = time.monotonic() + 30
+        while not git("for-each-ref", "refs/freepi/checkpoints"):
+            assert time.monotonic() < end, plain()[-3000:]
+            if select.select([m], [], [], 0.05)[0]: buf.extend(os.read(m, 65536))
+        (work / "one.txt").write_text("two\n"); (work / "added.txt").write_text("new\n")
+        run("/undo list", "File checkpoints", "#1")
+        run("/undo 1", "Restore project files to checkpoint #1?", "Restore files")
+        send("\x1b[B\r", "Restored checkpoint #1.")
+        assert (work / "one.txt").read_text() == "one\n"
+        assert not (work / "added.txt").exists()
+        os.write(m, b"/exit \r")
+        end = time.monotonic() + 8
+        while p.poll() is None and time.monotonic() < end:
+            if select.select([m], [], [], 0.05)[0]:
+                try: os.read(m, 65536)
+                except OSError: break
+        assert p.wait(timeout=3) == 0
+    finally:
+        if p.poll() is None: p.kill(); p.wait()
+        os.close(m)
+"##;
+
+#[test]
+fn undo_works_without_a_freepi_account() {
+    let out = Command::new("python3").args(["-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

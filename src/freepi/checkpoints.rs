@@ -65,7 +65,7 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
     {
         return Ok(None);
     }
-    let commit = make_commit(&root, &snapshot, "FreePi turn checkpoint")?;
+    let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;
     update_ref(&root, &reference, &commit)?;
     let excess = (existing.len() + 1).saturating_sub(MAX_PER_SESSION);
     for old in &existing[..excess] {
@@ -161,7 +161,8 @@ pub(crate) fn preview(
         .into_iter()
         .find(|item| item.seq == seq)
         .ok_or("Checkpoint not found.")?;
-    let current = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
+    // The user asked and is waiting: a large turn must not time out here.
+    let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
     let plan = plan(&root, &checkpoint, &current)?;
     if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() {
         return Ok(None);
@@ -269,7 +270,7 @@ pub(crate) fn restore(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
         );
     }
-    let pre_commit = make_commit(&root, &current, "FreePi recovery checkpoint before undo")?;
+    let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo")?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
         safe_session(session_id),
@@ -830,11 +831,11 @@ fn make_commit(root: &Path, snapshot: &Snapshot, title: &str) -> Result<String, 
         args.extend(["-p".into(), head]);
     }
     let env = vec![
-        ("GIT_AUTHOR_NAME".into(), "Typo FreePi Checkpoints".into()),
+        ("GIT_AUTHOR_NAME".into(), "Typo Checkpoints".into()),
         ("GIT_AUTHOR_EMAIL".into(), "checkpoints@typo.invalid".into()),
         (
             "GIT_COMMITTER_NAME".into(),
-            "Typo FreePi Checkpoints".into(),
+            "Typo Checkpoints".into(),
         ),
         (
             "GIT_COMMITTER_EMAIL".into(),
@@ -1019,31 +1020,6 @@ fn verify_unchanged_since_preview(
         None => {}
     }
     Ok(())
-}
-
-fn listed_worktree_paths(root: &Path) -> Result<Vec<String>, Error> {
-    let output = run_git(
-        root,
-        &[
-            "ls-files".into(),
-            "-z".into(),
-            "--cached".into(),
-            "--others".into(),
-            "--exclude-standard".into(),
-        ],
-        &[],
-        None,
-        Duration::from_secs(5),
-    )?;
-    output
-        .split(|b| *b == 0)
-        .filter(|b| !b.is_empty())
-        .map(|b| {
-            std::str::from_utf8(b)
-                .map(str::to_owned)
-                .map_err(|_| "Project contains a non-UTF8 path; checkpoint skipped.".into())
-        })
-        .collect()
 }
 
 fn safe_session(raw: &str) -> String {

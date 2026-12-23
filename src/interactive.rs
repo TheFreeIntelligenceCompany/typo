@@ -1449,7 +1449,7 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/undo" | "/secret-shield" | "/spend-bonus-credits" => {
-            if !freepi::active(agent) {
+            if name != "/undo" && !freepi::active(agent) {
                 return Err("Use /free to switch to a FreePi account first.".into());
             }
             let output = match name {

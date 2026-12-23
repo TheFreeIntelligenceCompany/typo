@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: dragging onto "Jump to latest message" no longer copies the hidden line behind it.**
 - **Fixed: transcript search scrolls to a match hidden behind "Jump to latest message".**
 - **Fixed: dialogs no longer pass terminal control codes from your history to the terminal**, for example when you label a tree entry or delete a named session.
 - **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**

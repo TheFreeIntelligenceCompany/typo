@@ -9265,3 +9265,31 @@ fi
         );
     }
 }
+
+#[test]
+fn failed_extension_reload_keeps_the_session_usable() {
+    let mut c = Client::configured("failed-reload", "exit 1", |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("extensions/breaker.ts"),
+            r#"import {writeFileSync} from "node:fs";
+export default pi => pi.registerCommand("break-reload", {handler: async (_, ctx) => {
+ writeFileSync(new URL("./broken.ts", import.meta.url), "export default (");
+ try { await ctx.reload(); ctx.ui.notify("reloaded", "info"); }
+ catch (error) { ctx.ui.notify("reload failed", "error"); }
+}});"#,
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"prompt",id:"break",message:"/break-reload"});
+    assert_eq!(c.until("method", "notify")["message"], "reload failed");
+    c.until("id", "break");
+    assert_eq!(c.cmd("get_state")["success"], true);
+    assert_eq!(c.cmd("cycle_model")["success"], true);
+    drop(c.child.stdin.take());
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "RPC server did not exit on EOF");
+        thread::sleep(Duration::from_millis(10));
+    }
+}

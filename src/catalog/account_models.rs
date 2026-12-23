@@ -372,8 +372,8 @@ pub(crate) fn merge_discovered_models(
                 baseUrl: provider_cfg["baseUrl"].as_str().or_else(|| template["baseUrl"].as_str()).unwrap_or(""),
                 reasoning: infer_reasoning(provider, &item.id),
                 input: ["text", "image"],
-                contextWindow: item.context_window.unwrap_or_else(|| template["contextWindow"].as_u64().unwrap_or(128_000)),
-                maxTokens: item.max_tokens.unwrap_or_else(|| template["maxTokens"].as_u64().unwrap_or(16_384)),
+                contextWindow: item.context_window.filter(|n| *n > 0).unwrap_or(128_000),
+                maxTokens: item.max_tokens.filter(|n| *n > 0).unwrap_or(16_384),
                 cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
             };
             if provider == "chatgpt" {
@@ -762,6 +762,24 @@ pub(crate) fn refresh_if_supported(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_new_model_does_not_borrow_an_unrelated_models_limits() {
+        let discovered = [super::DiscoveredModel {
+            id: "gpt-unlisted-model".into(),
+            name: None,
+            context_window: None,
+            max_tokens: None,
+        }];
+        let merged = super::merge_discovered_models(
+            "openai",
+            &discovered,
+            &json::JsonValue::Null,
+            &json::JsonValue::Null,
+        );
+        assert_eq!(merged[0]["contextWindow"], 128_000);
+        assert_eq!(merged[0]["maxTokens"], 16_384);
+    }
+
     use super::*;
 
     #[test]

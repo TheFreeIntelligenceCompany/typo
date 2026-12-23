@@ -163,6 +163,14 @@ fn a_hook_registered_after_load_still_runs() {
 }
 
 #[test]
+fn a_handler_that_throws_nothing_does_not_end_the_host() {
+    let mut c = Client::new("throw-null", r#"pi.on("user_bash", () => { throw null; });"#);
+    let response = c.response(object! {type:"bash",id:"bash",command:"true"});
+    assert_eq!(response["success"], false, "{}", response.dump());
+    c.ping();
+}
+
+#[test]
 fn killing_typo_does_not_orphan_the_host() {
     let mut c = Client::new(
         "orphan",

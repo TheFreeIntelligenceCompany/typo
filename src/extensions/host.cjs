@@ -4738,7 +4738,7 @@ async function handle(request) {
             send({result});
         }
     } catch (error) {
-        send({error:error.message ?? String(error)});
+        send({error:error?.message ?? String(error)});
     } finally {
         controllers.delete(requestId);
         for (const [id,pending] of managedToolRequests) {

@@ -32,6 +32,7 @@ impl Retry {
         if !self.enabled.get()
             || completed >= self.max
             || crate::freepi::errors::is_non_retryable_freepi_error(error)
+            || error.starts_with(crate::timp::FINAL)
             || PERMANENT.is_match(error)
             || !TRANSIENT.is_match(error)
         {
@@ -73,6 +74,7 @@ mod tests {
             "429 prompt is too long",
             "invalid API key",
             "Could not resolve AWS credentials: aws CLI not found",
+            "TIMP: this request may already be paid, so Typo did not repeat it. (HTTP 502)",
         ] {
             assert_eq!(policy.delay(0, message), None);
         }

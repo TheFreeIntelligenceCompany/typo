@@ -650,7 +650,7 @@ const CREDENTIAL_FILES: &[&str] = &[
     "auth.json", "secrets.json", "credentials.json", "byo-credentials.json", "pending-login.json",
     // The TIMP wallet: whoever reads one of these can spend its money or read its answers.
     "wallet.key", "wallet.db", "wallet.db-wal", "wallet.db-shm", "wallet.db-journal",
-    "reader.key", "wallet.reader.key", "proxy.token",
+    "reader.key", "wallet.reader.key", "proxy.token", "up.token", "up.json",
 ];
 
 /// Folders below the home folder that hold credential files.
@@ -2282,6 +2282,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         for (dir, file) in [
             (".typo/timp", "wallet.key"), (".typo/timp", "wallet.db"), (".typo/timp", "proxy.token"),
+            (".typo/timp", "up.token"), (".typo/timp", "up.json"),
             (".timp", "wallet.db"), (".timp", "wallet.db-wal"), (".timp", "reader.key"),
         ] {
             let folder = root.join(dir);
@@ -2299,7 +2300,7 @@ mod tests {
             }
             assert!(is_credential_file(&folder.join(file), Some(&agent)), "grep result {relative}");
             assert!(is_credential_handle(&std::fs::File::open(work.join(&hard)).unwrap(), Some(&agent)), "open {hard}");
-            let stem = &file[..3];
+            let stem = &file[..2];
             for command in [
                 format!("cat {relative}"), format!("cat ~/{dir}/{file}"), format!("cd ../{dir} && cat {file}"),
                 format!("cat {link}"), format!("cat ../{dir}/{stem}*"), format!("d=../{dir}; f={file}; cat $d/$f"),

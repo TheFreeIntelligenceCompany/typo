@@ -11,10 +11,51 @@ When it is off, `/login`, the `/` list and `/help` do not mention TIMP, and `/ti
 `/proof` and `/keeper` are unknown commands. `/proof` still works for FreePi private models.
 `typo --help` and `typo --describe` never list it.
 
+## The proxy
+
+Typo starts `timp up` when you choose TIMP, and stops it when Typo ends, also when Typo is killed (on Unix). It
+needs:
+
+- **`timp`**: `timp-protocol` 0.1.0 or later. Typo looks next to `TIMP_PYTHON`, on the `PATH`, and in
+  `~/.timp-demo/protocol/.venv`. Version 0.1.0 names the cost of a streamed answer in its last part, newer builds in
+  headers. Typo reads both.
+- **A wallet** with USDC and a little ETH: `typo timp setup` or `/timp fund`.
+- **A provider**: `TIMP_MARKET_ADDRESS` with `TIMP_MARKET_POLICY` and `TIMP_CONTRACT_ADDRESS`, or
+  `TIMP_REGISTRY_URL`, `TIMP_REGISTRY_PATH` or `TIMP_PROVIDERS`. All other `TIMP_*` settings of `timp up` work too,
+  such as `TIMP_BUDGET_USD`.
+
+If something is missing, the first answer says what, and so does `/timp`.
+
+Each start has a free port and a random token. They are in `~/.typo/timp/up.json` and `up.token` (mode 0600). A second
+Typo uses the running proxy if its process belongs to the same user, accepts the token and refuses a wrong one. The
+wallet database stays where `timp` keeps it, so that Typo and your own `timp` commands know the same deposits.
+
+To run the proxy yourself, set `TIMP_PROXY_URL` and `TIMP_API_KEY`. With only `TIMP_API_KEY`, Typo uses the proxy on
+port 8787 if it accepts that token, and starts its own if not.
+
+The agent's tools cannot read or change the wallet key, the wallet database, the reader key or the proxy token, and
+cannot run `typo timp withdraw`. See "Tool Permissions" in [CONFIGURATION.md](../CONFIGURATION.md) for what the shell
+check covers.
+
+## Cost
+
+The footer shows what the newest answer cost, the total of the session, and the wallet: free USDC and unused deposits.
+The cost is what the wallet paid, not an estimate from a price list. Messages keep it as `usage.timpCharge`, in
+micro-USDC.
+
+## No double payment
+
+Every request has an `Idempotency-Key`. It stays the same until the request is answered, so a retry after a lost
+connection, or after the proxy stopped, gets the answer that is already paid. The key is kept in memory: a new Typo
+process does not know it. If the proxy answers `x-should-retry: false`, Typo does not repeat the request.
+
+## Variables
+
 | Variable | Purpose |
 |---|---|
-| `TIMP_PROXY_URL` | Proxy address (default `http://127.0.0.1:8787/v1`) |
-| `TIMP_API_KEY` | Proxy token (default: `~/.typo/timp/proxy.token`, then `timp-local`) |
-| `TIMP_RPC_URL` | Base Sepolia RPC address for wallet commands |
+| `TIMP_PROXY_URL` | Address of a proxy that you run yourself (default: Typo starts one) |
+| `TIMP_API_KEY` | Token of your own proxy (default: `~/.typo/timp/proxy.token`) |
+| `TIMP_PYTHON` | Python of the environment that has `timp`, for the proxy and the wallet commands |
+| `TIMP_RPC_URL` | Address of the Base Sepolia node for the proxy and the wallet commands |
 
-The switch is `timp::enabled` in `src/timp.rs`.
+The switch is `timp::enabled` in `src/timp.rs`. The proxy is in `src/timp_proxy.rs`.

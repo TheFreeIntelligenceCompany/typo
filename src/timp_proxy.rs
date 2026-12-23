@@ -1,0 +1,434 @@
+//! Runs `timp up` for the TIMP provider: one port and one random token for each start.
+//!
+//! The proxy lives as long as Typo. A small watcher process stops it when Typo ends, however
+//! Typo ends. Another Typo on this computer uses the same proxy while it runs.
+
+use crate::{
+    Error,
+    provider::Cancellation,
+    timp::{self, FINAL},
+    timp_command::{http_get_json_auth, wallet_dir},
+};
+use json::{JsonValue as Value, object};
+use std::{
+    io::{BufRead, Read},
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    sync::{
+        Mutex, MutexGuard, TryLockError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+/// The oldest `timp` that has the options and the messages used here.
+const NEEDS: &str = "timp-protocol 0.1.0 or later";
+/// `timp` loads its libraries and asks the blockchain node before it is ready.
+const START_LIMIT: Duration = Duration::from_secs(90);
+const POLL: Duration = Duration::from_millis(50);
+
+#[derive(Clone)]
+pub(crate) struct Endpoint {
+    /// Ends with `/v1`.
+    pub url: String,
+    pub token: String,
+}
+
+struct Own {
+    child: Child,
+    /// Stops `child` when its standard input closes, which happens when Typo ends.
+    watcher: Option<Child>,
+    endpoint: Endpoint,
+}
+
+enum State {
+    Idle,
+    /// Started by this process.
+    Own(Own),
+    /// Started by another Typo.
+    Shared { pid: u32, endpoint: Endpoint },
+    /// Started by the user, on the default port and with the user's token.
+    External,
+}
+
+static STATE: Mutex<State> = Mutex::new(State::Idle);
+static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+static BALANCE: Mutex<Option<Balance>> = Mutex::new(None);
+
+/// Money in the wallet and money that is locked in deposits, in micro-USDC.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Balance {
+    pub free: u64,
+    pub locked: u64,
+}
+
+pub(crate) fn balance() -> Option<Balance> {
+    *BALANCE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Why the proxy could not start last time.
+pub(crate) fn problem() -> Option<String> {
+    PROBLEM.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The proxy to ask about status and proofs, without starting one.
+pub(crate) fn current() -> Endpoint {
+    if timp::manages(&timp::base_url())
+        && let Ok(dir) = wallet_dir()
+        && let Some((_, endpoint)) = recorded(&dir)
+    {
+        return endpoint;
+    }
+    Endpoint { url: timp::base_url(), token: timp::api_key() }
+}
+
+/// Return a proxy that runs and accepts the returned token. Start one if there is none.
+pub(crate) fn ensure(token: &str, cancel: &Cancellation) -> Result<Endpoint, Error> {
+    let mut state = loop {
+        match STATE.try_lock() {
+            Ok(state) => break state,
+            Err(TryLockError::Poisoned(state)) => break state.into_inner(),
+            Err(TryLockError::WouldBlock) => pause(cancel)?,
+        }
+    };
+    let result = ensure_locked(&mut state, token, cancel);
+    if !cancel.aborted() {
+        *PROBLEM.lock().unwrap_or_else(|e| e.into_inner()) = result.as_ref().err().map(ToString::to_string);
+    }
+    result
+}
+
+fn pause(cancel: &Cancellation) -> Result<(), Error> {
+    if cancel.aborted() {
+        return Err("Request aborted".into());
+    }
+    std::thread::sleep(POLL);
+    Ok(())
+}
+
+fn ensure_locked(
+    state: &mut MutexGuard<'_, State>,
+    token: &str,
+    cancel: &Cancellation,
+) -> Result<Endpoint, Error> {
+    match &mut **state {
+        State::Own(own) => {
+            if matches!(own.child.try_wait(), Ok(None)) {
+                return Ok(own.endpoint.clone());
+            }
+        }
+        State::Shared { pid, endpoint } if alive(*pid) => return Ok(endpoint.clone()),
+        _ => {}
+    }
+    if token != timp::DEFAULT_API_KEY {
+        if accepts(timp::DEFAULT_PROXY_URL, token) {
+            **state = State::External;
+            return Ok(Endpoint { url: timp::DEFAULT_PROXY_URL.into(), token: token.into() });
+        }
+        // It may use another wallet file, which alone knows what is already paid.
+        if matches!(**state, State::External) {
+            return Err(format!("{FINAL}the proxy that you started at {} does not answer any more. Start it again.", timp::DEFAULT_PROXY_URL).into());
+        }
+    }
+    if let State::Own(own) = std::mem::replace(&mut **state, State::Idle) {
+        own.stop();
+    }
+    let dir = wallet_dir()?;
+    let key = dir.join("wallet.key");
+    let has_key = key.is_file();
+    if !has_key && !is_set("TIMP_BUYER_PRIVATE_KEY") {
+        return Err(format!("{FINAL}there is no wallet yet. Create one with `typo timp setup` or /timp fund, then add USDC and a little ETH.").into());
+    }
+    std::fs::create_dir_all(&dir)?;
+    // Two Typos that start together share one proxy.
+    let _lock = loop {
+        if let Some(lock) = crate::fsutil::lock(&dir.join("up.lock"), false)? {
+            break lock;
+        }
+        pause(cancel)?;
+    };
+    if let Some((pid, endpoint)) = recorded(&dir)
+        && accepts(&endpoint.url, &endpoint.token)
+    {
+        **state = State::Shared { pid, endpoint: endpoint.clone() };
+        return Ok(endpoint);
+    }
+    let own = start(&dir, has_key.then_some(key.as_path()), cancel)?;
+    let endpoint = own.endpoint.clone();
+    **state = State::Own(own);
+    Ok(endpoint)
+}
+
+/// Stop the proxy if this process started it.
+pub(crate) fn stop() {
+    // A start in progress holds the lock. Its watcher ends it together with Typo.
+    let Ok(mut state) = STATE.try_lock() else { return };
+    if let State::Own(own) = std::mem::replace(&mut *state, State::Idle) {
+        own.stop();
+    }
+}
+
+impl Own {
+    fn stop(mut self) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            // Its process number may already belong to another program.
+            if let Some(mut watcher) = self.watcher.take() {
+                let _ = watcher.kill();
+                let _ = watcher.wait();
+            }
+        } else if let Some(mut watcher) = self.watcher.take() {
+            drop(watcher.stdin.take());
+        } else {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn is_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // A process of another user does not count.
+    i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+}
+
+#[cfg(not(unix))]
+fn alive(_pid: u32) -> bool {
+    true
+}
+
+/// The proxy that a Typo on this computer started last, if its process still runs.
+fn recorded(dir: &Path) -> Option<(u32, Endpoint)> {
+    let record = json::parse(&std::fs::read_to_string(dir.join("up.json")).ok()?).ok()?;
+    let pid = record["pid"].as_u32().filter(|pid| alive(*pid))?;
+    let port = record["port"].as_u16()?;
+    let token = record["token"].as_str()?.to_owned();
+    Some((pid, Endpoint { url: format!("http://127.0.0.1:{port}/v1"), token }))
+}
+
+/// Is this a TIMP proxy that accepts `token`? It must also refuse a wrong token, so that a
+/// program that accepts everything does not get prompts. Neither question costs anything.
+fn accepts(url: &str, token: &str) -> bool {
+    let status = |token: &str| {
+        http_get_json_auth(&format!("{url}/token-check"), Some(token), 3).map(|(status, _, _)| status).ok()
+    };
+    random_token().is_ok_and(|wrong| status(&wrong) == Some(401)) && status(token) == Some(404)
+}
+
+fn random_token() -> Result<String, Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|e| format!("Failed to generate a random token: {e}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// `timp` next to `TIMP_PYTHON`, on the `PATH`, or where the TIMP setup script puts it.
+fn find_timp() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "timp.exe" } else { "timp" };
+    let beside_python = std::env::var_os("TIMP_PYTHON").map(|python| PathBuf::from(python).with_file_name(name));
+    let on_path = std::env::var_os("PATH").into_iter()
+        .flat_map(|path| std::env::split_paths(&path).map(|dir| dir.join(name)).collect::<Vec<_>>());
+    let venv = if cfg!(windows) { ".venv/Scripts" } else { ".venv/bin" };
+    let installed = crate::path_input::home_dir()
+        .map(|home| home.join(".timp-demo/protocol").join(venv).join(name));
+    beside_python.into_iter().chain(on_path).chain(installed)
+        .find(|path| path.is_absolute() && path.is_file())
+}
+
+fn start(dir: &Path, key: Option<&Path>, cancel: &Cancellation) -> Result<Own, Error> {
+    let program = find_timp().ok_or_else(|| format!(
+        "{FINAL}the `timp` program is not installed. Install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol, or set TIMP_PYTHON to the Python that has it."
+    ))?;
+    if !["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"].into_iter().any(is_set) {
+        return Err(format!(
+            "{FINAL}no provider is set. Set TIMP_MARKET_ADDRESS and TIMP_MARKET_POLICY for the open market, or TIMP_REGISTRY_URL or TIMP_PROVIDERS."
+        ).into());
+    }
+    let token = random_token()?;
+    let token_file = dir.join("up.token");
+    crate::fsutil::write_private(&token_file, token.as_bytes())?;
+    let mut command = crate::process_env::command(&program);
+    // Port 0 lets the system choose a free port.
+    command.args(["up", "--host", "127.0.0.1", "--port", "0", "--bearer-token-file"]).arg(&token_file);
+    if let Some(key) = key {
+        command.arg("--private-key-file").arg(key);
+    }
+    // Secrets stay out of the arguments, and the address of the blockchain node can hold one.
+    if !is_set("TIMP_RPC_URL") {
+        command.env("TIMP_RPC_URL", timp::DEFAULT_RPC_URL);
+    }
+    if !is_set("TIMP_CONTRACT_ADDRESS") && !is_set("TIMP_MARKET_ADDRESS") {
+        command.env("TIMP_CONTRACT_ADDRESS", timp::BASE_SEPOLIA_DELIVERY_CHANNEL);
+    }
+    command
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONSTARTUP")
+        .env_remove("TIMP_PROXY_TOKEN")
+        // No web page may use a proxy that Typo starts.
+        .env_remove("TIMP_PROXY_ALLOW_ORIGIN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Ctrl+C in the terminal must not end the proxy before the answer that it pays for.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(|e| format!("{FINAL}could not start {}: {e}", program.display()))?;
+    let (ready, port) = mpsc::channel();
+    let stdout = child.stdout.take().ok_or("Missing timp output")?;
+    let stderr = child.stderr.take().ok_or("Missing timp output")?;
+    std::thread::spawn(move || {
+        // Read to the end, or the proxy would block on a full pipe.
+        for line in std::io::BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+            if let Some(url) = String::from_utf8_lossy(&line).trim().strip_prefix("export OPENAI_BASE_URL=") {
+                let _ = ready.send(url.to_owned());
+            }
+        }
+    });
+    let errors = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut stderr = stderr;
+        let _ = (&mut stderr).take(16 * 1024).read_to_end(&mut kept);
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        kept
+    });
+    let mut own = Own {
+        watcher: watch(child.id())?,
+        child,
+        endpoint: Endpoint { url: String::new(), token },
+    };
+    let deadline = Instant::now() + START_LIMIT;
+    let failed = loop {
+        if let Ok(url) = port.try_recv() {
+            own.endpoint.url = url;
+            break None;
+        }
+        if let Some(status) = own.child.try_wait()? {
+            break Some(status);
+        }
+        if cancel.aborted() || Instant::now() >= deadline {
+            own.stop();
+            return Err(if cancel.aborted() {
+                "Request aborted".into()
+            } else {
+                format!("{FINAL}`timp up` was not ready after {} seconds.", START_LIMIT.as_secs()).into()
+            });
+        }
+        std::thread::sleep(POLL);
+    };
+    if let Some(status) = failed {
+        own.stop();
+        let errors = errors.join().unwrap_or_default();
+        return Err(format!("{FINAL}{}", start_error(&String::from_utf8_lossy(&errors), status.code())).into());
+    }
+    let port = own.endpoint.url.strip_suffix("/v1").and_then(|url| url.rsplit(':').next())
+        .and_then(|port| port.parse::<u16>().ok()).filter(|port| *port != 0);
+    let Some(port) = port else {
+        own.stop();
+        return Err(format!("{FINAL}{} did not name its port. Typo needs {NEEDS}.", program.display()).into());
+    };
+    own.endpoint.url = format!("http://127.0.0.1:{port}/v1");
+    let record = object! {pid: own.child.id(), port: port, token: own.endpoint.token.as_str()};
+    crate::fsutil::write_private(&dir.join("up.json"), record.dump().as_bytes())?;
+    Ok(own)
+}
+
+fn start_error(stderr: &str, code: Option<i32>) -> String {
+    let last = stderr.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or("it gave no reason");
+    let last = timp::redact_node(last);
+    // argparse ends with 2 when it does not know a command or an option.
+    if code == Some(2) {
+        return format!("the installed `timp` is too old. Typo needs {NEEDS}. ({last})");
+    }
+    format!("`timp up` did not start: {}", last.strip_prefix("error: ").unwrap_or(&last))
+}
+
+/// Start the process that stops the proxy when Typo ends, also when Typo is killed.
+#[cfg(unix)]
+fn watch(pid: u32) -> Result<Option<Child>, Error> {
+    const SCRIPT: &str = r#"read -r _
+kill -s TERM -- "-$1" 2>/dev/null
+n=0
+while [ "$n" -lt 50 ] && kill -s 0 -- "-$1" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
+kill -s KILL -- "-$1" 2>/dev/null"#;
+    let mut command = crate::process_env::command("/bin/sh");
+    command.args(["-c", SCRIPT, "sh", &pid.to_string()])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    match command.spawn() {
+        Ok(child) => Ok(Some(child)),
+        Err(error) => {
+            if let Some(pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            }
+            Err(error.into())
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn watch(_pid: u32) -> Result<Option<Child>, Error> {
+    Ok(None)
+}
+
+/// Read the balance in the background. The footer shows it when it arrives.
+pub(crate) fn refresh_balance(endpoint: &Endpoint) {
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let sequence = LATEST.fetch_add(1, Ordering::AcqRel) + 1;
+    let endpoint = endpoint.clone();
+    let _ = std::thread::Builder::new().name("timp-balance".into()).spawn(move || {
+        let root = endpoint.url.strip_suffix("/v1").unwrap_or(&endpoint.url);
+        let answer = http_get_json_auth(&format!("{root}/healthz"), Some(&endpoint.token), 30);
+        let balance = answer.ok().and_then(|(_, health, _)| parse_balance(&health));
+        // A slow answer must not replace a newer one.
+        if LATEST.load(Ordering::Acquire) == sequence {
+            *BALANCE.lock().unwrap_or_else(|e| e.into_inner()) = balance;
+        }
+    });
+}
+
+fn parse_balance(health: &Value) -> Option<Balance> {
+    let wallet = &health["wallet"];
+    Some(Balance {
+        free: wallet["usdc_balance_micro"].as_u64()?,
+        locked: wallet["total_remaining_micro_usdc"].as_u64().unwrap_or(0),
+    })
+}
+
+/// Start the proxy in the background when TIMP is chosen, so that the first answer does not wait
+/// for it and the footer shows the balance.
+pub(crate) fn warm(connection: &crate::connection::Connection) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let connection = connection.clone();
+    let _ = std::thread::Builder::new().name("timp-start".into()).spawn(move || {
+        if let Ok(endpoint) = connection.timp_endpoint(&Cancellation::default()) {
+            refresh_balance(&endpoint);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_errors_say_what_is_missing() {
+        let old = start_error("usage: timp [-h]\ntimp: error: unrecognized arguments: --host 127.0.0.1\n", Some(2));
+        assert!(old.contains("too old") && old.contains(NEEDS), "{old}");
+        let node = start_error("Traceback\nerror: cannot reach https://user:pw@node.example/v2/SECRET\n", Some(1));
+        assert_eq!(node, "`timp up` did not start: cannot reach https://node.example");
+    }
+
+    #[test]
+    fn balance_needs_an_accepted_token() {
+        let health = object! {status: "ok", wallet: {usdc_balance_micro: 4_980_000, total_remaining_micro_usdc: 20_000}};
+        assert_eq!(parse_balance(&health), Some(Balance { free: 4_980_000, locked: 20_000 }));
+        assert_eq!(parse_balance(&object! {status: "ok"}), None);
+    }
+}

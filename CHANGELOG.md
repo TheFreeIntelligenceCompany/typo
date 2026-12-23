@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **TIMP starts by itself.** Choose the TIMP provider and Typo starts `timp up` with a free port and a new random token, and stops it when Typo ends. If `timp`, the wallet, money or a provider is missing, Typo says which.
+- **The footer shows real TIMP costs:** the last answer, the session total and the wallet balance.
+- **TIMP requests are not paid twice.** A repeated request keeps its `Idempotency-Key`, and Typo does not repeat a request that the proxy marks as possibly paid.
+- **Fixed: the agent's tools cannot read the TIMP wallet files** or run `typo timp withdraw`.
+
 ## 0.1.26
 
 - **New: `/panel`, one screen to see and control everything.** Open it with `/panel`, `Ctrl+R` or `typo panel`, also while Typo is answering. It shows what needs you and what is running, your agents, git changes (read diffs, stage, commit), scheduled prompts, MCP servers, skills and permissions. Use the keys at the bottom or the mouse. `Esc` returns to the chat with your unsent message intact.

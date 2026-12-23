@@ -166,6 +166,7 @@ mod terminal_image;
 mod terminal_palette;
 mod thinking;
 mod timp;
+mod timp_proxy;
 mod timp_command;
 mod tool_arguments;
 mod tool_history;
@@ -793,6 +794,7 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
+    timp_proxy::stop();
     match result {
         Ok(code) => code,
         Err(e) => {

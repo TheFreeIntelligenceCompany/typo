@@ -43,6 +43,7 @@ struct Live {
     /// The newest reply's context size and cache hit rate.
     context: Option<u64>,
     cache_hit: Option<f64>,
+    timp_charge: Option<u64>,
 }
 static LIVE: std::sync::LazyLock<std::sync::Mutex<Live>> = std::sync::LazyLock::new(std::sync::Mutex::default);
 
@@ -60,6 +61,7 @@ pub(crate) fn observe(event: &Value) {
     live.totals.add(usage);
     if message["role"] == "assistant" {
         live.cache_hit = cache_hit(usage);
+        live.timp_charge = usage["timpCharge"].as_u64().or(live.timp_charge);
         live.context = usage["totalTokens"].as_u64().filter(|n| *n > 0).or(live.context);
     }
 }
@@ -122,12 +124,33 @@ impl Price {
     }
 }
 
+/// `Answer $0.000412 · Total $0.001 · Balance $4.98 + $0.02 deposited USDC`
+fn timp_stats(answer: Option<u64>, total: f64, balance: Option<crate::timp_proxy::Balance>, problem: bool) -> String {
+    use crate::timp::format_usdc;
+    let mut parts = Vec::new();
+    if let Some(answer) = answer {
+        parts.push(format!("Answer ${}", format_usdc(answer)));
+    }
+    parts.push(format!("Total ${}", format_usdc((total * 1e6).round() as u64)));
+    if let Some(balance) = balance {
+        let locked = if balance.locked > 0 { format!(" + ${} deposited", format_usdc(balance.locked)) } else { String::new() };
+        parts.push(format!("Balance ${}{locked}", format_usdc(balance.free)));
+    }
+    let mut text = format!("{} USDC", parts.join(" · "));
+    if problem {
+        text.push_str(" · not ready, see /timp");
+    }
+    text
+}
+
 pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
     git: Git,
     session_name: Option<String>,
     totals: Totals,
+    /// What TIMP charged for the newest answer, in micro-USDC.
+    timp_charge: Option<u64>,
     latest_cache_hit: Option<f64>,
     context_available: bool,
     context_percent: Option<f64>,
@@ -150,8 +173,11 @@ pub(crate) struct Footer {
     /// Built from a session: also count what the running turn adds.
     live: bool,
     /// What the drawn rows count, to tell when they are out of date.
-    shown: (u64, u64),
+    shown: Shown,
 }
+
+/// Tokens, cost, and the TIMP balance or the lack of a proxy.
+type Shown = (u64, u64, Option<crate::timp_proxy::Balance>, bool);
 
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -331,6 +357,7 @@ impl Footer {
         let session = agent.session.as_ref();
         let mut totals = Totals::default();
         let mut latest_cache_hit = None;
+        let mut timp_charge = None;
         if let Some(session) = session {
             for entry in &session.transcript {
                 let message = &entry["message"];
@@ -340,6 +367,7 @@ impl Footer {
                         let usage = &message["usage"];
                         totals.add(usage);
                         latest_cache_hit = cache_hit(usage);
+                        timp_charge = usage["timpCharge"].as_u64().or(timp_charge);
                     }
                     Some("message") if message["role"] == "toolResult" => {
                         if message["usage"].is_object() {
@@ -357,6 +385,11 @@ impl Footer {
         }
 
         let connection = agent.connection.as_ref();
+        if let Some(connection) = connection.filter(|c| c.provider == crate::timp::ID)
+            && !crate::resources::offline(agent.args.offline)
+        {
+            crate::timp_proxy::warm(connection);
+        }
         let selected = connection.map(|connection| {
             model(
                 &connection.descriptor,
@@ -444,6 +477,7 @@ impl Footer {
             git: Git::load(&cwd),
             session_name: session.and_then(|session| session.name().map(str::to_owned)),
             totals,
+            timp_charge,
             latest_cache_hit,
             context_available,
             context_percent,
@@ -466,7 +500,7 @@ impl Footer {
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
             live: true,
-            shown: (0, 0),
+            shown: Shown::default(),
         };
         footer.shown = footer.spent_key();
         footer.update_status_line(agent);
@@ -526,9 +560,18 @@ impl Footer {
         changed
     }
 
-    fn spent_key(&self) -> (u64, u64) {
+    fn is_timp(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.provider == crate::timp::ID)
+    }
+
+    fn spent_key(&self) -> Shown {
         let spent = self.spent().1;
-        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits())
+        let (balance, problem) = if self.is_timp() {
+            (crate::timp_proxy::balance(), crate::timp_proxy::problem().is_some())
+        } else {
+            (None, false)
+        };
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), balance, problem)
     }
 
     /// This turn so far, and the session's totals with it and with running agents.
@@ -592,16 +635,13 @@ impl Footer {
         {
             stats.push(format!("CH{rate:.1}%"));
         }
-        let is_timp = self
-            .model
-            .as_ref()
-            .is_some_and(|m| m.provider == crate::timp::ID);
-        if is_timp {
-            if totals.cost < 0.01 {
-                stats.push(format!("Cost: ${:.4} USDC", totals.cost));
-            } else {
-                stats.push(format!("Cost: ${:.3} USDC", totals.cost));
-            }
+        if self.is_timp() {
+            stats.push(timp_stats(
+                live.timp_charge.or(self.timp_charge),
+                totals.cost,
+                crate::timp_proxy::balance(),
+                crate::timp_proxy::problem().is_some(),
+            ));
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
@@ -1096,6 +1136,7 @@ mod tests {
                 cache_write: 50,
                 cost: 0.12,
             },
+            timp_charge: None,
             latest_cache_hit: Some(25.),
             context_available: true,
             context_percent: Some(11.),
@@ -1119,8 +1160,24 @@ mod tests {
             status_line: None,
             custom: Vec::new(),
             live: false,
-            shown: (0, 0),
+            shown: Shown::default(),
         }
+    }
+
+    #[test]
+    fn timp_shows_the_answer_the_total_and_the_balance() {
+        let balance = crate::timp_proxy::Balance { free: 4_980_000, locked: 20_000 };
+        assert_eq!(
+            timp_stats(Some(412), 0.001, Some(balance), false),
+            "Answer $0.000412 · Total $0.001 · Balance $4.98 + $0.02 deposited USDC"
+        );
+        assert_eq!(timp_stats(None, 0., None, true), "Total $0.00 USDC · not ready, see /timp");
+        let mut footer = sample();
+        footer.model.as_mut().unwrap().provider = crate::timp::ID.into();
+        footer.timp_charge = Some(412);
+        footer.totals.cost = 0.000412;
+        let line = &plain(&footer, 160)[1];
+        assert!(line.contains("Answer $0.000412 · Total $0.000412"), "{line}");
     }
 
     fn plain(footer: &Footer, width: usize) -> Vec<String> {

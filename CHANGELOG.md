@@ -9,7 +9,7 @@
   - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
   - Choosing **Anthropic / Claude** offers your Claude subscription (through Claude Code) or an API key.
-- **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
+- **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.

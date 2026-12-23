@@ -334,7 +334,7 @@ fn subagent_definition() -> Value {
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
                     }
                 }
             }
@@ -2820,6 +2820,16 @@ impl SubagentManager {
                 self.release_tree_spawn();
                 return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
             }
+            // A child reads project rules and hooks from its own folder only, so moving it
+            // would leave this project's behind.
+            if self.project_files_trusted.load(Ordering::Relaxed)
+                && has_project_rules(&self.cwd)
+                && candidate.canonicalize().ok() != self.cwd.canonicalize().ok()
+            {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err("Subagent cwd is not available here: this project has permission rules or hooks, which a child in another folder would not apply. Leave `cwd` out and name the folder in the task.".into());
+            }
             candidate
         } else {
             self.cwd.clone()
@@ -4691,6 +4701,12 @@ fn stop_when_parent_exits() {
     });
 }
 
+/// Whether the project adds rules or hooks that a child only picks up when it starts in `cwd`.
+fn has_project_rules(cwd: &Path) -> bool {
+    cwd.join(".pi/permissions.json").is_file()
+        || crate::resources::runtime_settings(&cwd.join(".pi"))["hooks"].entries().next().is_some()
+}
+
 // Preserve explicit exclusions, including when the parent or agent has no
 // ordinary tools. A group member cannot delegate its task to another group.
 fn child_coordination_tools(
@@ -4859,6 +4875,36 @@ mod tests {
         let ended = (0..100).any(|_| mgr.running_count() == 0 || { std::thread::sleep(Duration::from_millis(20)); false });
         assert!(ended, "the dead child still holds a slot");
         assert_eq!(mgr.records.lock().unwrap()[0].status, SubagentStatus::Failed);
+    }
+
+    #[test]
+    fn a_child_cannot_be_moved_away_from_the_projects_rules() {
+        use super::*;
+        let root = std::env::temp_dir().join(format!("typo-sa-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".pi/permissions.json"), r#"{"deny":[{"tool":"bash","command":"git push*"}]}"#).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), root.clone(), "sess-cwd".into(), None).unwrap();
+        mgr.set_project_files_trusted(true);
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "none".into(),
+            thinking: None,
+            service_tier: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
+        };
+        for elsewhere in ["src", "..", "/"] {
+            let args = object! { task: "push", cwd: elsewhere };
+            let refused = mgr.execute_subagent(&args, &["bash".to_owned()], &inherited, &Cancellation::default(), |_| {});
+            assert!(refused.is_err_and(|e| e.to_string().contains("permission rules")), "{elsewhere}");
+        }
+        assert_eq!(mgr.running_count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

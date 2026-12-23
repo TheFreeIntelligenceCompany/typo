@@ -72,16 +72,33 @@ pub(crate) fn read_auth_config(
     auth_config(dir)
 }
 
+/// Read a configuration file that a project may supply. A link to a device or an
+/// enormous file must not exhaust memory.
+fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(std::io::Error::other(format!(
+            "{} is not a regular file under {} MiB",
+            path.display(),
+            LIMIT >> 20
+        )));
+    }
+    fs::read(path)
+}
+
 pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
     let path = dir.join(name);
     if name == "models.json" {
         return crate::model_config::load(&path);
     }
-    let contents = if name == "settings.json" {
-        fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    } else {
-        fs::read_to_string(&path)
-    };
+    let contents = read_regular(&path).and_then(|bytes| {
+        if name == "settings.json" {
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        } else {
+            String::from_utf8(bytes).map_err(std::io::Error::other)
+        }
+    });
     match contents {
         Ok(text) if name == "settings.json" && text.is_empty() => Ok(Value::new_object()),
         Ok(text) => {
@@ -1069,7 +1086,7 @@ fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     let project = cwd.join(".pi");
     let count_dir = |name: &str| fs::read_dir(project.join(name)).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
-    let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
+    let read = |name: &str| read_regular(&project.join(name)).ok().and_then(|t| json::parse(&String::from_utf8(t).ok()?).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
     // Read exactly as the loader does. A file it rejects is skipped at load time (see

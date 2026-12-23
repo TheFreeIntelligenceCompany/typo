@@ -265,3 +265,41 @@ fn a_timeout_under_a_second_is_refused() {
     let env = Env::new("short");
     assert!(!env.typo(&["add", "1h", "x", "--timeout", "500ms"]).status.success());
 }
+
+#[test]
+fn interrupting_a_run_stops_the_headless_typo_it_started() {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new("interrupt");
+    // The hook's parent is the headless typo, whose id it writes down before waiting.
+    let pid_file = env.dir.join("headless.pid");
+    let script = env.dir.join("block.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho $PPID > {}\ncat >/dev/null\nsleep 60\nexit 2\n", pid_file.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(env.dir.join("agent/settings.json"), format!(r#"{{"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"command":"{}"}}]}}]}}}}"#, script.display())).unwrap();
+    env.out(&["add", "1h", "slow", "--name", "slow"]);
+    let mut run = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["cron", "run", "slow"])
+        .current_dir(env.dir.join("work"))
+        .env("TYPO_AGENT_DIR", env.dir.join("agent"))
+        .env("HOME", &env.dir)
+        .env("TYPO_OFFLINE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = |done: &mut dyn FnMut() -> bool| {
+        (0..300).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(100)); false })
+    };
+    let mut headless = None;
+    assert!(wait(&mut || {
+        headless = std::fs::read_to_string(&pid_file).ok().and_then(|t| t.trim().parse().ok()).and_then(Pid::from_raw);
+        headless.is_some()
+    }));
+    let headless = headless.unwrap();
+    kill_process(Pid::from_child(&run), Signal::INT).unwrap();
+    assert!(wait(&mut || run.try_wait().unwrap().is_some()), "the run ends");
+    let stopped = wait(&mut || test_kill_process(headless).is_err());
+    let _ = kill_process(headless, Signal::KILL);
+    assert!(stopped, "the headless run was left behind");
+}

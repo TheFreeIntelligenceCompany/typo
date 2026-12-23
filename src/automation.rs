@@ -377,6 +377,57 @@ fn log_name(started_ms: u64) -> String {
     format!("{}-{:03}.log", crate::clock::file_stamp(started_ms), started_ms % 1000)
 }
 
+/// Headless runs this process is waiting on. Each has its own process group, so a Ctrl-C or a
+/// stop request reaches only this process, which has to pass it on.
+#[cfg(unix)]
+mod interrupt {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    use std::sync::{Mutex, Once, atomic::{AtomicBool, Ordering}};
+    use std::{thread, time::{Duration, Instant}};
+
+    static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
+    pub(super) static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) struct Guard(Pid);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|pid| *pid != self.0);
+        }
+    }
+
+    /// Stop `child`'s group if this process is interrupted while the guard lives.
+    pub(super) fn guard(child: &std::process::Child) -> Guard {
+        static WATCH: Once = Once::new();
+        WATCH.call_once(|| {
+            use signal_hook::consts::{SIGINT, SIGTERM};
+            let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else { return };
+            thread::spawn(move || {
+                if let Some(signal) = signals.forever().next() {
+                    REQUESTED.store(true, Ordering::SeqCst);
+                    let groups = RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::TERM);
+                    }
+                    let grace = Instant::now() + Duration::from_secs(10);
+                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()) && Instant::now() < grace {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::KILL);
+                    }
+                    // Long enough for the run's result to be recorded.
+                    thread::sleep(Duration::from_millis(500));
+                    let _ = signal_hook::low_level::emulate_default_handler(signal);
+                }
+            });
+        });
+        let pid = Pid::from_child(child);
+        RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pid);
+        Guard(pid)
+    }
+}
+
 /// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it
 /// survives the parent. A run of the same key that is still going makes this one a skip.
 pub(crate) fn execute(spec: &RunSpec) -> Result<RunRecord, Error> {
@@ -423,6 +474,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let started = Instant::now();
     let mut child = command.spawn().map_err(|e| format!("Could not start typo: {e}"))?;
+    #[cfg(unix)]
+    let _interrupt = interrupt::guard(&child);
     if let Some(mut stdin) = child.stdin.take() {
         let prompt = spec.prompt.clone();
         thread::spawn(move || {
@@ -459,6 +512,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
             None => thread::sleep(Duration::from_millis(100)),
         }
     };
+    #[cfg(unix)]
+    let status = if interrupt::REQUESTED.load(std::sync::atomic::Ordering::SeqCst) { "interrupted".to_owned() } else { status };
     let duration_ms = started.elapsed().as_millis() as u64;
     writeln!(log, "\n# {status} · {:.1}s", duration_ms as f64 / 1000.0)?;
     Ok(RunRecord { status, exit_code, duration_ms, log: log_path })

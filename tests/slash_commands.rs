@@ -117,7 +117,8 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"External coding agents")
         buf.clear()
         os.write(m, b"\x1b[27;1:1u")
-        wait_for(b"no-model")
+        # Only what the dialog covered is painted again, so wait for the chat behind it.
+        wait_for(b"Run bash command")
         os.write(m, b"/provider custom\r")
         wait_for(b"Add a provider")
         os.write(m, b"ollama\r")  # a local server is not asked for a key
@@ -132,7 +133,8 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/settings\r")
         wait_for(b"Settings")
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[27;1:1u")
-        wait_for(b"Welcome to Typo!")
+        # What was printed before it is still there.
+        wait_for(b"Saved Ollama.")
 
         # /clear resets session cleanly
         buf.clear()

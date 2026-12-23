@@ -473,6 +473,7 @@ fn key_prompt(
     issue: &str,
     raw: &mut String,
     name: &str,
+    offline: bool,
 ) -> Result<Answer, Error> {
     let can_reuse = saved.key(ep).is_some();
     let replacing = saved.auth["key"].is_string() || can_reuse;
@@ -486,8 +487,10 @@ fn key_prompt(
         "Leave blank to use the configured key."
     } else if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
+    } else if offline {
+        "Paste your key. You are offline, so it is not checked."
     } else {
-        "Paste your key. Typo checks it before saving."
+        "Paste your key. Typo tries it first. If the server does not answer, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
@@ -614,7 +617,7 @@ fn choose(
             add("Change its name, address or format", Edit);
         }
     } else if action != Action::Models {
-        add("Save without a model", Save);
+        add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
     }
     loop {
         let Some(index) = select_provider(&title, &options, "")? else {
@@ -794,7 +797,7 @@ fn attempt(
         saved.can_edit()?;
         let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
-            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name)? {
+            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {

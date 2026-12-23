@@ -121,7 +121,12 @@ pub(super) fn read_checked_key(
     offline: bool,
 ) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
-    let mut subtitle = if endpoint.is_some() { "Paste your key. Typo checks it before saving." } else { "Paste your key." }.to_owned();
+    let mut subtitle = if endpoint.is_some() {
+        "Paste your key. Typo checks it first. If there is no answer, it is saved unchecked."
+    } else {
+        "Paste your key."
+    }
+    .to_owned();
     if let Some(page) = crate::provider_names::key_page(provider) {
         subtitle.push_str(&format!("\nNo key yet? Make one at {page}."));
     }

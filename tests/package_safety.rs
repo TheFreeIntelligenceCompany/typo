@@ -170,3 +170,15 @@ fn a_byte_order_mark_does_not_discard_the_package_manifest() {
     assert!(names.iter().any(|n| n == "from-manifest"), "{names:?}");
 }
 
+#[test]
+fn an_unfetchable_package_can_still_be_removed() {
+    let f = Fixture::new("remove-unfetchable");
+    f.write("agent/settings.json", "{\"packages\":[\"git:localhost/o/gone\"]}");
+    f.write("gitconfig", "[url \"file:///nowhere\"]\n\tinsteadOf = https://localhost/o/gone\n");
+    f.write("work/.pi/skills/s/SKILL.md", "---\nname: s\ndescription: s\n---\n");
+    let out = f.typo().args(["remove", "git:localhost/o/gone"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let settings = fs::read_to_string(f.path("agent/settings.json")).unwrap();
+    assert!(!settings.contains("gone"), "{settings}");
+}
+

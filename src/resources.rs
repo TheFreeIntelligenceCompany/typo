@@ -1449,7 +1449,7 @@ impl Resources {
             && has_resources
             && let Some(args) = args
         {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
             crate::extensions::Extensions::project_trust(&mut resources, args, interactive)?
         } else {
             None
@@ -1488,7 +1488,7 @@ impl Resources {
         }
         crate::terminal_image::configure_from_settings(resources.setting("terminal"));
         if activate_packages && let Some(args) = args {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
         }
         Ok(resources)
     }

@@ -250,9 +250,9 @@ pub fn run(arguments: Vec<String>) -> Result<ExitCode, Error> {
         let mut global = Resources::load(&cwd, Some(false))?;
         let mut preparation = crate::package_startup::Preparation::default();
         let args = typo::Args::default();
-        preparation.run(&mut global, &args)?;
+        preparation.run(&mut global, &args, false)?;
         resources.unavailable_packages = global.unavailable_packages.clone();
-        preparation.run(&mut resources, &args)?;
+        preparation.run(&mut resources, &args, false)?;
         select(&resources, list(&global), local)?;
     }
     #[cfg(not(any(unix, windows)))]

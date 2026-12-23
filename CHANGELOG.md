@@ -12,6 +12,7 @@
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**
+- **Screens line up and read in full.** At 60 columns the delete-session warning, the theme descriptions and the provider list are no longer cut. Long folder paths keep their end. Model prices line up in columns. The session tree shows a failed reply as a sentence instead of raw JSON. The first-run colour screen is now called Theme. The light theme's faint text and `!` commands are darker.
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
 - **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**

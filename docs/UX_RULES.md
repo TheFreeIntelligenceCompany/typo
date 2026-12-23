@@ -27,3 +27,7 @@ They come from watching first-time users (December 2026). Check a new or changed
     and `(n/m)` appears only when the list does not fit. Steps are written `Step 1 of 2`.
 12. **Results name the thing and end with a period.** `Removed Groq.` Titles use sentence case, with the
     subject after ` · `: `API key · Groq`. Switches read `on` and `off`.
+13. **One layout.** Header rows (explanation, tabs, search), one blank row, then the list; extra keys
+    and status below. Text a person must read to decide wraps and is never cut. A long path loses its
+    start, so the folder's name stays. Every text field starts with `›`. Text has a contrast of at
+    least 4.5 in every bundled theme. Check at 60x18, 80x24, 100x30 and 120x36.

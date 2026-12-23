@@ -1732,7 +1732,15 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
             .iter()
             .filter(|key| **key != "action" || arguments["action"] != "start")
             .filter_map(|key| arguments[*key].as_str())
-            .map(|text| printable(text.lines().next().unwrap_or("")))
+            .map(|text| {
+                // Say that more runs than the one line shown.
+                let more = match text.lines().count().saturating_sub(1) {
+                    0 => String::new(),
+                    1 => " … +1 line".to_owned(),
+                    n => format!(" … +{n} lines"),
+                };
+                crate::interactive::strip_ansi_and_controls(text.lines().next().unwrap_or(""), false) + &more
+            })
             .collect::<Vec<_>>()
             .join(" ");
     }
@@ -4163,5 +4171,16 @@ mod saved_blocks_tests {
             saved_blocks(&json::object! {role:"toolResult"}, false),
             Some((Block::Tool, Block::Tool))
         );
+    }
+}
+
+#[cfg(test)]
+mod background_header_tests {
+    #[test]
+    fn a_background_command_says_that_more_lines_run() {
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo ok\nrm -rf x"});
+        assert!(header.contains("echo ok … +1 line"), "{header}");
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo \u{202e}ko"});
+        assert!(!header.contains('\u{202e}'), "{header:?}");
     }
 }

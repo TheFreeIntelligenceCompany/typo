@@ -183,6 +183,8 @@ impl TodoList {
 
     pub(crate) fn remember_before_goal(&mut self) {
         self.before_goal = self.items.iter().map(|item| item.title.clone()).collect();
+        // A new goal replaces the notice about an old one, which would read as cancelling it.
+        self.cancelled_goal = None;
     }
 
     /// What to tell the model about a cancelled goal, once.
@@ -197,7 +199,11 @@ impl TodoList {
         for item in &self.items {
             let _ = arr.push(item.to_json());
         }
-        object! { items: arr }
+        let mut json = object! { items: arr };
+        if let Some(goal) = &self.cancelled_goal {
+            json["cancelledGoal"] = goal.as_str().into();
+        }
+        json
     }
 
     pub fn restore_from_entries<'a>(&mut self, entries: impl Iterator<Item = &'a Value>) {
@@ -214,6 +220,7 @@ impl TodoList {
         let Some(data) = latest else {
             return;
         };
+        self.cancelled_goal = data["cancelledGoal"].as_str().map(str::to_owned);
         for raw in data["items"].members() {
             let fallback = format!("t{}", self.items.len() + 1);
             if let Ok(item) = TodoItem::from_json(raw, fallback) {
@@ -1690,5 +1697,32 @@ mod tests {
             "{id_types:?}"
         );
         assert_eq!(props["text"]["type"], "string");
+    }
+}
+
+#[cfg(test)]
+mod cancelled_goal_tests {
+    use super::*;
+
+    fn cancelled() -> TodoList {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        let goal = std::sync::Mutex::new(Some(GoalState::new("ship it".to_owned(), 3)));
+        assert!(cancel_goal(&todos, &goal));
+        todos.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_new_goal_is_not_followed_by_the_old_goals_cancellation() {
+        let mut list = cancelled();
+        list.remember_before_goal();
+        assert_eq!(list.take_cancel_notice(), None);
+    }
+
+    #[test]
+    fn a_saved_cancellation_is_still_told_after_a_reload() {
+        let entry = object! { type: "custom", customType: TODO_CUSTOM_TYPE, data: cancelled().to_json() };
+        let mut list = TodoList::default();
+        list.restore_from_entries([&entry].into_iter());
+        assert!(list.take_cancel_notice().is_some_and(|notice| notice.contains("ship it")));
     }
 }

@@ -1521,6 +1521,24 @@ pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
 }
 
+/// The kept message, when `/login` and the like were typed onto the end of it. Any other
+/// line is the message, however it ends.
+fn without_typed_command<'a>(line: &'a str, kept: Option<&str>) -> &'a str {
+    match kept.and_then(|kept| Some((kept, line.strip_prefix(kept)?))) {
+        Some((kept, "/login" | "/provider" | "/model")) => &line[..kept.len()],
+        _ => line,
+    }
+}
+
+/// A reload's continuation is the model's text: it is sent, never run as a `!` or `/` command.
+fn continuation_as_prompt(text: String) -> String {
+    if text.trim_start().starts_with(['!', '/']) || exit_word(&text) {
+        format!("Continue: {text}")
+    } else {
+        text
+    }
+}
+
 /// The script of a `!command` or `!!command` line, and whether to keep it from the model.
 fn shell_script(line: &str) -> Option<(&str, bool)> {
     let (script, exclude) = match line.strip_prefix("!!") {
@@ -2073,6 +2091,7 @@ fn command(
                 return Ok(true);
             };
             agent.replace_session(imported, "resume", sink)?;
+            keep_mode(agent, fullscreen);
             if !fullscreen {
                 show_document(agent);
             }
@@ -2403,6 +2422,7 @@ fn command(
                 emit_notice(fullscreen, msg);
             } else if crate::tasks_loop::is_goal_clear(trimmed) {
                 let had = crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                agent.save_cancelled_goal()?;
                 emit_notice(fullscreen, if had { "Goal cleared. Its task list is removed." } else { crate::tasks_loop::NO_GOAL });
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
@@ -4735,7 +4755,7 @@ pub fn run(
         sink.edit_draft(crate::events::EditorChange::Set(draft));
     }
     if let Some(cont) = handoff_continue {
-        pending_commands.push_back(cont);
+        pending_commands.push_back(continuation_as_prompt(cont));
     }
     // The first-run choice leads straight to connecting that provider.
     if agent.connection.is_none()
@@ -4822,6 +4842,8 @@ pub fn run(
     // The message held back because its `@path` names no file; sent if submitted again.
     #[cfg(any(unix, windows))]
     let mut unsent_path: Option<String> = None;
+    // The message kept in the box while a provider was being connected.
+    let mut kept_message: Option<String> = None;
     // A line held because it looked like a mistyped command; Enter again sends it.
     let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
@@ -4951,6 +4973,8 @@ pub fn run(
         }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let mut run_as_shell = false;
+        // A prompt from the command line is text for the model, even when it starts with `!`.
+        let from_command_line = initial_prompt.is_some();
         let line = match initial_prompt {
             Some(prompt) => prompt,
             None => {
@@ -5863,8 +5887,9 @@ pub fn run(
             {
                 let connected = provider_setup::connect(&mut agent, args, &sink);
                 // `/login` typed after the kept message was meant for this list, not the model.
-                let kept = ["/login", "/provider", "/model"].iter().fold(line.as_str(), |line, command| line.strip_suffix(command).unwrap_or(line));
-                sink.edit_draft(crate::events::EditorChange::Set(kept.to_owned()));
+                let kept = without_typed_command(&line, kept_message.as_deref()).to_owned();
+                sink.edit_draft(crate::events::EditorChange::Set(kept.clone()));
+                kept_message = Some(kept);
                 match connected {
                     // Saving a server without a model leaves nothing to send to yet.
                     Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
@@ -5891,7 +5916,7 @@ pub fn run(
                 continue;
             }
             Ok(false) if run_as_shell => {
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, Vec::new(), None);
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
                     flush_notices(&mut editor);
@@ -5945,7 +5970,7 @@ pub fn run(
                 }
                 let unsent = agent.connection.is_none().then(|| line.clone());
                 let expanded = agent.settings.transcript_display.lock().unwrap().expanded;
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, !from_command_line, std::mem::take(&mut images), prepared);
                 // Ctrl+O during the turn changed only later calls. Apply it to the earlier ones.
                 if agent.settings.transcript_display.lock().unwrap().expanded != expanded {
                     let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
@@ -5974,7 +5999,14 @@ pub fn run(
         };
         #[cfg(any(unix, windows))]
         if ran_turn {
-            remember_mode(&mut agent)?;
+            // A session that cannot be written must not take the typed text down with it.
+            // `/goal clear` typed during the turn.
+            if let Err(error) = agent.save_cancelled_goal() {
+                emit_notice(fullscreen, printable(&format!("Could not save the cleared goal: {error}")));
+            }
+            if let Err(error) = remember_mode(&mut agent) {
+                emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
+            }
             freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
             // review. Do not open a selector over the resumed editor.
@@ -6322,6 +6354,27 @@ mod command_words_tests {
             assert_eq!(missing_attachment(text, &dir), Some(dir.join(path).to_string_lossy().into_owned()));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    #[test]
+    fn a_message_that_ends_like_a_command_is_kept_whole() {
+        for line in ["explain src/provider", "what is in docs/model"] {
+            assert_eq!(super::without_typed_command(line, None), line);
+            assert_eq!(super::without_typed_command(line, Some("hello")), line);
+        }
+        assert_eq!(super::without_typed_command("hello/login", Some("hello")), "hello");
+    }
+
+    #[test]
+    fn a_reload_continuation_is_never_a_command() {
+        for text in ["!touch marker", "!!touch marker", "/permissions", "  !ls", "quit", "bye"] {
+            let sent = super::continuation_as_prompt(text.to_owned());
+            assert!(super::shell_script(&sent).is_none() && !sent.trim_start().starts_with('/') && !super::exit_word(&sent), "{sent}");
+        }
+        assert_eq!(super::continuation_as_prompt("Carry on".into()), "Carry on");
     }
 }
 

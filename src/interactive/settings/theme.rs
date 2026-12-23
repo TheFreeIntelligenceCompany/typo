@@ -341,7 +341,11 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
 /// The rows of `items` that the search keeps, in their own order.
 fn matching(items: &[ThemeItem], query: &str) -> Vec<usize> {
     (0..items.len())
-        .filter(|&i| crate::session_picker::filter_score(query, &items[i].value).is_some())
+        .filter(|&i| {
+            // The automatic row's value is `/`: it is found by the name it shows.
+            let name = items[i].label.trim_start_matches(['✓', ' ']);
+            [items[i].value.as_str(), name].iter().any(|text| crate::session_picker::filter_score(query, text).is_some())
+        })
         .collect()
 }
 
@@ -759,5 +763,14 @@ mod first_run_hint_tests {
         let hint = super::first_run_hint("Enter", "Esc", false, 52);
         assert_eq!(hint, "↑↓ preview   Enter save   c color-blind   Esc skip");
         assert!(super::first_run_hint("Enter", "Esc", false, 92).contains("c color-blind: off"));
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    #[test]
+    fn the_automatic_row_is_found_by_its_name() {
+        let items = [super::ThemeItem { value: "/".into(), label: "  automatic".into(), description: None, swatch: None }];
+        assert_eq!(super::matching(&items, "auto"), [0]);
     }
 }

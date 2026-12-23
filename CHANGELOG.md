@@ -24,6 +24,17 @@
 - **Quotes and spaces around a model ID are dropped** when you type or paste one.
 - **FreePi setup without a network says `Could not reach FreePi`** and to check the connection, instead of showing `curl` text.
 - **Provider search forgives typing mistakes.** `deep-seek`, `mistrel`, `antropik` and `gemeni` find their provider: hyphens, dots and spaces are ignored, and one wrong letter is accepted in names of five letters or more, after real matches. With no match it says `No provider matches "…". Check the spelling, or add it by address.`
+- **Fixed: a cleared goal stays cleared** after quitting or going back in the conversation, and a new `/goal` is not followed by the old one's cancellation.
+- **Fixed: a Code Mode script cannot save a tool when the agent mode has no `write`,** and empty script output now counts toward the output limit.
+- **A background command of several lines says how many more run** (`… +1 line`), and hidden direction marks are removed from it.
+- **Fixed: typing `auto` in `/theme` finds the automatic row.**
+- **Fixed: Enter no longer runs a look-alike command** because its row was picked with the arrows for something typed earlier.
+- **Fixed: a resize after `/help` in a terminal without styling no longer crashes** the fullscreen view.
+- **Fixed: a message ending in `/model`, `/provider` or `/login` is no longer cut** while a provider is being connected.
+- **Fixed: `/import` keeps the imported conversation's stricter permission mode,** and a mode that cannot be saved no longer quits Typo.
+- **Fixed: the edit tool that extensions import refuses repeated text** that ends in a space, instead of changing the first copy.
+- **Fixed: a command-line prompt that starts with `!` is sent to the model, not run as a shell command,** and a reload's continuation text never runs as a `!` or `/` command.
+- **Fixed: a long reason can no longer push `Binary:` or *Deny* off a reload approval.** The reason is one clipped line, a title that does not fit is cut, and the question then starts on *Deny*.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.

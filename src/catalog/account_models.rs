@@ -532,6 +532,12 @@ pub(crate) fn discover_endpoint(
     listing
 }
 
+/// Whether server text repeats the API key, which must not be saved or shown.
+/// A short word such as `llama` is a placeholder key that real model names contain.
+fn echoes_key(text: &str, key: &str) -> bool {
+    !key.is_empty() && (text == key || key.len() >= 12 && text.contains(key))
+}
+
 #[cfg(any(unix, windows))]
 fn list_endpoint(
     provider: &str,
@@ -588,11 +594,11 @@ fn list_endpoint(
         }
         let page = parse_provider_models(parser, &body, &known).map_err(|_| Invalid)?;
         for mut model in page {
-            if !key.is_empty() && model.id.contains(key) {
+            if echoes_key(&model.id, key) {
                 continue;
             }
             model.name = model.name.filter(|name| {
-                sanitize_model_id(name).is_some() && (key.is_empty() || !name.contains(key))
+                sanitize_model_id(name).is_some() && !echoes_key(name, key)
             });
             models.entry(model.id.clone()).or_insert(model);
         }
@@ -762,6 +768,13 @@ pub(crate) fn refresh_if_supported(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_short_placeholder_key_does_not_hide_models_that_contain_it() {
+        assert!(!super::echoes_key("llama-3-8b", "llama"));
+        assert!(super::echoes_key("echo-sk-0123456789abcdef", "sk-0123456789abcdef"));
+        assert!(super::echoes_key("sk1", "sk1"));
+    }
+
     #[test]
     fn a_new_model_does_not_borrow_an_unrelated_models_limits() {
         let discovered = [super::DiscoveredModel {

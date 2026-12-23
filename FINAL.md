@@ -13,7 +13,17 @@ logic. Push after every fix: another run at 01:00 UTC on Dec 24 merges what is o
 4. FreePi setup without a network shows raw `curl` text. Use the plain words other failures use (`plain_error`).
 5. `Ctrl+C` on "Leave without saving?" returns to the key question. It must leave, without saving.
 6. A malformed reply from an MCP server over HTTP might hang a `GET`. Prove or refute it; bound it if real.
-Then walk: add a provider from the list, by address, with a refused key, search with typing mistakes, rename, remove.
+7. **Most important.** Provider search misses common typing mistakes: `deep-seek`, `mistrel`, `antropik` and `gemeni` find
+   nothing, so people think the provider is missing. Ignore hyphens, dots and spaces on both sides, and accept one wrong
+   letter in names of five letters or more, ranked after real matches. With no match say
+   `No provider matches "...". Check the spelling, or add it by address.`
+8. "Connect a provider" ends `Esc cancel` in some places and `Esc back` in others. Use `Esc back` wherever Esc goes back.
+9. "Replace the key" of a server that does not answer promises `Typo checks it before saving`. Say what really happens.
+10. Esc on "Remove <name>?" goes back two levels instead of to that provider's menu; after removing, say `Removed <name>.`
+11. The first session shows `thinking off`, after a restart the same model shows `medium`. Show and use one level in both.
+    (The control part has the related case of a user choosing `off`; you own the first-connection case.)
+Then walk: add a provider from the list, by address, with a refused key, search with typing mistakes, rename, remove; then replace a
+key and sign out; then all of it at 60x18.
 
 ## control -> branch `claude/ux-final-control`
 1. `confirm()` in src/session_picker.rs now ignores an Enter in its first 500 ms and says so, as approvals do. Run every

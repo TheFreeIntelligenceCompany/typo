@@ -35,3 +35,5 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
    `● Write nums.txt` shows twice, the second above its result, which reads as two writes. The repeat is on purpose, so a
    result never lands under another call. Make it clear it is the same call, for example `● Write nums.txt · result`,
    the same way everywhere it happens. Keep the test `a_result_never_lands_under_another_call`.
+7. The status line says `runs without asking`; a new user cannot tell what runs. Use `tools run without asking` where it
+   fits, and keep the short form only where it does not.

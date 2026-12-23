@@ -271,6 +271,11 @@ pub(super) fn is_address_or_key(text: &str) -> bool {
     text.contains(['.', ':', '/']) || endpoint::looks_like_key(text)
 }
 
+/// Text that must not stay on a screen that shows what was typed.
+pub(super) fn is_key(text: &str) -> bool {
+    endpoint::looks_like_key(text)
+}
+
 pub(super) fn is_popular(id: &str) -> bool {
     POPULAR_PROVIDERS.contains(&id)
 }
@@ -1238,7 +1243,11 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             refresh_current_provider(agent, id)?;
         } else {
             agent.connection = None;
-            message.push_str(" Choose another model with /model.");
+            message.push_str(if catalog::available(&agent.prompt_resources.providers)?.is_empty() {
+                " Connect a provider with /login."
+            } else {
+                " Choose another model with /model."
+            });
         }
     }
     agent.update_footer_providers()?;

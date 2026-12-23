@@ -947,7 +947,14 @@ fn login_with_method(
             let Some(known) = known else {
                 // Only an address is worth carrying over; "local" or "custom" was a search.
                 let address = stock.is_none() && super::provider_setup::is_address_or_key(&typed);
-                let entered = if address { std::mem::take(&mut typed) } else { String::new() };
+                // It stays in the search box, so Esc comes back to it; a key never does.
+                let entered = if !address {
+                    String::new()
+                } else if super::provider_setup::is_key(&typed) {
+                    std::mem::take(&mut typed)
+                } else {
+                    typed.clone()
+                };
                 let done = {
                     let _esc = crate::modal::esc_says("back");
                     super::provider_setup::add_custom_provider(agent, args, sink, stock, &entered)?

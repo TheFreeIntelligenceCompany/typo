@@ -41,6 +41,7 @@
 - **`/undo` says how many files each checkpoint would change.**
 - **The thinking level you pick stays.** `off`, or any level chosen with `/thinking` or `Shift+Tab`, is remembered for that model instead of coming back as `medium` after a restart. `Ctrl+S` in `/thinking` still sets the default for other models.
 - **Fixed: a leftover `Enter` no longer answers a yes/no question** such as removing a key or leaving without saving. In its first half second the question says to press `Enter` again, as approvals do.
+- **Tests follow the `✓` in `/model` and the wrapped notices.**
 - **The first theme screen says `c color-blind: on` or `off` at 60 columns too.**
 - **The provider list and other menus fill the same box as `/model` and `/settings`,** so the keys stay in one place.
 - **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.

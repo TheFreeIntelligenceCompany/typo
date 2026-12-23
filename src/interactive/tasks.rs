@@ -1283,7 +1283,7 @@ fn render(
     if !state.full_output {
         keys.push(("1-7 or ←→ section", 7));
     }
-    keys.push((if state.full_output { "Esc back" } else { "Esc chat" }, 0));
+    keys.push((if state.full_output { "Esc back" } else { "Esc close" }, 0));
 
     rows.truncate(body_h);
     Body { rows, hits, keys: keys.into_iter().map(|(k, rank)| (k.to_owned(), rank)).collect(), max_scroll }
@@ -1580,7 +1580,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc chat", "X stop"] {
+            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");

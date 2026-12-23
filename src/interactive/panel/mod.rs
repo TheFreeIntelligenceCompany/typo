@@ -481,7 +481,7 @@ impl Panel {
         if !self.full {
             keys.push(("1-7 or ←→ section".into(), 6));
         }
-        keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc chat" }.into(), 0));
+        keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc close" }.into(), 0));
         keys
     }
 

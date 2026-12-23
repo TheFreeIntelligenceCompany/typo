@@ -304,6 +304,15 @@ pub(super) fn byo_disconnect(agent: &mut Agent, reference: &str) -> Result<(), E
     Ok(())
 }
 
+/// The `auth.json` record for a llama.cpp sign-in with the key as typed.
+fn llama_record(url: &str, key: &str) -> Value {
+    let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url}};
+    if !key.is_empty() {
+        record["key"] = crate::catalog::literal_config_value(key).into();
+    }
+    record
+}
+
 fn credential(
     registry: &crate::catalog::ProviderRegistrations,
     provider: &Provider,
@@ -326,11 +335,7 @@ fn credential(
         };
         let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
         client.list(false)?;
-        let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url.as_str()}};
-        if !key.is_empty() {
-            record["key"] = key.into()
-        }
-        return Ok(Some(record));
+        return Ok(Some(llama_record(&url, &key)));
     }
     if provider.id == "amazon-bedrock" {
         let options = [
@@ -1237,6 +1242,15 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_llama_key_is_sent_as_typed() {
+        for key in ["sk$local", "!starts-like-a-command", "a$$b"] {
+            let record = llama_record("http://127.0.0.1:8080", key);
+            let client = crate::llama::Client::with_stored_key(&record).unwrap().unwrap();
+            assert_eq!(client.inference_key(), key);
+        }
+    }
 
     #[test]
     fn a_finished_sign_in_is_saved_after_a_token_refresh_releases_the_lock() {

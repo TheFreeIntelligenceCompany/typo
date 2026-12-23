@@ -1282,11 +1282,16 @@ pub(crate) fn literal_remote_headers(model: &mut Value) {
         .filter_map(|(name, value)| Some((name.to_owned(), value.as_str()?.to_owned())))
         .collect();
     for (name, value) in headers {
-        let mut spec = value.replace('$', "$$");
-        if let Some(rest) = spec.strip_prefix('!') {
-            spec = format!("$!{rest}");
-        }
-        model["headers"][name.as_str()] = spec.into();
+        model["headers"][name.as_str()] = literal_config_value(&value).into();
+    }
+}
+
+/// Write `value` as a config value that resolves to exactly itself.
+pub(crate) fn literal_config_value(value: &str) -> String {
+    let spec = value.replace('$', "$$");
+    match spec.strip_prefix('!') {
+        Some(rest) => format!("$!{rest}"),
+        None => spec,
     }
 }
 

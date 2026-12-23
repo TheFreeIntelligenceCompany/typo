@@ -53,9 +53,11 @@ pub(super) fn row(agent: &str, outcome: Result<Value, crate::Error>) -> Value {
     };
     let elapsed_ms = details["elapsedMs"].as_u64().unwrap_or(0);
 
+    let title = bounded(details["role"].as_str().unwrap_or(""));
     let mut row = object! {
         "agent": agent,
         "name": name,
+        "title": title,
         "status": status,
         "elapsedMs": elapsed_ms,
     };

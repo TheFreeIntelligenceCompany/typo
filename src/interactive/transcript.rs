@@ -518,7 +518,26 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
-/// `✓ 1 · worker · 6.3s · first line of its answer` for each agent of a group.
+/// The panel's name for an agent, else its role, else the kind of agent.
+fn agent_name(id: &str, handle: &str, title: &str, kind: &str) -> String {
+    let clean = |text: &str| super::strip_ansi_and_controls(text, false);
+    // A single agent's handle repeats its kind when nothing else was asked for.
+    let handle = if handle == kind { "" } else { handle };
+    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| {
+        let shared = [title, kind].into_iter().find(|name| !name.is_empty() && !name.starts_with("sa-"));
+        clean(shared.unwrap_or("agent"))
+    })
+}
+
+/// `3 · sleeper 1`, with the panel's number for the agent when it has one.
+fn numbered(id: &str, name: &str) -> String {
+    match id.strip_prefix("sa-") {
+        Some(number) => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
+        None => name.to_owned(),
+    }
+}
+
+/// `✓ 1 · sleeper 1 · 0:06 · first line of its answer` for each agent of a group.
 fn group_rows(runs: &Value) -> Vec<String> {
     runs.members()
         .map(|run| {
@@ -528,17 +547,13 @@ fn group_rows(runs: &Value) -> Vec<String> {
                 _ => "✗",
             };
             let role = run["agent"].as_str().unwrap_or("worker");
-            let name = run["name"].as_str().filter(|n| !n.starts_with("sa-") && *n != role);
-            let number = run["subagentId"].as_str().and_then(|id| id.strip_prefix("sa-"));
-            let who = match (number, name) {
-                (Some(number), Some(name)) => format!("{number} · {name}"),
-                (Some(number), None) => format!("{number} · {role}"),
-                (None, name) => name.unwrap_or(role).to_owned(),
-            };
+            let id = run["subagentId"].as_str().unwrap_or("");
+            let name = agent_name(id, run["name"].as_str().unwrap_or(""), run["title"].as_str().unwrap_or(""), role);
+            let who = numbered(id, &name);
             let time = run["elapsedMs"]
                 .as_u64()
                 .filter(|&ms| ms > 0)
-                .map_or_else(String::new, |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
+                .map_or_else(String::new, |ms| format!(" · {}", super::tasks::clock(ms)));
             let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
             // All of it on one row: a first line like "Done. Output:" says nothing.
             let said = said.replace("```", " ").replace("**", "");
@@ -570,7 +585,7 @@ pub(crate) fn render_subagent_card(
     let denied = denial(result_text);
     let result_text = denied.unwrap_or(result_text);
     // Unknown for a call that was blocked or stopped: say nothing rather than 0.0s.
-    let elapsed = details["elapsedMs"].as_u64().map(|ms| ms as f64 / 1000.0);
+    let elapsed = details["elapsedMs"].as_u64();
     let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
     let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
     let task = super::strip_ansi_and_controls(
@@ -583,15 +598,18 @@ pub(crate) fn render_subagent_card(
         "completed"
     });
 
+    // `sa-1` is an internal id: the panel's number and name say more.
+    let id = details["subagentId"].as_str().filter(|id| !id.is_empty());
+    let id = id.unwrap_or(if handle.starts_with("sa-") { &handle } else { "" });
+    let is_group = details["runs"].is_array();
+    let who = if is_group { handle.clone() } else { numbered(id, &agent_name(id, &handle, &role, "")) };
+
     // Compact single-line receipt when a background subagent is first launched
     // (avoid repeating an empty 3-line box right beneath the launch header;
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let who = handle
-            .strip_prefix("sa-")
-            .map_or_else(|| handle.clone(), |number| format!("Agent {number}"));
-        let line = format!("   ↳ {who} is running in the background · /tasks");
+        let line = format!("   ↳ {who} is running in the background · /panel");
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -610,23 +628,14 @@ pub(crate) fn render_subagent_card(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
         .map(|s| super::strip_ansi_and_controls(s, false));
-    // `sa-1` is an internal id: the role, else the agent's number, says more.
-    let handle = match handle.strip_prefix("sa-") {
-        Some(_) if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) => role.clone(),
-        Some(number) => format!("agent {number}"),
-        None => handle,
-    };
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) && !role.starts_with("sa-") {
-        match harness {
-            Some(h) => format!("{handle} · {role} [{h}]"),
-            None => format!("{handle} · {role}"),
-        }
-    } else {
-        match harness {
-            Some(h) => format!("{handle} [{h}]"),
-            None => handle.clone(),
-        }
-    };
+    let mut label = who;
+    if is_group && !role.is_empty() {
+        // A group's role is its count, said as the panel says it.
+        label = format!("{label} · {}", role.replace(" completed", " done"));
+    }
+    if let Some(harness) = harness {
+        label = format!("{label} [{harness}]");
+    }
     let meta = if matches!(status, "running" | "queued") {
         "bg".to_owned()
     } else if status == "launched" {
@@ -636,7 +645,7 @@ pub(crate) fn render_subagent_card(
     } else {
         let tokens = (tokens > 0).then(|| format!("{}t", format_compact_tokens(tokens)));
         elapsed
-            .map(|s| format!("{s:.1}s"))
+            .map(super::tasks::clock)
             .into_iter()
             .chain(tokens)
             .collect::<Vec<_>>()
@@ -736,7 +745,7 @@ pub(crate) fn render_subagent_card(
         }
         if body_lines.len() > limit {
             rows.push(wrap_row(&crate::canvas::dim(&format!(
-                "  … (+{} more lines — inspect full transcript in /tasks)",
+                "  … (+{} more lines — inspect full transcript in /panel)",
                 body_lines.len() - limit
             ))));
         }
@@ -834,11 +843,11 @@ pub(crate) fn render_subagent_card(
     }
 
     let foot_raw = if matches!(status, "running" | "queued") {
-        " live panel below · /tasks "
+        " live panel below · /panel "
     } else if expanded {
-        " Ctrl+O collapse · /tasks "
+        " Ctrl+O collapse · /panel "
     } else {
-        " Ctrl+O expand · /tasks "
+        " Ctrl+O expand · /panel "
     };
     let foot_clip = crate::session_picker::clipped(foot_raw, box_w.saturating_sub(4));
     let foot_fill = box_w.saturating_sub(2 + crate::width::visible_width(&foot_clip) + 1);
@@ -1202,18 +1211,18 @@ pub(crate) fn render_bus_tool_result_labeled(
                 }
                 let mut status_parts = Vec::new();
                 if completed > 0 {
-                    status_parts.push(format!("{completed} completed"));
+                    status_parts.push(format!("{completed} done"));
                 }
                 if running > 0 {
-                    status_parts.push(format!("{running} running"));
+                    status_parts.push(format!("{running} working"));
                 }
                 if aborted > 0 {
-                    status_parts.push(format!("{aborted} aborted"));
+                    status_parts.push(format!("{aborted} stopped"));
                 }
                 if failed > 0 {
                     status_parts.push(format!("{failed} failed"));
                 }
-                let elapsed = max_elapsed_ms as f64 / 1000.0;
+                let elapsed = super::tasks::clock(max_elapsed_ms);
                 let badge = if failed > 0 && completed > 0 {
                     crate::canvas::warning("⚠")
                 } else if failed > 0 {
@@ -1224,9 +1233,9 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓")
                 };
                 let stats = if total_tokens > 0 {
-                    format!("{elapsed:.1}s · {} tok", format_compact_tokens(total_tokens))
+                    format!("{elapsed} · {} tok", format_compact_tokens(total_tokens))
                 } else {
-                    format!("{elapsed:.1}s")
+                    elapsed
                 };
                 let summary = format!(
                     "   {badge} {} · {}",
@@ -3750,7 +3759,7 @@ mod renderer_text_tests {
             {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
         ]};
         let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
-        assert!(card.contains("✓ 1 · worker · 6.3s · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
+        assert!(card.contains("✓ 1 · worker · 0:06 · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
         assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
@@ -3809,6 +3818,8 @@ mod renderer_text_tests {
         .expect("saved replay for subagent toolResult");
         assert!(replayed.contains('╭') && replayed.contains('╰'), "{replayed:?}");
         assert!(replayed.contains("alpha"), "{replayed:?}");
+        // The panel's words: its name for the agent, its clock and its command.
+        assert!(replayed.contains("alpha · 0:02") && replayed.contains("/panel"), "{replayed:?}");
         assert!(!replayed.contains("[31m"), "{replayed:?}");
     }
 
@@ -3864,9 +3875,9 @@ mod renderer_text_tests {
             100,
         )
         .expect("wait_subagent result");
-        assert!(rendered.contains("2 completed"), "{rendered:?}");
-        assert!(rendered.contains("snake-game"), "{rendered:?}");
-        assert!(rendered.contains("memory-game"), "{rendered:?}");
+        assert!(rendered.contains("2 done"), "{rendered:?}");
+        assert!(rendered.contains("1 · snake game · 1:26"), "{rendered:?}");
+        assert!(rendered.contains("2 · memory game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
         assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
         assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");

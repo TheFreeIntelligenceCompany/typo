@@ -117,29 +117,42 @@ fn start_order(id: &str) -> Vec<u64> {
     number(id).split('.').map(|n| n.parse().unwrap_or(u64::MAX)).collect()
 }
 
-fn id_like(r: &SubagentRecord, s: &str) -> bool {
-    s.is_empty() || s.eq_ignore_ascii_case(&r.id) || s.starts_with("sa-")
+fn id_like(id: &str, s: &str) -> bool {
+    s.is_empty() || s.eq_ignore_ascii_case(id) || s.starts_with("sa-")
 }
 
 /// The name the agent was given, if it was given one.
 fn given_name(r: &SubagentRecord) -> Option<String> {
-    let text = clean(&r.handle.replace(['-', '_'], " "));
-    (!id_like(r, &r.handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
+    given(&r.id, &r.handle)
+}
+
+fn given(id: &str, handle: &str) -> Option<String> {
+    let text = clean(&handle.replace(['-', '_'], " "));
+    (!id_like(id, handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
 }
 
 /// A title written for this agent, not one of the roles many agents share.
 fn own_title(r: &SubagentRecord) -> Option<String> {
-    let role = clean(&r.role);
+    title(&r.id, &r.role)
+}
+
+fn title(id: &str, role: &str) -> Option<String> {
+    let role = clean(role);
     let role = role.trim();
     let shared = ["subagent", "scout", "planner", "worker", "reviewer", "agent", "tester"];
-    (!role.is_empty() && !id_like(r, role) && !shared.iter().any(|s| role.eq_ignore_ascii_case(s))).then(|| role.to_owned())
+    (!role.is_empty() && !id_like(id, role) && !shared.iter().any(|s| role.eq_ignore_ascii_case(s))).then(|| role.to_owned())
+}
+
+/// What the panel calls an agent, for the chat's finished rows to say the same.
+pub(crate) fn agent_name(id: &str, handle: &str, role: &str) -> Option<String> {
+    given(id, handle).or_else(|| title(id, role))
 }
 
 /// The role goes first, so agents with similar tasks can still be told apart.
 fn after_role(r: &SubagentRecord, task: &str) -> String {
     let role = clean(&r.role);
     let role = role.trim();
-    if id_like(r, role) || role.eq_ignore_ascii_case("subagent") {
+    if id_like(&r.id, role) || role.eq_ignore_ascii_case("subagent") {
         task.to_owned()
     } else {
         format!("{role} · {task}")
@@ -235,7 +248,7 @@ fn activity(r: &SubagentRecord) -> String {
     }
 }
 
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
 }

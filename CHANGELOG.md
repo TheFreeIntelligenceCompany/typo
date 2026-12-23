@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A finished agent is named as it was while it ran:** the same number and name, `done`, a `0:29` clock and `/panel`.
 - **The two Anthropic setup screens use one name:** `Connect Anthropic`, then `API key · Anthropic`.
 
 - **The first-start theme screen shows `c color-blind` at 60 columns too.**

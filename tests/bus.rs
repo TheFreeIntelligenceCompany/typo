@@ -179,6 +179,39 @@ mod unix_bus_tests {
     }
 
     #[test]
+    fn workspace_peer_messages_are_delivered_after_the_sender_restarts() {
+        let rt_root = short_tmp_dir("typo-ws-rs-rt");
+        let folder = short_tmp_dir("typo-ws-rs");
+        let start = |session: &str| {
+            WorkspacePeerBus::start_in_root(&rt_root, &folder, session, session, None).unwrap()
+        };
+        let receiver = start("sess-recv");
+        let send = |sender: &WorkspacePeerBus, text: &str| {
+            sender
+                .send_text(Recipient::WorkspaceSession("sess-recv".into()), None, text)
+                .unwrap()
+        };
+        let first = start("sess-send");
+        for text in ["one", "two", "three"] {
+            send(&first, text);
+        }
+        first.shutdown();
+        drop(first);
+        // The same session resumed, or `/peers off` then `/peers on`.
+        let resumed = start("sess-send");
+        assert_eq!(send(&resumed, "after restart"), 1);
+        let texts: Vec<String> = std::iter::from_fn(|| {
+            Some(receiver.wait_inbox(Duration::from_millis(500))).filter(|m| !m.is_empty())
+        })
+        .flatten()
+        .map(|m| m.payload_text())
+        .collect();
+        assert_eq!(texts.last().map(String::as_str), Some("after restart"), "{texts:?}");
+        resumed.shutdown();
+        receiver.shutdown();
+    }
+
+    #[test]
     fn workspace_peer_bus_same_folder_discovery_isolation_and_stale_pid_pruning() {
         let rt_root = short_tmp_dir("typo-ws-rt");
         let folder_a = short_tmp_dir("typo-ws-a");

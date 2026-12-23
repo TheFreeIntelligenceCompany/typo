@@ -279,3 +279,28 @@ fn output_of_a_user_bash_command_is_redacted_before_it_is_kept() {
     assert!(!kept.contains("tok-user-bash-7731"), "{kept}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn overlapping_secrets_leave_no_part_of_either_behind() {
+    let dir = scratch("overlap");
+    for (name, value) in [
+        ("SHORT", "sk-overlap-1234"),
+        ("LONG", "sk-overlap-1234-remainder"),
+        ("HEAD", "qrstuvwx5678"),
+        ("TAIL", "5678ghijklmn"),
+    ] {
+        typo(&dir, &["secret", "set", name, "--stdin"], Some(value));
+    }
+    std::fs::write(
+        dir.join("leak.txt"),
+        "a=sk-overlap-1234-remainder b=sk-overlap-1234 c=qrstuvwx5678ghijklmn d=sk-overlap-1234sk-overlap-1234",
+    )
+    .unwrap();
+    let kept = recorded_bash(&dir, "cat leak.txt");
+    assert!(
+        kept.contains(r#""output":"a=[secret LONG] b=[secret SHORT] c=[secret HEAD] d=[secret SHORT][secret SHORT]""#),
+        "{kept}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

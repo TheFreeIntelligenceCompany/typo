@@ -80,15 +80,48 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
 /// command happened to print (`typo secret run X -- printenv X`) never reaches the model.
 /// Values shorter than 8 characters are left alone: they would match ordinary text.
 pub(crate) fn redact(text: &str) -> Option<String> {
-    let document = load().ok()?;
-    let mut out: Option<String> = None;
+    redact_values(&load().ok()?, text)
+}
+
+fn redact_values(document: &Value, text: &str) -> Option<String> {
+    // All matches are found in the original text before anything is replaced: values that share a
+    // part (one the start of another, say) would otherwise leave the rest of one behind.
+    let mut found: Vec<(usize, usize, &str)> = Vec::new();
     for (name, entry) in document.entries() {
         let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else { continue };
-        if out.as_deref().unwrap_or(text).contains(value) {
-            out = Some(out.as_deref().unwrap_or(text).replace(value, &format!("[secret {name}]")));
+        let step = value.chars().next().map_or(1, char::len_utf8);
+        let mut from = 0;
+        while let Some(at) = text[from..].find(value).map(|at| from + at) {
+            found.push((at, at + value.len(), name));
+            from = at + step;
         }
     }
-    out
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    // Each run of overlapping matches becomes one placeholder, named after its longest value.
+    let mut runs: Vec<(usize, usize, usize, &str)> = Vec::new();
+    for (start, end, name) in found {
+        match runs.last_mut() {
+            Some(run) if start < run.1 => {
+                run.1 = run.1.max(end);
+                if end - start > run.2 {
+                    (run.2, run.3) = (end - start, name);
+                }
+            }
+            _ => runs.push((start, end, end - start, name)),
+        }
+    }
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, end, _, name) in runs {
+        out.push_str(&text[copied..start]);
+        out.push_str(&format!("[secret {name}]"));
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
 }
 
 /// Run `change` on the vault under an exclusive lock, then write it back atomically.
@@ -472,18 +505,9 @@ mod tests {
 
     #[test]
     fn vault_values_are_replaced_by_their_names_and_short_ones_are_left_alone() {
-        let dir = std::env::temp_dir().join(format!("typo-redact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("secrets.json"), r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
-        // The agent directory is process-wide, so exercise the replacement on the parsed document.
-        let document = json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
-        let mut text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123".to_owned();
-        for (name, entry) in document.entries() {
-            if let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) {
-                text = text.replace(value, &format!("[secret {name}]"));
-            }
-        }
-        assert_eq!(text, "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
-        let _ = std::fs::remove_dir_all(&dir);
+        let document = json::parse(r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
+        let text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123";
+        assert_eq!(redact_values(&document, text).unwrap(), "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
+        assert_eq!(redact_values(&document, "pin=1234"), None);
     }
 }

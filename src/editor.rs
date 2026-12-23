@@ -3033,8 +3033,7 @@ impl Editor {
                             after.clone(),
                             PasteUndo::Truncate(pastes.0.len()),
                         ));
-                        let submit =
-                            menu.submit_after_apply(&before) || before.trim_start().starts_with('/');
+                        let submit = menu.submit_after_apply(&before);
                         menu.apply(&self.commands, &mut before, &mut after)?;
                         menu.dismiss();
                         // A completion ends the yank chain and kill run.
@@ -4138,9 +4137,16 @@ mod tests {
         ] {
             assert_eq!(complete_and_submit(&dir, &draft, &["\t", "\r"]), None, "{draft}");
         }
+        // Nor does one in a draft that merely begins with `/`.
+        let draft = format!("/etc/hosts is broken, compare with {path}/su");
+        assert_eq!(complete_and_submit(&dir, &draft, &["\t", "\r"]), None, "{draft}");
+        // An `@` menu opens by itself.
+        for draft in ["/etc/hosts is broken, compare with @Car", "/model @Car"] {
+            assert_eq!(complete_and_submit(&dir, draft, &["\r"]), None, "{draft}");
+        }
         // The same keys did apply a completion: a second Enter sends it.
         assert_eq!(
-            complete_and_submit(&dir, "see @Cargo.l", &["\t", "\r", "\r"]).as_deref(),
+            complete_and_submit(&dir, "see @Cargo.l", &["\r", "\r"]).as_deref(),
             Some("see @Cargo.lock")
         );
         assert_eq!(

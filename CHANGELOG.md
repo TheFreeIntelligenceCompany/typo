@@ -19,6 +19,7 @@
 - **Fixed: transcript search scrolls to a match hidden behind "Jump to latest message".**
 - **Fixed: dialogs no longer pass terminal control codes from your history to the terminal**, for example when you label a tree entry or delete a named session.
 - **Fixed: `Enter` on a completed file path such as `/usr/bin` only inserts it.** It no longer also sends your message or runs a `!` command.
+- **Fixed: `Enter` on a completed file path such as `/usr/bin` only inserts it.** It no longer also sends your message or runs a `!` command. The same holds for `@file` completions in a message that begins with `/`.
 - **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**
 - **Fixed: `Tab` completing `/us` to `/usr/` on a later line no longer adds a second slash.**
 - **Fixed: a crash when pressing `Alt+Y` after `Tab` completed a yanked file name.**

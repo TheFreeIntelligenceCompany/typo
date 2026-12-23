@@ -1002,14 +1002,19 @@ impl Menu {
         self.auto_apply && self.result["items"].len() == 1
     }
     /// Whether Enter on this completion also submits the draft, given the
-    /// draft before the cursor. A path also begins with `/`, so only a command
-    /// name that is all of a one-line draft counts.
+    /// draft before the cursor: it does for a slash command's name or argument
+    /// in a one-line draft. A path also begins with `/`, and so may a message.
     pub fn submit_after_apply(&self, before: &str) -> bool {
-        self.result["prefix"].as_str().is_some_and(|prefix| {
-            prefix.starts_with('/')
-                && !before.contains('\n')
-                && before.trim_start() == prefix.trim_start()
-        })
+        let line = before.trim_start();
+        let (Some(prefix), Some(command)) = (self.result["prefix"].as_str(), line.strip_prefix('/'))
+        else {
+            return false;
+        };
+        !before.contains('\n')
+            && (line == prefix.trim_start()
+                || command.split_once(' ').is_some_and(|(name, argument)| {
+                    !name.contains('/') && !prefix.starts_with('@') && argument == prefix
+                }))
     }
     pub fn visible(&self) -> bool {
         !self.result["items"].is_empty()

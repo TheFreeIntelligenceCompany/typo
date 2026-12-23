@@ -561,7 +561,8 @@ impl GoalState {
             .iter()
             .filter(|i| i.status == TodoStatus::Done && !i.verified)
             .collect();
-        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
+        // Unverified work is asked for again until the turn limit; an empty list is asked about once.
+        if !unverified.is_empty() || (todos.items.is_empty() && !self.verification_requested) {
             self.verification_requested = true;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
@@ -1369,6 +1370,17 @@ mod tests {
         unverified.execute(&object! { action: "update", id: "t1", status: "done" }).unwrap();
         assert_eq!(late.evaluate_before_settle(&unverified), GoalDecision::Capped);
         assert!(is_goal_clear(" CLEAR ") && is_goal_clear("stop") && !is_goal_clear("clear the cache"));
+    }
+
+    #[test]
+    fn a_goal_is_not_complete_while_a_finished_task_is_still_unverified() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Ship", status: "done" }] }).unwrap();
+        let mut goal = GoalState::new("Ship".into(), 3);
+        for _ in 0..3 {
+            assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        }
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Capped);
     }
 
     #[test]

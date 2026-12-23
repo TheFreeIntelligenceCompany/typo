@@ -5,6 +5,7 @@
 - **A failed request reads the same when you come back to it.** `/resume` and `/tree` say what happened in plain words instead of the raw `curl` text, and a request that was tried again shows its failure once.
 - **`!command` and `!!command` run before you connect a provider.** They used to open the provider list instead.
 - **`/tutorial` with nothing connected says the tour needs a model** and how to connect one, instead of switching silently. The first-run tip about the tour appears once a model is connected.
+- **Changing the theme no longer wipes what was printed**, such as the `/help` list, from the fullscreen chat.
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
   - The key screen says where to make a key, and notices when you paste another provider's key.

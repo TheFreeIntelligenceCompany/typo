@@ -5141,7 +5141,12 @@ pub fn run(
                                     show_history(&agent, fullscreen);
                                 }
                             } else if fullscreen {
-                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                // What was printed (/help, a notice) stays through the settings screen.
+                                if theme_before == agent.settings.theme {
+                                    editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
+                                } else {
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
+                                }
                                 flush_notices(&mut editor);
                             }
                         }
@@ -5217,11 +5222,12 @@ pub fn run(
                                     cmd_name,
                                     "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
-                                // Notices keep the colours they were printed in, so a new theme drops them.
-                                if same_transcript && theme_before == agent.settings.theme {
+                                if !same_transcript {
+                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                } else if theme_before == agent.settings.theme {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
                                 } else {
-                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
                                 }
                                 flush_notices(&mut editor);
                             } else if fullscreen {

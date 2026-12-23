@@ -2300,6 +2300,13 @@ impl Editor {
         }
         self.redraw_transcript(messages)
     }
+    /// [`Self::redraw_transcript_keeping_notes`] after the theme changed.
+    pub fn redraw_transcript_in_new_theme(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.uncolour_notes();
+        }
+        self.redraw_transcript(messages)
+    }
     pub fn redraw_transcript(&mut self, messages: Vec<(bool, String)>) -> Result<(), Error> {
         self.term.refresh_dimensions();
         self.widgets.suggestions.clear();

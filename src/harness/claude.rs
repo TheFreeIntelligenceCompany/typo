@@ -6,7 +6,7 @@
 //! directly on Typo's authenticated Tree Bus.
 
 use super::process::{
-    PrivateTempFile, configure_isolated_process_group, finish_harness_child, Watchdog, run_bounded_probe,
+    PrivateTempFile, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
 use super::{
@@ -16,7 +16,7 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -223,9 +223,8 @@ pub(crate) fn run(
     on_pid(pid);
 
     // Deliver task prompt over stdin (never argv) and close stdin cleanly.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(ctx.spec.task.as_bytes());
-        let _ = stdin.flush();
+    if let Some(stdin) = child.stdin.take() {
+        feed_stdin(stdin, ctx.spec.task.clone());
     }
 
     let stdout = child.stdout.take().ok_or("missing claude stdout")?;

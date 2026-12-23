@@ -5,7 +5,7 @@
 //! so ZERO secrets appear in CLI argv and ZERO temp files are written to disk.
 
 use super::process::{
-    apply_bus_bridge_env, configure_isolated_process_group, finish_harness_child, Watchdog, run_bounded_probe,
+    apply_bus_bridge_env, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
 use super::{
@@ -14,7 +14,7 @@ use super::{
 use crate::Error;
 use crate::subagent::Cancellation;
 use json::JsonValue as Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -171,13 +171,12 @@ pub(crate) fn run(
     on_pid(pid);
 
     // Pipe orchestration context + task over stdin and close stdin cleanly.
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(stdin) = child.stdin.take() {
         let full_prompt = format!(
             "<typo_orchestration>\n{}\n</typo_orchestration>\n\n{}",
             ctx.orchestration_prompt, ctx.spec.task
         );
-        let _ = stdin.write_all(full_prompt.as_bytes());
-        let _ = stdin.flush();
+        feed_stdin(stdin, full_prompt);
     }
 
     let stdout = child.stdout.take().ok_or("missing codex stdout")?;

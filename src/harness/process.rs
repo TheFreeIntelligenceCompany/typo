@@ -9,7 +9,7 @@ use crate::subagent::{
     ENV_SUBAGENT_CUSTOM_MODEL, ENV_SUBAGENT_CUSTOM_PROVIDER,
 };
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -234,6 +234,15 @@ pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<s
     }
 }
 
+/// Write the task to the harness and close its input, from its own thread: a harness that is slow
+/// to read a large task must not hold up its own timeout and cancel.
+pub(crate) fn feed_stdin(mut stdin: std::process::ChildStdin, text: String) {
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+        let _ = stdin.flush();
+    });
+}
+
 /// Output of a bounded short CLI probe command (e.g. `<bin> --version` or `auth status`).
 #[derive(Clone, Debug)]
 pub struct ProbeCommandOutput {
@@ -378,5 +387,21 @@ mod tests {
             assert_eq!(output, "done\n", "{script}");
             assert!(!timed_out && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
         }
+    }
+
+    #[test]
+    fn handing_a_large_task_to_a_harness_that_does_not_read_does_not_block() {
+        let mut child = shell("sleep 30");
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let started = Instant::now();
+        let killer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            terminate_process_group(pid, Duration::from_millis(100));
+        });
+        feed_stdin(stdin, "x".repeat(1 << 20));
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        killer.join().unwrap();
+        let _ = child.wait();
     }
 }

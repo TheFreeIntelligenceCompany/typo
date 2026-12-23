@@ -5,7 +5,7 @@
 //!   `OPENCODE_CONFIG_CONTENT` private env injection of `typo mcp bus-bridge`.
 
 use super::process::{
-    configure_isolated_process_group, finish_harness_child, Watchdog, run_bounded_probe, scrub_typo_secrets,
+    configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe, scrub_typo_secrets,
 };
 use super::{
     HarnessAuthState, HarnessEvent, HarnessLaunchContext, HarnessProbeResult, HarnessSpec,
@@ -14,7 +14,7 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -140,13 +140,12 @@ pub(crate) fn run_jsonl(
     let pid = child.id();
     on_pid(pid);
 
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(stdin) = child.stdin.take() {
         let full_prompt = format!(
             "<typo_orchestration>\n{}\n</typo_orchestration>\n\n{}",
             ctx.orchestration_prompt, ctx.spec.task
         );
-        let _ = stdin.write_all(full_prompt.as_bytes());
-        let _ = stdin.flush();
+        feed_stdin(stdin, full_prompt);
     }
 
     let stdout = child.stdout.take().ok_or("missing opencode stdout")?;

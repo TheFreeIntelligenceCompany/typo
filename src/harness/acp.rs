@@ -187,7 +187,8 @@ pub(crate) fn run(
                             method: "session/cancel",
                             params: { sessionId: sid.as_str() }
                         };
-                        if let Ok(mut g) = wd_stdin.lock()
+                        // Not `lock`: a write the harness never reads holds it until the kill below.
+                        if let Ok(mut g) = wd_stdin.try_lock()
                             && let Some(w) = g.as_mut()
                         {
                             let _ = writeln!(w, "{}", cancel_note.dump());
@@ -199,7 +200,9 @@ pub(crate) fn run(
                         std::thread::sleep(Duration::from_millis(20));
                     }
                     if !wd_done.load(Ordering::Relaxed) {
-                        *wd_stdin.lock().unwrap() = None;
+                        if let Ok(mut g) = wd_stdin.try_lock() {
+                            *g = None;
+                        }
                         terminate_process_group(pid, Duration::from_millis(800));
                     }
                     break;

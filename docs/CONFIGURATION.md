@@ -317,6 +317,8 @@ At the hidden prompt, Enter or Ctrl+D finishes, Backspace deletes a character, C
 
 Values are stored in `secrets.json` (mode 0600, written atomically under a lock) and are never printed. `typo secret get NAME` writes a value to a pipe for `!typo secret get NAME` in config, and refuses a terminal unless `--show` is given. Wherever configuration accepts `${NAME}` or `$NAME` (`mcp.json` headers and environment, `models.json` keys and headers, `auth.json` key templates), the environment is checked first and the vault is the fallback, so a token never needs to be written into the file.
 
+Vault values that show up in the output of a tool, or of a `!command` (or RPC `bash`) run by you, are replaced by `[secret NAME]` before the output is saved and sent to the model; what you see live on screen is unchanged. Values under 8 characters are left alone.
+
 The agent cannot read `auth.json` or `secrets.json` in any permission mode, `unrestricted` included, and cannot run `typo secret get` (see the credential-file notes under Tool Permissions for what the shell check covers); `typo secret run` is the supported way for it to use a secret. The system prompt tells the agent never to ask for a secret in chat and to send the user to the vault or to write a script that reads the clipboard.
 
 `typo guide [topic]` prints Typo's own documentation from inside the binary (topics: `settings`, `tools`, `mcp`, `skills`, `secrets`, `subagents`, `hooks`, `schedule`, `statusline`, `permissions`, `automation`). The system prompt points the agent at it, so it can answer how to add MCP servers or skills for the version you are running, including installs without a docs folder.

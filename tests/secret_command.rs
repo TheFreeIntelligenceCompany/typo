@@ -234,3 +234,48 @@ fn a_pasted_value_with_several_lines_is_refused_and_none_of_it_reaches_the_shell
     assert!(screen.contains("Stored ONE (9 characters)"), "{screen}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Runs `command` through RPC `bash` and returns the messages kept for the model.
+#[cfg(unix)]
+fn recorded_bash(folder: &std::path::Path, command: &str) -> String {
+    use std::io::BufRead;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--mode", "rpc", "--no-session", "--no-approve"])
+        .env("TYPO_AGENT_DIR", folder.join("agent"))
+        .env("HOME", folder)
+        .env("TYPO_OFFLINE", "1")
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut request = |request: json::JsonValue| {
+        writeln!(input, "{}", request.dump()).unwrap();
+        loop {
+            let line = json::parse(&output.next().unwrap().unwrap()).unwrap();
+            if line["type"] == "response" && line["id"] == request["id"] {
+                assert_eq!(line["success"], true, "{line}");
+                return line;
+            }
+        }
+    };
+    request(json::object! {"type":"bash",id:"run",command:command});
+    let messages = request(json::object! {"type":"get_messages",id:"read"})["data"]["messages"].dump();
+    drop(input);
+    child.wait().unwrap();
+    messages
+}
+
+#[cfg(unix)]
+#[test]
+fn output_of_a_user_bash_command_is_redacted_before_it_is_kept() {
+    let dir = scratch("userbash");
+    typo(&dir, &["secret", "set", "DEPLOY_TOKEN", "--stdin"], Some("tok-user-bash-7731\n"));
+    let command = format!("'{}' secret run DEPLOY_TOKEN -- printenv DEPLOY_TOKEN", env!("CARGO_BIN_EXE_typo"));
+    let kept = recorded_bash(&dir, &command);
+    assert!(kept.contains("[secret DEPLOY_TOKEN]"), "{kept}");
+    assert!(!kept.contains("tok-user-bash-7731"), "{kept}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

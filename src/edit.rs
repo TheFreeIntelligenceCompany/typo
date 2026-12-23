@@ -16,6 +16,11 @@ fn lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Whitespace that fuzzy matching ignores at the end of a line.
+fn ignored_at_line_end(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 fn fuzzy(s: &str) -> String {
     let normalized = if s.is_ascii() {
         std::borrow::Cow::Borrowed(s)
@@ -28,9 +33,7 @@ fn fuzzy(s: &str) -> String {
             out.push('\n');
         }
         out.extend(
-            line.trim_end_matches(|c: char| {
-                (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
-            })
+            line.trim_end_matches(ignored_at_line_end)
             .chars()
             .map(|c| match c {
                 '\u{2018}'..='\u{201b}' => '\'',
@@ -42,6 +45,28 @@ fn fuzzy(s: &str) -> String {
     }
     out
 }
+/// Where the normalized `old` text occurs in `base`. If normalizing dropped whitespace from
+/// the end of `old`, only occurrences that end a line count: `foo ` must not match `foobar`.
+fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 'a {
+    let needle = fuzzy(old);
+    let last_line = old.rsplit('\n').next().unwrap_or(old);
+    let whole_line = !needle.is_empty() && last_line.nfkc().last().is_some_and(ignored_at_line_end);
+    let length = needle.len();
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while from <= base.len() {
+            let at = from + base[from..].find(&needle)?;
+            let end = at + length;
+            if !whole_line || base[end..].is_empty() || base[end..].starts_with('\n') {
+                from = end.max(at + 1);
+                return Some(at);
+            }
+            from = at + base[at..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    })
+}
+
 struct Edit {
     old: String,
     new: String,
@@ -82,9 +107,9 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
         return Err(format!("{label} must not be empty in {path}.").into());
     }
     let normalized = fuzzy(original);
-    let fuzzy_needed = edits
-        .iter()
-        .any(|e| !original.contains(&e.old) && normalized.contains(&fuzzy(&e.old)));
+    let fuzzy_needed = edits.iter().any(|e| {
+        !original.contains(&e.old) && fuzzy_matches(&normalized, &e.old).next().is_some()
+    });
     let base = if fuzzy_needed {
         normalized.as_str()
     } else {
@@ -93,12 +118,15 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
     let mut matches = Vec::new();
     for (i, e) in edits.iter().enumerate() {
         let needle = fuzzy(&e.old);
-        let (at,len)=base.find(&e.old).map(|a|(a,e.old.len())).or_else(||base.find(&needle).map(|a|(a,needle.len())))
+        let exact = base.find(&e.old);
+        let (at,len)=exact.map(|a|(a,e.old.len())).or_else(||fuzzy_matches(base,&e.old).next().map(|a|(a,needle.len())))
             .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
         let count = if needle.is_empty() {
             normalized.encode_utf16().count().saturating_sub(1)
-        } else {
+        } else if exact.is_some() {
             normalized.matches(&needle).count()
+        } else {
+            fuzzy_matches(&normalized, &e.old).count()
         };
         if count > 1 {
             return Err(if single{format!("Found {count} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.")}else{format!("Found {count} occurrences of edits[{i}] in {path}. Each oldText must be unique. Please provide more context to make it unique.")}.into());
@@ -527,5 +555,19 @@ mod tests {
         let (result, after) = edit_file(before, "foo", "bar");
         assert_eq!(after, before);
         assert!(result.unwrap_err().to_string().contains("not valid UTF-8"));
+    }
+
+    #[test]
+    fn trimmed_trailing_whitespace_only_matches_at_a_line_end() {
+        assert!(
+            replace("foobar\n", &[("foo ", "X")])
+                .unwrap_err()
+                .to_string()
+                .contains("Could not find")
+        );
+        assert_eq!(replace("foobar\nfoo\n", &[("foo ", "X")]).unwrap(), "foobar\nX\n");
+        assert_eq!(replace("foobar\nfoo", &[("foo \t", "X")]).unwrap(), "foobar\nX");
+        // An exact match in the middle of a line is still exact.
+        assert_eq!(replace("foo bar\n", &[("foo ", "X")]).unwrap(), "Xbar\n");
     }
 }

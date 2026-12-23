@@ -33,7 +33,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
     ("card", "Show a FreePi card"),
-    ("theme", "[name] — Change the colour theme"),
+    ("theme", "[name] — Change the color theme"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
     ("hive", "[take|kick USER|end] — Host or manage a shared FreePi session"),

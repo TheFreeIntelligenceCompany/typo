@@ -62,7 +62,7 @@ fn builtin_description(name: &str) -> Option<&'static str> {
         "ember" => Some("Espresso, cream, amber accents"),
         "nord" => Some("Slate, frost, ice-blue accents"),
         "paper" => Some("Warm white, charcoal, cobalt"),
-        "system" => Some("Your terminal's own colours"),
+        "system" => Some("Your terminal's own colors"),
         "dark" => Some("Dark palette, terminal background"),
         "light" => Some("White, grey text, violet accents"),
         _ => None,

@@ -1121,7 +1121,7 @@ fn list_lines(
 
 fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
     let text = if enabled {
-        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different colour.\n\nThey appear here while they work, so you can watch, message or stop them."
+        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
     } else {
         "Agents are turned off. Restart typo without --no-subagents to use them."
     };

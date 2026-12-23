@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Menus and screens spell it `color` everywhere.**
 - **The slash menu starts descriptions next to the names shown** instead of far to the right.
 - **Notices and the `/resume` tip fit the window after a resize:** every wrapped row keeps the margin, and the tip is cut to one line.
 - **Resizing while a question is open keeps the conversation, the message box and the footer** below it.

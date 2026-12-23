@@ -234,3 +234,17 @@ fn manual_runs_stop_at_the_run_limit_and_a_limit_of_zero_means_none() {
     assert_eq!(jobs["jobs"][1]["enabled"], true);
     assert!(jobs["jobs"][1]["maxRuns"].is_null());
 }
+
+#[test]
+fn a_run_that_cannot_start_is_recorded_as_failed() {
+    let env = Env::new("no-cwd");
+    let gone = env.dir.join("gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--cwd", gone.to_str().unwrap()]);
+    std::fs::remove_dir(&gone).unwrap();
+    env.make_due();
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the failure", |j| j["jobs"][0]["last"]["status"].is_string());
+    let status = jobs["jobs"][0]["last"]["status"].as_str().unwrap();
+    assert!(status.starts_with("failed: Could not start typo"), "{status}");
+}

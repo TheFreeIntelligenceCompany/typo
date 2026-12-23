@@ -531,7 +531,13 @@ fn work(key: &str) -> Result<ExitCode, Error> {
         store.jobs[store.find(key)?].clone()
     };
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
     if record.status.starts_with("skipped") {
         with_store(|store| {
             if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
@@ -707,7 +713,13 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     };
     println!("Running {} ({})…", job.id, job.name);
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
     if record.status.starts_with("skipped") {
         println!("{}", record.status);
         return Ok(ExitCode::FAILURE);

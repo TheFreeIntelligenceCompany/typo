@@ -172,6 +172,10 @@ pub(crate) fn run(
     if spec.strict_mcp_config {
         cmd.arg("--strict-mcp-config");
     }
+    // `-p` skips Claude Code's own trust question, and project settings can run commands.
+    if !ctx.project_trusted && has_project_settings(&ctx.spec.cwd) {
+        cmd.arg("--setting-sources").arg("user");
+    }
 
     let model = ctx
         .explicit_model
@@ -325,6 +329,14 @@ pub(crate) fn run(
         }
     }
     Ok(output)
+}
+
+/// Claude settings files at or above `cwd`, other than the user's own in the home folder.
+fn has_project_settings(cwd: &std::path::Path) -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    cwd.ancestors()
+        .filter(|dir| home.as_deref() != Some(*dir))
+        .any(|dir| dir.join(".claude/settings.json").is_file() || dir.join(".claude/settings.local.json").is_file())
 }
 
 pub(crate) fn parse_claude_event(

@@ -1537,6 +1537,21 @@ mod tests {
     }
 
     #[test]
+    fn narrow_tables_never_squeeze_a_wide_character_into_one_cell() {
+        let markdown = Markdown { styled: false, hyperlinks: false, ..Default::default() };
+        let source = "| a | b | c |\n| --- | --- | --- |\n| word | 漢字漢字 | x |";
+        for width in 8..=30 {
+            let out = markdown.render_untransformed(source, width);
+            assert!(out.lines().all(|line| crate::width::visible_width(line) <= width), "{width}:\n{out}");
+            if out.starts_with('┌') {
+                let first = crate::width::visible_width(out.lines().next().unwrap());
+                assert!(out.lines().all(|line| crate::width::visible_width(line) == first), "{width}:\n{out}");
+            }
+        }
+        assert!(markdown.render_untransformed(source, 16).starts_with('┌'));
+    }
+
+    #[test]
     fn empty_palette_slots_use_the_matching_terminal_default() {
         let theme = Markdown::palette("--selectedBg: ;\n--text: ;");
         assert_eq!(theme.colors.get("selectedBg").map(String::as_str), Some("\x1b[49m"));

@@ -1,6 +1,7 @@
 //! Terminal table layout. Each cell wraps independently at its assigned width.
 use crate::display_rows::{display_controls, display_rows};
-use crate::width::visible_width;
+use crate::width::{grapheme_width, visible_width};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) struct Table {
     raw: String,
@@ -44,6 +45,8 @@ impl Table {
         if columns == 0 || budget < columns {
             return self.raw.trim_end().to_owned();
         }
+        // No column can be narrower than the widest character it has to hold.
+        let mut floors = vec![1; columns];
         let mut natural = vec![1; columns];
         let mut words = vec![1; columns];
         for row in &self.rows {
@@ -57,9 +60,13 @@ impl Table {
                     .max()
                     .unwrap_or(1);
                 words[i] = words[i].max(longest.min(30));
+                floors[i] = text.graphemes(true).map(grapheme_width).fold(floors[i], usize::max);
             }
         }
-        let mut widths = vec![1; columns];
+        if floors.iter().sum::<usize>() > budget {
+            return self.raw.trim_end().to_owned();
+        }
+        let mut widths = floors;
         grow(&mut widths, &words, budget);
         grow(&mut widths, &natural, budget);
         // Quiet borders: painted in the theme's border color so the text stands out.

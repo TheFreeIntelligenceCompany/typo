@@ -498,7 +498,13 @@ impl Registry {
                 } else {
                     "starting"
                 };
-                format!("{name} · {state} · {}", entry.exposure)
+                // A missing program says so in the row itself.
+                match &entry.failure {
+                    Some(ConnectionFailure::Failed(error)) if state == "failed" && error.starts_with("could not start") => {
+                        format!("{name} · {error}")
+                    }
+                    _ => format!("{name} · {state} · {}", entry.exposure),
+                }
             })
             .collect();
         let Some(selected) = select_provider("MCP servers", &labels, "")? else {
@@ -982,11 +988,10 @@ impl Registry {
     pub(crate) fn status(&self) -> Option<String> {
         self.extension_servers.as_ref()?;
         if self.status_entries.is_empty() && self.status_errors.is_empty() {
-            let path = crate::resources::agent_dir().ok()?.join("mcp.json");
-            return Some(format!(
-                "No MCP servers configured. Add them to {} or .pi/mcp.json.",
-                path.display()
-            ));
+            return Some(
+                "No MCP servers yet. Add one with /mcp add <name> <command or URL>, for example /mcp add docs https://mcp.example.com/mcp."
+                    .to_owned(),
+            );
         }
         let mut entries = self.status_entries.iter().collect::<Vec<_>>();
         entries.sort_by_key(|entry| entry.order);
@@ -1014,11 +1019,15 @@ impl Registry {
             } else {
                 "starting".to_owned()
             };
-            lines.push(format!("{name}: {state} ({exposure})"));
-            if state == "failed"
-                && let Some(ConnectionFailure::Failed(error)) = failure
-            {
-                lines.extend(error.lines().map(|line| format!("    {line}")));
+            match failure {
+                Some(ConnectionFailure::Failed(error)) if state == "failed" && error.starts_with("could not start") => {
+                    lines.push(format!("{name}: {error}"));
+                }
+                Some(ConnectionFailure::Failed(error)) if state == "failed" => {
+                    lines.push(format!("{name}: {state} ({exposure})"));
+                    lines.extend(error.lines().map(|line| format!("    {line}")));
+                }
+                _ => lines.push(format!("{name}: {state} ({exposure})")),
             }
         }
         lines.extend(

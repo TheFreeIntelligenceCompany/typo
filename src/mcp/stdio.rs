@@ -79,10 +79,11 @@ impl StdioTransport {
         for arg in config["args"].members() {
             cmd.arg(expand_home(arg.as_str().ok_or("Invalid stdio argument")?));
         }
-        cmd.current_dir(config["cwd"].as_str().map_or_else(
+        let dir = config["cwd"].as_str().map_or_else(
             || workspace.to_owned(),
             |cwd| workspace.join(expand_home(cwd)),
-        ));
+        );
+        cmd.current_dir(&dir);
         for (key, v) in config["env"].entries() {
             cmd.env(
                 key,
@@ -97,7 +98,19 @@ impl StdioTransport {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| -> Error {
+                // A missing folder reports the same error kind as a missing program.
+                match error.kind() {
+                    io::ErrorKind::NotFound if !dir.is_dir() => {
+                        format!("could not start: the folder {} does not exist.", dir.display()).into()
+                    }
+                    io::ErrorKind::NotFound => {
+                        format!("could not start: \"{program}\" not found. Install it or give its full path.").into()
+                    }
+                    _ => error.into(),
+                }
+            })?;
         let mut stderr = child.stderr.take().expect("piped stderr");
         let (send_stderr, stderr_tail) = sync_channel(1);
         thread::spawn(move || {

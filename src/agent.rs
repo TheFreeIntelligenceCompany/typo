@@ -3878,6 +3878,8 @@ impl Agent {
         args: &str,
         sink: &Events,
     ) -> Result<Option<(&'static str, String)>, Error> {
+        // A server that failed to start since the last message would still read "starting".
+        self.settle_mcp(sink)?;
         let mut next = self.definitions.clone();
         let notice = self
             .mcp

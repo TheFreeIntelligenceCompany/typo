@@ -117,6 +117,8 @@ pub(crate) struct Input<'a> {
     pub target: Option<&'a str>,
     /// Event-specific fields merged into the JSON the commands receive.
     pub fields: Value,
+    /// Aborting it kills the hooks that are running (never `SessionEnd`'s).
+    pub cancel: Option<&'a crate::provider::Cancellation>,
 }
 
 fn anchored(pattern: &str) -> Result<Option<Regex>, String> {
@@ -244,12 +246,15 @@ impl Hooks {
             payload[key] = value.clone();
         }
         let stdin = payload.dump();
+        // `SessionEnd` hooks run after an abort, so none cancels them. Nor does an abort
+        // from before the event: the signal to stop is one that arrives while they run.
+        let cancel = input.cancel.filter(|c| input.event != Event::SessionEnd && !c.aborted());
         let results: Vec<Result<crate::proc::Captured, String>> = thread::scope(|scope| {
             let handles: Vec<_> = matching
                 .iter()
                 .map(|entry| {
                     let stdin = &stdin;
-                    scope.spawn(move || execute(&entry.command, input, stdin, entry.timeout))
+                    scope.spawn(move || execute(&entry.command, input, stdin, entry.timeout, cancel))
                 })
                 .collect();
             handles
@@ -261,17 +266,29 @@ impl Hooks {
         for (entry, result) in matching.iter().zip(results) {
             merge(&mut outcome, interpret(input.event, &entry.command, result));
         }
+        // A hook that was stopped may have been about to refuse.
+        if matches!(input.event, Event::PreToolUse | Event::UserPromptSubmit)
+            && cancel.is_some_and(crate::provider::Cancellation::aborted)
+        {
+            outcome.block.get_or_insert_with(|| "cancelled while a hook was deciding".to_owned());
+        }
         outcome
     }
 }
 
-fn execute(command: &str, input: &Input, stdin: &str, timeout: Duration) -> Result<crate::proc::Captured, String> {
+fn execute(
+    command: &str,
+    input: &Input,
+    stdin: &str,
+    timeout: Duration,
+    cancel: Option<&crate::provider::Cancellation>,
+) -> Result<crate::proc::Captured, String> {
     let mut cmd = crate::proc::shell(command);
     cmd.current_dir(input.cwd)
         .env("TYPO_PROJECT_DIR", input.project_dir)
         .env("CLAUDE_PROJECT_DIR", input.project_dir)
         .env("TYPO_HOOK_EVENT", input.event.name());
-    crate::proc::capture(cmd, stdin, timeout, MAX_OUTPUT)
+    crate::proc::capture_cancellable(cmd, stdin, timeout, MAX_OUTPUT, cancel)
 }
 
 fn first_line(text: &str) -> &str {
@@ -397,7 +414,7 @@ mod tests {
     }
 
     fn input<'a>(event: Event, target: Option<&'a str>, cwd: &'a Path) -> Input<'a> {
-        Input { event, session_id: "s1", transcript_path: None, cwd, project_dir: cwd, target, fields: object! { tool_name: "bash" } }
+        Input { event, session_id: "s1", transcript_path: None, cwd, project_dir: cwd, target, fields: object! { tool_name: "bash" }, cancel: None }
     }
 
     #[test]
@@ -505,6 +522,32 @@ mod tests {
         assert!(outcome.block.is_none());
         assert_eq!(outcome.context[0].len(), MAX_OUTPUT);
         assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_abort_kills_running_hooks_blocks_what_they_guard_and_spares_session_end() {
+        let run = |event: Event| {
+            let settings = object! {hooks: {[event.name()]: [ {hooks: [ {command: "sleep 2"} ]} ]}};
+            let cancel = crate::provider::Cancellation::default();
+            let aborting = cancel.clone();
+            let abort = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                aborting.abort();
+            });
+            let mut call = input(event, None, Path::new("/"));
+            call.cancel = Some(&cancel);
+            let started = std::time::Instant::now();
+            let outcome = Hooks::load(&settings, None).run(&call);
+            abort.join().unwrap();
+            (outcome, started.elapsed())
+        };
+        let (outcome, took) = run(Event::PreToolUse);
+        assert!(took < Duration::from_millis(1500) && outcome.block.is_some(), "{took:?} {outcome:?}");
+        let (outcome, took) = run(Event::Stop);
+        assert!(took < Duration::from_millis(1500) && outcome.block.is_none(), "{took:?} {outcome:?}");
+        let (outcome, took) = run(Event::SessionEnd);
+        assert!(took >= Duration::from_secs(2) && outcome == Outcome::default(), "{took:?} {outcome:?}");
     }
 
     #[cfg(unix)]

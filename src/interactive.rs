@@ -5853,6 +5853,18 @@ pub fn run(
                 }
                 continue;
             }
+            // Connected, but no model chosen: nothing is sent, so nothing joins the chat.
+            Ok(false) if !run_as_shell && !line.trim_start().starts_with('/') && agent.connection.is_none() && has_models(&agent)
+                && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
+            {
+                sink.edit_draft(crate::events::EditorChange::Set(line));
+                emit_notice(fullscreen, "Your message is still in the box. Choose a model with Ctrl+L, then press Enter.");
+                if fullscreen {
+                    let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                continue;
+            }
             Ok(false) if run_as_shell => {
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, Vec::new(), None);
                 if fullscreen {

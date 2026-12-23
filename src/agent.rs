@@ -10823,7 +10823,7 @@ impl Agent {
                             let d = goal.evaluate_before_settle(&todos);
                             let capped = d == crate::tasks_loop::GoalDecision::Capped;
                             if capped || d == crate::tasks_loop::GoalDecision::Complete {
-                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
+                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped, !todos.items.is_empty()));
                                 *goal_guard = None;
                             }
                             Some(d)

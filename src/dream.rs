@@ -138,20 +138,28 @@ fn analyze(name: &str, text: &str, cutoff: Option<u64>, digest: &mut Digest) {
     let mut tools_in_order: Vec<String> = Vec::new();
     let (mut calls, mut errors, mut users) = (0usize, 0usize, 0usize);
     let mut last_failed_tool: Option<String> = None;
-    let mut counted = false;
+    let (mut session, mut counted) = (false, false);
+    let mut written = None;
     for line in text.lines() {
         let Ok(entry) = json::parse(line) else { continue };
+        // An entry without its own time is taken to be as old as the one before it.
+        written = entry["timestamp"].as_str().and_then(crate::session::parse_timestamp).or(written);
+        let old = cutoff.is_some_and(|cutoff| written.is_some_and(|at| at < cutoff));
         if entry["type"] == "session" {
-            let started = entry["timestamp"].as_str().and_then(crate::session::parse_timestamp);
-            if cutoff.is_some_and(|cutoff| started.is_some_and(|s| s < cutoff)) {
-                return;
+            session = true;
+            // A session resumed later counts for the messages written inside the window.
+            if !old && !counted {
+                digest.sessions += 1;
+                counted = true;
             }
-            digest.sessions += 1;
-            counted = true;
             continue;
         }
-        if !counted || entry["type"] != "message" {
+        if !session || entry["type"] != "message" || old {
             continue;
+        }
+        if !counted {
+            digest.sessions += 1;
+            counted = true;
         }
         let message = &entry["message"];
         match message["role"].as_str() {

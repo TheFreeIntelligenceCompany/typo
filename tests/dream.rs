@@ -68,3 +68,15 @@ fn terminal_escapes_recorded_in_a_session_are_not_replayed() {
     assert!(digest.contains("thing"), "{digest}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_session_started_long_ago_still_counts_for_what_happened_in_the_window() {
+    let dir = scratch("resumed");
+    record(&dir.join("s"), "2020-01-01T00:00:00.000Z", NOW, "recent failure", "no, not that");
+    let digest = typo(&dir, &["dream", "--dir", "s"], "");
+    assert!(digest.contains("1 sessions") && digest.contains("recent failure"), "{digest}");
+    record(&dir.join("s"), "2020-01-01T00:00:00.000Z", "2020-01-01T00:00:01.000Z", "old failure", "no");
+    let digest = typo(&dir, &["dream", "--dir", "s"], "");
+    assert!(digest.starts_with("No sessions found"), "{digest}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

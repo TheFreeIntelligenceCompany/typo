@@ -671,6 +671,8 @@ pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> Stri
 /// A question answered with Enter or Esc.
 pub fn confirm(message: &str) -> Result<bool, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    // It discards, wherever it was opened from.
+    let _esc = modal::esc_says("cancel");
     loop {
         let layout = Layout::of(&term);
         Modal {
@@ -1465,7 +1467,11 @@ pub fn settings_menu(
         let description = active.map_or("No matching settings. Ctrl+U clears the search.", |i| rows[i].description);
         modal.rows.extend(modal::text(description, w, crate::canvas::muted).into_iter().take(2));
         modal.min_rows = layout.rows;
-        modal.draw(&mut term)?;
+        {
+            // Every change is saved as it is made.
+            let _esc = modal::esc_says("close");
+            modal.draw(&mut term)?;
+        }
         let key = term.key()?;
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
@@ -1508,6 +1514,7 @@ pub fn settings_menu(
                     let row = &mut rows[i];
                     match row.choices {
                         SettingChoices::Submenu => {
+                            let _esc = modal::esc_says("back");
                             if let Some(current) = handler.submenu(i, &mut term)? {
                                 row.current = current;
                             }

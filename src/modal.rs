@@ -17,6 +17,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MAX_WIDTH: usize = 92;
 const MAX_HEIGHT: usize = 24;
 
+thread_local!(static ESC: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) });
+
+/// While the returned guard lives, a footer ending in `Esc cancel` says `Esc <word>` instead:
+/// `back` on a screen reached from another one, `close` when changes are already saved.
+/// Covers `select_provider`, menus and fields; `confirm` always says `cancel`.
+#[must_use = "the word lasts as long as the guard"]
+pub(crate) fn esc_says(word: &'static str) -> EscWord {
+    EscWord(ESC.replace(Some(word)))
+}
+
+pub(crate) struct EscWord(Option<&'static str>);
+
+impl Drop for EscWord {
+    fn drop(&mut self) {
+        ESC.set(self.0);
+    }
+}
+
+fn footer(hint: &str) -> std::borrow::Cow<'_, str> {
+    match (ESC.get(), hint.strip_suffix(" cancel")) {
+        (Some(word), Some(head)) => format!("{head} {word}").into(),
+        _ => hint.into(),
+    }
+}
+
 /// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
 static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
@@ -128,7 +153,7 @@ impl Modal {
         if layout.divider {
             lines.push(edge(&format!("├{rule}┤")));
         }
-        lines.push(row(&canvas::muted(&self.hint)));
+        lines.push(row(&canvas::muted(&footer(&self.hint))));
         lines.push(edge(&format!("╰{rule}╯")));
         lines
     }
@@ -248,6 +273,21 @@ mod tests {
                 assert!(layout.left + layout.outer - 1 <= w, "{w}x{h}");
             }
         }
+    }
+
+    #[test]
+    fn esc_says_what_it_does_while_the_guard_lives() {
+        let hint = "Enter select   Esc cancel";
+        {
+            let _back = esc_says("back");
+            {
+                let _close = esc_says("close");
+                assert_eq!(footer(hint), "Enter select   Esc close");
+            }
+            assert_eq!(footer(hint), "Enter select   Esc back");
+            assert_eq!(footer("Enter choose   Esc deny"), "Enter choose   Esc deny");
+        }
+        assert_eq!(footer(hint), hint);
     }
 
     #[test]

@@ -10,7 +10,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Rights
 
-A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it.
+A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. In a project with its own `.pi/permissions.json` or hooks, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in.
 
 Claude Code, Codex and ACP agents cannot apply Typo's rules, tool list or hooks, so Typo chooses between three levels:
 

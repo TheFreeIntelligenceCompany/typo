@@ -183,3 +183,26 @@ fn a_duplicate_or_empty_name_is_refused() {
     let empty = env.typo(&["add", "1h", "x", "--name", ""]);
     assert!(!empty.status.success() && String::from_utf8_lossy(&empty.stderr).contains("--name is empty"));
 }
+
+/// Hold the lock a run of `id` takes, as a run that is still going would.
+fn hold_run_lock(env: &Env, id: &str) -> std::fs::File {
+    let runs = env.dir.join("agent/automation/runs").join(id);
+    std::fs::create_dir_all(&runs).unwrap();
+    let file = std::fs::File::create(runs.join(".running")).unwrap();
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    file
+}
+
+#[test]
+fn a_skipped_run_does_not_pause_a_job_at_its_run_limit() {
+    let env = Env::new("skip-limit");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--max-runs", "1"]);
+    let id = env.jobs()["jobs"][0]["id"].as_str().unwrap().to_owned();
+    let held = hold_run_lock(&env, &id);
+    env.make_due();
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the claim to be handed back", |j| j["jobs"][0]["runs"] == 0 && j["jobs"][0]["enabled"] == true);
+    assert!(jobs["jobs"][0]["last"].is_null());
+    drop(held);
+}

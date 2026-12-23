@@ -535,6 +535,10 @@ fn work(key: &str) -> Result<ExitCode, Error> {
     if record.status.starts_with("skipped") {
         with_store(|store| {
             if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
+                // The claim may have paused it as its last run, which has not happened.
+                if j.max_runs.is_some_and(|max| j.runs == max) {
+                    j.enabled = true;
+                }
                 j.runs = j.runs.saturating_sub(1);
             }
             Ok(())

@@ -139,6 +139,15 @@ fn load() -> Result<Vec<Trigger>, Error> {
     Ok(triggers)
 }
 
+/// Held from reading the list to saving it, so two commands cannot drop each other's change.
+fn lock_list() -> Result<Option<fs::File>, Error> {
+    let file = path()?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    crate::fsutil::lock(&file.with_file_name(".triggers.lock"), true)
+}
+
 fn save(triggers: &[Trigger]) -> Result<(), Error> {
     let mut map = Value::new_object();
     for trigger in triggers {
@@ -662,6 +671,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             return Err(format!("No secret named {secret} in the vault or the environment. Create it first with: typo secret set {secret}").into());
         }
     }
+    let _lock = lock_list()?;
     let mut all = load()?;
     let prior = all.iter().find(|t| t.name == *name).map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
     let mut generated = None;
@@ -746,6 +756,7 @@ fn fire(args: &[String]) -> Result<ExitCode, Error> {
 /// it; a secret the user named with --token-secret or --hmac-secret stays in the vault.
 fn remove(args: &[String]) -> Result<ExitCode, Error> {
     let name = args.first().ok_or("Give a trigger name")?;
+    let _lock = lock_list()?;
     let mut all = load()?;
     let Some(index) = all.iter().position(|t| &t.name == name) else {
         return Err(format!("No trigger `{name}`").into());

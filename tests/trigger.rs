@@ -275,3 +275,17 @@ fn a_trigger_list_that_cannot_be_read_whole_is_never_saved_over() {
         assert_eq!(std::fs::read(&file).unwrap(), damaged);
     }
 }
+
+#[test]
+fn triggers_added_at_the_same_time_are_all_kept() {
+    let env = Env::new("concurrent");
+    env.secret("SHARED_TOKEN", "synthetic-shared-token");
+    let children: Vec<_> = (0..16)
+        .map(|n| env.command(&["trigger", "add", &format!("t{n}"), "p", "--token-secret", "SHARED_TOKEN"]).stdout(Stdio::null()).spawn().unwrap())
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let listing = env.run(&["trigger", "list"]);
+    assert_eq!(String::from_utf8_lossy(&listing.stdout).lines().count(), 16);
+}

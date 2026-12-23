@@ -968,6 +968,24 @@ pub(crate) fn tool_with_output_updates(
     script: &str,
     timeout: Option<f64>,
     cancel: &crate::provider::Cancellation,
+    update: impl FnMut(Value) + Send + 'static,
+) -> Result<Value, Error> {
+    // A timeout or abort error carries the command's output to the model, past the redaction
+    // that successful results get.
+    run_tool(powershell, settings, script, timeout, cancel, update).map_err(|error| {
+        match crate::secret_command::redact(&error.to_string()) {
+            Some(redacted) => redacted.into(),
+            None => error,
+        }
+    })
+}
+
+fn run_tool(
+    powershell: bool,
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
     mut update: impl FnMut(Value) + Send + 'static,
 ) -> Result<Value, Error> {
     let started = std::time::Instant::now();

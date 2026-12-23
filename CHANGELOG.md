@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Notices and the `/resume` tip fit the window after a resize:** every wrapped row keeps the margin, and the tip is cut to one line.
 - **Resizing while a question is open keeps the conversation, the message box and the footer** below it.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.

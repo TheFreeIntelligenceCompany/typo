@@ -200,11 +200,11 @@ thread_local! {
 /// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
 /// preventing repaints from wiping confirmation banners.
 pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
-    let text = notice_block(&text.into());
+    let text = text.into();
     if fullscreen {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
     } else {
-        println!("{text}");
+        println!("{}", notice_block(&text));
     }
 }
 
@@ -316,31 +316,74 @@ fn has_models(agent: &Agent) -> bool {
 /// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
 /// already indented keep their indent; continuation rows hang two columns deeper.
 pub(crate) fn notice_block(text: &str) -> String {
-    let width = terminal_width().saturating_sub(1).max(20);
+    notice_block_at(text, terminal_width())
+}
+
+/// [`notice_block`] for a terminal `columns` wide. Every row of a notice keeps one margin.
+pub(crate) fn notice_block_at(text: &str, columns: usize) -> String {
+    let width = columns.saturating_sub(1).max(20);
     text.split('\n')
         .flat_map(|line| {
             if line.is_empty() {
                 return vec![String::new()];
             }
-            let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
-            let first = if lead.is_empty() { " " } else { lead };
+            // A coloured line may open with an escape, so its indent is read without them.
+            let shown = crate::transcript_search::strip_terminal_sequences(line);
+            let lead = " ".repeat(shown.len() - shown.trim_start_matches(' ').len());
+            let margin = if lead.is_empty() { " " } else { "" };
             // Wrapping inside a URL would break copying it; the terminal's own wrap does not.
-            let long_url = || line.split_whitespace().any(|word| word.contains("://") && crate::width::visible_width(word) + 4 > width);
+            let long_url = || shown.split_whitespace().any(|word| word.contains("://") && crate::width::visible_width(word) + 4 > width);
+            if crate::width::visible_width(line) + margin.len() <= width || long_url() {
+                return vec![format!("{margin}{line}")];
+            }
             // A coloured line wraps with its colour, inside the same margin.
-            if line.contains('\x1b') && crate::width::visible_width(line) + 1 > width && !long_url() {
-                return crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(1))
+            if line.contains('\x1b') {
+                let hang = if lead.is_empty() { " " } else { lead.as_str() };
+                return crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(hang.len()))
                     .into_iter()
-                    .map(|row| format!(" {row}"))
+                    .enumerate()
+                    .map(|(row, text)| format!("{}{text}", if row == 0 { margin } else { hang }))
                     .collect();
             }
-            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width || long_url() {
-                return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
-            }
-            let hang = format!("{first}  ");
-            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), first, &hang, width)
+            let (first, hang) = if lead.is_empty() {
+                (" ".to_owned(), " ".to_owned())
+            } else {
+                (lead.clone(), format!("{lead}  "))
+            };
+            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), &first, &hang, width)
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Marks a notice the full-screen view lays out again at its current width.
+pub(crate) const NOTE_MARK: &str = "\x1b]typo-note\x07";
+/// Marks a one-line tip that is cut at the current width instead of wrapped.
+pub(crate) const TIP_MARK: &str = "\x1b]typo-tip\x07";
+
+/// A marked transcript entry laid out for `width` columns; `None` for any other text.
+pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
+    if text.contains(HELP_MARK) {
+        return Some(help_notice());
+    }
+    // Styled rows own their text, so the result must hold an escape.
+    if text.contains(NOTE_MARK) {
+        return Some(format!("\x1b[0m{}", notice_block_at(&text.replace(NOTE_MARK, ""), width + 1)));
+    }
+    if text.contains(TIP_MARK) {
+        let lines: Vec<String> = text
+            .replace(TIP_MARK, "")
+            .split('\n')
+            .map(|line| crate::footer::truncate(line, width.saturating_sub(1).max(1), "…\""))
+            .collect();
+        return Some(format!("\x1b[0m{}", lines.join("\n")));
+    }
+    // The echo of a `!command` wraps inside its margin too.
+    let shown = crate::transcript_search::strip_terminal_sequences(text);
+    shown
+        .trim_start_matches('\n')
+        .starts_with(" ! ")
+        .then(|| format!("\x1b[0m{}", notice_block_at(text, width + 1)))
 }
 
 #[cfg(any(unix, windows))]
@@ -4765,14 +4808,11 @@ pub fn run(
             let resume = earlier.map(|item| {
                 let title = if item.name.is_empty() { &item.first } else { &item.name };
                 let title = crate::session_list::clean(title.lines().next().unwrap_or(""));
-                let width = terminal_width().saturating_sub(30).max(16);
                 format!(
                     "{} {}",
                     crate::canvas::accent("Type /resume to continue"),
-                    crate::canvas::muted(&format!(
-                        "\"{}\"",
-                        crate::session_picker::clipped_ellipsis(title.trim(), width)
-                    ))
+                    // Cut where the line is drawn, so a resize keeps it on one line.
+                    crate::canvas::muted(&format!("\"{}\"", title.trim()))
                 )
             });
             // The tour needs a model, so it is not offered before there is one.
@@ -4790,9 +4830,9 @@ pub fn run(
                 });
                 #[cfg(any(unix, windows))]
                 if fullscreen {
-                    editor.show_status(&tip);
+                    editor.show_status(&format!("{TIP_MARK}{tip}"));
                 } else {
-                    println!(" {tip}");
+                    println!("{}", crate::footer::truncate(&format!(" {tip}"), terminal_width().saturating_sub(1), "…\""));
                 }
                 #[cfg(not(any(unix, windows)))]
                 println!(" {tip}");
@@ -6230,7 +6270,7 @@ mod help_layout_tests {
         assert_eq!(lines[0], " Session Info");
         assert_eq!(lines[1], "");
         assert!(lines[2].starts_with(" File: /segment/"), "{lines:?}");
-        assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
+        assert!(lines[3].starts_with(" /segment"), "{lines:?}");
         assert_eq!(*lines.last().unwrap(), "  Cached: 1");
         assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
     }

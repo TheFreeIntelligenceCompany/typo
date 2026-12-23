@@ -396,6 +396,22 @@ fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(
     out
 }
 
+fn laid_out(text: &str, width: usize) -> Option<String> {
+    #[cfg(any(unix, windows))]
+    return crate::interactive::laid_out(text, width);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (text, width);
+        None
+    }
+}
+
+/// The rows of one transcript entry, laid out again if it is marked for that.
+fn rows_of(text: &str, width: usize) -> Vec<DisplayRow> {
+    let width = width.max(1);
+    display_rows(laid_out(text, width).as_deref().unwrap_or(text), width)
+}
+
 /// The last messages of a transcript, kept for [`Recent::tail`].
 pub(crate) struct Recent {
     messages: Vec<(bool, String)>,
@@ -412,10 +428,7 @@ impl Recent {
             if rows.len() >= count {
                 break;
             }
-            #[cfg(any(unix, windows))]
-            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
-            #[cfg(not(any(unix, windows)))]
-            let help: Option<String> = None;
+            let help = laid_out(text, width);
             let source = help.as_deref().unwrap_or(text);
             let wrapped = display_rows(source, width);
             rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
@@ -518,10 +531,7 @@ impl Viewport {
             if *prompt {
                 self.prompts.push(self.rows.len());
             }
-            #[cfg(any(unix, windows))]
-            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
-            #[cfg(not(any(unix, windows)))]
-            let help: Option<String> = None;
+            let help = laid_out(text, width);
             self.rows
                 .extend(display_rows(help.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
                     message: i,
@@ -739,7 +749,7 @@ impl Viewport {
             .truncate(self.rows.partition_point(|row| row.message < changed));
         if let Some((_, text)) = self.messages.get(changed) {
             self.rows.extend(
-                display_rows(text, self.layout_width.max(1))
+                rows_of(text, self.layout_width.max(1))
                     .into_iter()
                     .map(|content| Row {
                         message: changed,
@@ -797,7 +807,7 @@ impl Viewport {
             self.rows
                 .truncate(self.rows.partition_point(|row| row.message < idx));
             if self.layout_width > 0 {
-                let rows = display_rows(&self.messages[idx].1, self.layout_width);
+                let rows = rows_of(&self.messages[idx].1, self.layout_width);
                 self.rows.extend(rows.into_iter().map(|content| Row {
                     message: idx,
                     content,
@@ -826,7 +836,7 @@ impl Viewport {
             if prompt {
                 self.prompts.push(self.rows.len());
             }
-            let rows = display_rows(&self.messages[index].1, self.layout_width);
+            let rows = rows_of(&self.messages[index].1, self.layout_width);
             self.rows.extend(rows.into_iter().map(|content| Row {
                 message: index,
                 content,

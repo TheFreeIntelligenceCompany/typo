@@ -1583,7 +1583,7 @@ impl Editor {
     pub(crate) fn show_status(&mut self, text: &str) {
         crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {
-            self.print_line(text);
+            self.print_line(&crate::interactive::notice_block(text));
             return;
         };
         let styled = if text.contains('\x1b') {
@@ -1593,23 +1593,12 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
         };
-        let indented = styled
-            .split('\n')
-            .map(|line| {
-                // `paint` wraps the whole text, so the first line may open with an escape.
-                let mut visible = line;
-                while let Some(rest) = visible.strip_prefix("\x1b[") {
-                    visible = rest.split_once('m').map_or("", |(_, after)| after);
-                }
-                if line.is_empty() || visible.starts_with(' ') {
-                    line.to_owned()
-                } else {
-                    format!(" {line}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        viewport.append_note(&format!("\n{indented}\n"));
+        let note = if styled.contains(crate::interactive::HELP_MARK) || styled.contains(crate::interactive::TIP_MARK) {
+            format!(" {styled}")
+        } else {
+            format!("{}{styled}", crate::interactive::NOTE_MARK)
+        };
+        viewport.append_note(&format!("\n{note}\n"));
         self.viewport_pending = true;
     }
 
@@ -1628,7 +1617,7 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| text.to_owned(), |markdown| markdown.paint("dim", text))
         };
-        viewport.replace_or_append_status(marker, &format!("\n {line}\n"));
+        viewport.replace_or_append_status(marker, &format!("\n{}{line}\n", crate::interactive::NOTE_MARK));
         self.viewport_pending = true;
     }
 

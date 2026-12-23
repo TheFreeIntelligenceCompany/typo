@@ -842,6 +842,25 @@ fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Resul
     Ok(())
 }
 
+/// A level the user picks is the level this model starts with next time. It is saved for the
+/// model alone, so it never changes the default `Ctrl+S` set for the others.
+fn remember_thinking(agent: &mut Agent) -> Result<(), Error> {
+    let Some(connection) = agent.connection.as_mut().filter(|c| c.descriptor["reasoning"] == true) else {
+        return Ok(());
+    };
+    let key = format!("{}/{}", connection.provider, connection.model);
+    let level = connection.thinking;
+    connection.model_default_thinking = Some(level.to_owned());
+    let settings = crate::resources::update_global_settings(|s| {
+        if !s["modelThinkingLevels"].is_object() {
+            s["modelThinkingLevels"] = Value::new_object();
+        }
+        s["modelThinkingLevels"][key.as_str()] = level.into();
+        Ok(())
+    })?;
+    agent.extension_commands().settings_changed(settings, &[&["modelThinkingLevels"]])
+}
+
 fn freepi_switch_notice(agent: &Agent, target: &Value) -> Option<String> {
     if agent.connection.as_ref().is_some_and(|current| {
         target["provider"] == current.provider.as_str() && target["id"] == current.model.as_str()
@@ -2277,6 +2296,7 @@ fn command(
             };
             if let Some((level, persist)) = selection {
                 select_thinking_level(agent, level, sink)?;
+                remember_thinking(agent)?;
                 if persist {
                     let settings = crate::resources::update_global_settings(|s| {
                         s["defaultThinkingLevel"] = level.into();
@@ -5278,7 +5298,9 @@ pub fn run(
                                     .as_ref()
                                     .and_then(|c| crate::thinking::next(&c.descriptor, c.thinking));
                                 if let Some(level) = level {
-                                    match select_thinking_level(&mut agent, level, &sink) {
+                                    match select_thinking_level(&mut agent, level, &sink)
+                                        .and_then(|()| remember_thinking(&mut agent))
+                                    {
                                         Ok(_) => {
                                             if fullscreen {
                                                 editor.show_status_replacing(

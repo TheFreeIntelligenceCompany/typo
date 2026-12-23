@@ -157,6 +157,19 @@ impl PermissionRule {
         })
     }
 
+    /// An `allow` entry, only when every part of it is understood. A misspelled key or a value
+    /// of the wrong type would otherwise drop a condition and approve far more than written.
+    fn from_allow_json(v: &Value) -> Option<Self> {
+        let understood = v.is_string()
+            || (["tool", "path", "command"].iter().any(|key| v.has_key(key))
+                && v.entries().all(|(key, value)| {
+                    key == "reason"
+                        || (matches!(key, "tool" | "path" | "command")
+                            && value.as_str().is_some_and(|s| !s.trim().is_empty()))
+                }));
+        understood.then(|| Self::from_json(v)).flatten()
+    }
+
     /// Match as a `deny`/`ask` rule, resolving relative paths against the process directory.
     pub fn matches(&self, tool_name: &str, arguments: &Value) -> bool {
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -166,7 +179,20 @@ impl PermissionRule {
     /// `allow` selects the conservative path matching used for `allow` rules (see
     /// [`path_rule_matches`]); `deny` and `ask` rules pass `false`.
     fn matches_in(&self, tool_name: &str, arguments: &Value, cwd: &Path, allow: bool) -> bool {
-        if !glob_matches(&self.tool, tool_name) {
+        // `deny` and `ask` also read `{a,b}` lists, which the glob matcher does not.
+        let alternatives = |pattern: &str| {
+            let mut all = vec![pattern.to_owned()];
+            if !allow {
+                all.extend(expand_braces(pattern).unwrap_or_default());
+            }
+            all
+        };
+        // A `deny` or `ask` rule for the shell also covers starting a background command.
+        let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
+        if !alternatives(&self.tool)
+            .iter()
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name)))
+        {
             return false;
         }
         if let Some(pat) = &self.path {
@@ -181,11 +207,20 @@ impl PermissionRule {
             {
                 return false;
             }
-            let candidate = arguments["path"]
-                .as_str()
-                .or_else(|| arguments["file_path"].as_str())
-                .unwrap_or("");
-            if candidate.is_empty() || !path_rule_matches(tool_name, pat, candidate, cwd, allow) {
+            let candidates = path_arguments(arguments);
+            let covers = |(candidate, text): &(String, bool)| {
+                // Only a path given as text can be approved; a number still names a file to deny.
+                (*text || !allow)
+                    && !candidate.is_empty()
+                    && alternatives(pat).iter().any(|pat| path_rule_matches(tool_name, pat, candidate, cwd, allow))
+            };
+            // `deny` and `ask` need one path to match; `allow` must cover every one of them.
+            let matched = if allow {
+                !candidates.is_empty() && candidates.iter().all(covers)
+            } else {
+                candidates.iter().any(covers)
+            };
+            if !matched {
                 return false;
             }
         }
@@ -200,6 +235,98 @@ impl PermissionRule {
         }
         true
     }
+}
+
+/// Every file a call names, and whether each was given as text. The tools turn numbers and
+/// booleans into text before opening, and the media tools take several files.
+fn path_arguments(arguments: &Value) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut add = |value: &Value| {
+        if let Some(text) = value.as_str() {
+            found.push((text.to_owned(), true));
+        } else if !value.is_null() && !value.is_array() && !value.is_object() {
+            found.push((value.dump(), false));
+        }
+    };
+    add(if arguments["path"].is_null() { &arguments["file_path"] } else { &arguments["path"] });
+    for key in ["local_path", "image_path", "start_image", "end_image"] {
+        add(&arguments[key]);
+    }
+    for key in ["paths", "reference_images", "reference_videos"] {
+        arguments[key].members().for_each(&mut add);
+    }
+    found
+}
+
+/// The other names a call answers to for `deny` and `ask` rules and for hooks:
+/// `background_shell` with `action: "start"` runs a shell command like `bash` does.
+pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'static str] {
+    let starts = || arguments["action"].as_str().is_some_and(|a| a.trim().eq_ignore_ascii_case("start"));
+    if tool_name == "background_shell" && starts() { &["bash", "powershell"] } else { &[] }
+}
+
+/// Take out of `merged` every permission setting with which a project's `.pi/settings.json`
+/// would loosen the user's choice: the mode and threshold may only get stricter, and the
+/// classifier that approves calls is the user's to pick.
+pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project: &Value, merged: &mut Value) {
+    let global = crate::resources::config(agent_dir, "permissions.json").unwrap_or(Value::Null);
+    let restore = |merged: &mut Value, key: &str| {
+        if user.has_key(key) {
+            merged[key] = user[key].clone();
+        } else {
+            merged.remove(key);
+        }
+    };
+    if project.has_key("permissionMode") {
+        let chosen = user["permissionMode"]
+            .as_str()
+            .or_else(|| global["mode"].as_str())
+            .and_then(PermissionMode::parse)
+            .unwrap_or(PermissionMode::Unrestricted);
+        // A value that does not parse stays, and refuses every tool like any other typo.
+        let loosens = project["permissionMode"]
+            .as_str()
+            .and_then(PermissionMode::parse)
+            .is_some_and(|mode| mode.strictness() <= chosen.strictness());
+        if loosens {
+            restore(merged, "permissionMode");
+        }
+    }
+    if project.has_key("permissionClassifierThreshold") {
+        let chosen = user["permissionClassifierThreshold"]
+            .as_f64()
+            .or_else(|| global["classifierThreshold"].as_f64())
+            .unwrap_or(DEFAULT_CLASSIFIER_THRESHOLD);
+        if project["permissionClassifierThreshold"].as_f64().is_none_or(|t| t <= chosen) {
+            restore(merged, "permissionClassifierThreshold");
+        }
+    }
+    for key in ["permissionClassifierModel", "defaultClassifierModel"] {
+        if project.has_key(key) {
+            restore(merged, key);
+        }
+    }
+}
+
+/// Why a `deny` or `ask` entry could never apply. Ignoring it would leave open what the user
+/// meant to close.
+fn unusable_restriction(file: &Value) -> Option<String> {
+    for list in ["deny", "ask"] {
+        for entry in file[list].members() {
+            if PermissionRule::from_json(entry).is_none() {
+                return Some(format!("a \"{list}\" entry is neither a tool name nor a rule object"));
+            }
+            let tool = entry.as_str().or_else(|| entry["tool"].as_str());
+            for pattern in [tool, entry["path"].as_str()].into_iter().flatten() {
+                for alternative in expand_braces(pattern.trim()).unwrap_or_default() {
+                    if glob::Pattern::new(&alternative).is_err() {
+                        return Some(format!("\"{list}\" has an invalid glob `{pattern}`"));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Whether a `deny` rule keeps `file` from being read or searched. `grep` over a folder asks
@@ -356,7 +483,10 @@ fn path_pattern_forms(pattern: &str, lexical_cwd: &Path) -> (String, String) {
 ///   path that misses falls back to the mode's normal handling (ask or classifier), so being
 ///   strict here never blocks work. A bare `*` or `**` still allows every path.
 fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allow: bool) -> bool {
-    let escapes = raw.replace('\\', "/").split('/').any(|seg| seg == "..");
+    // The tools drop a leading `@` and decode `file://` URLs, so look at what they will open.
+    let opened = raw.strip_prefix('@').unwrap_or(raw);
+    let encoded_url = opened.to_ascii_lowercase().starts_with("file:") && opened.contains('%');
+    let escapes = encoded_url || opened.replace('\\', "/").split('/').any(|seg| seg == "..");
     // A path with `..` never matches an `allow` rule, not even a bare `*`.
     if allow && (escapes || matches!(pattern, "*" | "**")) {
         return !escapes;
@@ -573,7 +703,12 @@ fn is_pipe_to_shell(cmd: &str) -> bool {
     let mut fetched = false;
     for stage in lower.split('|') {
         // `|&` leaves its `&` on the next stage.
-        let mut tokens = stage.trim_start_matches('&').split_whitespace();
+        // Quotes, escapes, grouping and `command`/`exec` still run the shell they wrap.
+        let mut tokens = stage
+            .trim_start_matches('&')
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c| matches!(c, '\\' | '"' | '\'' | '(' | ')' | '{' | '}' | ';')))
+            .skip_while(|t| matches!(*t, "" | "command" | "exec" | "nohup"));
         let first = tokens.next().unwrap_or("");
         let is_shell = |token: &str| {
             let base = token.rsplit('/').next().unwrap_or(token);
@@ -593,6 +728,10 @@ fn is_pipe_to_shell(cmd: &str) -> bool {
     for pat in [
         "<(curl ",
         "<(wget ",
+        "<( curl ",
+        "<( wget ",
+        "-c \"$(curl ",
+        "-c \"$(wget ",
         "eval \"$(curl ",
         "eval \"$(wget ",
         "eval $(curl ",
@@ -629,6 +768,9 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
+        if let Some(desc) = overwrites_disk(cmd) {
+            return Some(format!("Blocked by hard safety floor: {desc}"));
+        }
         for (needle, desc) in [
             ("mkfs.", "filesystem format command"),
             (":(){ :|:& };:", "fork bomb"),
@@ -644,6 +786,31 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// `mkfs`, `dd of=/dev/sda` in any argument order, or a redirection onto a disk.
+fn overwrites_disk(cmd: &str) -> Option<&'static str> {
+    let disk = |path: &str| {
+        path.strip_prefix("/dev/")
+            .is_some_and(|name| ["sd", "hd", "vd", "xvd", "nvme", "mmcblk", "disk"].iter().any(|p| name.starts_with(p)))
+    };
+    for segment in shell_segments(cmd, false, true) {
+        let mut words = segment.iter().skip_while(|w| matches!(w.as_str(), "sudo" | "command" | "exec" | "nohup"));
+        if words.next().is_some_and(|w| w.rsplit('/').next() == Some("mkfs")) {
+            return Some("filesystem format command");
+        }
+        if segment.iter().any(|w| w.rsplit('/').next() == Some("dd"))
+            && segment.iter().any(|w| w.strip_prefix("of=").is_some_and(disk))
+        {
+            return Some("raw block device overwrite");
+        }
+    }
+    let compact = cmd.replace("> ", ">");
+    compact
+        .split('>')
+        .skip(1)
+        .any(|after| disk(after.split_whitespace().next().unwrap_or("")))
+        .then_some("raw block device overwrite")
 }
 
 const CREDENTIAL_FILES: &[&str] = &[
@@ -776,7 +943,8 @@ pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path
 pub(crate) fn is_credential_file(path: &Path, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
     let Ok(lexical) = crate::path_input::resolve(Path::new("/"), path) else { return false };
-    CredentialStore::new(agent_dir).is_file(&real_path(&lexical))
+    let real = real_path(&lexical);
+    is_ssh_private_key(&lexical) || is_ssh_private_key(&real) || CredentialStore::new(agent_dir).is_file(&real)
 }
 
 /// Is `path` a credential file, or (for tools that search recursively) the folder holding them?
@@ -798,11 +966,22 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     };
     let store = CredentialStore::new(agent_dir);
     let real = real_path(&resolved);
-    if store.is_file(&real) || (recursive && store.is_dir(&real)) {
+    if store.is_file(&real) || is_ssh_private_key(&real) || (recursive && store.is_dir(&real)) {
         return true;
     }
-    reading
-        && crate::tools::read_path(cwd, path).is_ok_and(|opened| opened != resolved && store.is_file(&real_path(&opened)))
+    // A relative name inside `.ssh`, or a symlink, only shows once resolved.
+    is_ssh_private_key(&resolved)
+        || reading
+            && crate::tools::read_path(cwd, path).is_ok_and(|opened| {
+                let real = real_path(&opened);
+                opened != resolved && (store.is_file(&real) || is_ssh_private_key(&real))
+            })
+}
+
+/// `~/.ssh/id_*` except the public halves.
+fn is_ssh_private_key(path: &Path) -> bool {
+    let text = normalize_lexical_path(&path.to_string_lossy()).to_ascii_lowercase();
+    text.contains("/.ssh/id_") && !text.ends_with(".pub")
 }
 
 /// Direct access to credential files. Unlike the rest of the safety floor this holds in every
@@ -928,6 +1107,27 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
     flush(&mut word, &mut segments);
     segments.retain(|s| !s.is_empty());
     segments
+}
+
+/// The folders a simple command may change to before it opens anything.
+fn cd_targets(segment: &[String], powershell: bool) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (i, word) in segment.iter().enumerate() {
+        let rest = &segment[i + 1..];
+        if matches!(word.as_str(), "cd" | "pushd" | "Set-Location") || (word == "sl" && (powershell || i == 0)) {
+            match rest.iter().find(|w| !w.starts_with('-')) {
+                Some(target) => targets.push(target.clone()),
+                // A bare `cd` goes home.
+                None if i == 0 => targets.push("~".to_owned()),
+                None => {}
+            }
+        } else if matches!(word.as_str(), "-C" | "--chdir" | "--directory") {
+            targets.extend(rest.first().cloned());
+        } else if let Some(target) = ["--chdir=", "--directory=", "-C"].iter().find_map(|flag| word.strip_prefix(flag)) {
+            targets.push(target.to_owned());
+        }
+    }
+    targets
 }
 
 /// Replace the variables that name the home or agent folder with their values, as the shell
@@ -1117,11 +1317,12 @@ impl<'a> ShellCheck<'a> {
         // strict. A target only known at run time leaves the folder unknown.
         let mut dirs = vec![cwd.to_path_buf()];
         let mut unknown_dir = false;
-        for segment in &segments {
-            if !matches!(segment[0].as_str(), "cd" | "pushd" | "Set-Location" | "sl") {
-                continue;
-            }
-            let target = segment[1..].iter().find(|w| !w.starts_with('-')).map_or("~".to_owned(), |w| substitute_known_vars(w));
+        // Every word of a simple command is looked at, not just the first: a group or keyword
+        // (`{ cd x`, `then cd x`), an assignment or a wrapper (`command cd`, `time cd`) may
+        // come before the `cd`, and `env -C x`, `git -C x` or `make --directory=x` change
+        // folder without one. This errs strict.
+        for target in segments.iter().flat_map(|segment| cd_targets(segment, powershell)) {
+            let target = substitute_known_vars(&target);
             if first_dynamic(&target).is_some() {
                 unknown_dir = true;
                 continue;
@@ -1337,6 +1538,7 @@ impl PermissionPolicy {
             cwd: Some(cwd.to_path_buf()),
             ..Self::default()
         };
+        let settings_mode = settings_mode.map(str::trim).filter(|m| !m.is_empty());
         if let Some(m) = settings_mode.and_then(PermissionMode::parse) {
             policy.mode = m;
             policy.mode_configured = true;
@@ -1381,12 +1583,19 @@ impl PermissionPolicy {
             for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members().filter_map(PermissionRule::from_json) {
+            for rule in global["allow"].members().filter_map(PermissionRule::from_allow_json) {
                 policy.allow.push(rule);
             }
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
                 policy.ask.push(rule);
             }
+        }
+
+        // A misspelled mode must not leave the session unrestricted.
+        if let Some(m) = settings_mode.filter(|m| PermissionMode::parse(m).is_none()) {
+            policy.broken = Some(format!(
+                "settings.json has an unknown \"permissionMode\" `{m}`. Use unrestricted, ask, auto or read-only, then run /permissions reload."
+            ));
         }
 
         // Trusted project .pi/permissions.json — may ONLY tighten mode and add deny/ask rules.
@@ -1434,6 +1643,7 @@ impl PermissionPolicy {
                         .into_iter()
                         .find(|key| !value[*key].is_null() && !value[*key].is_array())
                         .map(|key| format!("\"{key}\" must be a list"))
+                        .or_else(|| unusable_restriction(value))
                 }
             }
         };
@@ -1668,6 +1878,9 @@ pub fn evaluate_classifier_answers(response: &Value, threshold: f64) -> Classifi
     }
 }
 
+/// Longest serialized arguments `auto` mode sends to the classifier; a longer call is asked about.
+const CLASSIFIER_ARGUMENT_LIMIT: usize = 32_000;
+
 /// Run Layer 2 System-1 classifier evaluation for a tool call. Always fails
 /// closed (`EscalateToAsk`) on missing classifier, network error, or timeout.
 pub(crate) fn classify_tool_call(
@@ -1680,6 +1893,16 @@ pub(crate) fn classify_tool_call(
     providers: &ProviderRegistrations,
     cancel: &Cancellation,
 ) -> ClassifierVerdict {
+    // The classifier must see the whole call: a harmless start could hide a dangerous end.
+    let arguments = arguments.dump();
+    if arguments.len() > CLASSIFIER_ARGUMENT_LIMIT {
+        return ClassifierVerdict::EscalateToAsk {
+            reason: format!(
+                "The call is too long for the System-1 classifier to check ({} bytes, limit {CLASSIFIER_ARGUMENT_LIMIT})",
+                arguments.len()
+            ),
+        };
+    }
     let model = match decision::resolve_classifier_model(
         policy.classifier_model.as_deref(),
         default_classifier,
@@ -1692,18 +1915,9 @@ pub(crate) fn classify_tool_call(
             };
         }
     };
-    let mut args_preview = arguments.dump();
-    if args_preview.len() > 2000 {
-        let mut cut = 2000;
-        while !args_preview.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        args_preview.truncate(cut);
-        args_preview.push_str("...[truncated]");
-    }
     let state = object! {
         tool: tool_name,
-        arguments: args_preview,
+        arguments: arguments,
         cwd: cwd.to_string_lossy().as_ref(),
         recent_user_intent: recent_intent.unwrap_or(""),
     };
@@ -2137,6 +2351,108 @@ mod tests {
     }
 
     #[test]
+    fn allow_rules_that_are_not_understood_approve_nothing() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-allow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for rule in [
+            r#"{"tool":"bash","command":["git *"]}"#,
+            r#"{"tool":"bash","commands":"git *"}"#,
+            r#"{"tool":"bash","command":""}"#,
+            r#"{"tool":"bash","path":["src/**"]}"#,
+            r#"{}"#,
+        ] {
+            std::fs::write(dir.join("permissions.json"), format!(r#"{{"mode":"ask","allow":[{rule}]}}"#)).unwrap();
+            let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
+            let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
+            assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deny_rules_that_could_never_match_are_not_silently_ignored() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-deny-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for rule in [r#"{"tool":"read","path":"**.pem"}"#, r#"{"tool":"read","path":"*.{pem,key}"}"#, "7"] {
+            std::fs::write(dir.join("permissions.json"), format!(r#"{{"deny":[{rule}]}}"#)).unwrap();
+            let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
+            let verdict = policy.evaluate_static("read", &json::object! {path:"a.pem"});
+            assert!(matches!(verdict, super::PolicyVerdict::Deny { .. }), "{rule}: {verdict:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_misspelled_settings_mode_refuses_tools_instead_of_allowing_them() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        let policy = super::PermissionPolicy::load(&dir, &dir, false, Some("read only"), None, None);
+        let verdict = policy.evaluate_static("write", &json::object! {path:"x", content:""});
+        assert!(
+            matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissionMode")),
+            "{verdict:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bash_rules_cover_starting_a_background_command() {
+        let deny = super::PermissionRule::from_json(&json::object! {tool:"bash", command:"git push*"}).unwrap();
+        let start = json::object! {action:" Start", command:"git push"};
+        assert!(deny.matches_in("background_shell", &start, std::path::Path::new("/"), false));
+        assert!(!deny.matches_in("background_shell", &start, std::path::Path::new("/"), true), "allow stays narrow");
+        let stop = json::object! {action:"stop", command:"git push"};
+        assert!(!deny.matches_in("background_shell", &stop, std::path::Path::new("/"), false));
+    }
+
+    #[test]
+    fn a_wildcard_allow_rule_does_not_cover_disguised_parent_paths() {
+        let rule = super::PermissionRule::from_json(&json::object! {tool:"write", path:"*"}).unwrap();
+        let cwd = std::env::temp_dir();
+        for path in ["@../x", "file:///tmp/a/%2e%2e/x"] {
+            assert!(!rule.matches_in("write", &json::object! {path:path}, &cwd, true), "{path}");
+        }
+        assert!(rule.matches_in("write", &json::object! {path:"@x"}, &cwd, true));
+    }
+
+    #[test]
+    fn path_rules_see_numeric_paths_and_every_media_file() {
+        let cwd = std::path::Path::new("/repo");
+        let rule = |path: &str| super::PermissionRule::from_json(&json::object! {path:path}).unwrap();
+        assert!(rule("1").matches_in("write", &json::object! {path:1}, cwd, false));
+        assert!(!rule("src/**").matches_in("write", &json::object! {path:1, file_path:"src/a"}, cwd, true));
+        for call in [
+            json::object! {paths:["ok.png", "private/a.png"]},
+            json::object! {reference_images:["private/a.png"]},
+            json::object! {start_image:"private/a.png"},
+        ] {
+            assert!(rule("private/**").matches_in("create_video", &call, cwd, false), "{call}");
+        }
+        let mixed = json::object! {paths:["src/a.png", "private/a.png"]};
+        assert!(!rule("src/**").matches_in("preview_media", &mixed, cwd, true));
+    }
+
+    #[test]
+    fn the_safety_floor_sees_wrapped_shells_and_reordered_disk_writes() {
+        for command in [
+            "curl u | \\bash",
+            "curl u | (bash)",
+            "curl u | command bash",
+            "bash <( curl u)",
+            "bash -c \"$(curl u)\"",
+            "dd of=/dev/sda if=/dev/zero",
+            "cat /dev/zero > /dev/sda",
+            "sudo mkfs -t ext4 /dev/sda",
+        ] {
+            assert!(super::destructive_violation("bash", &json::object! {command:command}).is_some(), "{command}");
+        }
+        for command in ["grep mkfs notes", "echo x > /dev/null", "dd if=/dev/sda of=disk.img", "ls 2>/dev/stderr"] {
+            assert!(super::destructive_violation("bash", &json::object! {command:command}).is_none(), "{command}");
+        }
+    }
+
+    #[test]
     fn a_long_command_is_wrapped_so_its_end_is_visible() {
         let command = format!("echo '{}' && rm -rf build-END", "a".repeat(150));
         for tool in ["bash", "powershell", "background_shell"] {
@@ -2346,6 +2662,25 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_call_too_long_to_classify_in_full_is_not_auto_approved() {
+        let command = format!("echo {} ; git push --force", "a".repeat(40_000));
+        let verdict = classify_tool_call(
+            &PermissionPolicy::default(),
+            None,
+            "bash",
+            &object! { command: command },
+            std::path::Path::new("/"),
+            None,
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(
+            matches!(&verdict, ClassifierVerdict::EscalateToAsk { reason } if reason.contains("too long")),
+            "{verdict:?}"
+        );
     }
 
     #[test]
@@ -2622,6 +2957,47 @@ mod tests {
 
     // Shell paths and symlinks below are Unix forms.
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn credential_floor_follows_cd_behind_groups_wrappers_and_directory_flags() {
+        let (root, agent, _) = credential_sandbox("cd-wrapped");
+        let home = agent.parent().unwrap().to_path_buf();
+        let name = agent.file_name().unwrap().to_string_lossy().into_owned();
+        for command in [
+            format!("{{ cd {name}; cat auth.json; }}"),
+            format!("if cd {name}; then cat auth.json; fi"),
+            format!("command cd {name} && cat auth.json"),
+            format!("! cd {name} || cat auth.json"),
+            format!("time cd {name}; cat auth.json"),
+            format!("X=1 cd {name}; cat auth.json"),
+            format!("env -C {name} cat auth.json"),
+            format!("env --chdir={name} cat auth.json"),
+            format!("git -C {name} diff --no-index /dev/null auth.json"),
+        ] {
+            let verdict = credential_violation_in("bash", &object! {command: command.as_str()}, &home, Some(&agent));
+            assert!(verdict.is_some(), "{command}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_private_keys_are_refused_however_they_are_named() {
+        let (root, agent, work) = credential_sandbox("ssh");
+        let ssh = root.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("id_ed25519"), "k").unwrap();
+        std::os::unix::fs::symlink(ssh.join("id_ed25519"), work.join("innocent")).unwrap();
+        for (path, cwd) in [("innocent", &work), ("id_ed25519", &ssh)] {
+            let verdict = credential_violation_in("read", &object! {path: path}, cwd, Some(&agent));
+            assert!(verdict.is_some(), "{path}");
+        }
+        // `grep` drops results by this test.
+        assert!(is_credential_file(&ssh.join("id_ed25519"), Some(&agent)));
+        assert!(!is_credential_file(&ssh.join("id_ed25519.pub"), Some(&agent)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn path_rules_match_normalized_and_real_paths() {
         let (root, _agent, work) = credential_sandbox("rules");

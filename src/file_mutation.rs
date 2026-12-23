@@ -113,7 +113,43 @@ pub fn reserve(path: &Path) -> Result<Reservation, Error> {
     Ok(Reservation { key, queue, token })
 }
 
+/// Whether reading `metadata`'s file ends: a regular file, or `/dev/null`. A pipe can block
+/// for ever and a device such as `/dev/zero` never runs out.
+pub(crate) fn is_readable_to_end(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        metadata.is_file()
+            || metadata.file_type().is_char_device()
+                && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == metadata.rdev())
+    }
+    #[cfg(not(unix))]
+    {
+        !metadata.is_dir()
+    }
+}
+
+/// Open `path` for reading it whole, or `None` when it is not a file that can be. The type is
+/// checked on the opened file, and opening never waits for the other end of a pipe.
+pub(crate) fn open_readable(
+    options: &mut std::fs::OpenOptions,
+    path: &Path,
+) -> std::io::Result<Option<std::fs::File>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options.open(path)?;
+    Ok(is_readable_to_end(&file.metadata()?).then_some(file))
+}
+
 /// Both built-ins keep their reservation through the last write and length update.
+///
+/// A regular file (`truncate`) is overwritten in place, which keeps hard links, locks and
+/// permissions. So that a failure cannot leave a mix of old and new content, the space is
+/// reserved before the first byte is written, and the bytes being replaced are kept to put
+/// back if the write still fails. Pipes and devices are only written to.
 pub(crate) fn write_contents(
     file: &mut std::fs::File,
     prefix: &[u8],
@@ -127,14 +163,86 @@ pub(crate) fn write_contents(
             hook();
         }
     });
-    file.write_all(prefix)
-        .and_then(|()| file.write_all(content))
-        .map_err(|error| crate::tools::fs_error(error, "write", None))?;
+    let length = (prefix.len() + content.len()) as u64;
+    let mut previous = None;
     if truncate {
-        file.set_len((prefix.len() + content.len()) as u64)
+        let old_length = file
+            .metadata()
+            .map_err(|error| crate::tools::fs_error(error, "fstat", None))?
+            .len();
+        // Only the overwritten range needs keeping: the rest is cut off after success.
+        previous = read_start(file, old_length.min(length)).map(|bytes| (bytes, old_length));
+        if let Err(error) = reserve_space(file, old_length, length) {
+            // A failed reservation may already have grown the file.
+            let _ = file.set_len(old_length);
+            return Err(crate::tools::fs_error(error, "write", None));
+        }
+    }
+    let written = file
+        .write_all(prefix)
+        .and_then(|()| file.write_all(content));
+    if let Err(error) = written {
+        if let Some((bytes, old_length)) = previous {
+            restore(file, &bytes, old_length);
+        }
+        return Err(crate::tools::fs_error(error, "write", None));
+    }
+    if truncate {
+        file.set_len(length)
             .map_err(|error| crate::tools::fs_error(error, "ftruncate", None))?;
     }
     Ok(())
+}
+
+/// The first `length` bytes of `file`, leaving its position at the start. `None` when the
+/// file cannot be read; the caller then relies on the reservation alone.
+fn read_start(file: &mut std::fs::File, length: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek};
+    let read = |source: &mut std::fs::File| {
+        let mut bytes = Vec::new();
+        source.rewind().ok()?;
+        source.take(length).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let bytes = read(file);
+    // `write` opens its target write-only; Linux can reopen that same file for reading.
+    #[cfg(target_os = "linux")]
+    let bytes = bytes.or_else(|| {
+        use std::os::fd::AsRawFd;
+        read(&mut std::fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?)
+    });
+    file.rewind().ok()?;
+    bytes
+}
+
+/// Allocate room for `length` bytes, so a full disk, quota or size limit is reported before
+/// anything is overwritten. File systems without the operation are written as before.
+fn reserve_space(file: &std::fs::File, old_length: u64, length: u64) -> std::io::Result<()> {
+    // macOS truncates when the requested range is shorter than the file, so only ask to grow.
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_vendor = "apple"))]
+    if length > 0 && (cfg!(not(target_vendor = "apple")) || length > old_length) {
+        use rustix::{fs::FallocateFlags, io::Errno};
+        loop {
+            match rustix::fs::fallocate(file, FallocateFlags::empty(), 0, length) {
+                Ok(()) => break,
+                Err(Errno::INTR) => continue,
+                Err(error @ (Errno::NOSPC | Errno::DQUOT | Errno::FBIG | Errno::IO)) => {
+                    return Err(error.into());
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    let _ = (file, old_length, length);
+    Ok(())
+}
+
+/// Best effort: the original write error is what gets reported.
+fn restore(file: &mut std::fs::File, bytes: &[u8], length: u64) {
+    use std::io::{Seek, Write};
+    // Under a size limit this write can fail too, after restoring every byte that changed.
+    let _ = file.rewind().and_then(|()| file.write_all(bytes));
+    let _ = file.set_len(length);
 }
 
 #[cfg(test)]

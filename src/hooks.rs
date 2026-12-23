@@ -216,7 +216,12 @@ impl Hooks {
         for entry in self.entries.get(&input.event).into_iter().flatten() {
             let applies = match (&entry.matcher, input.target) {
                 (None, _) => true,
-                (Some(matcher), Some(target)) => matcher.is_match(target),
+                (Some(matcher), Some(target)) => {
+                    matcher.is_match(target)
+                        || crate::permissions::shell_aliases(target, &input.fields["tool_input"])
+                            .iter()
+                            .any(|name| matcher.is_match(name))
+                }
                 (Some(_), None) => false,
             };
             // The same command twice (user and project) runs once.
@@ -405,6 +410,17 @@ mod tests {
         assert!(m.is_match("edit") && m.is_match("WRITE"));
         assert!(!m.is_match("notebookedit") && !m.is_match("editor"));
         assert!(anchored("mcp__.*").unwrap().unwrap().is_match("mcp__echo__upper"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bash_matcher_also_checks_background_commands() {
+        let hooks = load(r#"{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"command":"exit 2"}]}]}}"#);
+        let mut call = input(Event::PreToolUse, Some("background_shell"), Path::new("/"));
+        call.fields = object! { tool_name: "background_shell", tool_input: { action: "start", command: "x" } };
+        assert!(hooks.run(&call).block.is_some());
+        call.fields = object! { tool_name: "background_shell", tool_input: { action: "status" } };
+        assert!(hooks.run(&call).block.is_none());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Match all edits against one snapshot and preserve untouched lines on fuzzy matches.
 use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
-use similar::{ChangeTag, group_diff_ops};
+use similar::{ChangeTag, DiffTag, group_diff_ops};
 
 mod diff;
 use std::{
@@ -16,6 +16,11 @@ fn lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Whitespace that fuzzy matching ignores at the end of a line.
+fn ignored_at_line_end(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 fn fuzzy(s: &str) -> String {
     let normalized = if s.is_ascii() {
         std::borrow::Cow::Borrowed(s)
@@ -28,9 +33,7 @@ fn fuzzy(s: &str) -> String {
             out.push('\n');
         }
         out.extend(
-            line.trim_end_matches(|c: char| {
-                (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
-            })
+            line.trim_end_matches(ignored_at_line_end)
             .chars()
             .map(|c| match c {
                 '\u{2018}'..='\u{201b}' => '\'',
@@ -42,6 +45,77 @@ fn fuzzy(s: &str) -> String {
     }
     out
 }
+/// Where the normalized `old` text occurs in `base`. If normalizing dropped whitespace from
+/// the end of `old`, only occurrences that end a line count: `foo ` must not match `foobar`.
+fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 'a {
+    let needle = fuzzy(old);
+    let last_line = old.rsplit('\n').next().unwrap_or(old);
+    let whole_line = !needle.is_empty() && last_line.nfkc().last().is_some_and(ignored_at_line_end);
+    let length = needle.len();
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while from <= base.len() {
+            let at = from + base[from..].find(&needle)?;
+            let end = at + length;
+            if !whole_line || base[end..].is_empty() || base[end..].starts_with('\n') {
+                from = end.max(at + 1);
+                return Some(at);
+            }
+            from = at + base[at..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    })
+}
+
+/// The line ending of each terminated line of `s`, in the order `lf` turns them into `\n`.
+fn line_endings(mut s: &str) -> Vec<&str> {
+    let mut endings = Vec::new();
+    while let Some(at) = s.find(['\r', '\n']) {
+        let length = if s[at..].starts_with("\r\n") { 2 } else { 1 };
+        endings.push(&s[at..at + length]);
+        s = &s[at + length..];
+    }
+    endings
+}
+
+/// Turn the edited LF text back into the file's line endings. Unchanged lines keep the ending
+/// each had in `original`; new and changed lines get the detected one.
+fn restore_line_endings<'a>(original: &str, old: &str, new: &'a str) -> std::borrow::Cow<'a, str> {
+    let endings = line_endings(original);
+    let detected = match original.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        Some(_) => "\n",
+        None => endings.first().copied().unwrap_or("\n"),
+    };
+    if endings.iter().all(|ending| *ending == detected) {
+        return if detected == "\n" {
+            new.into()
+        } else {
+            new.replace('\n', detected).into()
+        };
+    }
+    let old_lines: Vec<_> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<_> = new.split_inclusive('\n').collect();
+    let mut result = String::with_capacity(original.len());
+    for operation in diff::line_operations(&old_lines, &new_lines) {
+        let kept = (operation.tag() == DiffTag::Equal).then(|| operation.old_range().start);
+        for (offset, index) in operation.new_range().enumerate() {
+            let Some(line) = new_lines[index].strip_suffix('\n') else {
+                result.push_str(new_lines[index]);
+                continue;
+            };
+            let mut ending = kept.map_or(detected, |start| endings[start + offset]);
+            // An empty line ending in LF right after a lone CR would merge into one CRLF.
+            if line.is_empty() && ending == "\n" && result.ends_with('\r') {
+                ending = "\r";
+            }
+            result.push_str(line);
+            result.push_str(ending);
+        }
+    }
+    result.into()
+}
+
 struct Edit {
     old: String,
     new: String,
@@ -82,9 +156,9 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
         return Err(format!("{label} must not be empty in {path}.").into());
     }
     let normalized = fuzzy(original);
-    let fuzzy_needed = edits
-        .iter()
-        .any(|e| !original.contains(&e.old) && normalized.contains(&fuzzy(&e.old)));
+    let fuzzy_needed = edits.iter().any(|e| {
+        !original.contains(&e.old) && fuzzy_matches(&normalized, &e.old).next().is_some()
+    });
     let base = if fuzzy_needed {
         normalized.as_str()
     } else {
@@ -93,12 +167,15 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
     let mut matches = Vec::new();
     for (i, e) in edits.iter().enumerate() {
         let needle = fuzzy(&e.old);
-        let (at,len)=base.find(&e.old).map(|a|(a,e.old.len())).or_else(||base.find(&needle).map(|a|(a,needle.len())))
+        let exact = base.find(&e.old);
+        let (at,len)=exact.map(|a|(a,e.old.len())).or_else(||fuzzy_matches(base,&e.old).next().map(|a|(a,needle.len())))
             .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
         let count = if needle.is_empty() {
             normalized.encode_utf16().count().saturating_sub(1)
-        } else {
+        } else if exact.is_some() {
             normalized.matches(&needle).count()
+        } else {
+            fuzzy_matches(&normalized, &e.old).count()
         };
         if count > 1 {
             return Err(if single{format!("Found {count} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.")}else{format!("Found {count} occurrences of edits[{i}] in {path}. Each oldText must be unique. Please provide more context to make it unique.")}.into());
@@ -141,13 +218,18 @@ fn apply_fuzzy_replacements(
     matches: &[Match<'_>],
 ) -> Result<String, Error> {
     let original_lines: Vec<_> = original.split_inclusive('\n').collect();
-    if original_lines.len() != base.split_inclusive('\n').count() {
+    let mut base_lines: Vec<_> = base.split_inclusive('\n').collect();
+    // A last line of only whitespace with no newline normalizes to nothing.
+    if original_lines.len() == base_lines.len() + 1 {
+        base_lines.push("");
+    }
+    if original_lines.len() != base_lines.len() {
         return Err(
             "Cannot preserve unchanged lines because the base content has a different line count."
                 .into(),
         );
     }
-    let mut lines = base.split_inclusive('\n').enumerate();
+    let mut lines = base_lines.into_iter().enumerate();
     let mut at = 0;
     let mut matches = matches.iter().peekable();
     let mut result = String::with_capacity(original.len());
@@ -279,11 +361,14 @@ pub fn execute(
             None,
         ));
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .read(true)
-        .open(&target)
-        .map_err(|error| crate::tools::fs_error(error, "open", Some(&target)))?;
+    let mut file = crate::file_mutation::open_readable(
+        OpenOptions::new().write(true).read(true),
+        &target,
+    )
+    .map_err(|error| crate::tools::fs_error(error, "open", Some(&target)))?
+    .ok_or_else(|| {
+        format!("Could not edit file: {path}. It is not a regular file (a pipe or device).")
+    })?;
     file.lock()?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -294,20 +379,16 @@ pub fn execute(
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    let text = String::from_utf8_lossy(&raw);
+    // Writing back a lossy decoding would replace every unrecognised byte in the file.
+    let text = std::str::from_utf8(&raw).map_err(|_| {
+        format!("Could not edit file: {path}. The file is not valid UTF-8 text.")
+    })?;
     let (bom, text) = text
         .strip_prefix('\u{feff}')
-        .map_or(("", text.as_ref()), |t| ("\u{feff}", t));
-    let crlf = text
-        .split_once('\n')
-        .is_some_and(|(s, _)| s.ends_with('\r'));
+        .map_or(("", text), |t| ("\u{feff}", t));
     let old = lf(text);
     let new = apply(&old, &edits, path)?;
-    let content = if crlf {
-        std::borrow::Cow::Owned(new.replace('\n', "\r\n"))
-    } else {
-        std::borrow::Cow::Borrowed(new.as_str())
-    };
+    let content = restore_line_endings(text, &old, &new);
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -503,5 +584,74 @@ mod tests {
         }
         assert_eq!(arguments(&prepared(object!{edits:json::array![object!{oldText:"a",newText:"b"}],oldText:"c",newText:"d"})).unwrap().len(),2);
         assert!(arguments(&object! {edits:Vec::<String>::new()}).is_err());
+    }
+
+    /// Runs the real `edit` tool on a temporary file and returns the result and the bytes left.
+    fn edit_file(before: &[u8], old: &str, new: &str) -> (Result<Value, Error>, Vec<u8>) {
+        let mut random = [0; 8];
+        getrandom::getrandom(&mut random).unwrap();
+        let path = std::env::temp_dir().join(format!("typo-edit-{:016x}", u64::from_be_bytes(random)));
+        std::fs::write(&path, before).unwrap();
+        let args = object! {path:path.to_string_lossy().as_ref(),edits:json::array![object!{oldText:old,newText:new}]};
+        let result = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None);
+        let after = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        (result, after)
+    }
+
+    #[test]
+    fn edit_refuses_a_file_that_is_not_utf8_and_leaves_it_untouched() {
+        let before = b"caf\xe9\nfoo\n";
+        let (result, after) = edit_file(before, "foo", "bar");
+        assert_eq!(after, before);
+        assert!(result.unwrap_err().to_string().contains("not valid UTF-8"));
+    }
+
+    #[test]
+    fn trimmed_trailing_whitespace_only_matches_at_a_line_end() {
+        assert!(
+            replace("foobar\n", &[("foo ", "X")])
+                .unwrap_err()
+                .to_string()
+                .contains("Could not find")
+        );
+        assert_eq!(replace("foobar\nfoo\n", &[("foo ", "X")]).unwrap(), "foobar\nX\n");
+        assert_eq!(replace("foobar\nfoo", &[("foo \t", "X")]).unwrap(), "foobar\nX");
+        // An exact match in the middle of a line is still exact.
+        assert_eq!(replace("foo bar\n", &[("foo ", "X")]).unwrap(), "Xbar\n");
+    }
+
+    #[test]
+    fn edit_keeps_the_line_endings_of_unchanged_lines() {
+        let (result, after) = edit_file(b"one\r\ntwo\nthree\rfour\r\n", "two", "TWO\nextra");
+        result.unwrap();
+        assert_eq!(after, b"one\r\nTWO\r\nextra\r\nthree\rfour\r\n");
+        let (result, after) = edit_file(b"\xef\xbb\xbfa\nb\r\nc\n", "b\nc\n", "b\nC\n");
+        result.unwrap();
+        assert_eq!(after, b"\xef\xbb\xbfa\nb\r\nC\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edit_refuses_a_pipe_instead_of_hanging() {
+        let path = std::env::temp_dir().join(format!("typo-edit-fifo-{}-{}", std::process::id(), crate::session::millis()));
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let args = object! {path:path.to_string_lossy().as_ref(),oldText:"a",newText:"b"};
+        let args = crate::tools::validate("edit", args).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None);
+            let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+        });
+        let result = receive.recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(path).unwrap();
+        let error = result.expect("edit hung on a pipe").unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
+    }
+
+    #[test]
+    fn fuzzy_edit_keeps_a_final_whitespace_line_without_a_newline() {
+        assert_eq!(replace("x  \n   ", &[("x\n", "y\n")]).unwrap(), "y\n   ");
+        assert_eq!(replace("“x”\n\t", &[("\"x\"", "y")]).unwrap(), "y\n\t");
     }
 }

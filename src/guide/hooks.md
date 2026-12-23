@@ -30,7 +30,7 @@ Hooks are shell commands Typo runs at fixed points of a session, to check, block
 | `Notification` | Typo is waiting for approval (matcher: `permission_prompt`) | n/a |
 | `SessionEnd` | the session ends | n/a |
 
-A `matcher` is a regular expression matched against the whole name, ignoring case: `bash`, `edit|write`, `mcp__.*`. Leave it out or use `*` for everything.
+A `matcher` is a regular expression matched against the whole name, ignoring case: `bash`, `edit|write`, `mcp__.*`. Leave it out or use `*` for everything. A `bash` or `powershell` matcher also checks `background_shell` when it starts a command; `tool_name` is then `background_shell`.
 
 ## What a command receives and returns
 

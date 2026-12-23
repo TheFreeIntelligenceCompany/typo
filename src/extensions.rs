@@ -1202,6 +1202,28 @@ eval(source.toString('utf8'));"#,
             hook_streams,
         })
     }
+    /// Whether the host's event loop still handles requests.
+    fn responds(&self) -> bool {
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (replies, output) = mpsc::channel();
+        match self.routes.lock().unwrap().as_mut() {
+            Some(routes) => routes.insert(
+                id,
+                RequestRoute {
+                    replies,
+                    ordered_hook: None,
+                    preflight: None,
+                },
+            ),
+            None => return false,
+        };
+        let answered = self.send(&object! {op:"ping",requestId:id}).is_ok()
+            && output.recv_timeout(Duration::from_secs(1)).is_ok();
+        if let Some(routes) = self.routes.lock().unwrap().as_mut() {
+            routes.remove(&id);
+        }
+        answered
+    }
     pub fn stream_provider(
         &self,
         model: Value,
@@ -1830,7 +1852,11 @@ eval(source.toString('utf8'));"#,
                     }
                     if let Some(deadline) = abort_at {
                         if Instant::now() >= deadline {
-                            let _ = self.child.lock().unwrap().kill();
+                            // A handler that ignores the signal is abandoned. Only a
+                            // blocked event loop costs the session its extensions.
+                            if !self.responds() {
+                                let _ = self.child.lock().unwrap().kill();
+                            }
                             return Err("Extension operation aborted".into());
                         }
                     } else {

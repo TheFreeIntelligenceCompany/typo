@@ -119,6 +119,19 @@ fn a_session_action_followed_by_many_updates_does_not_deadlock() {
 }
 
 #[test]
+fn aborting_a_slow_handler_keeps_the_other_extensions_running() {
+    let mut c = Client::new(
+        "abort",
+        r#"pi.on("user_bash", async () => { await new Promise((r) => setTimeout(r, 4000)); });"#,
+    );
+    c.send(object! {type:"bash",id:"bash",command:"true"});
+    thread::sleep(Duration::from_millis(500));
+    c.send(object! {type:"abort_bash",id:"abort"});
+    c.until("bash response", |f| f["id"] == "bash");
+    c.ping();
+}
+
+#[test]
 fn killing_typo_does_not_orphan_the_host() {
     let mut c = Client::new(
         "orphan",

@@ -4065,6 +4065,10 @@ async function handle(request) {
         pending?.resolve(request.path ?? null);
         return;
     }
+    if (request.op === "ping") {
+        write(JSON.stringify({requestId,result:true}) + "\n");
+        return;
+    }
     extensionContext.getStore().requestId = requestId;
     extensionContext.getStore().sessionActions = request.sessionActions === true;
     const send = message => write(JSON.stringify({requestId,...message}) + "\n");

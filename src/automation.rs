@@ -231,17 +231,58 @@ pub(crate) fn next_fire(schedule: &str, after_ms: u64) -> Result<u64, Error> {
 
 fn next_fire_in(schedule: &str, after_ms: u64, zone: Option<&str>) -> Result<u64, Error> {
     let spec = ScheduleSpec::parse(schedule)?;
-    Ok(match spec {
-        ScheduleSpec::IntervalMs(_) => spec.next_fire_ms(after_ms),
-        ScheduleSpec::Cron(_) => {
-            let offset = utc_offset_at(after_ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
-            let guess = shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
-            match utc_offset_at(guess, zone) {
-                Some(at_fire) if at_fire != offset => shift(spec.next_fire_ms(shift(after_ms, at_fire)), -at_fire),
-                _ => guess,
-            }
+    if matches!(spec, ScheduleSpec::IntervalMs(_)) {
+        return Ok(spec.next_fire_ms(after_ms));
+    }
+    let offset_at = |ms| utc_offset_at(ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
+    let first = |offset: i64| shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
+    let mut offset = offset_at(after_ms);
+    let mut guess = first(offset);
+    let around = |ms: u64| (offset_at(ms.saturating_sub(DAY_MS)), offset_at(ms.saturating_add(DAY_MS)));
+    let (mut before, mut later) = around(guess);
+    if before == later && before != offset {
+        offset = before;
+        guess = first(offset);
+        (before, later) = around(guess);
+    }
+    if before == later {
+        return Ok(guess);
+    }
+    // The clocks change around this time: find when, to the minute.
+    let (mut low, mut high) = (guess.saturating_sub(DAY_MS) / 60_000, guess.saturating_add(DAY_MS) / 60_000);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if offset_at(middle * 60_000) == before { low = middle } else { high = middle }
+    }
+    let every = schedule.split_whitespace().take(2).any(|field| field.starts_with('*'));
+    Ok(across_change(&spec, after_ms, high * 60_000, before, later, every).unwrap_or(guess))
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+/// The first firing after `after_ms` around a clock change at `change`, as cron does it: a fixed
+/// time that happens twice runs the first time only, and one that is skipped runs as the clocks
+/// move. A schedule for every hour or minute follows the clock as it reads.
+fn across_change(spec: &ScheduleSpec, after_ms: u64, change: u64, before: i64, later: i64, every: bool) -> Option<u64> {
+    let mut wall = shift(after_ms, before.min(later)).saturating_sub(60_000);
+    let mut best: Option<u64> = None;
+    for _ in 0..5_000 {
+        wall = spec.next_fire_ms(wall);
+        if best.is_some_and(|best| shift(wall, -before.max(later)) >= best) {
+            break;
         }
-    })
+        let old = Some(shift(wall, -before)).filter(|at| *at < change);
+        let new = Some(shift(wall, -later)).filter(|at| *at >= change);
+        let instances = match (old, new) {
+            (None, None) => [(!every).then_some(change), None],
+            (Some(old), Some(new)) => [Some(old), every.then_some(new)],
+            (old, new) => [old, new],
+        };
+        for at in instances.into_iter().flatten().filter(|at| *at > after_ms) {
+            best = Some(best.map_or(at, |best| best.min(at)));
+        }
+    }
+    best
 }
 
 struct Store {
@@ -1215,6 +1256,21 @@ mod tests {
         assert_eq!(next_fire_in("0 9 * * *", after, Some("America/New_York")).unwrap(), 1_805_029_200_000);
         // A zone without daylight saving is unaffected: 9:00 in Tokyo is 00:00 UTC.
         assert_eq!(next_fire_in("0 9 * * *", after, Some("Asia/Tokyo")).unwrap(), 1_804_982_400_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clock_changes_neither_repeat_nor_advance_a_fixed_time() {
+        let next = |schedule: &str, after| next_fire_in(schedule, after, Some("America/New_York")).unwrap();
+        // 2027-11-07: 01:00-02:00 happens twice. A 1:30 job runs in the first only.
+        assert_eq!(next("30 1 * * *", 1_825_563_600_000), 1_825_565_400_000);
+        assert_eq!(next("30 1 * * *", 1_825_565_400_000), 1_825_655_400_000);
+        // A job that runs every hour or every few minutes keeps running through both.
+        assert_eq!(next("30 * * * *", 1_825_565_400_000), 1_825_569_000_000);
+        assert_eq!(next("*/5 * * * *", 1_825_566_900_000), 1_825_567_200_000);
+        // 2027-03-14: 02:00-03:00 does not happen. A 2:30 job runs as the clocks go forward.
+        assert_eq!(next("30 2 * * *", 1_805_000_400_000), 1_805_007_600_000);
+        assert_eq!(next("30 2 * * *", 1_805_007_600_000), 1_805_092_200_000);
     }
 
     /// The agent directory comes from the environment, so this runs in a child process that gets

@@ -69,7 +69,8 @@ pub(crate) enum Job {
     Status,
     Detail(String),
     Stage(String, bool),
-    Commit(String),
+    /// The message, and whether the dialog listed only staged files.
+    Commit(String, bool),
 }
 
 #[derive(Clone)]
@@ -166,8 +167,8 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             state.read_at = None;
             state.notice = result.err().map(|e| (Tone::Bad, e.to_string()));
         }
-        Job::Commit(message) => {
-            let result = commit(cwd, &message);
+        Job::Commit(message, staged_only) => {
+            let result = commit(cwd, &message, staged_only);
             let mut state = lock(state);
             state.working = None;
             state.read_at = None;
@@ -380,8 +381,9 @@ fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Durat
     Ok(out.stdout)
 }
 
-/// Commit what is staged, or everything when nothing is.
-fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
+/// Commit what is staged, or everything when nothing is. `staged_only` is what the dialog
+/// showed; the index may have changed since, and then nothing is committed.
+fn commit(cwd: &Path, message: &str, staged_only: bool) -> Result<String, Error> {
     // Adding everything would mark a conflict as resolved, markers and all.
     let conflicts = change(cwd, &["diff", "--name-only", "--diff-filter=U"], &[], "", Duration::from_secs(30))?;
     if !conflicts.trim().is_empty() {
@@ -391,6 +393,9 @@ fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     // make a staged one look like nothing.
     let cached = ["diff", "--cached", "--quiet", "--ignore-submodules=none"];
     let all = change(cwd, &cached, &[], "", Duration::from_secs(60)).is_ok();
+    if all == staged_only {
+        return Err("The staged files changed. Check the list and commit again".into());
+    }
     if all {
         change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
     }
@@ -453,7 +458,7 @@ mod tests {
         stage("-odd [no].txt", false);
         assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
         stage("one.txt", true);
-        commit(&dir, "# first\n\nbody").unwrap();
+        commit(&dir, "# first\n\nbody", true).unwrap();
         let s = read_status(&dir).unwrap();
         assert_eq!((s.files.len(), s.commits[0].1.as_str()), (1, "# first"), "only the staged file was committed");
         std::fs::write(dir.join("one.txt"), "two\n").unwrap();
@@ -471,14 +476,14 @@ mod tests {
             std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
             std::fs::write(&hook, "#!/bin/sh\necho too long >&2\nexit 1\n").unwrap();
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(commit(&dir, "no").unwrap_err().to_string().contains("too long"));
+            assert!(commit(&dir, "no", false).unwrap_err().to_string().contains("too long"));
             assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
             std::fs::remove_file(hook).unwrap();
         }
         // Nothing staged: everything goes in.
-        commit(&dir, "all").unwrap();
+        commit(&dir, "all", false).unwrap();
         assert!(read_status(&dir).unwrap().files.is_empty());
-        assert!(commit(&dir, "nothing").is_err());
+        assert!(commit(&dir, "nothing", false).is_err());
         // Unstaging a rename unstages both halves.
         git(&["mv", "one.txt", "moved.txt"]);
         assert_eq!(read_status(&dir).unwrap().files[0].old.as_deref(), Some("one.txt"));
@@ -489,17 +494,17 @@ mod tests {
         // An unresolved conflict is never committed.
         git(&["checkout", "-q", "-b", "side"]);
         std::fs::write(dir.join("one.txt"), "side\n").unwrap();
-        commit(&dir, "side").unwrap();
+        commit(&dir, "side", false).unwrap();
         git(&["checkout", "-q", "main"]);
         std::fs::write(dir.join("one.txt"), "main\n").unwrap();
-        commit(&dir, "main").unwrap();
+        commit(&dir, "main", false).unwrap();
         let merge = std::process::Command::new("git").current_dir(&dir).args(["merge", "-q", "side"]).output().unwrap();
         assert!(!merge.status.success());
-        assert!(commit(&dir, "merge").unwrap_err().to_string().contains("conflicts"));
+        assert!(commit(&dir, "merge", false).unwrap_err().to_string().contains("conflicts"));
         assert!(read_status(&dir).unwrap().files[0].conflict());
         std::fs::write(dir.join("one.txt"), "both\n").unwrap();
         stage("one.txt", true);
-        commit(&dir, "merge").unwrap();
+        commit(&dir, "merge", true).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -569,9 +574,28 @@ mod tests {
         git_in(&top.join("sub"), &["commit", "-qam", "bump"]);
         git_in(&top, &["add", "-f", "sub"]);
         std::fs::write(top.join("secret.env"), "KEY=1\n").unwrap();
-        commit(&top, "bump sub").unwrap();
+        commit(&top, "bump sub", true).unwrap();
         let files = read_status(&top).unwrap().files;
         assert_eq!(files.iter().map(|f| (f.path.as_str(), f.index)).collect::<Vec<_>>(), [("secret.env", '?')]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_commit_of_staged_files_never_turns_into_adding_everything() {
+        let dir = scratch("stale-dialog");
+        git_in(&dir, &["init", "-q", "-b", "main"]);
+        git_in(&dir, &["config", "user.name", "A"]);
+        git_in(&dir, &["config", "user.email", "a@example.com"]);
+        std::fs::write(dir.join("one.txt"), "one\n").unwrap();
+        std::fs::write(dir.join("secret.env"), "KEY=1\n").unwrap();
+        stage_file(&dir, "one.txt", true).unwrap();
+        // Something else unstages it while the dialog says "Commit 1 file".
+        stage_file(&dir, "one.txt", false).unwrap();
+        assert!(commit(&dir, "one", true).is_err());
+        assert!(read_status(&dir).unwrap().commits.is_empty());
+        // And the other way round: "Commit all" must not silently commit a part.
+        stage_file(&dir, "one.txt", true).unwrap();
+        assert!(commit(&dir, "all", false).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

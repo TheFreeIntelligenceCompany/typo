@@ -287,13 +287,14 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
     // Closing with request bytes still unread makes the operating system reset the connection,
     // and the client then never sees this answer. Say we are done, then let the client finish.
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // One deadline for all of it: a timeout per read lets a byte every second hold a slot for days.
+    let deadline = Instant::now() + Duration::from_secs(2);
     let mut drained = 0usize;
     let mut sink = [0u8; 16 * 1024];
     while drained < 4 * MAX_BODY {
-        match stream.read(&mut sink) {
-            Ok(0) | Err(_) => break,
+        match read_within(stream, &mut sink, deadline) {
             Ok(n) => drained += n,
+            Err(_) => break,
         }
     }
 }

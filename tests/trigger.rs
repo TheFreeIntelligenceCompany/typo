@@ -307,3 +307,21 @@ fn a_new_trigger_never_takes_over_another_triggers_token() {
     assert!(token("TYPO_TRIGGER_A_B_TOKEN_2").is_empty());
     assert_eq!(token("TYPO_TRIGGER_A_B_TOKEN"), first);
 }
+
+#[test]
+fn a_refused_client_cannot_keep_its_connection_by_trickling_bytes() {
+    let env = Env::new("trickle");
+    let (_server, port) = env.serve();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"POST /trigger/none HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
+    let started = std::time::Instant::now();
+    // The server has finished sending; a write fails once it has let the connection go.
+    let closed = (0..16).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        stream.write_all(b"x").is_err()
+    });
+    assert!(closed, "still open after {:?}", started.elapsed());
+}

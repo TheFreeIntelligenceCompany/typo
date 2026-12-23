@@ -798,7 +798,18 @@ pub fn save_workflow(
 }
 
 pub fn list_workflows(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Vec<SavedWorkflow> {
+    scan_workflows(agent_dir, cwd, project_trusted).0.into_values().collect()
+}
+
+/// The usable workflows by name, and why each unusable file was refused, keyed by its file name. A
+/// broken project file hides the global workflow of the same name rather than letting it run.
+fn scan_workflows(
+    agent_dir: &Path,
+    cwd: &Path,
+    project_trusted: bool,
+) -> (BTreeMap<String, SavedWorkflow>, BTreeMap<String, String>) {
     let mut by_name: BTreeMap<String, SavedWorkflow> = BTreeMap::new();
+    let mut broken: BTreeMap<String, String> = BTreeMap::new();
     let mut dirs: Vec<(&'static str, PathBuf)> = vec![("global", global_workflows_dir(agent_dir))];
     if project_trusted {
         dirs.push(("project", project_workflows_dir(cwd)));
@@ -812,22 +823,26 @@ pub fn list_workflows(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Ve
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(val) = json::parse(&text) else {
-                continue;
-            };
-            let Ok(spec) = WorkflowSpec::from_json(&val) else {
-                continue;
-            };
-            by_name.insert(
-                spec.name.clone(),
-                SavedWorkflow { scope, path, spec },
-            );
+            match read_workflow(&path) {
+                Ok(spec) => {
+                    broken.remove(&spec.name);
+                    by_name.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                }
+                Err(error) => {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        by_name.remove(stem);
+                        broken.insert(stem.to_owned(), format!("{}: {error}", path.display()));
+                    }
+                }
+            }
         }
     }
-    by_name.into_values().collect()
+    (by_name, broken)
+}
+
+fn read_workflow(path: &Path) -> Result<WorkflowSpec, Error> {
+    let text = fs::read_to_string(path)?;
+    WorkflowSpec::from_json(&json::parse(text.trim_start_matches('\u{feff}'))?)
 }
 
 pub fn load_workflow(
@@ -839,10 +854,11 @@ pub fn load_workflow(
     if !is_valid_id(name) {
         return Err(format!("Invalid workflow name \"{name}\"").into());
     }
-    list_workflows(agent_dir, cwd, project_trusted)
-        .into_iter()
-        .find(|w| w.spec.name == name)
-        .ok_or_else(|| format!("Workflow \"{name}\" not found").into())
+    let (mut by_name, broken) = scan_workflows(agent_dir, cwd, project_trusted);
+    by_name.remove(name).ok_or_else(|| match broken.get(name) {
+        Some(why) => format!("Workflow \"{name}\" cannot be used: {why}").into(),
+        None => format!("Workflow \"{name}\" not found").into(),
+    })
 }
 
 pub fn delete_workflow(
@@ -1537,6 +1553,24 @@ mod tests {
     fn a_dependency_that_is_not_a_list_is_an_error() {
         let spec = object! { name: "d", steps: [{ id: "a", prompt: "x" }, { id: "b", dependsOn: "a", prompt: "y" }] };
         assert!(WorkflowSpec::from_json(&spec).is_err());
+    }
+
+    #[test]
+    fn a_broken_project_workflow_is_not_replaced_by_the_global_one_and_a_bom_is_accepted() {
+        let dir = temp("shadow");
+        let (agent_dir, cwd) = (dir.join("agent"), dir.join("proj"));
+        let body = |description: &str| format!(r#"{{"name":"w","description":"{description}","steps":[{{"id":"a","prompt":"x"}}]}}"#);
+        for (folder, text) in [(global_workflows_dir(&agent_dir), body("global")), (project_workflows_dir(&cwd), format!("\u{feff}{}", body("project")))] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("w.json"), text).unwrap();
+        }
+        assert_eq!(load_workflow("w", &agent_dir, &cwd, true).unwrap().spec.description, "project");
+
+        fs::write(project_workflows_dir(&cwd).join("w.json"), "{ \"name\": \"w\", ").unwrap();
+        let error = load_workflow("w", &agent_dir, &cwd, true).err().expect("broken file").to_string();
+        assert!(error.contains("w.json"), "{error}");
+        assert!(list_workflows(&agent_dir, &cwd, true).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn temp(name: &str) -> PathBuf {

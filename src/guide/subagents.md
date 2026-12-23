@@ -52,7 +52,7 @@ A group result shows up to 16 KiB of each report, and a small context window sho
 
 ## Savable, Reusable Workflows
 
-Multi-step parallel pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects):
+Multi-step parallel pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects). A project file that cannot be read or is not a valid workflow is reported when you run its name; the global workflow of that name is not run in its place. The listing omits it:
 - Load the deferred workflow tools via `load_tools("workflow")`: `workflow_save`, `workflow_list`, `workflow_run`, `workflow_status`.
 - Steps whose `dependsOn` are satisfied run concurrently via `SubagentManager`, with `{{inputs.<k>}}` and `{{steps.<id>}}` template interpolation and per-step `agent`, `model`, `tools`, `readOnly`, and `onError` (`fail` | `continue`).
 - Every run persists its state to `~/.typo/agent/workflow-runs/<run-id>.json` (`0600`) so failed runs can be resumed from the failing step without re-running completed stages. A step whose `{{…}}` placeholder has no value fails the run. A run left `running` by a process that quit or crashed can be resumed; one that is still executing cannot.

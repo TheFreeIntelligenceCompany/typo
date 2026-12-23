@@ -113,6 +113,37 @@ pub fn reserve(path: &Path) -> Result<Reservation, Error> {
     Ok(Reservation { key, queue, token })
 }
 
+/// Whether reading `metadata`'s file ends: a regular file, or `/dev/null`. A pipe can block
+/// for ever and a device such as `/dev/zero` never runs out.
+pub(crate) fn is_readable_to_end(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        metadata.is_file()
+            || metadata.file_type().is_char_device()
+                && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == metadata.rdev())
+    }
+    #[cfg(not(unix))]
+    {
+        !metadata.is_dir()
+    }
+}
+
+/// Open `path` for reading it whole, or `None` when it is not a file that can be. The type is
+/// checked on the opened file, and opening never waits for the other end of a pipe.
+pub(crate) fn open_readable(
+    options: &mut std::fs::OpenOptions,
+    path: &Path,
+) -> std::io::Result<Option<std::fs::File>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options.open(path)?;
+    Ok(is_readable_to_end(&file.metadata()?).then_some(file))
+}
+
 /// Both built-ins keep their reservation through the last write and length update.
 ///
 /// A regular file (`truncate`) is overwritten in place, which keeps hard links, locks and

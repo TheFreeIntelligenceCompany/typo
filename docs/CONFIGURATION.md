@@ -437,6 +437,7 @@ Use `read-only` or `ask` mode when these matter.
 - The diff that `edit` reports is computed up to 4,000 changed lines (removed plus added). Past that it shows the lines between the unchanged start and end as removed and then added, instead of spending time and memory that grow with the square of the change. Pi has no such cap.
 - `edit` ignores trailing whitespace when the exact `oldText` is not found. When that drops whitespace from the end of `oldText`, the match must end a line, so `foo ` does not replace the start of `foobar`. Pi accepts it mid-line.
 - `edit` leaves each unchanged line with the ending it had, so a file with mixed endings stays mixed. New and changed lines get the file's ending (that of its first line feed). Pi rewrites every line with one ending. In a mixed file, an edit past the 4,000-line diff cap treats everything between the first and last changed lines as changed.
+- `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 

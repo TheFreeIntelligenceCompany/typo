@@ -26,6 +26,7 @@ Other tools appear when their feature is on:
 
 File tools:
 - `edit` works on UTF-8 text only; it refuses other files and leaves them untouched.
+- `read`, `edit` and `grep` refuse pipes and devices (`/dev/null` reads as empty).
 
 Modes and background shells:
 - Freehand mode (`--freehand` or `/freehand [on|off|status]`): switches to a minimal ~160-word runtime prompt, exposes only the shell tool (`bash`/`powershell`), disables auto-compaction, and writes an editable `<session>.freehand.json` context file with automatic rollback on API rejection.

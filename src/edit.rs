@@ -356,11 +356,14 @@ pub fn execute(
             None,
         ));
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .read(true)
-        .open(&target)
-        .map_err(|error| crate::tools::fs_error(error, "open", Some(&target)))?;
+    let mut file = crate::file_mutation::open_readable(
+        OpenOptions::new().write(true).read(true),
+        &target,
+    )
+    .map_err(|error| crate::tools::fs_error(error, "open", Some(&target)))?
+    .ok_or_else(|| {
+        format!("Could not edit file: {path}. It is not a regular file (a pipe or device).")
+    })?;
     file.lock()?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -621,5 +624,23 @@ mod tests {
         let (result, after) = edit_file(b"\xef\xbb\xbfa\nb\r\nc\n", "b\nc\n", "b\nC\n");
         result.unwrap();
         assert_eq!(after, b"\xef\xbb\xbfa\nb\r\nC\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edit_refuses_a_pipe_instead_of_hanging() {
+        let path = std::env::temp_dir().join(format!("typo-edit-fifo-{}-{}", std::process::id(), crate::session::millis()));
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let args = object! {path:path.to_string_lossy().as_ref(),oldText:"a",newText:"b"};
+        let args = crate::tools::validate("edit", args).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None);
+            let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+        });
+        let result = receive.recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(path).unwrap();
+        let error = result.expect("edit hung on a pipe").unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
     }
 }

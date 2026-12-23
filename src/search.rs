@@ -377,9 +377,13 @@ fn grep_filtered(
     if policy.is_some_and(|policy| !policy.allows(&path)) {
         return Err("Search path is outside the room project or protected".into());
     }
-    let is_directory = fs::metadata(&path)
-        .map_err(|_| format!("Path not found: {}", path.display()))?
-        .is_dir();
+    let metadata =
+        fs::metadata(&path).map_err(|_| format!("Path not found: {}", path.display()))?;
+    let is_directory = metadata.is_dir();
+    // ripgrep skips pipes and devices inside a folder, but reads one it is given by name.
+    if !is_directory && !crate::file_mutation::is_readable_to_end(&metadata) {
+        return Err(format!("Cannot search {}: not a regular file (a pipe or device).", path.display()).into());
+    }
     let pattern = args["pattern"]
         .as_str()
         .ok_or("Expected string field pattern")?;
@@ -513,7 +517,9 @@ fn grep_filtered(
         let content = cache.entry(file.clone()).or_insert_with(|| {
             // Re-check the opened file's identity: the path may have been swapped for a link to
             // a credential file since ripgrep read it.
-            let mut handle = fs::File::open(&file).ok()?;
+            let mut handle =
+                crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &file)
+                    .ok()??;
             if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file))
                 || crate::permissions::is_credential_handle(&handle, agent_dir)
             {
@@ -732,5 +738,27 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
             .to_owned();
         assert!(!found.contains(".env"), "{found}");
         assert!(found.contains("visible.txt"), "{found}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grep_refuses_a_pipe_instead_of_hanging() {
+        let root = std::env::temp_dir().join(format!("typo-grep-fifo-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        for name in ["pipe", "/dev/zero"] {
+            let cancel = Cancellation::default();
+            let (send, receive) = std::sync::mpsc::channel();
+            let (cwd, cancelled) = (root.clone(), cancel.clone());
+            std::thread::spawn(move || {
+                let result = grep(&cwd, &object! {pattern:"x",path:name}, &cancelled, &[]);
+                let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+            });
+            let result = receive.recv_timeout(std::time::Duration::from_secs(5));
+            cancel.abort();
+            let error = result.expect(name).unwrap_err();
+            assert!(error.contains("not a regular file"), "{name}: {error}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

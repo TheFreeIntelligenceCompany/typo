@@ -2446,6 +2446,7 @@ pub fn select(
             ..Modal::default()
         };
         modal.rows.resize(2 + layout.gap, String::new());
+        let marked = list.iter().any(|&(i, _)| current.as_deref() == Some(items[i].path.as_path()));
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {
@@ -2459,6 +2460,12 @@ pub fn select(
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
+            let is_current = current.as_deref() == Some(item.path.as_path());
+            let mark = match (marked, is_current) {
+                (true, true) => "✓ ",
+                (true, false) => "  ",
+                (false, _) => "",
+            };
             let age = if filter.paths {
                 String::new()
             } else {
@@ -2466,13 +2473,13 @@ pub fn select(
                 if meta.is_empty() { meta } else { format!("  {meta}") }
             };
             let age_w = age.width();
-            let max_title = w.saturating_sub(3 + indent.len() + age_w).max(8);
+            let max_title = w.saturating_sub(3 + mark.width() + indent.len() + age_w).max(8);
             let display_title = if filter.paths {
                 clipped_middle(&title, max_title)
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { "→" } else { " " });
+            let prefix = format!("{} {mark}{indent}{display_title}", if n == selected { "→" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix
@@ -2482,7 +2489,7 @@ pub fn select(
                 };
                 // Pi keeps the title's colour on the selected row (accent for the
                 // current session, warning for a named one), in bold on the selection bg.
-                let color = if current.as_deref() == Some(item.path.as_path()) {
+                let color = if is_current {
                     "accent"
                 } else if !item.name.is_empty() && !filter.paths {
                     "warning"
@@ -2493,10 +2500,10 @@ pub fn select(
                 crate::canvas::selected_row_colored(&padded, color)
             } else {
                 // Pi: the current session's title in the accent colour, named ones in warning.
-                let colored = if current.as_deref() == Some(item.path.as_path()) {
-                    format!("  {indent}{}", crate::canvas::accent(&display_title))
+                let colored = if is_current {
+                    format!("  {mark}{indent}{}", crate::canvas::accent(&display_title))
                 } else if !item.name.is_empty() && !filter.paths {
-                    format!("  {indent}{}", crate::canvas::warning(&display_title))
+                    format!("  {mark}{indent}{}", crate::canvas::warning(&display_title))
                 } else {
                     prefix.clone()
                 };

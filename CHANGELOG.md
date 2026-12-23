@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/resume` marks the open session with `✓`.**
+
 - **Deleting the open session says what to do:** type `/new`, then delete it.
 
 - **`/panel` footers end `Esc close`.**

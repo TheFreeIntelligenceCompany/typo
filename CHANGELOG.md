@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`Ctrl+C` on `Leave without saving?` leaves,** without saving, instead of returning to the key.
 - **Quotes and spaces around a model ID are dropped** when you type or paste one.
 - **FreePi setup without a network says `Could not reach FreePi`** and to check the connection, instead of showing `curl` text.
 - **Provider search forgives typing mistakes.** `deep-seek`, `mistrel`, `antropik` and `gemeni` find their provider: hyphens, dots and spaces are ignored, and one wrong letter is accepted in names of five letters or more, after real matches. With no match it says `No provider matches "…". Check the spelling, or add it by address.`

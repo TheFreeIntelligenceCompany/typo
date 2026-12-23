@@ -803,7 +803,7 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                    if crate::session_picker::confirm_leaving(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
                         return Ok(false);
                     }
                     continue;

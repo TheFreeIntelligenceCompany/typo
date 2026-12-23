@@ -932,6 +932,15 @@ fn confirm_parts(message: &str) -> (String, &str, String) {
 
 /// A question answered with Enter or Esc.
 pub fn confirm(message: &str) -> Result<bool, Error> {
+    ask(message, false)
+}
+
+/// [`confirm`] for "leave?": there Ctrl+C means leave too, not stay.
+pub(crate) fn confirm_leaving(message: &str) -> Result<bool, Error> {
+    ask(message, true)
+}
+
+fn ask(message: &str, interrupt: bool) -> Result<bool, Error> {
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     // It discards, wherever it was opened from.
     let _esc = modal::esc_says("cancel");
@@ -954,6 +963,7 @@ pub fn confirm(message: &str) -> Result<bool, Error> {
         match term.key()? {
             Key::Enter if typed_ahead(opened.elapsed(), Key::Enter) => early = true,
             Key::Enter => return Ok(true),
+            Key::Interrupt if interrupt => return Ok(true),
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(false),
             _ => {}
         }

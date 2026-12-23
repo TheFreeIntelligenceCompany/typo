@@ -1318,6 +1318,7 @@ impl Viewport {
             .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
             .collect();
         let should_reveal = self.search.selection_mode != SearchSelectionMode::Retain;
+        let shown = self.visible_height(self.height);
         let target = {
             let search = &mut self.search;
             let result = search.index.search(&lines, &search.query);
@@ -1384,7 +1385,7 @@ impl Viewport {
                     let first = selected.segments.first()?;
                     let last = selected.segments.last()?;
                     let before = self.top;
-                    let visible_bottom = before + self.height - 1;
+                    let visible_bottom = before + shown - 1;
                     (first.row < before || last.row > visible_bottom)
                         .then(|| first.row.saturating_sub(self.height / 3))
                 })
@@ -1395,6 +1396,16 @@ impl Viewport {
             true
         } else {
             false
+        }
+    }
+
+    /// Transcript rows shown in a view `height` rows tall: while scrolled up, the
+    /// bottom row belongs to the "Jump to latest message" pill.
+    fn visible_height(&self, height: usize) -> usize {
+        if !self.follow && self.rows.len() > height && height >= 10 {
+            height - 1
+        } else {
+            height
         }
     }
 
@@ -1621,12 +1632,8 @@ impl Viewport {
         self.layout_search_overlay(width, height);
 
         let show_jump_pill = !self.follow && self.rows.len() > height;
-        let reserve_jump_row = show_jump_pill && height >= 10;
-        let visible_height = if reserve_jump_row {
-            height - 1
-        } else {
-            height
-        };
+        let visible_height = self.visible_height(height);
+        let reserve_jump_row = visible_height < height;
         let selection = self.selection.and_then(Selection::bounds);
         let search = self.search_ranges(visible_height, layout_width);
         let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
@@ -2525,6 +2532,23 @@ mod tests {
         short.scroll_lines(-5);
         assert_eq!(short.top, 0);
         assert!(short.follow);
+    }
+
+    #[test]
+    fn search_reveals_a_match_hidden_under_the_jump_pill() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.top, 10);
+        // Row 19 is the tenth of ten rows: the pill's row, so it is not on screen.
+        viewport.open_search();
+        viewport.search_insert("line-19");
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_ne!(viewport.top, 10, "the match must be scrolled into view");
+        assert!((viewport.top..viewport.top + 9).contains(&19), "top {}", viewport.top);
     }
 
     #[test]

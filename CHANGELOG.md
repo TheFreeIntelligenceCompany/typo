@@ -14,6 +14,22 @@
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
+- **Fixed: `/panel` never runs a filter configured inside a submodule just by looking.**
+- **Fixed: `/panel` commits the staged submodule you were shown**, not every other file, and commits nothing if the staged files changed while the dialog was open. A message rejected by a hook is kept.
+- **Fixed: every `/panel` row can be selected**, also when a path or a skill file is listed twice.
+- **Fixed: terminal control codes in replies, errors, session names, folder and branch names, shell output and tool images no longer reach your terminal.** Image data that is not base64 shows as text.
+- **Fixed: long input is no longer typed as fragments of escape codes** when the terminal is busy.
+- **Fixed: pasting into a searchable list no longer confirms a row**, and key names in `keybindings.json` may use capitals.
+- **Fixed: leaving fullscreen restores your terminal's keyboard mode.**
+- **Fixed: `Esc` and `Ctrl+C` cancel `/compact` and other commands that run between turns.**
+- **Fixed: a reload keeps your draft and queued messages**, and `/share` keeps its link on screen in fullscreen.
+- **Fixed: a saved proxy key is never sent to the vendor's own address** during the key check.
+- **Fixed: maths no longer hides the text after it, overflows its width or crashes on very deep formulas**; narrow tables and code blocks keep their shape.
+- **Fixed: `pi-debug.log` is readable only by you.**
+- **Fixed: the llama.cpp download list and `/scoped-models` act on the row you selected.**
+- **Fixed: dragging onto "Jump to latest message" no longer copies the hidden line behind it.**
+- **Fixed: transcript search scrolls to a match hidden behind "Jump to latest message".**
+- **Fixed: dialogs no longer pass terminal control codes from your history to the terminal**, for example when you label a tree entry or delete a named session.
 - **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**
 - **Fixed: `Tab` completing `/us` to `/usr/` on a later line no longer adds a second slash.**
 - **Fixed: a crash when pressing `Alt+Y` after `Tab` completed a yanked file name.**

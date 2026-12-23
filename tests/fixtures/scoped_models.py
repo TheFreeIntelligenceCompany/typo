@@ -100,3 +100,33 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             if proc.poll() is None:proc.kill();proc.wait()
             os.close(master)
+
+    # Reordering while a search hides the neighbour keeps the cursor on the moved model.
+    kappa={**models,"models":[{"id":i,"name":i.upper()} for i in ("kappa-one","zed","kappa-two")]}
+    (root/"models.json").write_text(json.dumps({"providers":{"r":kappa}}))
+    (root/"keybindings.json").unlink()
+    settings.write_text(json.dumps({"defaultProvider":"r","defaultModel":"zed",
+        "enabledModels":["r/kappa-one","r/zed","r/kappa-two"]}))
+    master,slave=pty.openpty()
+    proc=subprocess.Popen(args,cwd=root,env=env,stdin=slave,stdout=slave,stderr=slave)
+    os.close(slave)
+    buf=bytearray()
+    try:
+        expect(b"\x1b[7m \x1b[0m",60)
+        command("/scoped-models")
+        expect(b"Model Configuration")
+        key(b"kappa")
+        expect(b"(1/2)")
+        key(b"\x1b[B")
+        expect(b"(2/2)")
+        key(b"\x1b[1;3A") # Past the hidden zed
+        expect(b"Unsaved changes")
+        key(b"\r\x13") # Toggle the row under the cursor and save
+        expect(b"Model selection saved")
+        assert json.loads(settings.read_text())["enabledModels"]==["r/kappa-one","r/zed"],settings.read_text()
+        close()
+        command("/quit")
+        assert drain_wait(proc, 10, master) == 0
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait()
+        os.close(master)

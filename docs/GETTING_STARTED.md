@@ -117,6 +117,7 @@ typo
 
 - Uses fullscreen alternate-screen mode by default (`--tui-mode regular` stays inline in your shell).
 - **Mid-turn controls:** Keep typing while the model streams — press `Enter` to steer mid-turn (read after the current step, so after any agents it is waiting for; the reply then covers their results too), `Alt+Enter` to queue a follow-up, `Esc` to abort the active turn (while agents run, press it twice), or `Ctrl+C` twice to exit. In FreePi mode, Typo checks queued messages for credit use before sending. Declined messages return to the editor when the turn ends.
+- **Cancelling a command:** `Esc` or `Ctrl+C` stops a running `/compact`, `/workflow run` or `resume`, `/journal now` or idle compaction. Anything else you type meanwhile is kept for the prompt.
 - **While a turn runs:** a working line shows the elapsed time and the stop key from the moment you send a message. With no model connected, your message stays in the editor. `Tab` on an empty prompt does nothing, and `.git` is completed only if you type it.
 - **Editor shortcuts:** `Ctrl+J` or `Shift+Enter` or `\`+`Enter` for newline, `Ctrl+G` for external `$EDITOR`, `Ctrl+L` model picker, `Ctrl+P` cycle models, `Shift+Tab` cycle thinking level, `Ctrl+O` toggle expanded tool output (closed, repeated calls of one tool share a row such as `Read 4 times`), `Ctrl+U`/`Ctrl+K`/`Ctrl+Y`/`Alt+Y` kill ring, `Ctrl+-` undo.
 - **Quick shell commands:** Prefix with `!` to run a shell command and include its output in context, or `!!` to run it without adding it to context. Its output streams inside the conversation and Esc stops it.
@@ -228,7 +229,7 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 |---|---|
 | **1 Now** | What needs you (a waiting question, an MCP server to sign in to), what is running (agents, background commands, a goal, the task list) and this session's changes, permission mode and cost |
 | **2 Agents** | Follow, message or stop each agent |
-| **3 Changes** | The git branch, changed files with their diffs, and recent commits. **Space** stages a file and **C** commits what is staged, or everything if nothing is |
+| **3 Changes** | The git branch, changed files with their diffs, and recent commits. **Space** stages a file and **C** commits what is staged, or everything if nothing is. If the commit fails, the message is still there next time |
 | **4 Schedule** | `/loop` prompts of this session and `typo cron` jobs of this computer: pause, resume, delete, read the last run |
 | **5 MCP** | Each server's state, tools and errors; sign in or out, reconnect, turn on or off |
 | **6 Skills** | Read a skill, put it in front of your message with **U**, and see why one was not loaded |

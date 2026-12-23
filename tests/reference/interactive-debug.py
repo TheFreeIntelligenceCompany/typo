@@ -61,6 +61,7 @@ def run(exe, mode, server, check_error):
         (root / "models.json").write_text(json.dumps({"providers": {"fixture": config}}))
         log = root / "pi-debug.log"
         log.write_text("stale log")
+        log.chmod(0o644)
         server.requests.clear()
         term = Pty(exe, ["--offline", "--no-session", "--tui-mode", mode, "--provider",
                          "fixture", "--model", "local"], base_env(root), directory)
@@ -75,6 +76,9 @@ def run(exe, mode, server, check_error):
 
             _, history = trigger(b"/debug\r")
             assert not server.requests and not history
+            # The log holds the whole conversation, so only its owner may read it.
+            if check_error:
+                assert log.stat().st_mode & 0o777 == 0o600, oct(log.stat().st_mode)
             for keys in [b"\x1b[100;6u", b"\x1b[27;6;100~"]:
                 prefix = b"preserved draft" if keys.endswith(b"u") else b""
                 rows, history = trigger(prefix + keys)
@@ -96,6 +100,7 @@ def run(exe, mode, server, check_error):
                 until(term, lambda: b"Could not write debug log" in term.raw[offset:], "write error")
                 log.rmdir()
                 trigger(b"/debug\r")
+                assert log.stat().st_mode & 0o777 == 0o600, oct(log.stat().st_mode)
                 assert len(server.requests) == 1
             print(f"{Path(exe).name} {mode} passed", flush=True)
         finally:

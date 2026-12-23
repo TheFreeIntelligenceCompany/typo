@@ -395,6 +395,9 @@ pub struct Viewport {
     /// Width used to wrap transcript rows.
     layout_width: usize,
     height: usize,
+    /// Transcript rows the last draw put on screen (0 before any draw); fewer
+    /// than `height` when the jump pill has its own row.
+    painted: usize,
     top: usize,
     follow: bool,
     scrollbar: Scrollbar,
@@ -434,6 +437,7 @@ impl Viewport {
             width: 0,
             layout_width: 0,
             height: 0,
+            painted: 0,
             top: 0,
             follow: true,
             scrollbar,
@@ -522,7 +526,7 @@ impl Viewport {
             }
             return Ok(true);
         }
-        if !mouse.left_press() || mouse.y >= self.height {
+        if !mouse.left_press() || mouse.y >= self.painted_rows() {
             return Ok(false);
         }
         self.media_drag = None;
@@ -1092,12 +1096,16 @@ impl Viewport {
         self.dirty = true;
     }
 
+    fn painted_rows(&self) -> usize {
+        if self.painted == 0 { self.height } else { self.painted }
+    }
+
     /// Content row under `screen_row` (zero-based terminal row), clamped to the
     /// transcript like upstream `getScrollSelectionPoint`.
     fn content_row(&self, screen_row: usize) -> usize {
         let row = self
             .top
-            .saturating_add(screen_row.min(self.height.saturating_sub(1)));
+            .saturating_add(screen_row.min(self.painted_rows().saturating_sub(1)));
         row.min(self.rows.len().saturating_sub(1))
     }
 
@@ -1322,6 +1330,7 @@ impl Viewport {
             .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
             .collect();
         let should_reveal = self.search.selection_mode != SearchSelectionMode::Retain;
+        let shown = self.visible_height(self.height);
         let target = {
             let search = &mut self.search;
             let result = search.index.search(&lines, &search.query);
@@ -1388,7 +1397,7 @@ impl Viewport {
                     let first = selected.segments.first()?;
                     let last = selected.segments.last()?;
                     let before = self.top;
-                    let visible_bottom = before + self.height - 1;
+                    let visible_bottom = before + shown - 1;
                     (first.row < before || last.row > visible_bottom)
                         .then(|| first.row.saturating_sub(self.height / 3))
                 })
@@ -1399,6 +1408,16 @@ impl Viewport {
             true
         } else {
             false
+        }
+    }
+
+    /// Transcript rows shown in a view `height` rows tall: while scrolled up, the
+    /// bottom row belongs to the "Jump to latest message" pill.
+    fn visible_height(&self, height: usize) -> usize {
+        if !self.follow && self.rows.len() > height && height >= 10 {
+            height - 1
+        } else {
+            height
         }
     }
 
@@ -1625,12 +1644,9 @@ impl Viewport {
         self.layout_search_overlay(width, height);
 
         let show_jump_pill = !self.follow && self.rows.len() > height;
-        let reserve_jump_row = show_jump_pill && height >= 10;
-        let visible_height = if reserve_jump_row {
-            height - 1
-        } else {
-            height
-        };
+        let visible_height = self.visible_height(height);
+        let reserve_jump_row = visible_height < height;
+        self.painted = visible_height;
         let selection = self.selection.and_then(Selection::bounds);
         let search = self.search_ranges(visible_height, layout_width);
         let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
@@ -2529,6 +2545,37 @@ mod tests {
         short.scroll_lines(-5);
         assert_eq!(short.top, 0);
         assert!(short.follow);
+    }
+
+    #[test]
+    fn search_reveals_a_match_hidden_under_the_jump_pill() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.top, 10);
+        // Row 19 is the tenth of ten rows: the pill's row, so it is not on screen.
+        viewport.open_search();
+        viewport.search_insert("line-19");
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_ne!(viewport.top, 10, "the match must be scrolled into view");
+        assert!((viewport.top..viewport.top + 9).contains(&19), "top {}", viewport.top);
+    }
+
+    #[test]
+    fn dragging_onto_the_jump_pill_does_not_copy_the_line_under_it() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        // Screen rows 0..9 show lines 10..18; row 9 is the pill, line 19 is not shown.
+        viewport.start_selection(8, 0);
+        viewport.extend_selection(9, 50);
+        assert_eq!(viewport.selection_text().as_deref(), Some("line-18"));
     }
 
     #[test]

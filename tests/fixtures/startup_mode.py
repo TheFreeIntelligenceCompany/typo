@@ -67,11 +67,11 @@ with tempfile.TemporaryDirectory() as tmp:
                     os.write(m, b"/settings\r")
                     wait_for(b"Free Mode at startup")
                     os.write(m, b"free mode at startup")
-                    wait_for(b"Allow FreePi when no personal model is selected")
+                    wait_for(b"Start with FreePi")
                     for value in (False, True):
                         buf.clear()
                         os.write(m, b"\r")
-                        wait_for(b"Free Mode at startup " + str(value).lower().encode())
+                        wait_for(b"Free Mode at startup " + (b"on" if value else b"off"))
                         assert json.loads(settings.read_text())["freeModeAtStartup"] is value
                     buf.clear()
                     os.write(m, b"\x1b")

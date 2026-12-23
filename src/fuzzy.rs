@@ -61,6 +61,51 @@ pub fn score_word(text: &str, word: &str) -> Option<i64> {
     })
 }
 
+/// `query` as it was probably meant, when nothing in `texts` matches it as typed: hyphens
+/// dropped, or one wrong or swapped letter fixed in a word of five letters or more. A query that
+/// matches something comes back unchanged, so Pi's ranking never moves.
+pub(crate) fn forgive<'a>(query: &str, texts: impl Iterator<Item = &'a str>) -> String {
+    // A regex or a quoted phrase means exactly what it says.
+    if query.trim_start().starts_with("re:") || query.contains('"') {
+        return query.to_owned();
+    }
+    let words = tokens(query);
+    let texts: Vec<String> = texts.map(str::to_lowercase).collect();
+    if texts.iter().any(|text| score_tokens(text, &words).is_some()) {
+        return query.to_owned();
+    }
+    let found = |word: &str| texts.iter().any(|text| score_word(text, word).is_some());
+    let fix = |word: String| {
+        let joined = word.replace('-', "");
+        if found(&word) {
+            return word;
+        }
+        if !joined.is_empty() && found(&joined) {
+            return joined;
+        }
+        let typed: Vec<char> = joined.chars().collect();
+        if typed.len() < 5 {
+            return word;
+        }
+        texts
+            .iter()
+            .flat_map(|text| text.split(|c: char| !c.is_alphanumeric()))
+            .filter_map(|real| {
+                let real: Vec<char> = real.chars().take(typed.len()).collect();
+                if real.len() != typed.len() {
+                    return None;
+                }
+                let wrong: Vec<usize> = (0..typed.len()).filter(|&i| typed[i] != real[i]).collect();
+                let one_letter = wrong.len() == 1;
+                let swapped = matches!(wrong[..], [a, b] if b == a + 1 && typed[a] == real[b] && typed[b] == real[a]);
+                (one_letter || swapped).then(|| real.into_iter().collect::<String>())
+            })
+            .next()
+            .unwrap_or(word)
+    };
+    words.into_iter().map(fix).collect::<Vec<_>>().join(" ")
+}
+
 /// Split Pi's fuzzy-filter query into lowercased tokens.
 ///
 /// Pi trims with `String.prototype.trim` and splits on `[\s/]+`, so both halves
@@ -106,6 +151,18 @@ pub(crate) fn fuzzy_filter<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgives_one_slip_only_when_nothing_matches() {
+        let texts = ["claude-sonnet", "mistral large", "openai gpt"];
+        let meant = |query: &str| forgive(query, texts.into_iter());
+        assert_eq!(meant("cluade"), "claude");
+        assert_eq!(meant("mistrel"), "mistral");
+        assert_eq!(meant("open-ai"), "openai");
+        assert_eq!(meant("sonnet"), "sonnet");
+        assert_eq!(meant("gtp"), "gtp");
+        assert_eq!(meant("re:cluade"), "re:cluade");
+    }
 
     fn fuzzy_match(query: &str, text: &str) -> (bool, Option<i64>) {
         let query = query.to_lowercase();

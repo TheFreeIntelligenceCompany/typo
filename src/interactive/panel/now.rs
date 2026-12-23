@@ -192,5 +192,5 @@ pub(super) fn first(text: &str) -> String {
 }
 
 fn dollars(cost: f64) -> String {
-    if cost > 0.0 && cost < 0.01 { format!("${cost:.4}") } else { format!("${cost:.2}") }
+    crate::usage::money(cost)
 }

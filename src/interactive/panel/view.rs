@@ -134,13 +134,14 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
         .collect()
 }
 
-fn item_row(item: &Item, selected: bool, width: usize) -> String {
+fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> String {
     let title = clean(&item.title);
     // The title comes first; a note always keeps a third of the row.
     let room = width.saturating_sub(6 + visible_width(&title)).max(width / 3);
     let note = crate::session_picker::clipped_ellipsis(&clean(&item.note.1), room);
     let note_w = visible_width(&note);
-    let title = fit(&title, width.saturating_sub(5 + note_w).max(4));
+    let room_for_title = width.saturating_sub(5 + note_w).max(4);
+    let title = crate::session_picker::column(&fit(&title, room_for_title), title_col.min(room_for_title));
     let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
     if selected {
         crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
@@ -152,6 +153,7 @@ fn item_row(item: &Item, selected: bool, width: usize) -> String {
 /// The list with its group headings, cut to `height` around the selection.
 fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<usize>)> {
     let mut rows: Vec<(String, Option<usize>)> = Vec::new();
+    let title_col = list.items.iter().map(|item| visible_width(&clean(&item.title))).max().unwrap_or(0).min(width / 2);
     let mut group = "";
     for (i, item) in list.items.iter().enumerate() {
         if item.group != group {
@@ -161,7 +163,7 @@ fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<us
             }
             rows.push((Tone::Head.paint(group), None));
         }
-        rows.push((item_row(item, i == list.selected, width), Some(i)));
+        rows.push((item_row(item, i == list.selected, width, title_col), Some(i)));
     }
     if rows.len() <= height || height < 2 {
         rows.truncate(height);

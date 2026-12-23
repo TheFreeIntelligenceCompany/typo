@@ -11,7 +11,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
     ("card", "Show a Freepi card"),
-    ("theme", "<name> — Choose color mode (obsidian, freepi, freepi-day, ember, nord, paper, system)"),
+    ("theme", "[name] — Change the colour theme"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
     ("hive", "[take|kick USER|end] — Host or manage a shared FreePi session"),
@@ -29,7 +29,9 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("tree", "Navigate session tree (switch branches)"),
     ("thinking", "<level> — Set thinking level"),
-    ("scoped-models", "Enable/disable models for Ctrl+P cycling"),
+    ("favourites", "Pick your short list of models (Ctrl+P switches between them)"),
+    ("favorites", "Same as /favourites"),
+    ("scoped-models", "Same as /favourites"),
     (
         "export",
         "Export session (HTML default, or specify path: .html/.jsonl)",
@@ -417,17 +419,16 @@ impl Catalog {
                     |v| object! {value:*v,label:*v},
                 ),
                 "model" => {
-                    let models = if self.scoped.is_empty() {
+                    let all = || {
                         self.models.get_or_init(|| {
                             self.registry
                                 .as_ref()
                                 .and_then(|r| crate::catalog::available(r).ok())
                                 .unwrap_or_default()
                         })
-                    } else {
-                        &self.scoped
                     };
-                    let mut items = ranked(
+                    let models = if self.scoped.is_empty() { all() } else { &self.scoped };
+                    let pick = |models: &Vec<Value>| ranked(
                         models,
                         prefix,
                         |m| {
@@ -440,6 +441,11 @@ impl Catalog {
                         },
                         |m| object! {value:format!("{}/{}",m["provider"],m["id"]),label:m["id"].clone(),description:m["provider"].clone()},
                     );
+                    let mut items = pick(models);
+                    // Like the picker: nothing among the favourites means look everywhere.
+                    if items.is_empty() && !self.scoped.is_empty() {
+                        items = pick(all());
+                    }
                     let trimmed = prefix.trim();
                     if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
                         let add_item = object! {
@@ -1126,6 +1132,13 @@ impl Menu {
             .selected
             .saturating_sub(count / 2)
             .min(items.len() - count);
+        // Descriptions start in one column, whichever rows are on screen.
+        let label_width = items
+            .members()
+            .map(|item| item["label"].as_str().unwrap_or("").width())
+            .max()
+            .unwrap_or(0)
+            .clamp(16, 30);
         items
             .members()
             .enumerate()
@@ -1145,7 +1158,7 @@ impl Menu {
                 let raw = if description.is_empty() {
                     format!("{pointer}{label}")
                 } else {
-                    format!("{pointer}{label:<16}  {description}")
+                    format!("{pointer}{}  {description}", crate::session_picker::column(&label, label_width))
                 };
                 let mut clipped = crate::session_picker::clipped_ellipsis(&raw, width.saturating_sub(1));
                 if selected {
@@ -1155,7 +1168,7 @@ impl Menu {
                 if selected {
                     crate::canvas::selected_row(&clipped)
                 } else if !description.is_empty() {
-                    let prefix = format!("{pointer}{label:<16}");
+                    let prefix = format!("{pointer}{}", crate::session_picker::column(&label, label_width));
                     if let Some(rest) = clipped.strip_prefix(&prefix) {
                         format!("{prefix}{}", crate::canvas::dim(rest))
                     } else {

@@ -268,7 +268,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # /tree on empty session prints inline notice without opening empty modal
         buf.clear()
         os.write(m, b"/tree\r")
-        wait_for(b"No entries in session")
+        wait_for(b"No messages yet. Send one, then /tree")
 
         # /theme paper/ is rejected instead of silently autocompleting to /theme paper
         buf.clear()

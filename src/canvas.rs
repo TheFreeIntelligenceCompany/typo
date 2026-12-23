@@ -124,6 +124,8 @@ pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
         "ember" => Some(([11, 9, 8], [243, 236, 226])),
         "nord" => Some(([20, 25, 35], [236, 239, 244])),
         "paper" => Some(([248, 246, 241], [26, 28, 32])),
+        // Its colours are unreadable on a dark terminal, so it brings its own white.
+        "light" => Some(([255, 255, 255], [59, 63, 65])),
         _ => None,
     }
 }
@@ -388,4 +390,55 @@ pub(crate) fn border_pair() -> Option<(String, String)> {
         return None;
     };
     Some((start, theme.reset_to_base()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_themes_keep_borders_and_text_readable() {
+        fn luminance(hex: &str) -> f64 {
+            let channel = |i: usize| {
+                let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+        }
+        let contrast = |a: &str, b: &str| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let files = Default::default();
+        let mut low = Vec::new();
+        // `dark` paints on the terminal's own background: black is the case it is made for.
+        for name in ["obsidian", "freepi", "freepi-day", "ember", "nord", "paper", "light", "dark"] {
+            let css = crate::export::theme_vars(Some(name), None, &files).unwrap();
+            let token = |key: &str| {
+                let prefix = format!("--{key}: ");
+                css.lines().find_map(|line| line.strip_prefix(prefix.as_str())).unwrap()[..7].to_owned()
+            };
+            let canvas = builtin_canvas_rgb(name)
+                .map_or_else(|| "#000000".to_owned(), |([r, g, b], _)| format!("#{r:02x}{g:02x}{b:02x}"));
+            let selected = token("selectedBg");
+            for (key, needed, on_selected) in [
+                ("border", 3.0, false),
+                ("borderAccent", 3.0, false),
+                ("text", 4.5, true),
+                ("muted", 4.5, true),
+                ("accent", 4.5, true),
+                ("success", 4.5, true),
+                ("warning", 4.5, false),
+                ("error", 4.5, false),
+            ] {
+                for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {
+                    let ratio = contrast(&token(key), background);
+                    if ratio < needed {
+                        low.push(format!("{name} {key} on {background}: {ratio:.2}"));
+                    }
+                }
+            }
+        }
+        assert!(low.is_empty(), "{}", low.join("\n"));
+    }
 }

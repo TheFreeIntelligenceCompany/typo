@@ -324,6 +324,30 @@ fn request_headers_follow_the_selected_model_and_stay_out_of_rpc_descriptions() 
 }
 
 #[test]
+fn a_model_without_thinking_does_not_forget_the_level() {
+    let mut c = Client::with_args(
+        "kept-thinking",
+        ANSWER,
+        |dir| {
+            fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"local":{"api":"openai-completions","apiKey":"fixture","baseUrl":"https://fixture.invalid",
+                "models":[{"id":"deep","reasoning":true},{"id":"plain"},{"id":"other","reasoning":true}]}}}"#,
+            )
+            .unwrap();
+        },
+        &["--provider", "local", "--model", "deep"],
+    );
+    c.send(object! {"type":"set_thinking_level",level:"high",id:"level"});
+    assert_eq!(c.until("id", "level")["success"], true);
+    for (model, level) in [("plain", "off"), ("plain", "off"), ("other", "high")] {
+        c.send(object! {"type":"set_model",provider:"local",modelId:model,id:"switch"});
+        assert_eq!(c.until("id", "switch")["success"], true);
+        assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], level, "{model}");
+    }
+}
+
+#[test]
 fn rpc_lifecycle_and_transcript_queries() {
     let mut c = Client::new("history", ANSWER);
     let state = c.cmd("get_state");
@@ -2789,7 +2813,11 @@ fn rpc_thinking_controls_clamp_cycle_and_record_effective_changes() {
         c.cmd("get_available_thinking_levels")["data"]["levels"],
         json::array!["low", "high", "max"]
     );
-    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "low");
+    // The model without thinking did not lose the level: it comes back, clamped.
+    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "high");
+    c.send(object! {"type":"set_thinking_level",level:"low",id:"lower"});
+    assert_eq!(c.next()["level"], "low");
+    assert_eq!(c.until("id", "lower")["success"], true);
     c.send(object! {"type":"set_thinking_level",level:"medium",id:"change"});
     assert_eq!(c.next()["level"], "high");
     assert_eq!(c.until("id", "change")["success"], true);

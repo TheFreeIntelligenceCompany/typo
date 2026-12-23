@@ -1157,7 +1157,11 @@ impl Terminal {
         let cancel = self.bindings.label(Key::Cancel, "Esc");
         hint.push_str(&format!("{confirm} {verb}   "));
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
-            hint.push_str(&format!("{} set default   ", self.bindings.label(Key::Sort, "Ctrl+S")));
+            let save = self.bindings.label(Key::Sort, "Ctrl+S");
+            let long = format!("{save} use and set default   ");
+            // Short words before the move keys are dropped.
+            let fits = crate::width::visible_width(&format!("{hint}{long}{cancel} cancel")) <= crate::modal::Layout::of(self).width;
+            hint.push_str(&if fits { long } else { format!("{save} default   ") });
         }
         hint.push_str(&format!("{cancel} cancel"));
         let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);

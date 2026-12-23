@@ -70,7 +70,7 @@ esac
         wait(b"Enter navigate   Esc cancel")
         before_navigation = path.read_text()
         send(b"old sibling\r")
-        wait(b"Enter select   Esc cancel")
+        wait(b"Enter select   Esc back")
         send(b"\x1b[B\r")  # Summarize
         wait(expected)
         # Leaf and transcript must be unchanged after the rejected summary.

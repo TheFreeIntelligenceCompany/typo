@@ -40,6 +40,7 @@ Terminal media and FreePi commands
   /provider models [ID]       Load a saved endpoint's model list
   /provider remove [ID]       Forget a provider's key, address and models
   /model                      Search every connected provider. Left/right filters by one.
+  /favourites                 Pick the models Ctrl+P switches between (/favorites too).
   /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.

@@ -987,6 +987,8 @@ impl Editor {
                     | "/tasks"
                     | "/subagents"
                     | "/scoped-models"
+                    | "/favorites"
+                    | "/favourites"
                     | "/resume"
                     | "/tree"
                     | "/fork"

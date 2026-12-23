@@ -1235,8 +1235,8 @@ fn exported_html_uses_terminal_appearance_and_explicit_palettes() {
         ("0;15", None, "#800080", "rgb(245, 245, 245)"),
         ("15;8", Some("system"), "#800080", "rgb(0, 0, 0)"),
         ("0;255", None, "#800080", "rgb(0, 0, 0)"),
-        ("0;7", Some("light/dark"), "#7459b4", "#efeeee"),
-        ("15;0", Some("light"), "#7459b4", "#efeeee"),
+        ("0;7", Some("light/dark"), "#7256b3", "#efeeee"),
+        ("15;0", Some("light"), "#7256b3", "#efeeee"),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
         cmd.current_dir(&p.0).env("COLORFGBG", background).args([

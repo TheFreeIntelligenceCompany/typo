@@ -73,13 +73,21 @@ impl Selection<'_> {
         level: Option<&str>,
         source: &str,
     ) -> Result<Vec<Value>, Error> {
+        // A model without thinking shows "off" but must not forget the level in use.
+        let carried = self.connection.as_ref().and_then(|c| c.kept_thinking);
         next.thinking = crate::thinking::clamp(
             &next.descriptor,
             level
                 .or(next.model_default_thinking.as_deref())
+                .or(carried)
                 .or(next.global_thinking.as_deref())
                 .unwrap_or(self.thinking()),
         );
+        if next.descriptor["reasoning"] != true {
+            next.kept_thinking = carried.or_else(|| {
+                self.connection.as_ref().filter(|c| c.descriptor["reasoning"] == true).map(|c| c.thinking)
+            });
+        }
         let old_level = self.thinking();
         let session = self.session.as_mut().ok_or("Missing session")?;
         session.select_model(&next.provider, &next.model)?;

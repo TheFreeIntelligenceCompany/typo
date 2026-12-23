@@ -12,6 +12,8 @@ First-time users (subagents with a goal and no knowledge of the program) drove t
 - switching models, replacing a key, changing an address, renaming, removing;
 - quitting and coming back, and typing a question with nothing connected.
 
+Six rounds. The sixth full walk, on the final code, found no blocker and no major problem (seven minor).
+
 The servers were real: llama.cpp through `llama-cpp-python` serving SmolLM2-360M, one open and one that requires a key.
 
 ## Problems found and fixed
@@ -44,6 +46,10 @@ Smaller wording: `added, no key saved`; `Change the key` once a key was typed; `
 
 ## Still open
 
+- Typing a provider's name in "Your providers" finds nothing instead of offering to connect it.
+- Adding a second provider makes its model the next start's model without saying so.
+- With nothing connected, the "was removed" warning points at `/model` (which opens the provider list) while the welcome card says `/login`.
+- The first screen does not say what FreePi is beyond the training notice. Consent and legal wording were left alone.
 - The footer's `runs without asking`, `(auto-compact)` and `(detached)` confused several walkers. They belong to the shared footer.
 - `Checking with …` has no spinner or seconds counter, and can sit for several seconds on a slow server.
 - The in-use provider moves to the top of "Your providers", which can catch a habitual `Down Enter`.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The two hint rows in `/resume` and `/tree` are the same grey.**
+
 - **`/resume` marks the open session with `✓`.**
 
 - **Deleting the open session says what to do:** type `/new`, then delete it.

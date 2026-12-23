@@ -512,7 +512,7 @@ fn select(
             }
             let above_keys = layout.rows.saturating_sub(keys.len());
             modal.rows.resize(above_keys.max(modal.rows.len()), String::new());
-            modal.rows.extend(keys.iter().map(|line| crate::canvas::dim(line)));
+            modal.rows.extend(keys.iter().map(|line| crate::canvas::muted(line)));
             modal.draw(&mut term)?;
             // Remember the shown row only when it is the selected entry itself.
             // When a filter hides that entry the cursor falls back to an ancestor
@@ -537,7 +537,7 @@ fn select(
                 Key::Text('L') => {
                     // Pi's label input (tree-selector.js:1222-1235): the tree header stays,
                     // the list is replaced by the target entry and a `> ` input.
-                    let key = |k: Key, d: &str| crate::canvas::dim(&term.key_label(k, d));
+                    let key = |k: Key, d: &str| crate::canvas::muted(&term.key_label(k, d));
                     let label_hint = format!(
                         "{} {}   {} {}",
                         key(Key::Enter, "Enter"),

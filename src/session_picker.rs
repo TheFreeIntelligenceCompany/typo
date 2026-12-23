@@ -2525,7 +2525,7 @@ pub fn select(
             modal.rows.push(String::new());
         }
         modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&status, w)));
-        modal.rows.extend(keys.iter().map(|line| crate::canvas::dim(line)));
+        modal.rows.extend(keys.iter().map(|line| crate::canvas::muted(line)));
         modal.draw(&mut term)?;
         let key = term.key()?;
         if matches!(key, Key::Resize) {

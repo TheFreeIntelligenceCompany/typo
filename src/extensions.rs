@@ -1235,6 +1235,8 @@ eval(source.toString('utf8'));"#,
                 }
             }
             reader.lock().unwrap().take();
+            hook_reader.lock().unwrap().clear();
+            hook_stream_reader.lock().unwrap().clear();
         });
         Ok(Self {
             child: Mutex::new(child),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.
 - **Fixed: after a resize or `/resume`, calls are listed in the order they ran,** each with its own result.
 - **Fixed: a failure that recovery could not get past stays on screen after a resize.**
 - **Fixed: an `/undo` that changes nothing keeps your previous `/undo back`.**

@@ -1769,11 +1769,17 @@ fn generic_result(
     let text = tool_text(result);
     let lines: Vec<&str> = text.lines().collect();
     if expanded {
-        let paint = |line: &str| {
-            let line = format!("     {line}");
-            if error { crate::canvas::error(&line) } else { crate::canvas::muted(&line) }
+        let paint = |row: String| {
+            let row = format!("     {row}");
+            if error { crate::canvas::error(&row) } else { crate::canvas::muted(&row) }
         };
-        return lines.iter().map(|line| paint(line)).collect::<Vec<_>>().join("\n");
+        // Wrapped here, so a long line stays under its header instead of at column 0.
+        return lines
+            .iter()
+            .flat_map(|line| crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(6).max(12)))
+            .map(paint)
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     let first = lines.iter().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
     let room = width.saturating_sub(24).max(12);
@@ -3468,6 +3474,14 @@ mod tests {
             let screen = send(&mut live, start("r6", "read", object! {path:"src/6.rs"}));
             assert!(screen.contains("src/5.rs · 2 lines") && screen.ends_with(" ● Read src/6.rs\n"), "{screen}");
         }
+    }
+
+    #[test]
+    fn an_expanded_result_wraps_under_its_header() {
+        let result = object! {content:[{"type":"text",text:"word ".repeat(40)}]};
+        let shown = super::generic_result(&result, false, true, &super::Images::default(), false, 40);
+        let shown = crate::interactive::strip_ansi_and_controls(&shown, true);
+        assert!(shown.lines().count() > 1 && shown.lines().all(|row| row.starts_with("     ")), "{shown}");
     }
 
     #[test]

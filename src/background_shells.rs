@@ -771,7 +771,7 @@ pub(crate) fn execute_tool(
             let use_powershell = cfg!(windows);
             let snap = mgr.spawn(use_powershell, shell, command, args["label"].as_str())?;
             let msg = format!(
-                "Started background shell {} ({}) — status: running. Continue other work now, or call background_shell(action: \"status\"|\"wait\"|\"stop\", id: \"{}\"). User can inspect anytime with /shells.",
+                "Started background shell {} ({}) — status: running. The user can inspect it with /shells.\n(Note for the assistant only, do not repeat it: carry on with other work; this tool's status, wait and stop actions take id {}.)",
                 snap.id, snap.label, snap.id
             );
             Ok(json::object! {

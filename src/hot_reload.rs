@@ -403,45 +403,51 @@ pub fn exec_replace(_binary: &Path, _args: &[String], _handoff_path: &Path) -> R
     Err("In-place exec hot-reload is currently supported on Unix/macOS only".into())
 }
 
-/// Build CLI argv for re-execing Typo cleanly: strips one-shot prompt/handoff flags
-/// and pins `--session <path>` so the exact conversation transcript resumes.
+/// Build CLI argv for re-execing Typo cleanly: drops startup prompts, `@file`
+/// arguments and one-shot flags, and pins `--session <path>` so the exact
+/// conversation transcript resumes.
 pub fn build_reexec_args(original_args: &[String], session_path: Option<&Path>) -> Vec<String> {
     let mut out = Vec::new();
-    let mut skip_next = false;
-    let mut saw_session = false;
-    for arg in original_args {
-        if skip_next {
-            skip_next = false;
+    let mut args = original_args.iter().peekable();
+    while let Some(arg) = args.next() {
+        // Everything after `--` is a prompt.
+        if arg == "--" {
+            break;
+        }
+        // Values are consumed with their flag, so a bare word is a prompt.
+        if !arg.starts_with('-') || arg.starts_with("---") {
             continue;
         }
-        match arg.as_str() {
-            "--reload-handoff" | "--fork" | "--session-id" => {
-                skip_next = true;
-                continue;
-            }
-            "--continue" | "-c" | "--resume" | "-r" => {
-                continue;
-            }
-            "--session" => {
-                skip_next = true;
-                saw_session = true;
-                continue;
-            }
-            a if a.starts_with("--reload-handoff=") || a.starts_with("--session=") => {
-                if a.starts_with("--session=") {
-                    saw_session = true;
-                }
-                continue;
-            }
-            _ => out.push(arg.clone()),
+        let value = args.next_if(|next| takes_value(arg, next));
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+        if matches!(
+            flag,
+            "--reload-handoff" | "--fork" | "--session-id" | "--session" | "--continue" | "-c"
+                | "--resume" | "-r" | "--new" | "--import"
+        ) {
+            continue;
         }
+        out.push(arg.clone());
+        out.extend(value.cloned());
     }
     if let Some(sp) = session_path {
-        let _ = saw_session;
         out.push("--session".to_owned());
         out.push(sp.to_string_lossy().into_owned());
     }
     out
+}
+
+/// Whether the parser reads `next` as the value of `flag`.
+fn takes_value(flag: &str, next: &str) -> bool {
+    if next.starts_with('-') {
+        return crate::REQUIRED_VALUE_FLAGS.contains(&flag) || matches!(flag, "--name" | "-n");
+    }
+    // `-p` takes a message, which is a prompt like any other.
+    if matches!(flag, "--print" | "-p") {
+        return false;
+    }
+    let parsed = crate::parse_args([flag.to_owned(), next.to_owned()]);
+    parsed.messages.is_empty() && parsed.file_args.is_empty()
 }
 
 pub fn is_harness_tool(name: &str) -> bool {
@@ -873,4 +879,31 @@ mod tests {
         );
         assert_eq!(args, vec!["--model", "foo", "--session", "/tmp/s.jsonl"]);
     }
+
+    #[test]
+    fn a_reload_never_resubmits_the_prompts_typo_was_started_with() {
+        let session = Path::new("/tmp/s.jsonl");
+        for original in [
+            &["commit and push"][..],
+            &["--model", "m", "@notes.md", "do it", "--verbose"],
+            &["--", "hello"],
+            &["--new"],
+            &["--import", "codex"],
+            &["--import=claude", "--offline"],
+            &["-p", "once", "--api-key", "-k", "--name", "n", "again"],
+        ] {
+            let original: Vec<String> = original.iter().map(|a| a.to_string()).collect();
+            let args = build_reexec_args(&original, Some(session));
+            let parsed = crate::parse_args(args.clone());
+            assert!(parsed.errors.is_empty(), "{args:?}: {:?}", parsed.errors);
+            assert!(parsed.messages.is_empty() && parsed.file_args.is_empty(), "{args:?}");
+            assert_eq!(parsed.session.as_deref(), Some("/tmp/s.jsonl"), "{args:?}");
+            let before = crate::parse_args(original);
+            assert_eq!(parsed.model, before.model, "{args:?}");
+            assert_eq!(parsed.api_key, before.api_key, "{args:?}");
+            assert_eq!(parsed.verbose, before.verbose, "{args:?}");
+            assert_eq!(parsed.offline, before.offline, "{args:?}");
+        }
+    }
+
 }

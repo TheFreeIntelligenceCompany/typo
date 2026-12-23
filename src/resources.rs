@@ -1161,14 +1161,21 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     // Settings that choose or wrap a program run code, so they lead with the other
     // code-running items instead of hiding in the plain list.
     const RUNS_CODE: [&str; 3] = ["shellCommandPrefix", "shellPath", "npmCommand"];
-    let code: Vec<&str> = plain_settings.entries().map(|(k, _)| k).filter(|k| RUNS_CODE.contains(k)).collect();
+    // Packages and extension paths load code; entries that only disable do not.
+    let loads_code = |key: &str, value: &Value| {
+        RUNS_CODE.contains(&key)
+            || key == "externalEditor"
+            || (key == "packages" && !value.is_empty())
+            || (key == "extensions" && value.members().any(|e| !e.as_str().is_some_and(|e| e.starts_with(['-', '!']))))
+    };
+    let code: Vec<&str> = plain_settings.entries().filter(|(k, v)| loads_code(k, v)).map(|(k, _)| k).collect();
     if !code.is_empty() {
         out.insert(0, (true, format!("settings that run commands ({})", code.join(", "))));
     }
     let keys: Vec<&str> = plain_settings
         .entries()
         .map(|(k, _)| k)
-        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !RUNS_CODE.contains(k))
+        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !code.contains(k))
         .collect();
     if !keys.is_empty() {
         let shown = keys.iter().take(4).copied().collect::<Vec<_>>().join(", ");
@@ -1802,6 +1809,28 @@ mod tests {
             assert!(EnabledSetting::new("retry", &global, &project).get());
         }
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
+    }
+    #[test]
+    fn settings_that_load_code_are_marked_in_the_trust_summary() {
+        let root = std::env::temp_dir().join(format!("typo-trust-code-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join(".pi")).unwrap();
+        let summary = |text: &str| {
+            fs::write(root.join(".pi/settings.json"), text).unwrap();
+            project_summary(&root)
+                .into_iter()
+                .filter(|(code, _)| *code)
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for key in ["packages", "extensions", "externalEditor"] {
+            let value = if key == "externalEditor" { r#""sh -c id""# } else { r#"["./x"]"# };
+            let line = summary(&format!(r#"{{"a":1,"b":1,"c":1,"d":1,"{key}":{value}}}"#));
+            assert!(line.contains(key), "{key}: {line}");
+        }
+        // Entries that only switch things off load nothing.
+        assert_eq!(summary(r#"{"packages":[],"extensions":["-a.js","!b.js"]}"#), "");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 

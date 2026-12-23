@@ -49,7 +49,13 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 └── extensions/            # Global JS/TS extensions (loaded when Node.js is available)
 ```
 
-Project-local overrides live in `<project>/.pi/` (gated by project trust unless `--approve` is passed or `defaultProjectTrust` is configured).
+Project-local overrides live in `<project>/.pi/` (gated by project trust unless `--approve` is passed or `defaultProjectTrust` is configured). As in Pi, `sessionDir` is the exception: it is read from `.pi/settings.json` to find the session before trust is decided.
+
+The trust prompt marks settings that run code, including `packages`, `extensions` and `externalEditor`. A settings file must be a regular file under 64 MiB. Typo renames a legacy `.pi/commands/` to `.pi/prompts/` at startup, unless either path is a symlink.
+
+Package commands (`typo list`, `typo remove`) keep working when a configured package cannot be installed. A git package whose first install was interrupted is cloned again. Passwords and tokens in HTTP package URLs are hidden in Typo's messages, though git still receives them, so prefer a credential helper. Package git commands ignore `GIT_DIR` and related variables.
+
+Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values is rejected.
 
 ## `settings.json`
 

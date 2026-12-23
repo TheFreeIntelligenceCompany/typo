@@ -3453,6 +3453,14 @@ impl Editor {
                         };
                         let replaced = if before.is_empty() && after.is_empty() { "Press Ctrl+C again" } else { "Input cleared." };
                         self.show_status_replacing(replaced, &crate::canvas::dim(hint));
+                    } else if before.is_empty() && after.is_empty() {
+                        // Ctrl+C is often meant as "stop": say which key stops what.
+                        let hint = match crate::background_shells::manager().running_count() {
+                            0 => "Esc stops the reply. Ctrl+C again exits Typo.".to_owned(),
+                            1 => "Esc stops the reply. Ctrl+C again exits Typo and stops 1 background command.".to_owned(),
+                            n => format!("Esc stops the reply. Ctrl+C again exits Typo and stops {n} background commands."),
+                        };
+                        self.show_status_replacing("Esc stops the reply.", &crate::canvas::dim(&hint));
                     }
                     apply_changes(
                         vec![EditorChange::Set(String::new())],

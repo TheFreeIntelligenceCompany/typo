@@ -2749,7 +2749,7 @@ impl SubagentManager {
                 }
                 if !git && !max_child_base.iter().any(|p| p == t) {
                     return Err(format!(
-                        "Permission denied: tool '{t}' exceeds parent's allowed tool scope."
+                        "Agent not started: it asked for the tool '{t}', which this session does not have."
                     )
                     .into());
                 }

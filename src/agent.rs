@@ -6013,10 +6013,10 @@ impl Agent {
                 // A tool approval dialog: a typed-ahead Enter is not an answer.
                 match crate::session_picker::approval_dialog(
                     &title,
+                    None,
                     detail.unwrap_or_default(),
                     &choices,
                     2,
-                    false,
                     &|| cancel.aborted(),
                 )? {
                     Some(choice) if choice == choices[0] => Ok(()),
@@ -8317,7 +8317,7 @@ impl Agent {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
                 &markdown,
-                "Goal still active · /goal clear ends it",
+                "Goal still active · your next message continues it · /goal clear ends it",
             ))?;
         }
         Ok(())
@@ -10832,7 +10832,7 @@ impl Agent {
                             let d = goal.evaluate_before_settle(&todos);
                             let capped = d == crate::tasks_loop::GoalDecision::Capped;
                             if capped || d == crate::tasks_loop::GoalDecision::Complete {
-                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
+                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped, !todos.items.is_empty()));
                                 *goal_guard = None;
                             }
                             Some(d)

@@ -459,16 +459,19 @@ pub struct GoalState {
     pub user_stopped: bool,
 }
 
-/// The notice when a goal finishes: verified done, or out of follow-up turns.
-pub fn goal_end_notice(goal: &GoalState, capped: bool) -> String {
+/// The notice when a goal finishes: tasks reported verified, nothing tracked, or out of
+/// follow-up turns. Typo runs no check of its own, so it claims none.
+pub fn goal_end_notice(goal: &GoalState, capped: bool, tracked: bool) -> String {
     let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
     if capped {
         format!(
             "Goal mode stopped after {} follow-up turns, its limit: {objective}. Run /goal again to keep going.",
             goal.max_continuations
         )
-    } else {
+    } else if tracked {
         format!("Goal complete: {objective}")
+    } else {
+        format!("Goal mode ended without a task list, so nothing was checked: {objective}")
     }
 }
 
@@ -498,13 +501,18 @@ pub(crate) fn goal_label(prompt: &str) -> Option<String> {
     if let Some(label) = crate::skills::skill_label(prompt) {
         return Some(label);
     }
-    goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+    goal_objective(prompt)
+        .map(|objective| format!("◆ Goal: {objective}"))
+        .or_else(|| crate::builtin_files::typed_plan(prompt))
 }
 
 /// `goal_label` for text already flattened to one line (session lists).
 pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
     if let Some(label) = crate::skills::skill_label(flat) {
         return Some(label);
+    }
+    if let Some(plan) = crate::builtin_files::typed_plan(flat) {
+        return Some(plan);
     }
     let template = GoalState::new(String::new(), 1).initial_prompt();
     let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1467,8 +1475,9 @@ mod tests {
     #[test]
     fn goal_end_notice_says_done_or_out_of_turns() {
         let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false, user_stopped: false };
-        assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
-        let capped = goal_end_notice(&goal, true);
+        assert_eq!(goal_end_notice(&goal, false, true), "Goal complete: Ship feature");
+        assert!(goal_end_notice(&goal, false, false).contains("nothing was checked"));
+        let capped = goal_end_notice(&goal, true, false);
         assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");
     }
 

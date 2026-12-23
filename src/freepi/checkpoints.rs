@@ -41,6 +41,8 @@ pub(crate) struct RestorePreview {
     pub checkpoint: Checkpoint,
     pub current_tree_sha: String,
     pub summary: String,
+    /// Every path a restore would write or remove.
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -269,16 +271,54 @@ pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Erro
     Ok(entries)
 }
 
+/// The number that stands for the files the last undo replaced.
+pub(crate) const BEFORE_LAST_UNDO: u32 = 0;
+
+/// What the last undo replaced, saved by `restore` under `pre-undo-*`.
+pub(crate) fn recovery(cwd: &Path, session_id: &str) -> Result<Option<Checkpoint>, Error> {
+    let root = repo_root(cwd)?;
+    let output = run_git(
+        &root,
+        &[
+            "for-each-ref".into(),
+            "--sort=-refname".into(),
+            "--count=1".into(),
+            "--format=%(refname) %(objectname) %(tree) %(committerdate:unix)".into(),
+            format!("{PREFIX}/{}/pre-undo-*", safe_session(session_id)).into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let line = String::from_utf8_lossy(&output);
+    Ok(match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [reference, commit, tree, time] if valid_oid(commit) && valid_oid(tree) => Some(Checkpoint {
+            seq: BEFORE_LAST_UNDO,
+            commit_sha: commit.to_owned(),
+            tree_sha: tree.to_owned(),
+            reference: reference.to_owned(),
+            created_at: time.parse().unwrap_or(0),
+        }),
+        _ => None,
+    })
+}
+
+fn find(root: &Path, session_id: &str, seq: u32) -> Result<Checkpoint, Error> {
+    let found = if seq == BEFORE_LAST_UNDO {
+        recovery(root, session_id)?
+    } else {
+        list(root, session_id)?.into_iter().find(|item| item.seq == seq)
+    };
+    Ok(found.ok_or("Checkpoint not found.")?)
+}
+
 pub(crate) fn preview(
     cwd: &Path,
     session_id: &str,
     seq: u32,
 ) -> Result<Option<RestorePreview>, Error> {
     let root = repo_root(cwd)?;
-    let checkpoint = list(&root, session_id)?
-        .into_iter()
-        .find(|item| item.seq == seq)
-        .ok_or("Checkpoint not found.")?;
+    let checkpoint = find(&root, session_id, seq)?;
     // The user asked and is waiting: a large turn must not time out here.
     let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
     let plan = plan(&root, &checkpoint, &current)?;
@@ -304,6 +344,7 @@ pub(crate) fn preview(
     .collect::<Vec<_>>()
     .join("\n");
     Ok(Some(RestorePreview {
+        files: plan.writes.keys().chain(plan.removals.iter()).cloned().collect(),
         checkpoint,
         current_tree_sha: current.tree_sha,
         summary,
@@ -378,12 +419,10 @@ pub(crate) fn restore(
     session_id: &str,
     seq: u32,
     expected_current_tree: &str,
+    only: Option<&str>,
 ) -> Result<RestoreResult, Error> {
     let root = repo_root(cwd)?;
-    let checkpoint = list(&root, session_id)?
-        .into_iter()
-        .find(|item| item.seq == seq)
-        .ok_or("Checkpoint not found.")?;
+    let checkpoint = find(&root, session_id, seq)?;
     let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
     if current.tree_sha != expected_current_tree {
         return Err(
@@ -399,7 +438,11 @@ pub(crate) fn restore(
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
     prune_recovery_refs(&root, &safe_session(session_id))?;
-    let plan = plan(&root, &checkpoint, &current)?;
+    let mut plan = plan(&root, &checkpoint, &current)?;
+    if let Some(only) = only {
+        plan.writes.retain(|path, _| path == only);
+        plan.removals.retain(|path| path == only);
+    }
     // Check everything up front so an unsafe path stops the undo untouched.
     for path in plan.removals.iter().chain(plan.writes.keys()) {
         if let Some(expected) = plan.expected.get(path) {
@@ -1699,7 +1742,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "later change\n").unwrap();
         fs::write(root.join("later.txt"), "later addition\n").unwrap();
         let preview = preview(&root, "session-1", 1).unwrap().unwrap();
-        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha).unwrap();
+        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha, None).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("tracked.txt")).unwrap(),
             "first turn\n"
@@ -1745,7 +1788,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
         let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();
         fs::write(root.join("tracked.txt"), "changed after confirmation\n").unwrap();
-        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha).is_err());
+        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha, None).is_err());
         assert_eq!(
             fs::read_to_string(root.join("ignored.txt")).unwrap(),
             "ignored secret\n"
@@ -1865,7 +1908,7 @@ mod tests {
 
     fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {
         let preview = preview(root, session, seq)?.ok_or("nothing to undo")?;
-        let result = restore(root, session, seq, &preview.current_tree_sha)?;
+        let result = restore(root, session, seq, &preview.current_tree_sha, None)?;
         Ok((preview.summary, result))
     }
 
@@ -1943,6 +1986,30 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn undo_names_the_files_and_can_itself_be_undone() {
+        let root = temp_repo();
+        fs::write(root.join("notes.txt"), "base\n").unwrap();
+        commit_all(&root);
+        capture(&root, "s", 1).unwrap().unwrap();
+        assert!(recovery(&root, "s").unwrap().is_none());
+        fs::write(root.join("notes.txt"), "written by hand\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        let summary = preview(&root, "s", 1).unwrap().unwrap().summary;
+        assert!(summary.contains("Restore: notes.txt") && summary.contains("Remove: new.txt"), "{summary}");
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "notes.txt"), "base\n");
+        undo_to(&root, "s", BEFORE_LAST_UNDO).unwrap();
+        assert_eq!(read(&root, "notes.txt"), "written by hand\n");
+        assert_eq!(read(&root, "new.txt"), "new\n");
+        // One file alone: the other keeps what it has.
+        let preview = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(preview.files, ["notes.txt", "new.txt"]);
+        restore(&root, "s", 1, &preview.current_tree_sha, Some("new.txt")).unwrap();
+        assert!(!root.join("new.txt").exists());
+        assert_eq!(read(&root, "notes.txt"), "written by hand\n");
+    }
+
     #[test]
     fn a_failed_undo_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;

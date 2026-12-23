@@ -29,3 +29,7 @@ They come from watching first-time users (December 2026). Check a new or changed
     and `(n/m)` appears only when the list does not fit. Steps are written `Step 1 of 2`.
 12. **Results name the thing and end with a period.** `Removed Groq.` Titles use sentence case, with the
     subject after ` · `: `API key · Groq`. Switches read `on` and `off`.
+13. **An approval shows all of what it allows,** with its indentation, wrapped for the terminal's
+    size at every draw. What does not fit is read with PgUp and PgDn, and while a line of a
+    command or edit is out of sight the dialog starts on *Deny*. A command that keeps running after
+    the turn says so in the question. Only writing counts as typing, not a cursor key or a shortcut.

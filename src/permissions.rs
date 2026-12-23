@@ -2031,10 +2031,14 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
     if tool_name == "saveTool" {
         return format!("Save {} for every project?", visible_controls(arguments["name"].as_str().unwrap_or("this tool")));
     }
-    if tool_name == "background_shell" {
-        return if arguments["command"].is_string() { "Run this command in the background?" } else { "Allow changes to background commands?" }.into();
+    if tool_name == "background_shell" && !arguments["command"].is_string() {
+        return "Allow changes to background commands?".into();
     }
-    if tool_name == "bash" && arguments["command"].is_string() {
+    if matches!(tool_name, "bash" | "powershell" | "background_shell") && arguments["command"].is_string() {
+        // Said in the question: such a command outlives the turn and Esc.
+        if in_background(tool_name, arguments) {
+            return "Allow this command to run in the background?".to_owned();
+        }
         return format!("Allow {tool_name} to run this command?");
     }
     match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
@@ -2043,19 +2047,21 @@ fn approval_question(tool_name: &str, arguments: &Value) -> String {
     }
 }
 
+/// Whether the call leaves a command running after the turn.
+fn in_background(tool_name: &str, arguments: &Value) -> bool {
+    tool_name == "background_shell" && arguments["command"].is_string()
+        || matches!(tool_name, "bash" | "powershell") && arguments["background"] == true
+}
+
 fn runs_what_it_shows(tool_name: &str) -> bool {
     matches!(tool_name, "bash" | "powershell" | "background_shell" | "edit" | "saveTool")
 }
 
 /// What the call will do, so the user approves the content and not only the
-/// file name: the command, the lines a write will create, or else the
-/// arguments themselves, wrapped to the width of the dialog.
+/// file name: the command, the text a write will create, or else the arguments
+/// themselves. Lines are whole, with their indentation: the dialog wraps and cuts
+/// them for the size the terminal has at each draw, and can scroll the rest.
 fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
-    let (width, _) = crate::interactive::terminal_dimensions();
-    // The dialog shows what fits and PgDn reads on; the cap only bounds the work.
-    let max_rows = 5000;
-    // The dialog must not wrap these rows again. Two columns are the indent.
-    let max_w = crate::modal::Layout::text_width(width).saturating_sub(2).max(6);
     let field = match tool_name {
         "bash" | "powershell" | "background_shell" => arguments["command"].as_str(),
         "write" => arguments["content"].as_str(),
@@ -2104,21 +2110,7 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         (None, None) if arguments.is_object() && arguments.len() > 0 => arguments.pretty(2),
         (None, None) => return None,
     };
-    // Wrapped, never clipped: a cut tail could hide anything.
-    let rows: Vec<String> = text
-        .lines()
-        .flat_map(|line| crate::wrap::wrap_text_with_ansi(&visible_controls(line), max_w))
-        .collect();
-    let total = rows.len();
-    let mut preview: Vec<String> = rows
-        .iter()
-        .take(max_rows)
-        .map(|row| format!("  {}", crate::session_picker::clipped_ellipsis(row, max_w)))
-        .collect();
-    if total > max_rows {
-        preview.push(format!("  … {} more lines", total - max_rows));
-    }
-    Some(preview.join("\n"))
+    Some(text.lines().map(visible_controls).collect::<Vec<_>>().join("\n"))
 }
 
 /// Shows control and text-direction characters as `\xNN` / `\u{NNNN}` so a carriage
@@ -2243,33 +2235,29 @@ fn approval(
     if stopped() {
         return Ok(PromptChoice::Deny);
     }
-    // The preview goes first: a short terminal cuts the message from the
-    // bottom, and the user must always see what they are approving.
-    let reason = reason.replace('`', "");
-    let preview = approval_preview(tool_name, arguments);
-    // A command or edit with hidden lines starts on Deny: any hidden line could
-    // change what runs, or hide the replacement text.
-    let hidden_command = (runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments))
-        && preview
-            .as_deref()
-            .and_then(|p| p.lines().last())
-            .is_some_and(|last| last.starts_with("  … ") && last.ends_with(" more lines"));
-    let message = match preview {
-        Some(preview) => format!("{preview}\n\n{reason}"),
-        None => reason,
-    };
+    let preview = approval_preview(tool_name, arguments).map(|text| crate::session_picker::Preview {
+        text,
+        // A hidden line could change what runs, or hide the replacement text:
+        // while one is out of sight the dialog starts on Deny. What runs is
+        // wrapped, so none of it is clipped; other text is one row per line.
+        runs: runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
+        wrap: runs_what_it_shows(tool_name) || tool_name == "subagent",
+    });
+    let mut message = reason.replace('`', "");
     let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
+    if in_background(tool_name, arguments) {
+        message.push_str("\nIt keeps running after Esc. /shells stops it.");
+    }
     // The line that says how to take that back. An agent's grant ends with the agent.
-    let message = match agent {
-        Some(_) => message,
-        None => format!("{message}\nTake back \"Allow all\" in /panel > 7 Permissions."),
-    };
+    if agent.is_none() {
+        message.push_str("\n\"Allow all\" can be taken back in /panel > 7 Permissions.");
+    }
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
     crate::sound::play_attention(crate::sound::Cue::Success);
     let _asking = crate::working_indicator::Asking::start();
-    match crate::session_picker::approval_dialog(&title, &message, &refs, 2, hidden_command, stopped)? {
+    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
@@ -2514,25 +2502,37 @@ mod tests {
         assert_eq!(approval_question("subagent", &args), "Start 2 agents?");
         assert_eq!(
             approval_preview("subagent", &args).unwrap(),
-            "  1. worker · Run echo alpha and return it.\n  2. scout · Find the parser"
+            "1. worker · Run echo alpha and return it.\n2. scout · Find the parser"
         );
         let one = json::object! {task:"Count lines", harness:"claude-code", cwd:"/tmp", background:true};
         assert_eq!(approval_question("subagent", &one), "Start 1 agent?");
         assert_eq!(
             approval_preview("subagent", &one).unwrap(),
-            "  1. (harness claude-code, cwd /tmp, in the background) Count lines"
+            "1. (harness claude-code, cwd /tmp, in the background) Count lines"
         );
         // A long task cannot hide where it runs.
         let long = json::object! {task:"word ".repeat(400), provider:"acme", tools:["bash"], session_id:"s1"};
         let preview = approval_preview("subagent", &long).unwrap();
-        assert!(preview.starts_with("  1. (provider acme, tools bash, session s1) word"), "{preview}");
+        assert!(preview.starts_with("1. (provider acme, tools bash, session s1) word"), "{preview}");
+    }
+
+    #[test]
+    fn a_background_command_is_asked_about_as_one() {
+        for (tool, args) in [
+            ("bash", json::object! {command:"sleep 120", background:true}),
+            ("background_shell", json::object! {command:"sleep 120"}),
+        ] {
+            assert!(super::approval_question(tool, &args).ends_with("in the background?"), "{tool}");
+        }
+        let foreground = json::object! {command:"sleep 120"};
+        assert_eq!(super::approval_question("bash", &foreground), "Allow bash to run this command?");
     }
 
     #[test]
     fn approval_preview_shows_control_characters() {
         let preview =
             approval_preview("bash", &json::object! {command:"rm -rf ~\recho hi\x1b[2K\u{202e}"}).unwrap();
-        assert_eq!(preview, "  rm -rf ~\\x0decho hi\\x1b[2K\\u{202e}");
+        assert_eq!(preview, "rm -rf ~\\x0decho hi\\x1b[2K\\u{202e}");
         // Other tools fall back to their arguments, so nothing is hidden.
         let preview = approval_preview("send_message", &json::object! {to:"ops"}).unwrap();
         assert!(preview.contains("\"to\": \"ops\""), "{preview}");

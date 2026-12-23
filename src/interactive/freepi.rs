@@ -453,23 +453,28 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
     if entries.is_empty() {
         return Ok("Nothing to undo yet. Typo saves a checkpoint before each message you send.".into());
     }
-    let labels: Vec<_> = entries
+    let time = |entry: &checkpoints::Checkpoint| {
+        crate::session::local_datetime((entry.created_at.max(0) as u64).saturating_mul(1000))
+    };
+    // Newest first, with what the last undo replaced above them.
+    let mut shown: Vec<_> = entries.iter().rev().cloned().collect();
+    if let Some(recovery) = checkpoints::recovery(cwd, session)? {
+        shown.insert(0, recovery);
+    }
+    let labels: Vec<_> = shown
         .iter()
-        .rev()
-        .map(|entry| {
-            let time = crate::session::local_datetime(
-                (entry.created_at.max(0) as u64).saturating_mul(1000),
-            );
-            match sent_after(agent, entry.created_at) {
-                Some(message) => format!("#{}  {time}  before \"{message}\"", entry.seq),
-                None => format!("#{}  {time}", entry.seq),
-            }
+        .map(|entry| match entry.seq {
+            checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}", time(entry)),
+            seq => match sent_after(agent, entry.created_at) {
+                Some(message) => format!("#{seq}  {}  before \"{message}\"", time(entry)),
+                None => format!("#{seq}  {}", time(entry)),
+            },
         })
         .collect();
     let seq = match arg.trim() {
         "list" => {
             return Ok(format!(
-                "File checkpoints\n{}\nUse /undo N to review a restore.",
+                "File checkpoints\n{}\nUse /undo N to review a restore, /undo back to take the last one back.",
                 labels.join("\n")
             ));
         }
@@ -482,41 +487,66 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
                 .iter()
                 .position(|l| l == &selected)
                 .ok_or("Unknown checkpoint.")?;
-            entries[entries.len() - 1 - index].seq
+            shown[index].seq
         }
-        n => n.parse::<u32>().map_err(|_| "Usage: /undo [list|N]")?,
+        "back" if shown[0].seq == checkpoints::BEFORE_LAST_UNDO => checkpoints::BEFORE_LAST_UNDO,
+        "back" => return Ok("There is no undo to take back. /undo lists the checkpoints.".into()),
+        n => n
+            .parse::<u32>()
+            .ok()
+            .filter(|&n| n != checkpoints::BEFORE_LAST_UNDO)
+            .ok_or("Usage: /undo [list|back|N]")?,
     };
     let Some(confirmation) = checkpoints::preview(cwd, session, seq)? else {
         return Ok("Project files already match that checkpoint.".into());
     };
     let message = format!(
-        "{}\nThis replaces changed files and removes files added since the checkpoint. Typo saves a recovery snapshot first.",
+        "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
         strip_ansi_and_controls(&confirmation.summary, true)
     );
-    if select_dialog_with_message(
-        &format!(
-            "Restore project files to checkpoint #{}?",
-            confirmation.checkpoint.seq
-        ),
+    // With a few files, one can be put back alone, so an edit of the user's own survives.
+    let names: Vec<String> = confirmation.files.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    let mut choices = vec!["Cancel".to_owned(), "Restore files".to_owned()];
+    if (2..=6).contains(&names.len()) {
+        choices.extend(names.iter().map(|name| format!("Restore only {name}")));
+    }
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let chosen = select_dialog_with_message(
+        &match confirmation.checkpoint.seq {
+            checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
+            seq => format!("Restore project files to checkpoint #{seq}?"),
+        },
         Some(&message),
-        &["Cancel", "Restore files"],
+        &choices,
         None,
         false,
-    )?
-    .as_deref()
-        != Some("Restore files")
-    {
-        return Ok("Undo cancelled.".into());
-    }
-    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha)?;
-    let removed = match result.removed_files {
-        0 => String::new(),
-        1 => " Removed 1 added file.".to_owned(),
-        n => format!(" Removed {n} added files."),
+    )?;
+    let only = match chosen.as_deref() {
+        Some("Restore files") => None,
+        Some(choice) => match names.iter().position(|name| choice.strip_prefix("Restore only ") == Some(name)) {
+            Some(index) => Some(confirmation.files[index].as_str()),
+            None => return Ok("Undo cancelled.".into()),
+        },
+        None => return Ok("Undo cancelled.".into()),
     };
+    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
+    if let Some(only) = only {
+        return Ok(format!(
+            "Restored only {}. /undo back brings back what this replaced.",
+            strip_ansi_and_controls(only, false)
+        ));
+    }
     Ok(format!(
-        "Restored checkpoint #{}.{removed} Git keeps the files as they were before this undo in {}.",
-        result.restored.seq, result.pre_undo_ref
+        "{}{} /undo back brings back what this replaced.",
+        match result.restored.seq {
+            checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
+            seq => format!("Restored checkpoint #{seq}."),
+        },
+        match result.removed_files {
+            0 => String::new(),
+            1 => " Removed 1 added file.".to_owned(),
+            n => format!(" Removed {n} added files."),
+        }
     ))
 }
 

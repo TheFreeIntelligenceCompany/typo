@@ -352,6 +352,8 @@ impl Markdown {
         {
             return self.goal_line(objective, full_width);
         }
+        let plan = (kind == "user").then(|| crate::builtin_files::typed_plan(src)).flatten();
+        let src = plan.as_deref().unwrap_or(src);
         let mut role_theme;
         let theme = match kind {
             "user" | "assistant-thinking" => {

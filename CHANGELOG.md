@@ -46,6 +46,21 @@
 - **`runs without asking` shows at 80 columns too,** and the light theme's faint text is easier to read.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **Fixed: resizing the terminal while Typo asks for approval no longer blanks the conversation.** The latest messages are wrapped again for the new size and stay below the question.
+- **Approval questions show the whole change.** Indentation is kept, a long command can be read with `PageUp` and `PageDown`, and making the window bigger shows more of it. A command that will run in the background says so. `PageDown` or a shortcut no longer counts as typing.
+- **`/undo` names the files it will change** and warns that your own edits to them go too. `/undo back` brings back what the last undo replaced.
+- **A command typed while Typo answers says it is queued** instead of vanishing until the reply ends.
+- **`Ctrl+C` while Typo answers says what it does:** `Esc` stops the reply and a second `Ctrl+C` exits. After `Esc`, Typo says when a background command is still running.
+- **Narrow windows keep `runs without asking` in the footer** and drop token counts instead.
+- **A goal that ends with no task list says nothing was checked**, instead of `Goal complete`.
+- **`/plan` stays as you typed it** in the conversation and in session lists, also after a resize or `/resume`.
+- **Leaving Typo says what happens to background commands:** `/quit` asks first, the `Ctrl+C` hint counts them, and the goodbye names the ones it stopped.
+- **The footer names background commands and `/shells` first,** without an age that stopped counting while Typo waited.
+- **`/undo` can restore one file alone,** so your own edit to another file survives.
+- **`/plan` says that it is planning and what to do next,** and a bare `/plan` asks what to plan without a model turn.
+- **The agents panel keeps `X stop` in its footer on narrow terminals.**
+- **An agent that asks for a tool the session does not have says so,** instead of `Permission denied`.
+- **The `Ctrl+C` hint says to press it twice quickly,** so the line stays true while it is on screen.
+- **After `Esc`, the goal notice says your next message continues it.**
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.

@@ -922,6 +922,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
+                    let shells = crate::background_shells::manager().running_count();
+                    if shells > 0 {
+                        let what = if shells == 1 { "1 background command still runs".to_owned() } else { format!("{shells} background commands still run") };
+                        editor.show_status(&format!("{what}. /shells stops it."));
+                    }
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {
@@ -1062,6 +1067,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             continue;
                         }
+                        // Say so, or the command looks lost until the turn ends.
+                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
                         commands.push(text.clone());
                         editor.add_history(&text);
                         hooks.clear_draft();

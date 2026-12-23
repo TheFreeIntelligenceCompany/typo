@@ -338,6 +338,52 @@ fn is_draft_key(key: Key) -> bool {
     )
 }
 
+/// Whether a key writes or erases text. Other keys kept for the message box, such as
+/// a shortcut or a cursor key, are not someone writing.
+fn writes_text(key: Key) -> bool {
+    use crate::terminal::EditKey;
+    matches!(
+        key,
+        Key::Text(_) | Key::Paste | Key::Erase | Key::Delete | Key::WordErase | Key::Edit(EditKey::Newline | EditKey::Yank)
+    )
+}
+
+/// What an approval is about, as whole lines.
+pub(crate) struct Preview {
+    pub(crate) text: String,
+    /// The call runs or writes this text, so a line out of sight starts the dialog on its safe choice.
+    pub(crate) runs: bool,
+    /// Long lines wrap; otherwise each is clipped to one row.
+    pub(crate) wrap: bool,
+}
+
+/// The preview as dialog rows for `width` columns, indented two, indentation kept.
+fn preview_rows(text: &str, wrap: bool, width: usize) -> Vec<String> {
+    // Every draw wraps again, so the work has a bound.
+    const MOST: usize = 5000;
+    let max = width.saturating_sub(2).max(6);
+    let mut rows: Vec<String> = text
+        .lines()
+        .flat_map(|line| if wrap { crate::wrap::wrap_text_with_ansi(line, max) } else { vec![line.to_owned()] })
+        .take(MOST + 1)
+        .map(|row| format!("  {}", clipped_ellipsis(&row, max)))
+        .collect();
+    if rows.len() > MOST {
+        rows[MOST] = "  … the rest is too long to show".to_owned();
+    }
+    rows
+}
+
+/// The first preview row to show and how many, when `total` rows have `room` rows.
+/// One row of `room` then says what is out of sight.
+fn preview_window(total: usize, room: usize, scroll: usize) -> (usize, usize) {
+    if total <= room {
+        return (0, total);
+    }
+    let shown = room.saturating_sub(1).max(1);
+    (scroll.min(total.saturating_sub(shown)), shown)
+}
+
 /// A key already on its way when an approval appeared is not an answer to it: an
 /// Enter meant for the message being typed must not allow a command. Keys that only
 /// deny, move or repaint still count: a dropped arrow would leave Enter on "Allow once"
@@ -357,9 +403,9 @@ pub struct ExtensionSelector {
     displayed_seconds: Option<u64>,
     options: Vec<String>,
     index: usize,
-    /// The last render had to cut the message to fit the terminal.
+    /// The last render had to cut what must be read before choosing to fit the terminal.
     cut: bool,
-    /// First row of a cut message on screen, and how many rows a page moves.
+    /// The first row of a long preview or message in view, and how many rows PgUp and PgDn move by.
     scroll: usize,
     page: usize,
     /// Enter came too soon after the question opened to be an answer to it.
@@ -417,7 +463,7 @@ impl ExtensionSelector {
             index: initial,
             cut: false,
             scroll: 0,
-            page: 1,
+            page: 0,
             early: false,
             opened: std::time::Instant::now(),
             settled: false,
@@ -483,29 +529,18 @@ impl ExtensionSelector {
         if !title_fits {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
-            if message.is_empty() || room > 4 {
+            if message.is_empty() && self.request["preview"].is_null() || room > 4 {
                 modal.rows.extend(modal::text(&title, w, plain));
             }
         }
         let mut cut = false;
-        if !message.is_empty() {
-            // What is being approved stands out; why it needs approval is secondary.
-            let (preview, reason) = if self.approval {
-                message.rsplit_once("\n\n").map_or(("", message.as_str()), |(p, _)| (p, &message[p.len() + 1..]))
-            } else {
-                ("", message.as_str())
-            };
-            let rows = modal::text(preview, w, plain);
-            let mut reason = modal::text(reason, w, crate::canvas::muted);
+        self.page = 0;
+        if !self.approval && !message.is_empty() {
+            let rows = modal::text(&message, w, crate::canvas::muted);
             let left = room.saturating_sub(modal.rows.len()).max(1);
-            cut = rows.len() + reason.len() > left;
+            cut = rows.len() > left;
             if cut {
-                // The reason stays under the part being read, unless that leaves too few rows to read.
-                let mut rows = rows;
-                if left < reason.len() + 5 {
-                    rows.append(&mut reason);
-                }
-                self.page = left.saturating_sub(reason.len() + 1).max(1);
+                self.page = left.saturating_sub(1).max(1);
                 self.scroll = self.scroll.min(rows.len().saturating_sub(self.page));
                 let below = rows.len().saturating_sub(self.scroll + self.page);
                 modal.rows.extend(rows.into_iter().skip(self.scroll).take(self.page));
@@ -514,17 +549,44 @@ impl ExtensionSelector {
                     1 => "… 1 more line. PgDn shows it.".to_owned(),
                     n => format!("… {n} more lines. PgDn shows them."),
                 };
-                // Why the safe choice is selected.
-                let why = format!("{more} Deny is selected until you choose.");
-                let safe = self.approval && !self.unpicked && self.request["cutDefault"].as_usize() == Some(self.index);
-                let more = if safe && below > 0 && why.width() <= w { why } else { more };
                 modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&more, w)));
-                modal.rows.append(&mut reason);
             } else {
                 self.scroll = 0;
                 modal.rows.extend(rows);
-                modal.rows.extend(reason);
             }
+        } else if self.approval {
+            // What is being approved stands out; why it needs approval is secondary.
+            let text = self.request["preview"].as_str().unwrap_or("");
+            let rows = preview_rows(text, self.request["previewWrap"] == true, w);
+            let mut reason = modal::text(&message, w, crate::canvas::muted);
+            if !rows.is_empty() && !reason.is_empty() {
+                reason.insert(0, String::new());
+            }
+            let left = room.saturating_sub(modal.rows.len()).max(1);
+            // On a short terminal the reason goes before the preview does.
+            let room = if left >= reason.len() + rows.len().min(4) { left - reason.len() } else { reason.clear(); left };
+            let (start, shown) = preview_window(rows.len(), room, self.scroll);
+            (self.scroll, self.page) = (start, if shown < rows.len() { shown } else { 0 });
+            let total = rows.len();
+            modal.rows.extend(rows.into_iter().skip(start).take(shown).map(|row| plain(&row)));
+            if shown < total {
+                let below = total - start - shown;
+                let mut more = match (start, below) {
+                    (0, 1) => "… 1 more line. PgDn shows it.".to_owned(),
+                    (0, _) => format!("… {below} more lines. PgDn shows them."),
+                    (_, 0) => "The end. PgUp goes back up.".to_owned(),
+                    _ => format!("… {below} more lines, {start} above. PgUp, PgDn."),
+                };
+                cut = self.request["previewRuns"] == true || self.request["cutDefault"].is_null();
+                // Why the safe choice is selected.
+                let why = format!("{more} Deny is selected until you choose.");
+                let safe = cut && below > 0 && !self.unpicked && self.request["cutDefault"].as_usize() == Some(self.index);
+                if safe && why.width() <= w {
+                    more = why;
+                }
+                modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&more, w)));
+            }
+            modal.rows.extend(reason);
         }
         self.cut = cut;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
@@ -561,8 +623,11 @@ impl ExtensionSelector {
         if !is_draft_key(key) {
             return Ok(Some(key));
         }
+        let wrote = !raw.is_empty() && writes_text(key);
         if !raw.is_empty() {
             KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).extend(raw);
+        }
+        if wrote {
             (self.typing, self.unpicked) = (true, true);
             self.render()?;
         }
@@ -617,6 +682,20 @@ impl ExtensionSelector {
             }
             key => key,
         };
+        // Reading the rest of a cut preview is not an answer.
+        if self.page > 0 {
+            let step = match key {
+                Key::PageUp => -(self.page as isize),
+                Key::PageDown => self.page as isize,
+                Key::Mouse(mouse) => mouse.wheel().map_or(0, isize::from),
+                _ => 0,
+            };
+            if step != 0 {
+                self.scroll = self.scroll.saturating_add_signed(step);
+                self.render()?;
+                return Ok(None);
+            }
+        }
         if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
             if key == Key::Enter && !self.unpicked && !self.early {
                 self.early = true;
@@ -683,16 +762,16 @@ pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, wid
     .unwrap_or_else(|| format!("{cancel} deny"))
 }
 
-/// A tool approval: `select_dialog_with_message` with the approval hint.
-pub fn approval_dialog(
+/// A tool approval: the call's preview, why it asks, and the choices.
+pub(crate) fn approval_dialog(
     title: &str,
-    message: &str,
+    preview: Option<Preview>,
+    reason: &str,
     options: &[&str],
     cut_default: usize,
-    start_on_cut_default: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped), true)
+    select_dialog_inner(title, Some(reason), options, Some(cut_default), false, preview, Some(stopped), true)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -703,7 +782,7 @@ pub fn select_dialog_with_message(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, false)
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, None, false)
 }
 
 /// A question about the message being sent. The conversation stays in view around it.
@@ -713,7 +792,7 @@ pub(crate) fn ask_over_chat(
     options: &[&str],
     cut_default: usize,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, Some(cut_default), false, None, true)
+    select_dialog_inner(title, message, options, Some(cut_default), false, None, None, true)
 }
 
 fn select_dialog_inner(
@@ -722,6 +801,7 @@ fn select_dialog_inner(
     options: &[&str],
     cut_default: Option<usize>,
     start_on_cut_default: bool,
+    preview: Option<Preview>,
     // Set for an approval: says when the call it asks about is gone.
     approval: Option<&dyn Fn() -> bool>,
     over_chat: bool,
@@ -739,6 +819,11 @@ fn select_dialog_inner(
     }
     if let Some(message) = message {
         request["message"] = message.into();
+    }
+    if let Some(preview) = preview {
+        request["preview"] = preview.text.into();
+        request["previewRuns"] = preview.runs.into();
+        request["previewWrap"] = preview.wrap.into();
     }
     request["approval"] = approval.is_some().into();
     request["overChat"] = over_chat.into();
@@ -3064,7 +3149,9 @@ mod approval_typing_tests {
         let (mut dialog, mut keys) = selector(false);
         let lines: Vec<_> = (1..=40).map(|n| format!("line {n}")).collect();
         dialog.request["title"] = "Allow write?".into();
-        dialog.request["message"] = format!("{}\n\nAsk mode is on.", lines.join("\n")).into();
+        dialog.request["preview"] = lines.join("\n").into();
+        dialog.request["previewRuns"] = true.into();
+        dialog.request["message"] = "Ask mode is on.".into();
         dialog.render().unwrap();
         assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
         for _ in 0..40 {

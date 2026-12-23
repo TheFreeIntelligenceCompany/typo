@@ -747,13 +747,15 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
                     let index = spans.len();
                     spans.push(MathSpan {
                         placeholder: placeholder(index),
-                        raw: source[i..close_line_end].to_owned(),
+                        raw: source[i..close_end].to_owned(),
                         text: content.trim().to_owned(),
                         display: true,
                         pending: false,
                         trim_raw: true,
                     });
                     out.push_str(&placeholder(index));
+                    // Text after the closing delimiter is ordinary line content.
+                    out.push_str(&inline_math(&source[close_end..close_line_end], &mut spans));
                     i = close_line_end;
                 } else {
                     out.push_str(line);
@@ -1469,6 +1471,19 @@ mod tests {
             "Markdown snapshots: {}",
             serde_json::to_string(&snapshots).unwrap()
         );
+    }
+
+    #[test]
+    fn text_after_a_closing_display_delimiter_is_kept() {
+        let markdown = Markdown { styled: false, hyperlinks: false, output_pad: 0, ..Default::default() };
+        for (source, expected) in [
+            ("$$x^2$$ is the area, keep this.", "x² is the area, keep this."),
+            (r"\[x^2\] is the area, keep this.", "x² is the area, keep this."),
+            ("$$a$$ and $$b$$ end", "a and b end"),
+            ("$$\nx^2\n$$ after the block\n\nnext", "x² after the block\n\nnext"),
+        ] {
+            assert_eq!(markdown.render_untransformed(source, 80), expected, "{source:?}");
+        }
     }
 
     #[test]

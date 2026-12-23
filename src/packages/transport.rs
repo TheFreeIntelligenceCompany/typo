@@ -22,12 +22,46 @@ fn run(cmd: &mut Command) -> Result<String, Error> {
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
+/// Hide the user and password of an HTTP URL before printing it.
+pub(super) fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let http = rest[..at].ends_with("http") || rest[..at].ends_with("https");
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let authority = tail
+            .find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace())
+            .unwrap_or(tail.len());
+        rest = tail;
+        if http && let Some(user_end) = tail[..authority].rfind('@') {
+            out.push_str("***");
+            rest = &tail[user_end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn git_command(cwd: &Path, args: &[&str]) -> Command {
     let mut command = crate::process_env::command("git");
     command
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(args);
+    // A git hook or alias exports these, and they would point the command at the
+    // user's repository instead of the package checkout.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+    ] {
+        command.env_remove(name);
+    }
     command
 }
 fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
@@ -43,7 +77,7 @@ fn git_mutate(cwd: &Path, args: &[&str]) -> Result<(), Error> {
     let code = status
         .code()
         .map_or_else(|| "null".to_owned(), |code| code.to_string());
-    Err(format!("Error: git {} failed with code {code}", args.join(" ")).into())
+    Err(redact(&format!("Error: git {} failed with code {code}", args.join(" "))).into())
 }
 fn dependency_args(name: &str) -> &'static [&'static str] {
     match name {
@@ -166,10 +200,10 @@ impl Npm {
             .chain(args.iter().copied())
             .collect::<Vec<_>>()
             .join(" ");
-        Err(format!(
+        Err(redact(&format!(
             "Error: {} {arguments} failed with code {code}",
             self.command
-        )
+        ))
         .into())
     }
     pub(super) fn install(&self, root: &Path, specs: &[&str]) -> Result<(), Error> {
@@ -309,8 +343,15 @@ fn satisfies(version: &Version, wanted: Option<&str>) -> bool {
         .is_none_or(|range| range.satisfies(version))
 }
 pub(super) fn git_update_marker(target: &Path) -> PathBuf {
+    git_marker(target, "update")
+}
+/// Present from before the first clone until its dependencies are installed.
+pub(super) fn git_install_marker(target: &Path) -> PathBuf {
+    git_marker(target, "install")
+}
+fn git_marker(target: &Path, operation: &str) -> PathBuf {
     target.with_file_name(format!(
-        ".{}.pi-update-incomplete",
+        ".{}.pi-{operation}-incomplete",
         target
             .file_name()
             .expect("managed checkout name")
@@ -383,11 +424,17 @@ pub(super) fn git_install(
     let parent = target.parent().ok_or("Missing Git package directory")?;
     fs::create_dir_all(parent)?;
     let marker = git_update_marker(target);
+    // A clone that never finished is started again.
+    let installing = git_install_marker(target);
+    if installing.exists() && target.exists() {
+        fs::remove_dir_all(target)?;
+    }
     if !target.exists() {
         match fs::remove_file(&marker) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
+        fs::write(&installing, [])?;
         let result = (|| {
             git_mutate(
                 parent,
@@ -401,6 +448,9 @@ pub(super) fn git_install(
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(target);
+        }
+        let _ = fs::remove_file(&installing);
+        if result.is_err() {
             prune_empty_parents(target, git_root);
         }
         return result;

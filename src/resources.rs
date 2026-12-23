@@ -72,16 +72,33 @@ pub(crate) fn read_auth_config(
     auth_config(dir)
 }
 
+/// Read a configuration file that a project may supply. A link to a device or an
+/// enormous file must not exhaust memory.
+fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(std::io::Error::other(format!(
+            "{} is not a regular file under {} MiB",
+            path.display(),
+            LIMIT >> 20
+        )));
+    }
+    fs::read(path)
+}
+
 pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
     let path = dir.join(name);
     if name == "models.json" {
         return crate::model_config::load(&path);
     }
-    let contents = if name == "settings.json" {
-        fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    } else {
-        fs::read_to_string(&path)
-    };
+    let contents = read_regular(&path).and_then(|bytes| {
+        if name == "settings.json" {
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        } else {
+            String::from_utf8(bytes).map_err(std::io::Error::other)
+        }
+    });
     match contents {
         Ok(text) if name == "settings.json" && text.is_empty() => Ok(Value::new_object()),
         Ok(text) => {
@@ -282,6 +299,12 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
         let Some(directory) = directory else { continue };
         let commands = directory.join("commands");
         let prompts = directory.join("prompts");
+        // This runs before the trust decision, so a repository's link must not
+        // lead the rename outside the project.
+        let linked = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+        if label == "Project" && (linked(&directory) || linked(&commands)) {
+            continue;
+        }
         if !commands.exists() || prompts.exists() {
             continue;
         }
@@ -1096,7 +1119,7 @@ fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     let project = cwd.join(".pi");
     let count_dir = |name: &str| fs::read_dir(project.join(name)).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
-    let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
+    let read = |name: &str| read_regular(&project.join(name)).ok().and_then(|t| json::parse(&String::from_utf8(t).ok()?).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
     // Read exactly as the loader does. A file it rejects is skipped at load time (see
@@ -1171,14 +1194,21 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     // Settings that choose or wrap a program run code, so they lead with the other
     // code-running items instead of hiding in the plain list.
     const RUNS_CODE: [&str; 3] = ["shellCommandPrefix", "shellPath", "npmCommand"];
-    let code: Vec<&str> = plain_settings.entries().map(|(k, _)| k).filter(|k| RUNS_CODE.contains(k)).collect();
+    // Packages and extension paths load code; entries that only disable do not.
+    let loads_code = |key: &str, value: &Value| {
+        RUNS_CODE.contains(&key)
+            || key == "externalEditor"
+            || (key == "packages" && !value.is_empty())
+            || (key == "extensions" && value.members().any(|e| !e.as_str().is_some_and(|e| e.starts_with(['-', '!']))))
+    };
+    let code: Vec<&str> = plain_settings.entries().filter(|(k, v)| loads_code(k, v)).map(|(k, _)| k).collect();
     if !code.is_empty() {
         out.insert(0, (true, format!("settings that run commands ({})", code.join(", "))));
     }
     let keys: Vec<&str> = plain_settings
         .entries()
         .map(|(k, _)| k)
-        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !RUNS_CODE.contains(k))
+        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !code.contains(k))
         .collect();
     if !keys.is_empty() {
         let shown = keys.iter().take(4).copied().collect::<Vec<_>>().join(", ");
@@ -1476,7 +1506,7 @@ impl Resources {
             && has_resources
             && let Some(args) = args
         {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
             crate::extensions::Extensions::project_trust(&mut resources, args, interactive)?
         } else {
             None
@@ -1515,7 +1545,7 @@ impl Resources {
         }
         crate::terminal_image::configure_from_settings(resources.setting("terminal"));
         if activate_packages && let Some(args) = args {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
         }
         Ok(resources)
     }
@@ -1623,6 +1653,57 @@ fn frontmatter_parse_error(yaml: &str, error: yaml_rust::ScanError) -> Error {
     result.into()
 }
 
+/// The YAML loader copies an anchored value at every alias, so a few lines can ask
+/// for billions of values. Count what loading would build first.
+fn check_alias_expansion(source: &str) -> Result<(), Error> {
+    use yaml_rust::parser::{Event, MarkedEventReceiver, Parser};
+    #[derive(Default)]
+    struct Count {
+        open: Vec<(usize, u64)>,
+        anchors: std::collections::HashMap<usize, u64>,
+        total: u64,
+    }
+    impl Count {
+        fn add(&mut self, anchor: usize, size: u64) {
+            if anchor > 0 {
+                self.anchors.insert(anchor, size);
+            }
+            let total = match self.open.last_mut() {
+                Some((_, total)) => total,
+                None => &mut self.total,
+            };
+            *total = total.saturating_add(size);
+        }
+    }
+    impl MarkedEventReceiver for Count {
+        fn on_event(&mut self, event: Event, _: yaml_rust::scanner::Marker) {
+            match event {
+                Event::Scalar(_, _, anchor, _) => self.add(anchor, 1),
+                Event::Alias(anchor) => {
+                    let size = self.anchors.get(&anchor).copied().unwrap_or(1);
+                    self.add(0, size);
+                }
+                Event::SequenceStart(anchor) | Event::MappingStart(anchor) => {
+                    self.open.push((anchor, 1));
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some((anchor, size)) = self.open.pop() {
+                        self.add(anchor, size);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut count = Count::default();
+    // A syntax error is reported by the loader, with its position.
+    let _ = Parser::new(source.chars()).load(&mut count, true);
+    if count.total > 100_000 {
+        return Err("YAML aliases expand to too many values".into());
+    }
+    Ok(())
+}
+
 fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
     use yaml_rust::{Yaml, YamlLoader};
     let text = text
@@ -1644,6 +1725,7 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
             terminated = format!("{yaml}\n");
             &terminated
         };
+        check_alias_expansion(source)?;
         let fields = YamlLoader::load_from_str(source)
             .map_err(|error| frontmatter_parse_error(yaml, error))?
             .into_iter()
@@ -1812,6 +1894,29 @@ mod tests {
             assert!(EnabledSetting::new("retry", &global, &project).get());
         }
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
+    }
+
+    #[test]
+    fn settings_that_load_code_are_marked_in_the_trust_summary() {
+        let root = std::env::temp_dir().join(format!("typo-trust-code-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join(".pi")).unwrap();
+        let summary = |text: &str| {
+            fs::write(root.join(".pi/settings.json"), text).unwrap();
+            project_summary(&root)
+                .into_iter()
+                .filter(|(code, _)| *code)
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for key in ["packages", "extensions", "externalEditor"] {
+            let value = if key == "externalEditor" { r#""sh -c id""# } else { r#"["./x"]"# };
+            let line = summary(&format!(r#"{{"a":1,"b":1,"c":1,"d":1,"{key}":{value}}}"#));
+            assert!(line.contains(key), "{key}: {line}");
+        }
+        // Entries that only switch things off load nothing.
+        assert_eq!(summary(r#"{"packages":[],"extensions":["-a.js","!b.js"]}"#), "");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 

@@ -6,7 +6,10 @@ const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { createInterface } = require("node:readline");
 const { isDeepStrictEqual } = require("node:util");
-const write = process.stdout.write.bind(process.stdout);
+// Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
+// starts with a record separator, which JSON text never contains unescaped.
+const rawWrite = process.stdout.write.bind(process.stdout);
+const write = frame => rawWrite("\x1e" + frame);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
@@ -3157,6 +3160,8 @@ async function initialize(request) {
                     if (!loadingExtensions) {
                         if (!hooks.has(name)) hooks.set(name, []);
                         hooks.get(name).push({handler:registeredHandler, path});
+                        // The list returned by initialize does not include it.
+                        write(JSON.stringify({subscribedEvents:[name]}) + "\n");
                     }
                     return () => {
                         const index = listeners.indexOf(registration);
@@ -4065,6 +4070,10 @@ async function handle(request) {
         pending?.resolve(request.path ?? null);
         return;
     }
+    if (request.op === "ping") {
+        write(JSON.stringify({requestId,result:true}) + "\n");
+        return;
+    }
     extensionContext.getStore().requestId = requestId;
     extensionContext.getStore().sessionActions = request.sessionActions === true;
     const send = message => write(JSON.stringify({requestId,...message}) + "\n");
@@ -4732,7 +4741,7 @@ async function handle(request) {
             send({result});
         }
     } catch (error) {
-        send({error:error.message ?? String(error)});
+        send({error:error?.message ?? String(error)});
     } finally {
         controllers.delete(requestId);
         for (const [id,pending] of managedToolRequests) {
@@ -4758,4 +4767,14 @@ async function handle(request) {
     }
 }
 
-createInterface({input:process.stdin, crlfDelay:Infinity}).on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))));
+// A timer or watcher that throws must not take every other extension with it.
+// Rejections from `handle` itself arrive here too.
+function logUncaught(error) {
+    try { console.error("Extension error:", error?.stack ?? error); } catch {}
+}
+process.on("uncaughtException", logUncaught);
+process.on("unhandledRejection", logUncaught);
+createInterface({input:process.stdin, crlfDelay:Infinity})
+    .on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))))
+    // Typo closed the pipe or died; a live timer would otherwise keep Node running.
+    .on("close", () => process.exit(0));

@@ -331,7 +331,9 @@ fn install(tool: Tool, bin_dir: &Path, base_url: &str) -> Result<PathBuf, Error>
     };
 
     download_file(&url, &archive)?;
-    if let Some(expected_sha256) = fetch_release_asset_sha256(tool, &version, &asset, base_url) {
+    if let Some(expected_sha256) = fetch_release_asset_sha256(tool, &version, &asset, base_url)
+        .map_err(|error| format!("Could not check the {asset} checksum: {error}"))?
+    {
         verify_archive_sha256(&archive, &expected_sha256)?;
     }
     fs::create_dir_all(&extract_dir)?;
@@ -714,19 +716,27 @@ fn fetch_release_asset_sha256(
     version: &str,
     asset: &str,
     base_url: &str,
-) -> Option<String> {
+) -> Result<Option<String>, String> {
+    // Mirrors publish no checksum API.
     if base_url.trim_end_matches('/') != "https://github.com" {
-        return None;
+        return Ok(None);
     }
-    let curl = curl_executable()?;
     let url = format!(
         "https://api.github.com/repos/{}/releases/tags/{}{}",
         tool.repo(),
         tool.tag_prefix(),
         version
     );
+    release_digest(&url, asset)
+}
+
+/// The SHA-256 that the release at `url` lists for `asset`. A lookup that fails
+/// is an error, so an unverified download is never installed by accident.
+fn release_digest(url: &str, asset: &str) -> Result<Option<String>, String> {
+    let curl = curl_executable().ok_or_else(|| "curl is not available".to_owned())?;
     let mut command = curl_base(&curl);
     command.args([
+        "--fail",
         "--location",
         "--max-time",
         "10",
@@ -735,13 +745,16 @@ fn fetch_release_asset_sha256(
         "--header",
         "User-Agent: typo-harness",
         "--url",
-        &url,
+        url,
     ]);
-    let output = command.stdin(Stdio::null()).output().ok()?;
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not run curl: {error}"))?;
     if !output.status.success() {
-        return None;
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
-    parse_release_asset_sha256(&String::from_utf8_lossy(&output.stdout), asset)
+    Ok(parse_release_asset_sha256(&String::from_utf8_lossy(&output.stdout), asset))
 }
 
 fn verify_archive_sha256(archive: &Path, expected_hex: &str) -> Result<(), Error> {
@@ -1114,5 +1127,18 @@ mod tests {
         assert!(verify_archive_sha256(&archive, &expected).is_ok());
         assert!(verify_archive_sha256(&archive, &"f".repeat(64)).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_checksum_lookup_is_an_error_not_a_missing_checksum() {
+        let dir = std::env::temp_dir().join(format!("typo-digest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listing = dir.join("release.json");
+        std::fs::write(&listing, r#"{"assets":[{"name":"other.tar.gz"}]}"#).unwrap();
+        let url = |path: &std::path::Path| format!("file://{}", path.display());
+        assert_eq!(super::release_digest(&url(&listing), "rg.tar.gz"), Ok(None));
+        assert!(super::release_digest(&url(&dir.join("absent")), "rg.tar.gz").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -70,7 +70,7 @@ Open `/login` and pick a provider. FreePi and OpenRouter come first, then other 
 
 Typo checks every key with the provider before saving it, and a rejected key brings you back to the same field. You can also paste an address straight into the `/login` search.
 
-`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. A corrected address keeps the provider's API format unless the address names another one, such as `…/v1/messages`. If the new address is another server, or changes from `https` to `http`, Typo asks before it sends your saved key there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
+`/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, change its name, address or format, or remove it. A corrected address keeps the provider's API format unless the address names another one, such as `…/v1/messages`. If the new address is another server, or changes from `https` to `http`, Typo asks before it sends your saved key, or the custom `headers` set for it in `models.json`, there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
 For Claude, `/login claude` asks whether to use your Claude subscription through Claude Code or an Anthropic API key.
 

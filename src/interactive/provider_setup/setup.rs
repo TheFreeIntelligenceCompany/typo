@@ -215,6 +215,14 @@ fn edit_options(
     Ok(())
 }
 
+/// Whether a `models.json` provider sets headers: its own, a model's or an override's.
+fn has_headers(provider: &json::JsonValue) -> bool {
+    std::iter::once(provider)
+        .chain(provider["models"].members())
+        .chain(provider["modelOverrides"].entries().map(|(_, model)| model))
+        .any(|entry| entry["headers"].entries().next().is_some())
+}
+
 /// Rename a saved provider or point it somewhere else, keeping its key and models.
 pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
@@ -237,8 +245,11 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
     // Losing TLS sends the key in the clear, even to the same host and port.
     let unencrypted = before.base.starts_with("https:") && !after.base.starts_with("https:");
-    if has_key && (unencrypted || host(&after.base) != host(&before.base))
-        && !crate::session_picker::confirm(&format!("Send your {name} key to {}? Typo used it only with {} until now.", after.base, before.base))?
+    // Headers written in models.json can authenticate too, and they go with every message.
+    let sent = if has_key { Some("key") } else { has_headers(&saved.provider).then_some("custom headers") };
+    if let Some(sent) = sent
+        && (unencrypted || host(&after.base) != host(&before.base))
+        && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? Typo used {} only with {} until now.", after.base, if has_key { "it" } else { "them" }, before.base))?
     {
         return Ok(false);
     }

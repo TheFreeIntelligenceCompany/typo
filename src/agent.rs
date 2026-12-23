@@ -4051,7 +4051,8 @@ impl Agent {
                 .definitions
                 .members()
                 .any(|tool| tool["function"]["name"] == name);
-            let kind = if !declared {
+            // Calls already started were checked by whoever started them.
+            let kind = if !declared || (!already_started && self.mode_refusal(name).is_some()) {
                 ParallelToolKind::Unavailable
             } else if name == "codemode" && self.mcp.codemode {
                 ParallelToolKind::CodeMode
@@ -4117,7 +4118,10 @@ impl Agent {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
                 match kind {
-                    ParallelToolKind::Unavailable => Err(format!("Tool {name} not found").into()),
+                    ParallelToolKind::Unavailable => Err(self
+                        .mode_refusal(name)
+                        .unwrap_or_else(|| format!("Tool {name} not found"))
+                        .into()),
                     ParallelToolKind::Native => self
                         .native_tools
                         .iter()
@@ -5477,6 +5481,9 @@ impl Agent {
         if request.cancel.aborted() {
             return Err("Operation aborted".into());
         }
+        if let Some(refusal) = self.mode_refusal(name) {
+            return Err(refusal.into());
+        }
         if self.has_tool_hooks() {
             return self.prepare_tool_call(
                 ToolInvocation {
@@ -5744,6 +5751,25 @@ impl Agent {
         }
     }
 
+    /// Why Freehand mode or the active agent's `tools` list bars a tool. Every
+    /// way of running a tool must ask.
+    fn mode_refusal(&self, name: &str) -> Option<String> {
+        if self.freehand.enabled {
+            return (!matches!(name, "bash" | "powershell")).then(|| {
+                format!("Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available).")
+            });
+        }
+        let mode = self.active_agent.as_ref()?;
+        let allowed = mode.tools.as_ref()?;
+        (!allowed.iter().any(|t| t == name)).then(|| {
+            format!(
+                "Tool \"{name}\" is not enabled for active agent `{}` (allowed: {}).",
+                mode.name,
+                allowed.join(", ")
+            )
+        })
+    }
+
     fn dispatch_tool(
         &mut self,
         call: &Value,
@@ -5754,23 +5780,8 @@ impl Agent {
         if sink.cancel.aborted() {
             return Err("Request aborted".into());
         }
-        if self.freehand.enabled && !matches!(name, "bash" | "powershell") {
-            return Err(format!(
-                "Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available)."
-            )
-            .into());
-        }
-        if !self.freehand.enabled
-            && let Some(mode) = &self.active_agent
-            && let Some(allowed) = &mode.tools
-            && !allowed.iter().any(|t| t == name)
-        {
-            return Err(format!(
-                "Tool \"{name}\" is not enabled for active agent `{}` (allowed: {}).",
-                mode.name,
-                allowed.join(", ")
-            )
-            .into());
+        if let Some(refusal) = self.mode_refusal(name) {
+            return Err(refusal.into());
         }
         if !self
             .definitions
@@ -11066,5 +11077,108 @@ mod inherited_credentials_tests {
             inherited_credentials("free-pi", Some(&custom), Some(&runtime)),
             (None, None, None)
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tool_guard_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+    fn agent(cwd: &std::path::Path) -> Agent {
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            no_session: true,
+            provider: Some("openrouter".into()),
+            model: Some("openrouter/auto".into()),
+            api_key: Some("unused".into()),
+            permission_mode: Some("unrestricted".into()),
+            ..Args::default()
+        };
+        let mut agent = Agent::load(&args, None).unwrap();
+        agent.settings.shell.cwd = cwd.to_owned();
+        agent.settings.hot_reload_policy = crate::hot_reload::HotReloadPolicy::Ask;
+        agent
+    }
+    fn allow_only(agent: &mut Agent, tools: &[&str]) {
+        let mut mode = crate::agents_mode::parse_agent_markdown(
+            include_str!("builtin_agents/coordinator.md"),
+            "reader",
+            std::path::Path::new("reader.md"),
+            "project",
+        )
+        .unwrap();
+        mode.name = "reader".into();
+        mode.tools = Some(tools.iter().map(|&t| t.to_owned()).collect());
+        agent.active_agent = Some(mode);
+    }
+    fn call(id: &str, name: &str, args: Value) -> Value {
+        object! {id:id,"type":"function","function":{name:name,arguments:args.dump()}}
+    }
+    fn batch(agent: &mut Agent, calls: Value) -> Vec<(Value, bool)> {
+        agent
+            .parallel_tool_batch(&calls, "", &Events::new(false), false)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_batch_cannot_use_tools_outside_the_agent_allowlist() {
+        let dir = temp("batch-allowlist");
+        std::fs::write(dir.join("in"), "x").unwrap();
+        let mut agent = agent(&dir);
+        allow_only(&mut agent, &["read"]);
+        let results = batch(&mut agent, json::array![
+            call("1", "read", object! {path:"in"}),
+            call("2", "write", object! {path:"out",content:"y"})
+        ]);
+        assert!(!dir.join("out").exists());
+        assert!(!results[0].1);
+        assert!(results[1].1);
+        let text = results[1].0["content"][0]["text"].to_string();
+        assert!(text.contains("not enabled for active agent `reader`"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_batch_in_freehand_mode_runs_only_the_shell() {
+        let dir = temp("batch-freehand");
+        std::fs::write(dir.join("in"), "x").unwrap();
+        let mut agent = agent(&dir);
+        agent.freehand.enabled = true;
+        let results = batch(&mut agent, json::array![
+            call("1", "read", object! {path:"in"}),
+            call("2", "read", object! {path:"in"})
+        ]);
+        for (payload, is_error) in results {
+            assert!(is_error);
+            let text = payload["content"][0]["text"].to_string();
+            assert!(text.contains("disabled in Freehand mode"), "{text}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_script_cannot_call_tools_outside_the_agent_allowlist() {
+        let dir = temp("nested-allowlist");
+        let mut agent = agent(&dir);
+        agent.mcp.codemode = true;
+        if !agent.definitions.members().any(|d| d["function"]["name"] == "codemode") {
+            agent.definitions.push(crate::codemode::definition()).unwrap();
+        }
+        allow_only(&mut agent, &["codemode"]);
+        let code = "text(await tools.write({path: 'out', content: 'y'}))";
+        let results = batch(&mut agent, json::array![call("1", "codemode", object! {code:code})]);
+        assert!(!dir.join("out").exists(), "{}", results[0].0.dump());
+        let text = results[0].0.dump();
+        assert!(text.contains("not enabled for active agent"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

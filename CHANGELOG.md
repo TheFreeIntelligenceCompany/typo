@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.26
+
 - **New: `/panel`, one screen to see and control everything.** Open it with `/panel`, `Ctrl+R` or `typo panel`, also while Typo is answering. It shows what needs you and what is running, your agents, git changes (read diffs, stage, commit), scheduled prompts, MCP servers, skills and permissions. Use the keys at the bottom or the mouse. `Esc` returns to the chat with your unsent message intact.
 - **New: `/mcp enable <server>`, `/mcp disable <server>` and `/permissions forget <tool>`.**
 - **Changed:** `/tasks` opens the Agents section of the panel. `F` filters the list; `Tab` now moves to the next section.

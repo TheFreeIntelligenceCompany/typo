@@ -356,6 +356,11 @@ fn change(cwd: &Path, args: &[&str], path: Option<&str>, stdin: &str, timeout: D
 
 /// Commit what is staged, or everything when nothing is.
 fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
+    // Adding everything would mark a conflict as resolved, markers and all.
+    let conflicts = change(cwd, &["diff", "--name-only", "--diff-filter=U"], None, "", Duration::from_secs(30))?;
+    if !conflicts.trim().is_empty() {
+        return Err("Resolve the conflicts first, then mark each file resolved".into());
+    }
     let status = read_status(cwd)?;
     let all = !status.files.iter().any(File::staged);
     if all {
@@ -364,9 +369,14 @@ fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], None, message, COMMIT_TIMEOUT) {
         if all {
             // Nothing was staged before, so leave nothing staged.
-            let _ = change(cwd, &["reset", "-q"], None, "", Duration::from_secs(60));
+            // With a path, git keeps an unfinished merge.
+            let _ = change(cwd, &["reset", "-q", "--"], Some("."), "", Duration::from_secs(60));
         }
-        return Err(e);
+        return Err(if e.to_string().contains("tell me who you are") {
+            "git needs your name and email: git config --global user.name and user.email".into()
+        } else {
+            e
+        });
     }
     Ok(change(cwd, &["rev-parse", "--short", "HEAD"], None, "", Duration::from_secs(30))?.trim().to_owned())
 }
@@ -440,6 +450,20 @@ mod tests {
         commit(&dir, "all").unwrap();
         assert!(read_status(&dir).unwrap().files.is_empty());
         assert!(commit(&dir, "nothing").is_err());
+        // An unresolved conflict is never committed.
+        git(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(dir.join("one.txt"), "side\n").unwrap();
+        commit(&dir, "side").unwrap();
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(dir.join("one.txt"), "main\n").unwrap();
+        commit(&dir, "main").unwrap();
+        let merge = std::process::Command::new("git").current_dir(&dir).args(["merge", "-q", "side"]).output().unwrap();
+        assert!(!merge.status.success());
+        assert!(commit(&dir, "merge").unwrap_err().to_string().contains("conflicts"));
+        assert!(read_status(&dir).unwrap().files[0].conflict());
+        std::fs::write(dir.join("one.txt"), "both\n").unwrap();
+        stage("one.txt", true);
+        commit(&dir, "merge").unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

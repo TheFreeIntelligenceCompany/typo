@@ -23,7 +23,8 @@ fn word(file: &File) -> (Tone, &'static str) {
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let Some(Ok(status)) = &ctx.git.status else { return Vec::new() };
     let staged = status.files.iter().filter(|f| f.staged()).count();
-    let commit = (staged > 0 || !status.files.is_empty()).then(|| {
+    let conflict = status.files.iter().any(File::conflict);
+    let commit = (!conflict && !status.files.is_empty()).then(|| {
         let what = if staged > 0 { format!("commit {staged}") } else { "commit all".to_owned() };
         Action::new("C", &what, Act::AskCommit)
     });

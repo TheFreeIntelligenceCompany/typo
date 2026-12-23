@@ -442,6 +442,7 @@ Override any editor or selector shortcut in `~/.typo/agent/keybindings.json` (ap
 {
   "tui.editor.historyPrevious": "alt+p",
   "tui.editor.historyNext": "alt+n",
-  "app.models.save": "ctrl+s"
+  "app.models.save": "ctrl+s",
+  "app.panel": "ctrl+r"
 }
 ```

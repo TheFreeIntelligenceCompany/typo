@@ -225,7 +225,16 @@ pub(super) fn known_endpoint(
     if registered || own_address(&config["models"]) || own_address(&config["modelOverrides"]) {
         return Ok(None);
     }
-    Ok(configured(id, &Saved::read(&resources::agent_dir()?, id)?)?.or_else(|| catalog_endpoint(id)))
+    stored_or_catalog(id, &Saved::read(&resources::agent_dir()?, id)?)
+}
+
+fn stored_or_catalog(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
+    let endpoint = configured(id, saved)?;
+    // A saved address is where this key goes, even when Typo cannot list its models.
+    if saved.provider["baseUrl"].is_string() {
+        return Ok(endpoint);
+    }
+    Ok(endpoint.or_else(|| catalog_endpoint(id)))
 }
 
 /// Whether `run` can ask this provider for its models.
@@ -643,5 +652,24 @@ pub(super) fn run(
         }
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
         return Ok(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(provider: json::JsonValue) -> Saved {
+        Saved { provider, auth: json::JsonValue::Null }
+    }
+
+    /// A key saved for a proxy must not be tried against the vendor's address.
+    #[test]
+    fn a_saved_address_never_falls_back_to_the_catalog() {
+        let proxy = saved(json::object! {baseUrl:"https://proxy.invalid/v1",api:"mistral-conversations"});
+        assert!(catalog_endpoint("mistral").is_some());
+        assert!(stored_or_catalog("mistral", &proxy).unwrap().is_none());
+        let builtin = saved(json::JsonValue::Null);
+        assert!(stored_or_catalog("mistral", &builtin).unwrap().is_some());
     }
 }

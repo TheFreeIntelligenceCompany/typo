@@ -1376,6 +1376,10 @@ pub(crate) fn canonical_command(line: &str) -> &str {
     }
 }
 
+pub(crate) fn background_commands(count: usize) -> String {
+    format!("{count} background command{}", if count == 1 { "" } else { "s" })
+}
+
 /// A message that means "leave", so it is not sent to the model.
 pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
@@ -5047,6 +5051,14 @@ pub fn run(
                     continue;
                 }
                 if exit_word(line) {
+                    // Leaving stops background commands, and stopping asks first.
+                    let shells = crate::background_shells::manager().running_count();
+                    if shells > 0 && !crate::session_picker::confirm(&format!(
+                        "Exit Typo? {} will be stopped.",
+                        background_commands(shells)
+                    ))? {
+                        continue;
+                    }
                     break;
                 }
                 #[cfg(any(unix, windows))]
@@ -5753,6 +5765,12 @@ pub fn run(
     )?;
     #[cfg(any(unix, windows))]
     drop(editor);
+    let stopped: Vec<String> = crate::background_shells::manager()
+        .list()
+        .into_iter()
+        .filter(|shell| shell.status.is_running())
+        .map(|shell| strip_ansi_and_controls(&shell.command, false))
+        .collect();
     crate::background_shells::manager().stop_all();
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
@@ -5775,6 +5793,9 @@ pub fn run(
     // stdout must not turn an ordinary quit into a panic.
     if !signalled {
         let _ = writeln!(io::stdout(), "Bye from Typo!");
+        if !stopped.is_empty() {
+            let _ = writeln!(io::stdout(), "Stopped {}: {}", background_commands(stopped.len()), stopped.join(", "));
+        }
     }
     if !signalled
         && let Some(session) = &agent.session

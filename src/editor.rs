@@ -3446,13 +3446,19 @@ impl Editor {
                     }
                     self.last_interrupt = Some(now);
                     if self.turn.is_none() {
-                        let hint = if before.is_empty() && after.is_empty() {
-                            "Press Ctrl+C again or Ctrl+D to exit."
+                        let shells = crate::background_shells::manager().running_count();
+                        let stops = if shells == 0 {
+                            String::new()
                         } else {
-                            "Input cleared. Ctrl+- brings it back."
+                            format!(" That stops {}.", crate::interactive::background_commands(shells))
+                        };
+                        let hint = if before.is_empty() && after.is_empty() {
+                            format!("Press Ctrl+C again or Ctrl+D to exit.{stops}")
+                        } else {
+                            "Input cleared. Ctrl+- brings it back.".to_owned()
                         };
                         let replaced = if before.is_empty() && after.is_empty() { "Press Ctrl+C again" } else { "Input cleared." };
-                        self.show_status_replacing(replaced, &crate::canvas::dim(hint));
+                        self.show_status_replacing(replaced, &crate::canvas::dim(&hint));
                     } else if before.is_empty() && after.is_empty() {
                         // Ctrl+C is often meant as "stop": say which key stops what.
                         let hint = match crate::background_shells::manager().running_count() {

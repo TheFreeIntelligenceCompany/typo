@@ -527,12 +527,11 @@ fn grep_filtered(
             }
             let mut bytes = Vec::new();
             handle.read_to_end(&mut bytes).ok()?;
+            // Count lines as ripgrep does: only `\n` ends one.
             Some(
                 String::from_utf8_lossy(&bytes)
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
                     .split('\n')
-                    .map(str::to_owned)
+                    .map(|line| line.replace('\r', ""))
                     .collect::<Vec<_>>(),
             )
         });
@@ -760,5 +759,15 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
             assert!(error.contains("not a regular file"), "{name}: {error}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn grep_context_counts_lines_like_ripgrep_when_there_is_a_lone_cr() {
+        let root = std::env::temp_dir().join(format!("typo-grep-cr-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("log.txt"), "a\rb\rc\nbefore\r\nneedle\nafter\n").unwrap();
+        let result = grep(&root, &object! {pattern:"needle",context:1}, &Cancellation::default(), &[]).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(result["content"][0]["text"], "log.txt-2- before\nlog.txt:3: needle\nlog.txt-4- after");
     }
 }

@@ -18,6 +18,12 @@ use std::{
 };
 
 const MAX_OUTPUT_LINES: usize = 2000;
+/// The most kept of one line; what comes before its last bytes is counted and dropped.
+const MAX_LINE_BYTES: usize = 16 * 1024;
+/// The most kept of one shell's output, oldest lines first to go.
+const MAX_BUFFER_BYTES: usize = 1024 * 1024;
+/// The most output one `status` or `wait` result carries, as for `bash`.
+const MAX_RETURN_BYTES: usize = 50 * 1024;
 
 /// Lifecycle state of a background shell task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +81,8 @@ struct ShellInner {
     started_at: Instant,
     finished_at: Option<Instant>,
     lines: VecDeque<String>,
+    /// Bytes held in `lines`.
+    held_bytes: usize,
     total_lines: usize,
     /// The idle prompt has said it ended.
     announced: bool,
@@ -83,10 +91,12 @@ struct ShellInner {
 impl ShellInner {
     fn push_line(&mut self, line: String) {
         let cleaned = strip_control(&line);
-        if self.lines.len() >= MAX_OUTPUT_LINES {
-            self.lines.pop_front();
-        }
+        self.held_bytes += cleaned.len();
         self.lines.push_back(cleaned);
+        while self.lines.len() > MAX_OUTPUT_LINES || self.held_bytes > MAX_BUFFER_BYTES {
+            let Some(oldest) = self.lines.pop_front() else { break };
+            self.held_bytes -= oldest.len();
+        }
         self.total_lines = self.total_lines.saturating_add(1);
     }
 
@@ -190,6 +200,53 @@ fn strip_control(input: &str) -> String {
     out
 }
 
+/// Split the pipe into lines, holding at most about two `MAX_LINE_BYTES` of one.
+///
+/// Bytes, not `BufRead::lines()`: stopping at the first byte that is not UTF-8 would
+/// close the pipe and kill the command with SIGPIPE at its next write.
+fn read_lines(pipe: impl std::io::Read, mut push: impl FnMut(String)) {
+    let mut reader = BufReader::new(pipe);
+    let mut line = Vec::new();
+    let mut cut = 0;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) if !chunk.is_empty() => chunk,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            _ => break,
+        };
+        let newline = chunk.iter().position(|&byte| byte == b'\n');
+        let end = newline.unwrap_or(chunk.len());
+        line.extend_from_slice(&chunk[..end]);
+        reader.consume(newline.map_or(end, |at| at + 1));
+        if line.len() > 2 * MAX_LINE_BYTES {
+            cut += line.len() - MAX_LINE_BYTES;
+            line.drain(..line.len() - MAX_LINE_BYTES);
+        }
+        if newline.is_some() {
+            push(take_line(&mut line, &mut cut));
+        }
+    }
+    if !line.is_empty() {
+        push(take_line(&mut line, &mut cut));
+    }
+}
+
+/// The last `MAX_LINE_BYTES` of a line as text, noting how much came before.
+fn take_line(line: &mut Vec<u8>, cut: &mut usize) -> String {
+    let mut start = line.len().saturating_sub(MAX_LINE_BYTES);
+    // Do not begin inside a UTF-8 character.
+    let limit = (start + 3).min(line.len());
+    while start > 0 && start < limit && line[start] & 0xc0 == 0x80 {
+        start += 1;
+    }
+    let text = String::from_utf8_lossy(&line[start..]);
+    let dropped = *cut + start;
+    let text = if dropped == 0 { text.into_owned() } else { format!("[… {dropped} bytes cut] {text}") };
+    line.clear();
+    *cut = 0;
+    text
+}
+
 fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     pipe: R,
     inner: Arc<Mutex<ShellInner>>,
@@ -201,17 +258,11 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     if std::thread::Builder::new()
         .name(name)
         .spawn(move || {
-            // Bytes, not `lines()`: stopping at the first byte that is not UTF-8 would
-            // close the pipe and kill the command with SIGPIPE at its next write.
-            let mut reader = BufReader::new(pipe);
-            let mut bytes = Vec::new();
-            while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
-                let line = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+            read_lines(pipe, |line| {
                 if let Ok(mut st) = inner.lock() {
-                    st.push_line(String::from_utf8_lossy(line).into_owned());
+                    st.push_line(line);
                 }
-                bytes.clear();
-            }
+            });
             reader_count.fetch_sub(1, Ordering::AcqRel);
         })
         .is_err()
@@ -374,6 +425,7 @@ impl BackgroundShellManager {
             started_at: Instant::now(),
             finished_at: None,
             lines: VecDeque::new(),
+            held_bytes: 0,
             total_lines: 0,
             announced: false,
         }));
@@ -668,11 +720,25 @@ fn format_snapshot_detail(snap: &ShellSnapshot, tail_lines: usize) -> String {
     let cap = tail_lines.clamp(1, 200);
     let runtime = format_runtime(snap.elapsed());
     let start = snap.output_lines.len().saturating_sub(cap);
-    let tail = if snap.output_lines.is_empty() {
+    let mut tail = if snap.output_lines.is_empty() {
         "(no output yet)".to_owned()
     } else {
         snap.output_lines[start..].join("\n")
     };
+    let mut shown = snap.output_lines.len().saturating_sub(start);
+    if tail.len() > MAX_RETURN_BYTES {
+        let mut from = tail.len() - MAX_RETURN_BYTES;
+        while !tail.is_char_boundary(from) {
+            from += 1;
+        }
+        // Start at a whole line unless the last line alone is too long.
+        if let Some(newline) = tail[from..].find('\n') {
+            from += newline + 1;
+        }
+        tail.drain(..from);
+        shown = tail.split('\n').count();
+        tail.insert_str(0, "[Output cut to the last 50.0KB]\n");
+    }
     format!(
         "Shell {} ({}) — status: {} · elapsed: {} · total lines: {}\nCommand: {}\n\nLast {} line(s):\n{}",
         snap.id,
@@ -681,7 +747,7 @@ fn format_snapshot_detail(snap: &ShellSnapshot, tail_lines: usize) -> String {
         runtime,
         snap.total_lines,
         snap.command,
-        snap.output_lines.len().saturating_sub(start),
+        shown,
         tail
     )
 }
@@ -952,6 +1018,33 @@ mod tests {
         let snapshot = finished(&manager, &started.id);
         assert_eq!(snapshot.status, ShellStatus::Exited(0), "{:?}", snapshot.output_lines);
         assert_eq!(snapshot.output_lines, ["first", "\u{fffd}\u{fffd} bytes", "second", "last"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn huge_lines_and_huge_output_are_capped_in_memory_and_in_tool_results() {
+        let manager = private_manager();
+        // One line of 5 MB without a newline, then 200 lines of 20 KB each.
+        let script = "head -c 5000000 /dev/zero | tr '\\0' x; echo END; \
+                      i=0; while [ $i -lt 200 ]; do head -c 20000 /dev/zero | tr '\\0' y; echo; i=$((i+1)); done; echo done";
+        let started = manager.spawn(false, &here(), script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(0));
+        let longest = snapshot.output_lines.iter().map(String::len).max().unwrap();
+        assert!(longest <= 17 * 1024, "a line of {longest} bytes was kept");
+        let held: usize = snapshot.output_lines.iter().map(String::len).sum();
+        assert!(held <= 1024 * 1024, "{held} bytes were kept");
+        assert_eq!(snapshot.output_lines.last().unwrap(), "done");
+        assert_eq!(snapshot.total_lines, 202);
+
+        let text = format_snapshot_detail(&snapshot, 200);
+        assert!(text.len() < 52 * 1024, "{} bytes returned", text.len());
+        assert!(text.contains("[Output cut to the last 50.0KB]"), "{}", &text[..400]);
+        assert!(text.ends_with("y\ndone"));
+
+        let one = manager.spawn(false, &here(), "head -c 100000 /dev/zero | tr '\\0' x; echo END", None).unwrap();
+        let line = finished(&manager, &one.id).output_lines.remove(0);
+        assert!(line.starts_with("[… ") && line.contains(" bytes cut] x") && line.ends_with("xEND"), "{}", &line[..60]);
     }
 
     #[test]

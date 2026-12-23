@@ -171,20 +171,23 @@ pub fn parse_agent_markdown(
     scope: &str,
 ) -> Result<AgentMode, String> {
     let text = raw.replace("\r\n", "\n");
-    let (frontmatter, body) = if let Some(rest) = text.strip_prefix("---\n") {
-        let Some(end) = rest.find("\n---\n").or_else(|| {
-            rest.ends_with("\n---")
-                .then(|| rest.len().saturating_sub(4))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let fence = |line: &str| line.trim_end() == "---";
+    let mut lines = text.split_inclusive('\n');
+    let opening = lines.next().filter(|line| fence(line));
+    let (frontmatter, body) = if let Some(opening) = opening {
+        let start = opening.len();
+        let mut end = start;
+        let Some(closing) = lines.find(|line| {
+            let found = fence(line);
+            if !found {
+                end += line.len();
+            }
+            found
         }) else {
             return Err("unclosed YAML frontmatter (`---` missing closing fence)".to_owned());
         };
-        let fm = &rest[..end];
-        let after = if end + 5 <= rest.len() {
-            &rest[end + 5..]
-        } else {
-            ""
-        };
-        (Some(fm), after.trim())
+        (Some(&text[start..end]), text[end + closing.len()..].trim())
     } else {
         (None, text.trim())
     };
@@ -369,6 +372,19 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_or_padded_fence_does_not_drop_the_limits() {
+        for raw in [
+            "\u{feff}---\nmode: read_only\ntools: [read]\n---\nReview.",
+            "--- \nmode: read_only\ntools: [read]\n---  \nReview.",
+        ] {
+            let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+            assert_eq!(mode.read_only, Some(true), "{raw:?}");
+            assert_eq!(mode.tools.as_deref(), Some(&["read".to_owned()][..]));
+            assert_eq!(mode.instructions, "Review.");
+        }
+    }
 
     #[test]
     fn a_group_item_keeps_the_limit_of_the_users_agent_file() {

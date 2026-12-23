@@ -215,7 +215,13 @@
 		if (typeof run !== "function") throw new TypeErrorCtor("saveTool() run must be a function, such as async (args) => { ... }");
 		if (scope !== "project" && scope !== "global") throw new TypeErrorCtor('saveTool() scope must be "project" or "global"');
 		if (typeof inputs !== "object" || inputs === null) throw new TypeErrorCtor("saveTool() inputs must be a JSON Schema object");
-		const source = String(run);
+		let source = String(run);
+		try {
+			compile(source);
+		} catch (error) {
+			// `run(args) { ... }` is a method: only an object literal can hold it.
+			if (error.name === "SyntaxError") source = "({ " + source + " })[" + stringify(run.name) + "]";
+		}
 		let result;
 		try {
 			result = await compile(source)(example);

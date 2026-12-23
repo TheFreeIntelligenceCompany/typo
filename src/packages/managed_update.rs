@@ -274,6 +274,7 @@ pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), E
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
+    sweep_standalone_staging(parent, Duration::from_secs(3600));
     let directory = parent.join(format!(".typo-update-{}-{seed}", std::process::id()));
     fs::create_dir(&directory)
         .map_err(|error| format!("Cannot update in {}: {error}", parent.display()))?;
@@ -702,6 +703,38 @@ fn archive_command(url: &str, destination: &Path) -> Command {
     ]);
     command.arg("--output").arg(destination).arg("--").arg(url);
     command
+}
+
+/// Remove what an interrupted standalone update left beside the program. The age
+/// limit protects a concurrent update.
+#[cfg(unix)]
+fn sweep_standalone_staging(parent: &Path, older_than: Duration) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let numbered = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".typo-update-"))
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(pid, seed)| {
+                [pid, seed]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            });
+        let stale = entry.metadata().is_ok_and(|metadata| {
+            metadata.is_dir()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+        });
+        if numbered && stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
@@ -1231,6 +1264,21 @@ mod tests {
         assert_eq!(last("--max-time").as_deref(), Some("900"));
         assert!(last("--speed-limit").is_some() && last("--speed-time").is_some());
         assert_eq!(args.last().unwrap(), "https://example.invalid/a.tar.gz");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_update_staging_is_removed() {
+        let dir = std::env::temp_dir().join(format!("typo-staging-sweep-{}", std::process::id()));
+        for name in [".typo-update-1-2", ".typo-update-notes", "keep"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        sweep_standalone_staging(&dir, Duration::from_secs(3600));
+        assert!(dir.join(".typo-update-1-2").exists(), "a running update keeps its files");
+        sweep_standalone_staging(&dir, Duration::ZERO);
+        assert!(!dir.join(".typo-update-1-2").exists());
+        assert!(dir.join(".typo-update-notes").exists() && dir.join("keep").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
 }

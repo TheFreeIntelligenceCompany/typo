@@ -466,6 +466,7 @@ impl BrowserState {
     }
 
     /// Keep the cursor on the same agent, or on the same line when it left the list.
+    /// An open agent that left closes, so another never takes its place unasked.
     fn follow(&mut self, entries: &[BrowserEntry]) {
         match entries.iter().position(|e| e.key() == self.selected_key) {
             Some(i) => {
@@ -479,6 +480,10 @@ impl BrowserState {
             }
             None => {
                 self.selected = self.selected.min(entries.len().saturating_sub(1));
+                if !self.selected_key.is_empty() {
+                    self.full_output = false;
+                    self.scroll = 0;
+                }
                 self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
             }
         }
@@ -1629,6 +1634,26 @@ mod tests {
         handle_key(&mut state, &snap, &entries, Key::End, (80, 24));
         state.follow(&visible_entries(&snap, TaskFilter::All));
         assert_eq!(state.scroll, usize::MAX);
+    }
+
+    #[test]
+    fn an_open_agent_that_leaves_the_filtered_list_closes_instead_of_showing_another() {
+        let mut snap = sample_snapshot();
+        let id = visible_entries(&snap, TaskFilter::Running)[0].key().to_owned();
+        let i = snap.records.iter().position(|r| r.id == id).unwrap();
+        let mut other = snap.records[i].clone();
+        other.id = "agent-9".into();
+        snap.records.push(other);
+        let mut state = BrowserState::new(TaskFilter::Running);
+        let entries = visible_entries(&snap, TaskFilter::Running);
+        state.select(&entries, 0);
+        state.follow(&entries);
+        handle_key(&mut state, &snap, &entries, Key::Enter, (80, 24));
+        assert!(state.full_output);
+        snap.records[i].status = SubagentStatus::Completed;
+        state.follow(&visible_entries(&snap, TaskFilter::Running));
+        assert!(!state.full_output);
+        assert_eq!(state.scroll, 0);
     }
 
     #[test]

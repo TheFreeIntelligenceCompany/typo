@@ -95,3 +95,21 @@ fn the_session_folder_from_settings_is_the_one_read() {
     assert!(typo(&dir, &["dream", "--since", "all"], "").contains("from the configured folder"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_named_journal_model_that_cannot_be_used_is_an_error_not_a_local_summary() {
+    let dir = scratch("model");
+    record(&dir.join("s"), NOW, NOW, "failure", "no");
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["journal", "--since", "all", "--dir", "s", "--model", "nope/nothing"])
+        .current_dir(&dir)
+        .env("TYPO_AGENT_DIR", dir.join("agent"))
+        .env("HOME", &dir)
+        .env("TYPO_OFFLINE", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("nope/nothing"), "{output:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

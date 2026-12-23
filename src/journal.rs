@@ -848,6 +848,12 @@ pub fn generate_and_save(
 ) -> Result<(JournalSummary, PathBuf), Error> {
     let summary = if stats.turns == 0 {
         deterministic_summary(window_label, stats)
+    } else if let Some(spec) = override_model {
+        // A model asked for by name is used or reported, never quietly replaced by the local summary.
+        let (conn, label) = resolve_summary_connection(Some(spec), config, preferred_provider, None, providers)
+            .ok_or_else(|| format!("Cannot use --model {spec}: give PROVIDER/MODEL for a provider you have set up"))?;
+        summarize_with_model(&conn, &label, window_label, stats, cancel)
+            .map_err(|error| format!("Summary by {label} failed: {error}"))?
     } else if let Some((conn, label)) = resolve_summary_connection(
         override_model,
         config,

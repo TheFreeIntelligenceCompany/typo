@@ -110,7 +110,7 @@ Set `shellToolTimeoutSeconds` to a positive number to bound native bash and Powe
 
 Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. This is separate from the automatic local checkpoint below.
 
-The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider.
+The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider. If that model cannot be used or its request fails, the command reports the error instead of writing a local summary.
 
 ### Idle compaction
 

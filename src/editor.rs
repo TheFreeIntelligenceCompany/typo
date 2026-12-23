@@ -2871,6 +2871,7 @@ impl Editor {
                             ));
                             menu.apply(&self.commands, &mut before, &mut after)?;
                             menu.dismiss();
+                            action = Action::Other;
                         }
                         self.widgets.suggestions =
                             menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
@@ -3036,6 +3037,8 @@ impl Editor {
                             menu.submit_after_apply() || before.trim_start().starts_with('/');
                         menu.apply(&self.commands, &mut before, &mut after)?;
                         menu.dismiss();
+                        // A completion ends the yank chain and kill run.
+                        action = Action::Other;
                         key = if submit && menu_action == Key::Enter && key == Key::Enter {
                             Key::Enter
                         } else {
@@ -3599,7 +3602,7 @@ impl Editor {
                         let Action::Yank(yanked) = &previous else {
                             continue;
                         };
-                        if self.kills.len() < 2 {
+                        if self.kills.len() < 2 || !before.ends_with(yanked.as_str()) {
                             continue;
                         }
                         remember();
@@ -3722,6 +3725,7 @@ impl Editor {
                 ));
                 menu.apply(&self.commands, &mut before, &mut after)?;
                 menu.dismiss();
+                action = Action::Other;
             }
             let text = format!("{before}{after}");
             if !search_handled
@@ -4184,6 +4188,39 @@ mod tests {
             &mut undo,
         );
         assert_eq!(before, "new[paste #1 +4 lines]");
+    }
+
+    #[test]
+    fn yank_pop_after_tab_completion_leaves_the_completion_alone() {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-yank-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("aéééé"), "").unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.commands = crate::editor_completion::Catalog::for_files(root.clone());
+        let mut keys = [
+            "z", "z", "\x15", "@", "a", "\x1b", "\x15", "\x19", "\t", "\x1by", "\r",
+        ]
+        .into_iter();
+        let sent = editor
+            .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                // Let each file lookup finish before the next key.
+                if editor.completion_pending {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                let Some(key) = keys.next() else {
+                    return Ok(Key::Eof);
+                };
+                editor.term.replay_component_input(key.as_bytes().to_vec());
+                editor.term.key()
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("@aéééé"));
     }
 
     // Pi's word-navigation tests use a large paste between "hello" and "world".

@@ -248,3 +248,20 @@ fn a_run_that_cannot_start_is_recorded_as_failed() {
     let status = jobs["jobs"][0]["last"]["status"].as_str().unwrap();
     assert!(status.starts_with("failed: Could not start typo"), "{status}");
 }
+
+#[test]
+fn runs_in_the_same_second_keep_separate_logs() {
+    let env = Env::new("logs");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "hi"]);
+    for _ in 0..3 {
+        env.out(&["run", "hi"]);
+    }
+    assert_eq!(env.out(&["logs", "hi", "--list"]).lines().count(), 3);
+}
+
+#[test]
+fn a_timeout_under_a_second_is_refused() {
+    let env = Env::new("short");
+    assert!(!env.typo(&["add", "1h", "x", "--timeout", "500ms"]).status.success());
+}

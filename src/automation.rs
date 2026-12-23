@@ -373,7 +373,8 @@ pub(crate) struct RunRecord {
 }
 
 fn log_name(started_ms: u64) -> String {
-    format!("{}.log", crate::clock::file_stamp(started_ms))
+    // Milliseconds keep two quick runs apart; names still sort by time.
+    format!("{}-{:03}.log", crate::clock::file_stamp(started_ms), started_ms % 1000)
 }
 
 /// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it

@@ -333,6 +333,7 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<usize, E
         if remove_regular_file(root, Path::new(path))? {
             touched.push(path.clone());
             removed += 1;
+            remove_empty_parents(root, path);
         }
     }
     for (path, entry) in &plan.writes {
@@ -354,6 +355,7 @@ fn roll_back(
 ) -> Result<(), Error> {
     for path in touched.iter().filter(|path| !expected.contains_key(*path)) {
         remove_regular_file(root, Path::new(path))?;
+        remove_empty_parents(root, path);
     }
     for path in touched {
         if let Some(entry) = expected.get(path) {
@@ -361,6 +363,15 @@ fn roll_back(
         }
     }
     Ok(())
+}
+
+/// `remove_dir` refuses a directory that still holds anything.
+fn remove_empty_parents(root: &Path, relative: &str) {
+    for parent in Path::new(relative).ancestors().skip(1) {
+        if parent.as_os_str().is_empty() || fs::remove_dir(root.join(parent)).is_err() {
+            break;
+        }
+    }
 }
 
 fn restore_blob(root: &Path, path: &str, entry: &TreeFile) -> Result<(), Error> {
@@ -526,14 +537,23 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                     metadata
                 }
-                Ok(_) => {
-                    record.skipped.insert(relative.clone());
+                Ok(metadata) => {
+                    // A directory that replaced a tracked file is listed file by
+                    // file. `dir/` is a nested repository, which is not saved.
+                    if !metadata.is_dir() || relative.ends_with('/') {
+                        record.skipped.insert(relative.clone());
+                    }
                     if let Some(entry) = previous {
                         append_index_remove(&mut updates, &relative, &entry.oid);
                     }
                     continue;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
                     if let Some(entry) = previous {
                         append_index_remove(&mut updates, &relative, &entry.oid);
                     }
@@ -1778,6 +1798,36 @@ mod tests {
         fs::write(root.join("__init__.py"), "x = 1\n").unwrap();
         undo_to(&root, "s", 1).unwrap();
         assert_eq!(read(&root, "__init__.py"), "");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_turns_a_directory_back_into_the_file_it_was() {
+        let root = temp_repo();
+        fs::write(root.join("config"), "one\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::remove_file(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("config/sub")).unwrap();
+        fs::write(root.join("config/sub/a.toml"), "two\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "config"), "one\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_turns_a_file_back_into_the_directory_it_was() {
+        let root = temp_repo();
+        fs::create_dir_all(root.join("config/sub")).unwrap();
+        fs::write(root.join("config/sub/a.toml"), "one\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::remove_dir_all(root.join("config")).unwrap();
+        fs::write(root.join("config"), "two\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "config/sub/a.toml"), "one\n");
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 const MAX_FILES: usize = 1000;
-const MAX_DIFF: usize = 256 * 1024;
+const MAX_DIFF: usize = 128 * 1024;
 const FRESH: Duration = Duration::from_secs(2);
 /// Commit hooks may run a test suite.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(900);
@@ -357,10 +357,17 @@ fn change(cwd: &Path, args: &[&str], path: Option<&str>, stdin: &str, timeout: D
 /// Commit what is staged, or everything when nothing is.
 fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     let status = read_status(cwd)?;
-    if !status.files.iter().any(File::staged) {
+    let all = !status.files.iter().any(File::staged);
+    if all {
         change(cwd, &["add", "--all"], None, "", Duration::from_secs(60))?;
     }
-    change(cwd, &["commit", "--quiet", "--file=-"], None, message, COMMIT_TIMEOUT)?;
+    if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], None, message, COMMIT_TIMEOUT) {
+        if all {
+            // Nothing was staged before, so leave nothing staged.
+            let _ = change(cwd, &["reset", "-q"], None, "", Duration::from_secs(60));
+        }
+        return Err(e);
+    }
     Ok(change(cwd, &["rev-parse", "--short", "HEAD"], None, "", Duration::from_secs(30))?.trim().to_owned())
 }
 
@@ -417,6 +424,18 @@ mod tests {
         assert!(text("file:one.txt").contains("-one\n+two"));
         assert!(text("file:-odd *.txt").contains("+odd"));
         assert!(text(&format!("commit:{}", s.commits[0].0)).contains("one.txt"));
+        // A hook that refuses leaves nothing staged that was not staged before.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = dir.join(".git/hooks/pre-commit");
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            std::fs::write(&hook, "#!/bin/sh\necho too long >&2\nexit 1\n").unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(commit(&dir, "no").unwrap_err().to_string().contains("too long"));
+            assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
+            std::fs::remove_file(hook).unwrap();
+        }
         // Nothing staged: everything goes in.
         commit(&dir, "all").unwrap();
         assert!(read_status(&dir).unwrap().files.is_empty());

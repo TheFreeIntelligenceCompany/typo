@@ -246,6 +246,7 @@ impl Panel {
         let mut empty: Vec<Line> = Vec::new();
         let mut status: Option<Line> = None;
         let mut waiting = 0;
+        let (mut hits, mut max_scroll, mut space): (Vec<Hit>, usize, (usize, usize)) = Default::default();
         loop {
             if term.is_covered() {
                 // An approval is on top; it owns the screen until it is answered.
@@ -262,7 +263,8 @@ impl Panel {
             let resized = size != (term.width, term.height);
             size = (term.width, term.height);
 
-            if read_at.is_none_or(|at| at.elapsed() > Duration::from_millis(500)) {
+            let stale = read_at.is_none_or(|at| at.elapsed() > Duration::from_millis(500));
+            if stale {
                 read_at = Some(Instant::now());
                 if src.mcp.iter().any(|s| s.state == "starting")
                     && let Some(newer) = fresh()
@@ -302,29 +304,35 @@ impl Panel {
             }
 
             let snap = src.subagents.snapshot();
-            let tick = (started.elapsed().as_millis() / 120) as usize;
-            let space = (size.0.saturating_sub(2), size.1.saturating_sub(view::CHROME));
-            let mut body = if self.section == Section::Agents {
-                self.agents.body(&snap, space.0, space.1, tick)
-            } else {
-                let list = view::List { items: &items, selected: self.index, detail: &detail, full: self.full, scroll: self.scroll, empty: &empty };
-                view::body(&list, space.0, space.1)
-            };
-            let max_scroll = body.max_scroll;
-            if self.section != Section::Agents {
-                body.keys = self.hints(&items, max_scroll);
-                if self.scroll != usize::MAX {
+            // Agents move all the time; the rest changes with a key or a new reading.
+            let rows = (stale || resized || self.section == Section::Agents).then(|| {
+                space = (size.0.saturating_sub(2), size.1.saturating_sub(view::CHROME));
+                let mut body = if self.section == Section::Agents {
+                    let tick = (started.elapsed().as_millis() / 120) as usize;
+                    self.agents.body(&snap, space.0, space.1, tick)
+                } else {
+                    let list = view::List { items: &items, selected: self.index, detail: &detail, full: self.full, scroll: self.scroll, empty: &empty };
+                    view::body(&list, space.0, space.1)
+                };
+                max_scroll = body.max_scroll;
+                if self.section != Section::Agents {
+                    body.keys = self.hints(&items, max_scroll);
                     self.scroll = self.scroll.min(max_scroll);
                 }
-            }
-            let typed = self.filtering.then(|| view::plain(format!("Find: {}\u{2588}", self.filter)));
-            let found = (!self.filter.is_empty()).then(|| view::dim(format!("Showing \"{}\" · Esc shows all", self.filter)));
-            let notice = typed.or(self.notice.clone()).or(found).or(status.clone());
-            let (rows, hits) = view::screen(self.section, waiting, body, notice.as_ref(), size.0, size.1);
+                let typed = self.filtering.then(|| view::plain(format!("Find: {}\u{2588}", self.filter)));
+                let found = (!self.filter.is_empty()).then(|| view::dim(format!("Showing \"{}\" · Esc shows all", self.filter)));
+                let notice = typed.or(self.notice.clone()).or(found).or(status.clone());
+                let rows;
+                (rows, hits) = view::screen(self.section, waiting, body, notice.as_ref(), size.0, size.1);
+                rows
+            });
 
             let dialog = self.dialog_box(&snap, &git, Layout::of(term).width);
             // Behind a dialog the panel holds still, so the box never flickers.
-            if (dialog.is_none() || resized) && (rows != drawn || resized) {
+            if let Some(rows) = rows
+                && (dialog.is_none() || resized)
+                && (rows != drawn || resized)
+            {
                 term.output.write_all(view::frame(&rows, size.0).as_bytes())?;
                 term.output.flush()?;
                 drawn = rows;

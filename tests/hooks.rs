@@ -93,3 +93,102 @@ fn project_hooks_run_only_in_a_trusted_project() {
     assert!(log.exists(), "a trusted project's hook runs");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Start `typo -p` with a prompt hook (and a session-end hook) that records its PID and hangs.
+fn hang(dir: &std::path::Path, event: &str) -> (std::process::Child, u32) {
+    let pid = dir.join("hook.pid");
+    // The command itself, so that `$$` is the leader of the hook's process group.
+    let hang = format!("echo $$ > {0}.new; mv {0}.new {0}; sleep 40; true", pid.display());
+    let ended = script(dir, "ended.sh", &format!("cat >/dev/null; echo ran > {}", dir.join("ended").display()));
+    let mut hooks = json::object! {};
+    if event != "SessionEnd" {
+        hooks["SessionEnd"] = json::array![{hooks: [{command: ended.as_str()}]}];
+    }
+    hooks[event] = json::array![{hooks: [{command: hang.as_str()}]}];
+    // A blocking prompt hook first, so that no model is ever needed.
+    if event == "SessionEnd" {
+        let block = script(dir, "block.sh", "cat >/dev/null; exit 2");
+        hooks["UserPromptSubmit"] = json::array![{hooks: [{command: block.as_str()}]}];
+    }
+    std::fs::write(dir.join("agent/settings.json"), json::object! {hooks: hooks}.dump()).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["-p", "hello", "--no-session"])
+        .current_dir(dir.join("work"))
+        .env("TYPO_AGENT_DIR", dir.join("agent"))
+        .env("HOME", dir)
+        .env("TYPO_OFFLINE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(hook) = std::fs::read_to_string(&pid).ok().and_then(|text| text.trim().parse().ok()) {
+            return (child, hook);
+        }
+        assert!(std::time::Instant::now() < deadline, "the hook never started");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn interrupt(child: &std::process::Child) {
+    assert!(Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+}
+
+fn exit_within(child: &mut std::process::Child, seconds: u64) -> Option<i32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Whether the hook's process group still runs; stops it if so.
+fn survived(hook: u32) -> bool {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    let group = Pid::from_raw(hook as i32).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while test_kill_process_group(group).is_ok() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = test_kill_process_group(group).is_ok();
+    if left {
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    left
+}
+
+#[test]
+fn interrupting_stops_a_running_hook_and_session_end_hooks_still_run() {
+    let dir = scratch("interrupt");
+    let (mut child, hook) = hang(&dir, "UserPromptSubmit");
+    interrupt(&child);
+    let code = exit_within(&mut child, 15);
+    assert!(!survived(hook), "the hook outlived Ctrl+C");
+    assert_eq!(code, Some(130));
+    assert!(dir.join("ended").exists(), "SessionEnd hooks run after an interrupt");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_second_interrupt_leaves_no_hook_behind() {
+    let dir = scratch("twice");
+    // The session-end hook is exempt from the first interrupt.
+    let (mut child, hook) = hang(&dir, "SessionEnd");
+    interrupt(&child);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "one interrupt lets the session-end hook finish");
+    interrupt(&child);
+    let code = exit_within(&mut child, 15);
+    assert!(!survived(hook), "the hook outlived typo");
+    assert_eq!(code, Some(130));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -82,6 +82,7 @@ pub(crate) fn install_signal_handler(
             } else if signal == SIGINT && interrupts >= 2 {
                 // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
                 // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
+                crate::proc::kill_running();
                 std::process::exit(130);
             }
         }

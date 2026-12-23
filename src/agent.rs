@@ -7068,6 +7068,7 @@ impl Agent {
             project_dir: &project,
             target,
             fields,
+            cancel: Some(&sink.cancel),
         });
         for notice in &outcome.notices {
             Self::warn_user(sink, notice);

@@ -326,3 +326,34 @@ fn a_linked_vault_stays_a_link_and_a_dangling_one_is_left_alone() {
     assert!(vault.is_symlink() && !target.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_shell_timeout_error_does_not_carry_a_vault_value() {
+    let folder = std::env::temp_dir().join(format!("typo-secret-timeout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let agent = folder.join("agent");
+    std::fs::create_dir_all(&agent).unwrap();
+    std::fs::write(agent.join("secrets.json"), r#"{"TOK":{"value":"sk-timeout-VALUE-12345"}}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["mcp", "serve", "--offline", "--no-approve"])
+        .env("TYPO_AGENT_DIR", &agent)
+        .env("HOME", &folder)
+        .current_dir(&folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let command = format!("'{}' secret run TOK -- sh -c 'echo \"$TOK\"; sleep 30'", env!("CARGO_BIN_EXE_typo"));
+    let requests = [
+        json::object! {jsonrpc:"2.0", id:1, method:"initialize", params:{protocolVersion:"2025-06-18", capabilities:{}, clientInfo:{name:"t", version:"1"}}},
+        json::object! {jsonrpc:"2.0", method:"notifications/initialized"},
+        json::object! {jsonrpc:"2.0", id:2, method:"tools/call", params:{name:"bash", arguments:{command:command, timeout:3}}},
+    ];
+    let input = requests.map(|r| r.dump()).join("\n");
+    child.stdin.take().unwrap().write_all(format!("{input}\n").as_bytes()).unwrap();
+    let replies = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(replies.contains("timed out"), "{replies}");
+    assert!(!replies.contains("sk-timeout-VALUE-12345"), "{replies}");
+}

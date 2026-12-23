@@ -116,7 +116,9 @@ Common settings:
 
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included.
 
-Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls.
+Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes.
+
+Long shell output is cut to its last 2000 lines or 50 KB and saved whole to a log in the temporary directory. If that log cannot be created or written (no space, no temporary directory), the command still runs to the end and the cut output is returned without a log path.
 
 ### Journals
 
@@ -241,7 +243,7 @@ Exposure modes:
 
 ### Saved Code Mode tools
 
-A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other. A script may output 33,554,432 characters of text and images at most.
+A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other. Up to 200 tools are kept; saving a new one past that is refused. A script may output 33,554,432 characters of text and images at most.
 
 | Scope | Folder | When it is saved |
 |---|---|---|
@@ -297,7 +299,7 @@ Scheduled runs set `TYPO_AUTOMATION=1` and `TYPO_AUTO_UPDATE=off`, and do not in
 
 ## Hooks (`hooks`)
 
-Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, and cannot override the hard safety floor or a `deny` rule. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
+Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, are killed when you stop the turn with Esc or Ctrl+C (`SessionEnd` hooks still run), and cannot override the hard safety floor or a `deny` rule. Their output passes through private (0600), randomly named temporary files that are removed at once. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. Direct tool calls made to `typo mcp serve` are checked by the permission rules but do not run these hooks. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
 
 ## Auto-update (`autoUpdate`)
 

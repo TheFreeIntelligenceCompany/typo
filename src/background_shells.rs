@@ -9,7 +9,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -18,6 +18,12 @@ use std::{
 };
 
 const MAX_OUTPUT_LINES: usize = 2000;
+/// The most kept of one line; what comes before its last bytes is counted and dropped.
+const MAX_LINE_BYTES: usize = 16 * 1024;
+/// The most kept of one shell's output, oldest lines first to go.
+const MAX_BUFFER_BYTES: usize = 1024 * 1024;
+/// The most output one `status` or `wait` result carries, as for `bash`.
+const MAX_RETURN_BYTES: usize = 50 * 1024;
 
 /// Lifecycle state of a background shell task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +81,8 @@ struct ShellInner {
     started_at: Instant,
     finished_at: Option<Instant>,
     lines: VecDeque<String>,
+    /// Bytes held in `lines`.
+    held_bytes: usize,
     total_lines: usize,
     /// The idle prompt has said it ended.
     announced: bool,
@@ -83,10 +91,12 @@ struct ShellInner {
 impl ShellInner {
     fn push_line(&mut self, line: String) {
         let cleaned = strip_control(&line);
-        if self.lines.len() >= MAX_OUTPUT_LINES {
-            self.lines.pop_front();
-        }
+        self.held_bytes += cleaned.len();
         self.lines.push_back(cleaned);
+        while self.lines.len() > MAX_OUTPUT_LINES || self.held_bytes > MAX_BUFFER_BYTES {
+            let Some(oldest) = self.lines.pop_front() else { break };
+            self.held_bytes -= oldest.len();
+        }
         self.total_lines = self.total_lines.saturating_add(1);
     }
 
@@ -190,6 +200,53 @@ fn strip_control(input: &str) -> String {
     out
 }
 
+/// Split the pipe into lines, holding at most about two `MAX_LINE_BYTES` of one.
+///
+/// Bytes, not `BufRead::lines()`: stopping at the first byte that is not UTF-8 would
+/// close the pipe and kill the command with SIGPIPE at its next write.
+fn read_lines(pipe: impl std::io::Read, mut push: impl FnMut(String)) {
+    let mut reader = BufReader::new(pipe);
+    let mut line = Vec::new();
+    let mut cut = 0;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) if !chunk.is_empty() => chunk,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            _ => break,
+        };
+        let newline = chunk.iter().position(|&byte| byte == b'\n');
+        let end = newline.unwrap_or(chunk.len());
+        line.extend_from_slice(&chunk[..end]);
+        reader.consume(newline.map_or(end, |at| at + 1));
+        if line.len() > 2 * MAX_LINE_BYTES {
+            cut += line.len() - MAX_LINE_BYTES;
+            line.drain(..line.len() - MAX_LINE_BYTES);
+        }
+        if newline.is_some() {
+            push(take_line(&mut line, &mut cut));
+        }
+    }
+    if !line.is_empty() {
+        push(take_line(&mut line, &mut cut));
+    }
+}
+
+/// The last `MAX_LINE_BYTES` of a line as text, noting how much came before.
+fn take_line(line: &mut Vec<u8>, cut: &mut usize) -> String {
+    let mut start = line.len().saturating_sub(MAX_LINE_BYTES);
+    // Do not begin inside a UTF-8 character.
+    let limit = (start + 3).min(line.len());
+    while start > 0 && start < limit && line[start] & 0xc0 == 0x80 {
+        start += 1;
+    }
+    let text = String::from_utf8_lossy(&line[start..]);
+    let dropped = *cut + start;
+    let text = if dropped == 0 { text.into_owned() } else { format!("[… {dropped} bytes cut] {text}") };
+    line.clear();
+    *cut = 0;
+    text
+}
+
 fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     pipe: R,
     inner: Arc<Mutex<ShellInner>>,
@@ -201,12 +258,11 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     if std::thread::Builder::new()
         .name(name)
         .spawn(move || {
-            let reader = BufReader::new(pipe);
-            for line in reader.lines().map_while(Result::ok) {
+            read_lines(pipe, |line| {
                 if let Ok(mut st) = inner.lock() {
                     st.push_line(line);
                 }
-            }
+            });
             reader_count.fetch_sub(1, Ordering::AcqRel);
         })
         .is_err()
@@ -302,27 +358,22 @@ impl BackgroundShellManager {
                 return Err("Invalid timeout: must be a finite number of seconds".into());
             }
         };
+        // The same shell, environment and PATH as a foreground command.
         let script = shell.prefixed(command);
         let mut cmd = if powershell {
-            let mut c = Command::new("pwsh");
+            let mut c = crate::process_env::command("pwsh");
             c.args(["-NoLogo", "-NoProfile", "-Command", script.as_ref()]);
             c
         } else {
-            // A bare `bash` on Windows can start WSL's; use the one foreground commands use.
-            #[cfg(windows)]
-            let prog = shell.executable()?;
-            #[cfg(not(windows))]
-            let prog = shell
-                .shell_path()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/bin/sh");
-            let mut c = Command::new(prog);
+            let mut c = crate::process_env::command(shell.executable()?);
             c.args(["-c", script.as_ref()]);
             c
         };
 
-        cmd.current_dir(&shell.cwd)
-            .stdin(Stdio::null())
+        if !shell.cwd.as_os_str().is_empty() {
+            cmd.current_dir(&shell.cwd);
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -337,6 +388,7 @@ impl BackgroundShellManager {
             }
         }
         crate::shell::scrub_internal_shell_env(&mut cmd);
+        cmd.env("PATH", crate::shell::tool_path()?);
 
         #[cfg(unix)]
         {
@@ -369,6 +421,7 @@ impl BackgroundShellManager {
             started_at: Instant::now(),
             finished_at: None,
             lines: VecDeque::new(),
+            held_bytes: 0,
             total_lines: 0,
             announced: false,
         }));
@@ -408,19 +461,20 @@ impl BackgroundShellManager {
                         let mut guard = waiter_child
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        match guard.as_mut() {
-                            Some(child) => match child.try_wait() {
-                                Ok(Some(status)) => {
-                                    *guard = None;
-                                    Some(Ok(status.code().unwrap_or(-1)))
-                                }
-                                Ok(None) => None,
-                                Err(e) => {
-                                    *guard = None;
-                                    Some(Err(e.to_string()))
-                                }
-                            },
-                            None => break,
+                        let Some(child) = guard.as_mut() else { break };
+                        // While something still holds the output of a shell that has
+                        // exited, leave it unreaped: its PID stays reserved, so `stop`
+                        // can still kill the whole group. (Linux and macOS; elsewhere
+                        // the check itself reaps and the job ends with its shell.)
+                        let held = cfg!(any(target_os = "linux", target_os = "macos"))
+                            && waiter_readers.load(Ordering::Acquire) != 0;
+                        match crate::shell::shell_exited(child) {
+                            Ok(exited) if !exited || held => None,
+                            exited => {
+                                let status = exited.and_then(|_| child.wait());
+                                *guard = None;
+                                Some(status.map(|s| s.code().unwrap_or(-1)).map_err(|e| e.to_string()))
+                            }
                         }
                     };
                     if let Some(res) = done {
@@ -642,7 +696,7 @@ pub(crate) fn tool_definition() -> json::JsonValue {
                     },
                     "id": {
                         "type": "string",
-                        "description": "Background shell ID returned by `start`, e.g. `bg-1` (required for `status`, `wait`, `stop`)."
+                        "description": "Background shell ID returned by `start`, e.g. `sh-1` (required for `status`, `wait`, `stop`)."
                     },
                     "tail_lines": {
                         "type": "integer",
@@ -663,11 +717,25 @@ fn format_snapshot_detail(snap: &ShellSnapshot, tail_lines: usize) -> String {
     let cap = tail_lines.clamp(1, 200);
     let runtime = format_runtime(snap.elapsed());
     let start = snap.output_lines.len().saturating_sub(cap);
-    let tail = if snap.output_lines.is_empty() {
+    let mut tail = if snap.output_lines.is_empty() {
         "(no output yet)".to_owned()
     } else {
         snap.output_lines[start..].join("\n")
     };
+    let mut shown = snap.output_lines.len().saturating_sub(start);
+    if tail.len() > MAX_RETURN_BYTES {
+        let mut from = tail.len() - MAX_RETURN_BYTES;
+        while !tail.is_char_boundary(from) {
+            from += 1;
+        }
+        // Start at a whole line unless the last line alone is too long.
+        if let Some(newline) = tail[from..].find('\n') {
+            from += newline + 1;
+        }
+        tail.drain(..from);
+        shown = tail.split('\n').count();
+        tail.insert_str(0, "[Output cut to the last 50.0KB]\n");
+    }
     format!(
         "Shell {} ({}) — status: {} · elapsed: {} · total lines: {}\nCommand: {}\n\nLast {} line(s):\n{}",
         snap.id,
@@ -676,7 +744,7 @@ fn format_snapshot_detail(snap: &ShellSnapshot, tail_lines: usize) -> String {
         runtime,
         snap.total_lines,
         snap.command,
-        snap.output_lines.len().saturating_sub(start),
+        shown,
         tail
     )
 }
@@ -914,6 +982,126 @@ mod tests {
         };
         assert_eq!(notice, "Background shell job finished: exited (3) · two");
         assert_eq!(mgr.take_finished_notice(), None);
+    }
+
+    #[cfg(unix)]
+    fn private_manager() -> BackgroundShellManager {
+        BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) }
+    }
+
+    #[cfg(unix)]
+    fn finished(manager: &BackgroundShellManager, id: &str) -> ShellSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = manager.get(id).unwrap();
+            if !snapshot.status.is_running() || Instant::now() >= deadline {
+                return snapshot;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    fn here() -> crate::shell::Settings {
+        crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_reader_or_the_command() {
+        let manager = private_manager();
+        let script = "printf 'first\\n\\377\\376 bytes\\n'; sleep 0.3; echo second; sleep 0.1; echo last";
+        let started = manager.spawn(false, &here(), script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(0), "{:?}", snapshot.output_lines);
+        assert_eq!(snapshot.output_lines, ["first", "\u{fffd}\u{fffd} bytes", "second", "last"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn huge_lines_and_huge_output_are_capped_in_memory_and_in_tool_results() {
+        let manager = private_manager();
+        // One line of 5 MB without a newline, then 200 lines of 20 KB each.
+        let script = "head -c 5000000 /dev/zero | tr '\\0' x; echo END; \
+                      i=0; while [ $i -lt 200 ]; do head -c 20000 /dev/zero | tr '\\0' y; echo; i=$((i+1)); done; echo done";
+        let started = manager.spawn(false, &here(), script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(0));
+        let longest = snapshot.output_lines.iter().map(String::len).max().unwrap();
+        assert!(longest <= 17 * 1024, "a line of {longest} bytes was kept");
+        let held: usize = snapshot.output_lines.iter().map(String::len).sum();
+        assert!(held <= 1024 * 1024, "{held} bytes were kept");
+        assert_eq!(snapshot.output_lines.last().unwrap(), "done");
+        assert_eq!(snapshot.total_lines, 202);
+
+        let text = format_snapshot_detail(&snapshot, 200);
+        assert!(text.len() < 52 * 1024, "{} bytes returned", text.len());
+        assert!(text.contains("[Output cut to the last 50.0KB]"), "{}", &text[..400]);
+        assert!(text.ends_with("y\ndone"));
+
+        let one = manager.spawn(false, &here(), "head -c 100000 /dev/zero | tr '\\0' x; echo END", None).unwrap();
+        let line = finished(&manager, &one.id).output_lines.remove(0);
+        assert!(line.starts_with("[… ") && line.contains(" bytes cut] x") && line.ends_with("xEND"), "{}", &line[..60]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_command_runs_in_the_same_shell_and_environment_as_a_foreground_one() {
+        let manager = private_manager();
+        let script = "printf '%s\\n' \"$0\" \"$AI_AGENT\" \"$PATH\"";
+        let settings = here();
+        let foreground = crate::shell::run(&settings, script, None, &Default::default(), |_| {}).unwrap();
+        let started = manager.spawn(false, &settings, script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.output_lines, foreground["output"].as_str().unwrap().lines().collect::<Vec<_>>());
+
+        // A configured shell is used, and a missing one is named.
+        let custom = crate::shell::test_settings(std::env::current_dir().unwrap(), Some("/custom/bash".into()), None, Vec::new());
+        let error = manager.spawn(false, &custom, "true", None).unwrap_err();
+        assert_eq!(error.to_string(), "Custom shell path not found: /custom/bash");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_shell_that_exits_leaving_children_stays_running_and_can_be_stopped() {
+        let alive = |pid: &str| {
+            let state = std::process::Command::new("ps").args(["-p", pid, "-o", "stat="]).output().unwrap();
+            let state = String::from_utf8_lossy(&state.stdout);
+            !state.trim().is_empty() && !state.trim().starts_with('Z')
+        };
+        let manager = private_manager();
+        for stop_all in [false, true] {
+            let started = manager.spawn(false, &here(), "sleep 47 & echo $!", None).unwrap();
+            // Well past the shell's own exit.
+            std::thread::sleep(Duration::from_millis(800));
+            let snapshot = manager.get(&started.id).unwrap();
+            let pid = snapshot.output_lines[0].clone();
+            let running = snapshot.status.is_running();
+            if stop_all {
+                manager.stop_all();
+            } else {
+                let _ = manager.stop(&started.id);
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while alive(&pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let survived = alive(&pid);
+            if survived {
+                let _ = std::process::Command::new("kill").arg(&pid).status();
+            }
+            assert!(running, "{:?} while its child still holds the output", snapshot.status);
+            assert!(!survived, "the child outlived the stop");
+            assert_eq!(manager.get(&started.id).unwrap().status, ShellStatus::Stopped);
+        }
+
+        // Once the children close the output, the shell's own exit status is reported.
+        let started = manager.spawn(false, &here(), "(sleep 0.6; echo late) & exit 3", None).unwrap();
+        std::thread::sleep(Duration::from_millis(450));
+        assert!(manager.get(&started.id).unwrap().status.is_running());
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(3));
+        assert_eq!(snapshot.output_lines, ["late"]);
     }
 
     #[test]

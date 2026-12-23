@@ -186,3 +186,24 @@ fn sdk_sessions_are_private() {
     );
     assert_eq!(value, 0o600);
 }
+
+#[test]
+fn a_parent_cycle_does_not_loop() {
+    let f = Fixture::new("cycle");
+    f.write(
+        "loop.jsonl",
+        concat!(
+            r#"{"type":"session","version":3,"id":"c","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/x"}"#,
+            "\n",
+            r#"{"type":"message","id":"a","parentId":"b","timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"one","timestamp":1}}"#,
+            "\n",
+            r#"{"type":"message","id":"b","parentId":"a","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"user","content":"two","timestamp":2}}"#,
+            "\n",
+        ),
+    );
+    let value = f.value(
+        r#"const m = sdk.SessionManager.open(path.join(root, "loop.jsonl"));
+        return [m.getBranch().length, m.buildSessionContext().messages.length];"#,
+    );
+    assert_eq!(value, json::array![2, 2]);
+}

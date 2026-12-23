@@ -870,7 +870,9 @@ export class SessionManager {
         const path = [];
         const startId = fromId ?? this.leafId;
         let current = startId ? this.byId.get(startId) : undefined;
-        while (current) {
+        const seen = new Set();
+        while (current && !seen.has(current)) {
+            seen.add(current);
             path.push(current);
             current = current.parentId ? this.byId.get(current.parentId) : undefined;
         }

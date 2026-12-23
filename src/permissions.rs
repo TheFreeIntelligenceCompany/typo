@@ -2248,7 +2248,7 @@ fn approval(
     }
     // The line that says how to take that back. An agent's grant ends with the agent.
     if agent.is_none() {
-        message.push_str("\nTake back \"Allow all\" in /panel > 7 Permissions.");
+        message.push_str("\n\"Allow all\" can be taken back in /panel > 7 Permissions.");
     }
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];

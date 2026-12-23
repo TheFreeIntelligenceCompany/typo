@@ -105,12 +105,12 @@ pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
     ),
     (
         "freepi",
-        "Freepi",
+        "FreePi",
         "Night canvas, blue accents, and a bot for each agent",
     ),
     (
         "freepi-day",
-        "Freepi Day",
+        "FreePi Day",
         "White canvas, blue accents, and a bot for each agent",
     ),
 ];

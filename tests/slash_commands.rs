@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # 1. Fresh launch: First-run Color Mode Picker + Kitty arrows + /exit
     p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
     try:
-        wait_for(b"Color Mode")
+        wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B")  # Down -> Ember
         wait_for(b"\x1b[48;2;11;9;8m")
@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[J (no BCE leak), Ctrl+D dismisses cleanly
     p, m, buf, wait_for, drain_exit = spawn(agent, work)
     try:
-        wait_for(b"Color Mode")
+        wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
         os.write(m, b"4")  # Paper
         wait_for(b"\x1b[48;2;248;246;241m")

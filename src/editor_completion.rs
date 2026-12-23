@@ -32,7 +32,7 @@ const COPY_CODE: &str = "[N|pick] — Copy a code block (Alt+C) or choose one (C
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
-    ("card", "Show a Freepi card"),
+    ("card", "Show a FreePi card"),
     ("theme", "[name] — Change the colour theme"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),

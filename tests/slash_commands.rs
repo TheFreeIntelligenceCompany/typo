@@ -381,6 +381,10 @@ with tempfile.TemporaryDirectory() as folder:
     os.write(m, b"/mcp add npx -y some-package\r")
     wait_for(b"Give the server a name first")
     assert not os.path.exists(os.path.join(folder, "mcp.json"))
+    os.write(m, b"/mcp add notes -- definitely-not-a-program\r")
+    wait_for(b"Added global MCP server")
+    with open(os.path.join(folder, "mcp.json")) as config:
+        assert '"definitely-not-a-program"' in config.read()
     p.kill()
     p.wait()
 "#;

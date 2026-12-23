@@ -1537,8 +1537,17 @@ fn context_line(agent: &Agent) -> String {
 
 /// `/mcp add <name> <command or URL>` and `/mcp remove <name>`.
 fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &Events) -> Result<(), Error> {
-    let words = crate::workflows::split_shell_words(arg);
+    let mut words = crate::workflows::split_shell_words(arg);
+    // The shell command's `--` or `--url` before the target is allowed here too.
+    if words.first().is_some_and(|w| w == "add") && words.get(2).is_some_and(|w| w == "--" || w == "--url") {
+        words.remove(2);
+    }
     let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
+        (Some("add"), Some(name), Some(option))
+            if ["--env", "--cwd", "--header", "--bearer-token-env-var", "--exposure", "--description"].contains(&option.as_str()) =>
+        {
+            return Err(format!("/mcp add takes a name and a command or URL. For {option}, run in your shell: typo mcp add {name} {option} …").into());
+        }
         // The name was left out, so the program was read as the name.
         (Some("add"), Some(name), Some(target)) if name.starts_with('-') || target.starts_with('-') => {
             let typed = words[1..].join(" ");

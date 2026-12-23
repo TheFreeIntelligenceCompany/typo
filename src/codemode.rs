@@ -738,6 +738,23 @@ mod tests {
     }
 
     #[test]
+    fn script_output_has_a_limit() {
+        let result = run("// @options: {\"timeout_ms\":3000}\nwhile (true) text('x'.repeat(1 << 20))");
+        assert_eq!(result["isError"], true);
+        assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
+    }
+
+    #[test]
+    fn a_method_shorthand_can_be_saved() {
+        for run_source in ["async run({ n }) { return n }", "run({ n }) { return n }"] {
+            let result = run(&format!(
+                "return await saveTool({{name:\"echo\", description:\"d\", {run_source}, example:{{n:7}}}})"
+            ));
+            assert_eq!(result["content"][1]["text"], "7", "{}", result.dump());
+        }
+    }
+
+    #[test]
     fn isolates_scripts_and_reports_timeout_and_unsettled_promises() {
         let result = run(
             "return [typeof process, typeof require, typeof fetch, typeof hostCall, typeof bridge]",

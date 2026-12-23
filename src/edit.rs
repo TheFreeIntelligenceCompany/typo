@@ -218,13 +218,18 @@ fn apply_fuzzy_replacements(
     matches: &[Match<'_>],
 ) -> Result<String, Error> {
     let original_lines: Vec<_> = original.split_inclusive('\n').collect();
-    if original_lines.len() != base.split_inclusive('\n').count() {
+    let mut base_lines: Vec<_> = base.split_inclusive('\n').collect();
+    // A last line of only whitespace with no newline normalizes to nothing.
+    if original_lines.len() == base_lines.len() + 1 {
+        base_lines.push("");
+    }
+    if original_lines.len() != base_lines.len() {
         return Err(
             "Cannot preserve unchanged lines because the base content has a different line count."
                 .into(),
         );
     }
-    let mut lines = base.split_inclusive('\n').enumerate();
+    let mut lines = base_lines.into_iter().enumerate();
     let mut at = 0;
     let mut matches = matches.iter().peekable();
     let mut result = String::with_capacity(original.len());
@@ -642,5 +647,11 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let error = result.expect("edit hung on a pipe").unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
+    }
+
+    #[test]
+    fn fuzzy_edit_keeps_a_final_whitespace_line_without_a_newline() {
+        assert_eq!(replace("x  \n   ", &[("x\n", "y\n")]).unwrap(), "y\n   ");
+        assert_eq!(replace("“x”\n\t", &[("\"x\"", "y")]).unwrap(), "y\n\t");
     }
 }

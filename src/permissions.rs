@@ -1403,6 +1403,7 @@ impl PermissionPolicy {
             cwd: Some(cwd.to_path_buf()),
             ..Self::default()
         };
+        let settings_mode = settings_mode.map(str::trim).filter(|m| !m.is_empty());
         if let Some(m) = settings_mode.and_then(PermissionMode::parse) {
             policy.mode = m;
             policy.mode_configured = true;
@@ -1453,6 +1454,13 @@ impl PermissionPolicy {
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
                 policy.ask.push(rule);
             }
+        }
+
+        // A misspelled mode must not leave the session unrestricted.
+        if let Some(m) = settings_mode.filter(|m| PermissionMode::parse(m).is_none()) {
+            policy.broken = Some(format!(
+                "settings.json has an unknown \"permissionMode\" `{m}`. Use unrestricted, ask, auto or read-only, then run /permissions reload."
+            ));
         }
 
         // Trusted project .pi/permissions.json — may ONLY tighten mode and add deny/ask rules.
@@ -2178,6 +2186,20 @@ mod tests {
             let verdict = policy.evaluate_static("read", &json::object! {path:"a.pem"});
             assert!(matches!(verdict, super::PolicyVerdict::Deny { .. }), "{rule}: {verdict:?}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_misspelled_settings_mode_refuses_tools_instead_of_allowing_them() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        let policy = super::PermissionPolicy::load(&dir, &dir, false, Some("read only"), None, None);
+        let verdict = policy.evaluate_static("write", &json::object! {path:"x", content:""});
+        assert!(
+            matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissionMode")),
+            "{verdict:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

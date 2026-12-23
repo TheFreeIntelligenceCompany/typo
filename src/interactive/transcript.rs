@@ -2508,7 +2508,7 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
-            let clean = humanize_error_detail(detail);
+            let clean = printable(&humanize_error_detail(detail));
             writeln!(
                 out,
                 "{}",
@@ -3333,6 +3333,24 @@ mod tests {
                 false,
             );
             assert_eq!(output, format!(" first row\n\n **bo\r\x1b[J{final_row}\n"));
+        }
+    }
+
+    #[test]
+    fn a_failed_retry_prints_the_provider_error_without_control_characters() {
+        let markdown = super::super::markdown::Markdown::with_styles(false);
+        // Raw text, and an escape that only appears once the JSON body is decoded.
+        for error in [
+            "boom \x1b]0;pwned\x07\u{9b}2J",
+            r#"503: {"error":{"message":"boom \u001b]0;pwned\u0007\u009b2J"}}"#,
+        ] {
+            let mut live = Live { markdown: markdown.clone(), ..Default::default() };
+            let mut output = Vec::new();
+            let event = object! {"type":"auto_retry_end",success:false,attempt:3,finalError:error};
+            live.render(&event, true, false, &Display::default(), &mut output).unwrap();
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("boom"), "{output:?}");
+            assert!(!output.chars().any(|c| c.is_control() && c != '\n'), "{output:?}");
         }
     }
 

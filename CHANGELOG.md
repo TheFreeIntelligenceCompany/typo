@@ -15,6 +15,7 @@
 - **Fixed: signing in from a small window** keeps the instructions and the waiting line; a long link is shortened and `Tab` still copies all of it.
 - **Fixed: a save message says why a key is not checked** (the server could not be reached, or you are offline), and a server saved with no models says so and which model you are still on.
 - **Fixed: a server you add cannot take the name of a provider Typo already knows.**
+- **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **`/logout` asks before it removes a key or signs you out.**

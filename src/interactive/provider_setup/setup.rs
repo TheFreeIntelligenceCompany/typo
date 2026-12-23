@@ -281,7 +281,7 @@ pub(super) fn fetch(
     crate::modal::Modal {
         rows: vec![canvas::muted(&format!("Checking with {}…", ep.base))],
         hint: "Esc cancel".into(),
-        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::display_name(&ep.id)))
+        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::shown_name(&ep.id)))
     }
     .draw(&mut term)?;
     let cancel = Cancellation::with_timeout(Duration::from_secs(10));
@@ -516,9 +516,10 @@ fn choose(
         add("Type a model ID", Manual(String::new()));
     }
     if listing.is_ok() {
+        let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
         match current {
-            Some(model) => add(&format!("Add them all, keep using {model}"), Save),
-            None => add("Add them all, choose later", Save),
+            Some(model) => add(&format!("Add {them}, keep using {model}"), Save),
+            None => add(&format!("Add {them}, choose later"), Save),
         }
         if action == Action::Add {
             add("Change its name, address or format", Edit);
@@ -832,7 +833,7 @@ fn attempt(
         {
             message.push_str(&format!(" Selected {model}."));
             if matches!(listing, Err(DiscoveryError::Unreachable)) && !offline {
-                message.push_str(" Start it before you send a message.");
+                message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }
         } else {
             agent.update_footer_providers()?;

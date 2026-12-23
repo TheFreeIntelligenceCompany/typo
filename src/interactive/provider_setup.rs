@@ -99,7 +99,10 @@ pub(super) fn read_token(title: &str, issue: &str) -> Result<Option<String>, Err
 pub(super) fn rejected(name: &str, id: &str) -> String {
     match crate::provider_names::key_page(id) {
         Some(page) => format!("{name} rejected this key. Paste another one, or make one at {page}."),
-        None => format!("{name} rejected this key. Paste another one, or make one on its website."),
+        None if crate::provider_names::named(id).is_some() => {
+            format!("{name} rejected this key. Paste another one, or make one on its website.")
+        }
+        None => format!("{name} rejected this key. Paste it again, or ask whoever runs the server for a new one."),
     }
 }
 
@@ -567,7 +570,7 @@ fn save_key(
     saved: &save::Saved,
 ) -> Result<bool, Error> {
     saved.can_edit()?;
-    let name = crate::provider_names::display_name(id);
+    let name = crate::provider_names::shown_name(id);
     let verb = if saved.auth["key"].is_string() {
         "Replace API key"
     } else {
@@ -585,7 +588,7 @@ fn save_key(
         args.offline,
     );
     refresh_current_provider(agent, id)?;
-    let mut note = saved_key_note(name, replacing);
+    let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
         && activate_model(agent, id, "", sink)?
         && let Some(conn) = &agent.connection

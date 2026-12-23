@@ -265,6 +265,17 @@ pub(crate) fn stock(text: &str) -> Option<&'static (&'static str, &'static str, 
     STOCK.iter().find(|(id, name, ..)| id.eq_ignore_ascii_case(text) || name.eq_ignore_ascii_case(text))
 }
 
+/// The name people know a provider by: the one they gave it in `models.json`, else `display_name`.
+pub(crate) fn shown_name(id: &str) -> String {
+    crate::resources::agent_dir()
+        .and_then(|dir| crate::resources::config(&dir, "models.json"))
+        .ok()
+        .and_then(|config| config["providers"][id]["name"].as_str().map(str::to_owned))
+        .map(|name| name.chars().filter(|ch| !ch.is_control()).collect::<String>())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| display_name(id).to_owned())
+}
+
 pub(crate) fn display_name(id: &str) -> &str {
     if id == "openai-codex" {
         return "OpenAI Codex";

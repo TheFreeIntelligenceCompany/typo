@@ -193,8 +193,8 @@ fn sent_to(message: &Value, endpoint: Option<&(String, String)>) -> Option<(Stri
     let Some(id) = message["provider"].as_str().filter(|id| !crate::freepi::is_freepi_provider(id)) else {
         return endpoint.cloned();
     };
-    let name = crate::provider_names::display_name(id);
-    Some(endpoint.filter(|(current, _)| current == name).cloned().unwrap_or_else(|| (name.to_owned(), String::new())))
+    let name = crate::provider_names::shown_name(id);
+    Some(endpoint.filter(|(current, _)| *current == name).cloned().unwrap_or_else(|| (name, String::new())))
 }
 
 /// An attempt that was tried again: the live transcript showed it as one "Trying again" line.

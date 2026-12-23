@@ -1216,7 +1216,7 @@ fn select_model(
                 let provider_label = if is_free_provider {
                     "🔥 FreePi".to_owned()
                 } else {
-                    crate::provider_names::display_name(provider).to_owned()
+                    crate::provider_names::shown_name(provider)
                 };
                 let default_tag = if is_default(m) { " · default" } else { "" };
                 let picker_id = crate::freepi::catalog::picker_id(provider, id);
@@ -1311,9 +1311,15 @@ fn select_model(
             };
             emit_notice(fullscreen, format!("Default model: {label}"));
         } else if !target_is_freepi {
+            // Two providers can serve a model of the same name.
+            let provider = model["provider"].as_str().unwrap_or("");
             emit_notice(
                 fullscreen,
-                format!("Model: {}", printable(&agent.selected()?.model)),
+                format!(
+                    "Model: {} on {}.",
+                    printable(&agent.selected()?.model),
+                    printable(&crate::provider_names::shown_name(provider))
+                ),
             );
         }
     }
@@ -1362,8 +1368,8 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
 /// The provider's display name and address, for errors in plain words.
 fn endpoint(agent: &Agent) -> Option<(String, String)> {
     let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
-    let name = crate::provider_names::display_name(&c.provider);
-    Some((name.to_owned(), c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
+    let name = crate::provider_names::shown_name(&c.provider);
+    Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
 }
 
 /// Words people try for a command that has another name.

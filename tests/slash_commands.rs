@@ -82,8 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"/help\r")
         # /help is taller than the 34-row viewport; its last row stays on screen.
-        wait_for(b"/update, /feedback")
-        wait_for(b"/exit, /quit, /q")
+        wait_for(b"/feedback")
+        wait_for(b"/quit")
 
         # Unknown slash command without a model gives helpful error (not "No API key found")
         buf.clear()
@@ -273,12 +273,12 @@ with tempfile.TemporaryDirectory() as tmp:
         # /theme paper/ is rejected instead of silently autocompleting to /theme paper
         buf.clear()
         os.write(m, b"/theme paper/\r")
-        wait_for(b'Unknown theme "paper/"')
+        wait_for(b'No theme "paper/"')
 
-        # /help includes /copy, /hotkeys includes Paste image
+        # /help reaches /quit (one command per line), /hotkeys includes Paste image
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"/copy")
+        wait_for(b"/reload-app")
         buf.clear()
         os.write(m, b"/hotkeys\r")
         wait_for(b"Paste image from clipboard")

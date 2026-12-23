@@ -204,7 +204,8 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"transformed final visible answer" not in path.read_bytes()
                     calls = [json.loads(line) for line in (root/"transform-calls").read_text().splitlines()]
                     assert {"user", "assistant", "assistant-thinking"} <= {c["messageType"] for c in calls}
-                    assert all(c["availableWidth"] == 88 for c in calls)
+                    # Reasoning is two columns narrower: its bar.
+                    assert all(c["availableWidth"] == (86 if c["messageType"] == "assistant-thinking" else 88) for c in calls)
                     assert any(c["messageType"] == "assistant" and not c["isStreaming"] for c in calls)
                 assert b"tool-line-11" not in rest
                 assert (b"Plugin complete new persisted tool output" if custom else b"13 lines") in rest

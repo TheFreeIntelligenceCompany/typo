@@ -49,7 +49,7 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 └── extensions/            # Global JS/TS extensions (loaded when Node.js is available)
 ```
 
-Project-local overrides live in `<project>/.pi/` (gated by project trust unless `--approve` is passed or `defaultProjectTrust` is configured). As in Pi, `sessionDir` is the exception: it is read from `.pi/settings.json` to find the session before trust is decided.
+Project-local overrides live in `<project>/.pi/` (gated by project trust unless `--approve` is passed or `defaultProjectTrust` is configured).
 
 The trust prompt marks settings that run code, including `packages`, `extensions` and `externalEditor`. A settings file must be a regular file under 64 MiB. Typo renames a legacy `.pi/commands/` to `.pi/prompts/` at startup, unless either path is a symlink.
 
@@ -57,9 +57,9 @@ Package commands (`typo list`, `typo remove`) keep working when a configured pac
 
 Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values is rejected.
 
-The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there.
+The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there. Claude Code settings in the folder (`.claude/settings.json`, `.claude/settings.local.json`) are named too: a Claude Code agent that Typo starts follows them only in a trusted folder.
 
-A project `sessionDir` is stricter: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
+A project `sessionDir` is stricter than in Pi: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
 
 At startup a legacy `commands/` directory is renamed to `prompts/`. For the project this happens before trust, so it is skipped when `.pi` or `.pi/commands` is a symlink.
 
@@ -226,6 +226,8 @@ typo mcp list --json
 typo mcp login docs
 typo mcp logout docs
 ```
+
+Inside Typo, `/mcp add <name> <command or URL>` adds a server to the global `mcp.json` and connects it, and `/mcp remove <name>` removes it after asking. A server whose program is missing shows `could not start: "<program>" not found`.
 
 Inside Typo, `/panel mcp` lists every server with its state, tools and errors, and can sign in, reconnect or turn a server on and off (`/mcp enable docs`, `/mcp disable docs`).
 

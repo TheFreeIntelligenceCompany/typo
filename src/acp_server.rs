@@ -630,6 +630,12 @@ fn create_session(
     let mut agent = Agent::load_in(&args, session, &cwd)?;
     // Editors can show approval prompts, so ACP asks before writes and shell
     // commands unless the user has chosen a mode.
+    // A project's own setting is not the user's choice: it may only make this stricter.
+    let home = crate::resources::agent_dir()?;
+    let user_chose = args.permission_mode.is_some()
+        || crate::resources::runtime_settings(&home).has_key("permissionMode")
+        || crate::resources::config(&home, "permissions.json").is_ok_and(|c| c["mode"].is_string());
+    agent.permissions.mode_configured &= user_chose;
     agent
         .permissions
         .default_unconfigured_mode(PermissionMode::Ask);

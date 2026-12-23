@@ -227,7 +227,10 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         return Ok(false);
     }
     let host = |base: &str| url::Url::parse(base).ok().map(|u| (u.host_str().map(str::to_owned), u.port_or_known_default()));
-    let has_key = saved.auth["key"].is_string() || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
+    // `key` also finds one in the environment; an account sign-in goes to the address too.
+    let has_key = saved.key(&before).is_some()
+        || saved.auth.is_object()
+        || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
     if has_key && host(&after.base) != host(&before.base)
         && !crate::session_picker::confirm(&format!("Send your {name} key to {}? Typo used it only with {} until now.", after.base, before.base))?
     {
@@ -240,8 +243,14 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         }
         // The ID stays, so sessions and settings that name it keep working.
         provider["name"] = new_name.as_str().into();
-        provider["baseUrl"] = after.base.as_str().into();
-        provider["api"] = after.api.into();
+        // `before.api` can be a stand-in for a protocol this screen cannot show, so only a
+        // real change is written.
+        if after.base != before.base {
+            provider["baseUrl"] = after.base.as_str().into();
+        }
+        if after.api != before.api {
+            provider["api"] = after.api.into();
+        }
         Ok(())
     })?;
     super::refresh_current_provider(agent, id)?;
@@ -334,16 +343,20 @@ pub(super) fn native_api(id: &str) -> Option<&'static str> {
         .as_str()
 }
 
+/// The same, as the setup screens show it: they stand in OpenAI's for one they do not know.
+pub(super) fn shown_native_api(id: &str) -> Option<&'static str> {
+    native_api(id).map(|native| if FORMATS.iter().any(|&(key, _)| key == native) { native } else { "openai-completions" })
+}
+
 fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
     let Some(base) = saved.provider["baseUrl"].as_str() else {
         return Ok(endpoint::builtin(id).filter(|ep| ep.id == id));
     };
     // A plain `baseUrl` override keeps the protocol the provider already speaks.
-    let api = saved.provider["api"].as_str().unwrap_or_else(|| {
-        native_api(id)
-            .filter(|native| FORMATS.iter().any(|&(key, _)| key == *native))
-            .unwrap_or("openai-completions")
-    });
+    let api = saved.provider["api"]
+        .as_str()
+        .or_else(|| shown_native_api(id))
+        .unwrap_or("openai-completions");
     let Some(&(api, _)) = FORMATS.iter().find(|&&(key, _)| key == api) else {
         return Ok(None);
     };
@@ -849,6 +862,12 @@ mod override_tests {
             assert_eq!(endpoint.api, native, "{id}");
             let entry = saved.entry(&endpoint, None, &[], None);
             assert!(!entry.has_key("api"), "{id}");
+        }
+        // Protocols the setup screens cannot show stay the provider's own too.
+        for id in ["azure-openai-responses", "mistral"] {
+            let saved = Saved { provider: object! {baseUrl:"https://proxy.invalid/v1"}, auth: Value::Null };
+            let endpoint = configured(id, &saved).unwrap().unwrap();
+            assert!(!saved.entry(&endpoint, None, &[], None).has_key("api"), "{id}");
         }
     }
 }

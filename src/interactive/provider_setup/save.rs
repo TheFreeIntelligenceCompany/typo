@@ -89,7 +89,7 @@ impl Saved {
         // apply it to every model added later.
         if !self.provider["baseUrl"].is_string()
             || self.provider["api"].is_string()
-            || super::setup::native_api(&endpoint.id) != Some(endpoint.api)
+            || super::setup::shown_native_api(&endpoint.id) != Some(endpoint.api)
         {
             entry["api"] = endpoint.api.into();
         }

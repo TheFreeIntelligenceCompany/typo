@@ -50,7 +50,7 @@ fn fuzzy(s: &str) -> String {
 fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 'a {
     let needle = fuzzy(old);
     let last_line = old.rsplit('\n').next().unwrap_or(old);
-    let whole_line = !needle.is_empty() && last_line.nfkc().last().is_some_and(ignored_at_line_end);
+    let whole_line = !needle.is_empty() && !needle.ends_with('\n') && last_line.nfkc().last().is_some_and(ignored_at_line_end);
     let length = needle.len();
     let mut from = 0;
     std::iter::from_fn(move || {
@@ -447,6 +447,10 @@ mod tests {
                 .to_string()
                 .contains("Could not find edits[1]")
         );
+    }
+    #[test]
+    fn a_fuzzy_match_may_stop_in_the_next_lines_indentation() {
+        assert_eq!(replace("foo();  \n    bar();\n", &[("foo();\n    ", "baz();\n    ")]).unwrap().matches("baz();").count(), 1);
     }
     #[test]
     fn fuzzy_edits_preserve_the_correct_original_lines() {

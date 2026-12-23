@@ -93,13 +93,16 @@ for mode in ("regular","fullscreen"):
             for text in ["literal user","Title","Smaller","Read bold, italic, and a*b.","9. item","  - [x] nested","10. final","│ quoted","┌──────┬───────┐","│ Name │ Count │","│ 界   │ 3     │",' '*pad+'let value = "**literal**";']:
                 assert text.encode() in plain,(text,plain)
             for line in ("width check","Title","Read bold, italic, and a*b."):
-                assert ("\n"+" "*pad+line+"\n").encode() in plain,(mode,line,plain)
+                # Reasoning carries a bar down its side.
+                start=" │" if line=="width check" else ""
+                assert ("\n"+start+" "*pad+line+"\n").encode() in plain,(mode,line,plain)
             wrapped_width=(" "+width_probe[:63]+"\n "+width_probe[63:]) if pad else width_probe
             assert ("\n"+wrapped_width+"\n").encode() in plain,(mode,plain)
             assert json.loads((root/"dimensions").read_text())==[65,40],mode
             contexts=[json.loads(line) for line in (root/"widths").read_text().splitlines()]
             assert {c["messageType"] for c in contexts}=={"user","assistant-thinking","assistant"},contexts
-            assert all(c["availableWidth"]==65-2*pad and c["isStreaming"] is False for c in contexts),contexts
+            # Reasoning is two columns narrower: its bar.
+            assert all(c["availableWidth"]==65-2*pad-2*(c["messageType"]=="assistant-thinking") and c["isStreaming"] is False for c in contexts),contexts
             if mode=="fullscreen":
                 assert b"\x1b]8;;https://example.org/guide\x1b\\" in output
                 assert b"guide (https:" not in plain

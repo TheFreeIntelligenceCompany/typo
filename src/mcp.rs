@@ -32,10 +32,10 @@ pub(crate) fn command_arguments(text: &str) -> Option<&str> {
 }
 
 pub(crate) const COMMAND_USAGE: &str =
-    "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server], /mcp enable <server>, /mcp disable <server>";
+    "Usage: /mcp, /mcp add <name> <command or URL>, /mcp remove <name>, /mcp login [server], /mcp logout [server], /mcp reconnect [server], /mcp enable <server>, /mcp disable <server>";
 
 pub(crate) fn command_metadata() -> Value {
-    json::object! {name:"mcp",description:"Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",
+    json::object! {name:"mcp",description:"Manage MCP servers: add, remove, sign in, reconnect, enable or disable",
     source:"extension",sourceInfo:{path:"builtin:mcp",source:"builtin",scope:"temporary",origin:"top-level"}}
 }
 
@@ -202,15 +202,16 @@ pub fn run(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
         "list" => return list::run(rest),
         "login" => list::login(rest)?,
         "logout" => list::logout(rest)?,
-        "add" => edit_command(rest, true)?,
-        "remove" => edit_command(rest, false)?,
+        "add" => println!("{}\nCheck it with: typo mcp list", edit_command(rest, true)?),
+        "remove" => println!("{}", edit_command(rest, false)?),
         "bus-bridge" => bus_bridge::run()?,
         cmd => return Err(format!("Unknown mcp command \"{cmd}\".\n{HINT}").into()),
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
+/// `mcp add` and `mcp remove`, returning what to say.
+pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> {
     const HTTP: &[&str] = &[
         "header",
         "bearer-token-env-var",
@@ -320,33 +321,28 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
     } else {
         std::path::absolute(config_resources::agent_dir()?)?
     };
-    edit(&dir, name, add.then_some(config), local)?;
+    let mut said = edit(&dir, name, add.then_some(config), local)?;
     if add && local {
         let store = config_resources::config(&config_resources::agent_dir()?, "trust.json")?;
         if !config_resources::saved_trust(&store, &cwd.canonicalize()?)?
             .is_some_and(|(_, trusted)| trusted)
         {
-            println!(
-                "The project is not trusted, so {} is ignored until you start typo in the project and trust it.",
+            said.push_str(&format!(
+                "\nThe project is not trusted, so {} is ignored until you start typo in the project and trust it.",
                 dir.join("mcp.json").display()
-            );
+            ));
         }
     }
-    if add {
-        let hint = if may_need_login {
-            format!(". If it requires sign-in: typo mcp login {name}")
-        } else {
-            String::new()
-        };
-        println!("Check it with: typo mcp list{hint}");
+    if add && may_need_login {
+        said.push_str(&format!("\nIf it requires sign-in: typo mcp login {name}"));
     }
-    Ok(())
+    Ok(said)
 }
 
-fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<(), Error> {
+fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<String, Error> {
     let path = dir.join("mcp.json");
     let scope = if local { "project" } else { "global" };
-    let missing = || -> Result<(), Error> {
+    let missing = || -> Result<String, Error> {
         let (other_dir, other_scope, suggestion) = if local {
             (config_resources::agent_dir()?, "global", "omit --local")
         } else {
@@ -410,9 +406,8 @@ fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<()
         return missing();
     }
     let prep = if action == "Removed" { "from" } else { "in" };
-    println!(
+    Ok(format!(
         "{action} {scope} MCP server \"{name}\" {prep} {}.",
         path.display()
-    );
-    Ok(())
+    ))
 }

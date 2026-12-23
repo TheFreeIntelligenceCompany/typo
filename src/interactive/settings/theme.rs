@@ -365,6 +365,10 @@ fn pick_theme(
                 query.push(c);
                 matching(items, &query).first().copied().unwrap_or(selected)
             }
+            Key::Paste => {
+                query.push_str(&term.paste_line()?);
+                matching(items, &query).first().copied().unwrap_or(selected)
+            }
             Key::Erase => {
                 query.pop();
                 selected
@@ -609,10 +613,12 @@ pub(super) fn command(
             .cloned()
             .or_else(|| theme_setting_valid(query, &available).then(|| query.to_owned()))
             .ok_or_else(|| {
-                format!(
-                    "Unknown theme \"{query}\". Available themes: {}",
-                    available.join(", ")
-                )
+                // A near miss is offered, never applied.
+                let next = crate::interactive::closest(query, available.iter().map(String::as_str)).map_or_else(
+                    || "Choose one with /theme.".to_owned(),
+                    |name| format!("Did you mean {name}?"),
+                );
+                format!("No theme \"{query}\". {next}")
             })?;
         let saved = apply(agent, sink, setting, &matched)?;
         let _ = Markdown::for_agent(agent);

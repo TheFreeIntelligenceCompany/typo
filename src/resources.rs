@@ -1114,6 +1114,12 @@ fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Claude Code settings in the folder. A Claude Code agent started by Typo follows them, and
+/// their hooks run commands, so they need trust like Typo's own.
+pub(crate) fn has_claude_settings(cwd: &Path) -> bool {
+    ["settings.json", "settings.local.json"].iter().any(|f| cwd.join(".claude").join(f).exists())
+}
+
 /// What a project folder would load and run if trusted, for the trust prompt. Items that run
 /// code come first and are marked.
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
@@ -1168,6 +1174,9 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
         if n > 0 {
             out.push((true, format!("{} to launch", plural(n, "external harness", "external harnesses"))));
         }
+    }
+    if has_claude_settings(cwd) {
+        out.push((true, "Claude Code settings, for Claude Code agents".to_owned()));
     }
     for (name, one, many) in [("skills", "skill", "skills"), ("agents", "agent", "agents"), ("prompts", "prompt template", "prompt templates"), ("themes", "theme", "themes")] {
         let n = count_dir(name);
@@ -1478,7 +1487,8 @@ impl Resources {
         ]
         .iter()
         .any(|f| project.join(f).exists())
-            || !shared_skill_dirs(&cwd).is_empty();
+            || !shared_skill_dirs(&cwd).is_empty()
+            || has_claude_settings(&cwd);
         let user_settings = read_runtime_settings(&agent, previous.map(|(global, _)| global));
         let mut resources = Self {
             runtime_key: None,

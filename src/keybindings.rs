@@ -770,15 +770,20 @@ impl Bindings {
         };
         let desc_w = max_w.saturating_sub(key_w + 3).max(12);
         let write_row = |out: &mut String, key_str: &str, desc: &str| {
-            let k = crate::session_picker::clipped_ellipsis(key_str, key_w);
-            let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(&k)));
-            let d = crate::session_picker::clipped_ellipsis(desc, desc_w);
-            let _ = writeln!(
-                out,
-                "  {}{k_pad} {}",
-                crate::canvas::accent(&k),
-                crate::canvas::muted(&d)
-            );
+            // Long key names and descriptions wrap; nothing is cut.
+            let keys = crate::session_picker::wrap_with_hang(key_str, "", "", key_w);
+            let descs = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
+            for row in 0..keys.len().max(descs.len()) {
+                let k = keys.get(row).map_or("", String::as_str);
+                let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(k)));
+                let d = descs.get(row).map_or("", String::as_str);
+                let _ = writeln!(
+                    out,
+                    "  {}{k_pad} {}",
+                    crate::canvas::accent(k),
+                    crate::canvas::muted(d)
+                );
+            }
         };
         let _ = writeln!(out, "{}", crate::canvas::bold_accent("Keyboard Shortcuts"));
         for (title, rows) in sections {

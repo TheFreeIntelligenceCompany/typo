@@ -202,6 +202,16 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"restored history" in until(b"Resumed session")
                 os.write(master, b"!pwd > location\r")
                 until(b"\x1b[7m \x1b[0m")
+                # The command runs like a turn; /name during it cannot read the old name.
+                # Keep reading: a full pseudoterminal blocks the frames it is painting.
+                deadline = time.monotonic() + 10
+                settled = None
+                while settled is None or time.monotonic() < settled:
+                    assert time.monotonic() < deadline
+                    if select.select([master], [], [], 0.05)[0]:
+                        os.read(master, 32768)
+                    if settled is None and (project / "location").exists():
+                        settled = time.monotonic() + 1
                 os.write(master, b"/name\r")
                 until(b"Session name: Destination")
                 assert (project / "location").read_text().strip() == str(project)

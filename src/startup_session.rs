@@ -28,13 +28,13 @@ fn relative_rpc_directory(path: &Path) -> PathBuf {
 
 /// The project's `sessionDir` decides where transcripts are written, so it counts only when trust
 /// was already decided before this run; the trust prompt comes after the session is chosen.
-fn project_session_dir(
-    args: &Args,
+pub(crate) fn project_session_dir(
+    trust_override: Option<bool>,
     launch_cwd: &Path,
     agent: &Path,
     global: &json::JsonValue,
 ) -> Result<Option<String>, Error> {
-    if args.project_trust_override == Some(false) {
+    if trust_override == Some(false) {
         return Ok(None);
     }
     let cwd = launch_cwd.canonicalize()?;
@@ -42,7 +42,7 @@ fn project_session_dir(
     let Some(directory) = local["sessionDir"].as_str() else {
         return Ok(None);
     };
-    let trusted = match args.project_trust_override {
+    let trusted = match trust_override {
         Some(decision) => decision,
         None => {
             let store = resources::config(agent, "trust.json")?;
@@ -73,7 +73,7 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
         } else {
             let agent = resources::agent_dir()?;
             let global = resources::runtime_settings(&agent);
-            project_session_dir(args, launch_cwd, &agent, &global)?
+            project_session_dir(args.project_trust_override, launch_cwd, &agent, &global)?
                 .as_deref()
                 .or_else(|| global["sessionDir"].as_str())
                 .filter(|s| !s.is_empty())

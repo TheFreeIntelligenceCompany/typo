@@ -163,7 +163,7 @@ impl PermissionRule {
         let understood = v.is_string()
             || (["tool", "path", "command"].iter().any(|key| v.has_key(key))
                 && v.entries().all(|(key, value)| {
-                    key == "reason"
+                    matches!(key, "reason" | "description" | "comment")
                         || (matches!(key, "tool" | "path" | "command")
                             && value.as_str().is_some_and(|s| !s.trim().is_empty()))
                 }));
@@ -530,6 +530,8 @@ pub struct PermissionPolicy {
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,
+    /// `allow` entries left out because part of them was not understood.
+    pub skipped_allow: usize,
     pub classifier_model: Option<String>,
     pub classifier_threshold: f64,
     pub deny: Vec<PermissionRule>,
@@ -547,6 +549,7 @@ impl Default for PermissionPolicy {
             broken: None,
             mode: PermissionMode::Unrestricted,
             mode_configured: false,
+            skipped_allow: 0,
             classifier_model: None,
             classifier_threshold: DEFAULT_CLASSIFIER_THRESHOLD,
             deny: Vec::new(),
@@ -1110,21 +1113,21 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
 }
 
 /// The folders a simple command may change to before it opens anything.
-fn cd_targets(segment: &[String], powershell: bool) -> Vec<String> {
+fn cd_targets(segment: &[String], powershell: bool) -> Vec<(String, bool)> {
     let mut targets = Vec::new();
     for (i, word) in segment.iter().enumerate() {
         let rest = &segment[i + 1..];
         if matches!(word.as_str(), "cd" | "pushd" | "Set-Location") || (word == "sl" && (powershell || i == 0)) {
             match rest.iter().find(|w| !w.starts_with('-')) {
-                Some(target) => targets.push(target.clone()),
+                Some(target) => targets.push((target.clone(), false)),
                 // A bare `cd` goes home.
-                None if i == 0 => targets.push("~".to_owned()),
+                None if i == 0 => targets.push(("~".to_owned(), false)),
                 None => {}
             }
         } else if matches!(word.as_str(), "-C" | "--chdir" | "--directory") {
-            targets.extend(rest.first().cloned());
+            targets.extend(rest.first().map(|target| (target.clone(), true)));
         } else if let Some(target) = ["--chdir=", "--directory=", "-C"].iter().find_map(|flag| word.strip_prefix(flag)) {
-            targets.push(target.to_owned());
+            targets.push((target.to_owned(), true));
         }
     }
     targets
@@ -1317,14 +1320,16 @@ impl<'a> ShellCheck<'a> {
         // strict. A target only known at run time leaves the folder unknown.
         let mut dirs = vec![cwd.to_path_buf()];
         let mut unknown_dir = false;
+        let mut unknown_for_one = false;
         // Every word of a simple command is looked at, not just the first: a group or keyword
         // (`{ cd x`, `then cd x`), an assignment or a wrapper (`command cd`, `time cd`) may
         // come before the `cd`, and `env -C x`, `git -C x` or `make --directory=x` change
         // folder without one. This errs strict.
-        for target in segments.iter().flat_map(|segment| cd_targets(segment, powershell)) {
+        for (target, by_flag) in segments.iter().flat_map(|segment| cd_targets(segment, powershell)) {
             let target = substitute_known_vars(&target);
             if first_dynamic(&target).is_some() {
-                unknown_dir = true;
+                // A flag moves one program, so `tests/auth.json` elsewhere is still a project file.
+                if by_flag { unknown_for_one = true } else { unknown_dir = true }
                 continue;
             }
             let expanded = crate::path_input::expand_home(&target).unwrap_or_else(|| target.clone().into());
@@ -1405,7 +1410,7 @@ impl<'a> ShellCheck<'a> {
                 let dir_part = prefix.rfind(SEPARATORS).map_or("", |i| &prefix[..=i]);
                 let has_dir = !dir_part.is_empty();
                 let hint = literal_hint(word);
-                if unknown_dir && hint && could_be_credential_name(word) {
+                if (unknown_dir || unknown_for_one) && hint && could_be_credential_name(word) {
                     return Scan::Reaches;
                 }
                 for base in dirs.clone() {
@@ -1419,7 +1424,7 @@ impl<'a> ShellCheck<'a> {
             }
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
-                if unknown_dir && credential_name(&word) {
+                if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word) {
                     return Scan::Reaches;
                 }
                 let glob_at = word.find(['*', '?', '[']);
@@ -1583,8 +1588,11 @@ impl PermissionPolicy {
             for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members().filter_map(PermissionRule::from_allow_json) {
-                policy.allow.push(rule);
+            for rule in global["allow"].members() {
+                match PermissionRule::from_allow_json(rule) {
+                    Some(rule) => policy.allow.push(rule),
+                    None => policy.skipped_allow += 1,
+                }
             }
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
                 policy.ask.push(rule);
@@ -1783,7 +1791,7 @@ impl PermissionPolicy {
 
     pub fn format_summary(&self) -> String {
         format!(
-            "Permissions mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask\n{}",
+            "Permissions mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
             self.mode.as_str(),
             self.classifier_model
                 .as_deref()
@@ -1792,6 +1800,10 @@ impl PermissionPolicy {
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
+            match self.skipped_allow {
+                0 => String::new(),
+                n => format!("\n{n} allow rule{} skipped: use only tool, path, command and reason.", if n == 1 { "" } else { "s" }),
+            },
             self.approvals_text()
         )
     }
@@ -2365,7 +2377,11 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
+            assert!(policy.format_summary().contains("1 allow rule skipped"));
         }
+        std::fs::write(dir.join("permissions.json"), r#"{"mode":"ask","allow":[{"tool":"bash","command":"git *","description":"git"}]}"#).unwrap();
+        let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
+        assert!(matches!(policy.evaluate_static("bash", &json::object! {command:"git status"}), super::PolicyVerdict::Allow { .. }));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

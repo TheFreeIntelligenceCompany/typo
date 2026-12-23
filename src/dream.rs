@@ -402,7 +402,8 @@ fn render(d: &Digest, dir: &Path, limit: usize) -> String {
         lines.push(format!("{} turns ended in an error or were aborted", d.bad_stops));
     }
     section("Where to look first", lines);
-    out
+    // Sessions hold whatever tools printed, so nothing here may drive the terminal.
+    crate::interactive::strip_ansi_and_controls(&out, true)
 }
 
 fn percent(part: usize, whole: usize) -> String {

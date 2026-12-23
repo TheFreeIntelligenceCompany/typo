@@ -58,3 +58,13 @@ fn vault_values_are_hidden_even_where_the_digest_masks_or_clips_them() {
     assert!(!digest.contains("sk-abcd"), "{digest}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn terminal_escapes_recorded_in_a_session_are_not_replayed() {
+    let dir = scratch("escapes");
+    record(&dir.join("s"), NOW, NOW, "bad \u{1b}]0;title\u{7}thing", "no, \u{1b}[2Jstop");
+    let digest = typo(&dir, &["dream", "--since", "all", "--dir", "s"], "");
+    assert!(digest.chars().all(|c| c == '\n' || !c.is_control()), "{digest:?}");
+    assert!(digest.contains("thing"), "{digest}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

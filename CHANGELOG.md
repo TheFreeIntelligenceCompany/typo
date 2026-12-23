@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**
 - **Fixed: `Tab` completing `/us` to `/usr/` on a later line no longer adds a second slash.**
 - **Fixed: a crash when pressing `Alt+Y` after `Tab` completed a yanked file name.**
 - **Fixed (FreePi): a sent message includes the file path of its pasted image.**

@@ -3063,8 +3063,17 @@ impl Editor {
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
             // Dialogs read their own keys, so an Esc that closed one never gets
-            // here. Any other key withdraws the offer.
-            if !matches!(key, Key::Cancel | Key::Release | Key::Resize | Key::Edit(_)) {
+            // here. Any other key withdraws the offer. A pointer that only moves
+            // (and a report with no meaning) is not a key.
+            if !matches!(
+                key,
+                Key::Cancel
+                    | Key::Release
+                    | Key::Resize
+                    | Key::Edit(_)
+                    | Key::Mouse(_)
+                    | Key::Ignore
+            ) {
                 self.withdraw_stop_offer();
             }
             if key == Key::Cancel && self.turn.is_none() && self.escape_agents() != AgentEsc::NoAgents {
@@ -3090,6 +3099,8 @@ impl Editor {
                     | Key::PageDown
                     | Key::Resize
                     | Key::Edit(EditKey::RefreshWidgets)
+                    | Key::Mouse(_)
+                    | Key::Ignore
             ) {
                 preferred = None;
             }
@@ -3102,7 +3113,10 @@ impl Editor {
                 ));
                 index = self.history.len();
             };
-            let pending_jump = if matches!(key, Key::Resize | Key::Edit(EditKey::RefreshWidgets)) {
+            let pending_jump = if matches!(
+                key,
+                Key::Resize | Key::Edit(EditKey::RefreshWidgets) | Key::Mouse(_) | Key::Ignore
+            ) {
                 None
             } else {
                 jump_forward.take()
@@ -4221,6 +4235,68 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(sent.as_deref(), Some("@aéééé"));
+    }
+
+    /// What a fullscreen terminal reads while the pointer moves with no button
+    /// held, and a report the editor has no use for.
+    fn idle_keys() -> [Key; 2] {
+        let motion = crate::terminal::decode_escape_sequence(
+            b"\x1b[<35;5;5M",
+            crate::terminal::Mode::FullscreenEditor,
+        );
+        assert!(matches!(motion, Key::Mouse(_)));
+        [motion, Key::Ignore]
+    }
+
+    /// Run the key loop over decoded keys. Returns what was sent, and whether an
+    /// offer made beforehand still stood once every key had been handled.
+    fn drive(keys: Vec<Key>) -> (Option<String>, bool) {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-mouse-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.stop_agents_offered = Some(std::time::Instant::now());
+        let mut stands = false;
+        let mut keys = keys.into_iter();
+        let sent = editor
+            .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                Ok(keys.next().unwrap_or_else(|| {
+                    stands = editor.stop_agents_offered.is_some();
+                    Key::Eof
+                }))
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        (sent, stands)
+    }
+
+    #[test]
+    fn mouse_motion_keeps_a_pending_jump_and_column() {
+        let text = |text: &str| text.chars().map(Key::Text).collect::<Vec<_>>();
+        for idle in idle_keys() {
+            let mut keys = text("abc");
+            keys.extend([Key::Home, Key::Edit(EditKey::JumpForward), idle]);
+            keys.extend([Key::Text('c'), Key::Text('|'), Key::Enter]);
+            assert_eq!(drive(keys).0.as_deref(), Some("ab|c"));
+
+            let mut keys = text("abcdef");
+            keys.push(Key::Edit(EditKey::Newline));
+            keys.extend(text("x"));
+            keys.push(Key::Edit(EditKey::Newline));
+            keys.extend(text("abcdef"));
+            keys.extend([Key::Up, idle, Key::Up, Key::Text('|'), Key::Enter]);
+            assert_eq!(drive(keys).0.as_deref(), Some("abcdef|\nx\nabcdef"));
+        }
+    }
+
+    #[test]
+    fn mouse_motion_keeps_the_stop_offer() {
+        for idle in idle_keys() {
+            assert!(drive(vec![idle]).1);
+        }
     }
 
     // Pi's word-navigation tests use a large paste between "hello" and "world".

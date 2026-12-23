@@ -677,7 +677,10 @@ impl Panel {
             Act::AskCommit if git.state().working.is_some() => {
                 self.notice = Some((Tone::Warn, "The last commit is still running.".to_owned()));
             }
-            Act::AskCommit => self.dialog = Some(Dialog::Commit { text: String::new() }),
+            Act::AskCommit => {
+                let text = git.state().unsent_message.clone().unwrap_or_default();
+                self.dialog = Some(Dialog::Commit { text });
+            }
         }
         Ok(None)
     }

@@ -51,6 +51,16 @@ with tempfile.TemporaryDirectory() as temp:
         send("\r", "Committed ")
         assert git("log", "-1", "--format=%s").strip() == "q1 fix"
         assert git("show", "--name-only", "--format=", "HEAD").split() == ["one.txt"]
+        # A hook that refuses does not lose the message.
+        hook = work / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True); hook.write_text("#!/bin/sh\necho too long >&2\nexit 1\n"); hook.chmod(0o755)
+        send("c", "Commit all 1 file on main")
+        send("keep me", "keep me")
+        send("\r", "Not committed: too long")
+        send("c", "> keep me")
+        hook.unlink()
+        send("\r", "Committed ")
+        assert git("log", "-1", "--format=%s").strip() == "keep me"
         # MCP: the server connects while the panel is open; turning it off is saved.
         send("5", "tools", "connected")
         send(" ", 'MCP server "tools" is off', "Space turn on")

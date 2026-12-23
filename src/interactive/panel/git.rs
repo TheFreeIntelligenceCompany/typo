@@ -63,6 +63,8 @@ pub(crate) struct State {
     pub working: Option<&'static str>,
     pending: usize,
     pub notice: Option<Line>,
+    /// The message of a commit that did not happen, for the next dialog.
+    pub unsent_message: Option<String>,
 }
 
 pub(crate) enum Job {
@@ -172,6 +174,7 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             let mut state = lock(state);
             state.working = None;
             state.read_at = None;
+            state.unsent_message = result.is_err().then_some(message);
             state.notice = Some(match result {
                 Ok(id) => (Tone::Good, format!("Committed {id}.")),
                 Err(e) => (Tone::Bad, format!("Not committed: {e}")),

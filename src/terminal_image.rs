@@ -1001,6 +1001,14 @@ fn render_image_with(
     options: &ImageRenderOptions,
     protocol: ImageProtocol,
 ) -> Option<RenderedImage> {
+    // The data comes from a tool result and is spliced into an escape sequence:
+    // anything outside the base64 alphabet could end it and start another.
+    if !base64_data
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+    {
+        return None;
+    }
     let max_width = options.max_width_cells.unwrap_or(80.0);
     let size = calculate_image_cell_size(
         image_dimensions,
@@ -1420,6 +1428,21 @@ mod tests {
     use json::JsonValue;
 
     use super::*;
+
+    #[test]
+    fn image_data_that_is_not_base64_never_reaches_the_terminal() {
+        let dimensions = ImageDimensions { width_px: 8.0, height_px: 8.0 };
+        let options = ImageRenderOptions::default();
+        let injected = "iVBOR\x1b\\\x1b]52;c;aGk=\x07";
+        // Long enough to be chunked, with a chunk boundary inside a character.
+        let non_ascii = format!("a{}", "é".repeat(KITTY_CHUNK_SIZE));
+        for protocol in [ImageProtocol::Kitty, ImageProtocol::Iterm2] {
+            for data in [injected, non_ascii.as_str()] {
+                assert!(render_image_with(data, dimensions, &options, protocol).is_none());
+            }
+            assert!(render_image_with("iVBORw0KGgo+/=", dimensions, &options, protocol).is_some());
+        }
+    }
 
     fn text(value: &JsonValue) -> &str {
         value.as_str().unwrap_or_default()

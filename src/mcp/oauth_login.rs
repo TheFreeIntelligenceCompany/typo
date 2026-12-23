@@ -294,6 +294,9 @@ fn wait(
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // macOS and BSD hand down the listener's nonblocking flag, which
+                // would make the read fail before the request arrives.
+                stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_millis(500)))?;
                 if let Ok(Some(url)) = browser_request(&mut stream, redirect, state) {
                     return authorization_response(&url, state);
@@ -645,6 +648,38 @@ mod tests {
         assert_eq!(next["tokens"]["scope"], "offline_access read write");
         assert_eq!(next["clientInformation"]["client_id"], "registered");
         assert_eq!(next["discovery"], prior["discovery"]);
+    }
+
+    #[test]
+    fn callback_waits_for_a_request_that_arrives_after_the_connection() {
+        let (listener, redirect) = callback(&object! {}, &Value::Null).unwrap();
+        let port = redirect.port().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let url = Url::parse("https://issuer.example/authorize").unwrap();
+        let (code, _) = wait(
+            listener,
+            &redirect,
+            "right",
+            Duration::from_secs(5),
+            None,
+            ("docs", &url),
+            |_| {
+                thread::spawn(move || {
+                    use std::io::Read;
+                    // A browser preconnect: the request follows later.
+                    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    thread::sleep(Duration::from_millis(200));
+                    let mut response = String::new();
+                    let _ = stream.write_all(b"GET /callback?state=right&code=ok HTTP/1.1\r\n\r\n");
+                    let _ = stream.read_to_string(&mut response);
+                    let _ = tx.send(response);
+                });
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(code, "ok");
+        assert!(rx.recv().unwrap().starts_with("HTTP/1.1 200 OK"));
     }
 
     #[test]

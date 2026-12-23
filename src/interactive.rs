@@ -1962,9 +1962,13 @@ fn command(
                 "off" | "exit" | "stop" | "quit" | "default"
             ) {
                 agent_command(agent, "off", args, fullscreen, sink)?;
+            } else if agent.connection.is_none() {
+                // The coach is a model: without one the switch would only look like nothing happened.
+                let step = if has_models(agent) { "/model to choose one" } else { "/login to connect one" };
+                emit_notice(fullscreen, format!("The tour needs a model. Type {step}, then /tutorial."));
             } else {
                 agent_command(agent, "tutorial", args, fullscreen, sink)?;
-                if agent.connection.is_some() {
+                {
                     let kickoff = if trimmed.is_empty() {
                         "Start the Typo interactive tutorial and show me the track menu."
                             .to_owned()
@@ -4505,7 +4509,8 @@ pub fn run(
                     ))
                 )
             });
-            if resume.is_some() || !marker.exists() {
+            // The tour needs a model, so it is not offered before there is one.
+            if resume.is_some() || (!marker.exists() && agent.connection.is_some()) {
                 if let Some(parent) = marker.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }

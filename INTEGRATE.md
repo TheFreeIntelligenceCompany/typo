@@ -24,4 +24,14 @@ open items yourself. Then do any findings listed under "From the last first-time
 Keep the decisions listed in the pull request. If nothing is new since the last run, change nothing and say so.
 
 ## From the last first-time users
-(Added when their reports are in.)
+1. After the user denies a call, the model refuses a later, new request ("I'm instructed not to retry denied tool calls").
+   Reword what the model is told: "The user denied this call. Do not retry it or work around it on your own. If the user
+   asks for it again, make the call; they will be asked again."
+2. A denied write reads `● Write b.txt`, a denied command `● Bash ls · denied`. Mark every denied call `· denied`.
+3. `/ask` finds `tasks` but not `/permissions`. Make "ask" find it, described by what it does: choose when Typo asks first.
+4. The trust question's footer says `Enter save` on "Don't trust this time". Use `Enter choose`.
+5. "Allow write to nums.txt?" does not say whether the file is new or replaced. Say it, with the number of lines.
+6. In the regular and the fullscreen view: approve a write and deny an `ls` from the same step. The header
+   `● Write nums.txt` shows twice, the second above its result, which reads as two writes. The repeat is on purpose, so a
+   result never lands under another call. Make it clear it is the same call, for example `● Write nums.txt · result`,
+   the same way everywhere it happens. Keep the test `a_result_never_lands_under_another_call`.

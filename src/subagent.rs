@@ -334,7 +334,7 @@ fn subagent_definition() -> Value {
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
                     }
                 }
             }

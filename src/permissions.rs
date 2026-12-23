@@ -45,10 +45,11 @@ pub enum PermissionMode {
 
 /// `/permissions` arguments with their descriptions: the manual and the slash
 /// completions both read this table.
-pub(crate) const PERMISSION_ARGS: [(&str, &str); 7] = [
+pub(crate) const PERMISSION_ARGS: [(&str, &str); 8] = [
     ("status", "Show the mode and rules"),
     ("reload", "Reread rules, return to the configured mode"),
     ("save", "Keep the current mode for future runs"),
+    ("forget", "<tool> — Ask again for a tool you allowed for this session"),
     ("unrestricted", "run every tool unless a deny rule matches"),
     ("ask", "ask before any tool that isn't read-only, unless an allow rule matches"),
     ("auto", "a classifier approves low-risk calls and asks about the rest"),
@@ -59,7 +60,7 @@ pub(crate) const PERMISSION_ARGS: [(&str, &str); 7] = [
 /// so the notice wraps at sentence boundaries only.
 pub(crate) fn mode_manual() -> String {
     let mut text = String::from("Change the mode until typo exits (it carries over /new and /resume) with /permissions <mode>:");
-    for (mode, desc) in &PERMISSION_ARGS[3..] {
+    for (mode, desc) in &PERMISSION_ARGS[4..] {
         text.push_str(&format!("\n  {mode:<13} {desc}"));
     }
     text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.");
@@ -1916,6 +1917,48 @@ pub(crate) fn prompt_child_approval(
     approval(Some(agent), tool_name, arguments, reason, stopped)
 }
 
+/// Questions waiting for the panel to let them through, in the order they were asked.
+static WAITING: std::sync::Mutex<Vec<(u64, String)>> = std::sync::Mutex::new(Vec::new());
+static PANEL_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ANSWER_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct Waiting(u64);
+impl Waiting {
+    fn new(question: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        WAITING.lock().unwrap_or_else(|e| e.into_inner()).push((id, question.to_owned()));
+        Self(id)
+    }
+}
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.retain(|(id, _)| *id != self.0);
+        // An answer meant for this question must not open a later one.
+        if waiting.is_empty() {
+            ANSWER_NEXT.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+pub(crate) fn waiting_questions() -> Vec<(u64, String)> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// While the panel is open a question waits, so a key meant for the panel never answers it.
+pub(crate) fn hold_questions(hold: bool) {
+    PANEL_OPEN.store(hold, std::sync::atomic::Ordering::SeqCst);
+    ANSWER_NEXT.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Ask the question that has waited longest now, on top of the panel.
+pub(crate) fn answer_next_question() {
+    if !waiting_questions().is_empty() {
+        ANSWER_NEXT.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[cfg(any(unix, windows))]
 fn approval(
     agent: Option<&str>,
@@ -1924,25 +1967,32 @@ fn approval(
     reason: &str,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let question = approval_question(tool_name, arguments);
+    let title = match agent {
+        Some(agent) => format!("{agent} asks. {question}"),
+        None => question,
+    };
     // Agents run side by side; their questions are asked one at a time.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let waiting = Waiting::new(&title);
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // Another dialog or menu has the keyboard: wait for it to close, or for the panel
+    // to let this question through.
+    while (PANEL_OPEN.load(SeqCst) || agent.is_some() && crate::working_indicator::open_dialogs() > 0)
+        && !ANSWER_NEXT.swap(false, SeqCst)
+        && !stopped()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(waiting);
     if agent.is_some() {
-        // Another dialog or menu has the keyboard: wait for it to close.
-        while crate::working_indicator::open_dialogs() > 0 && !stopped() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
         crate::terminal::ParentTerminal::adopt_editor();
     }
     // An agent stopped while its question waited in line is not asked about.
     if stopped() {
         return Ok(PromptChoice::Deny);
     }
-    let question = approval_question(tool_name, arguments);
-    let title = match agent {
-        Some(agent) => format!("{agent} asks. {question}"),
-        None => question,
-    };
     // The preview goes first: a short terminal cuts the message from the
     // bottom, and the user must always see what they are approving.
     let reason = reason.replace('`', "");

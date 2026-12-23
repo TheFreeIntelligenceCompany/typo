@@ -26,6 +26,8 @@ mod startup;
 pub(crate) mod tool_rows;
 pub(crate) mod transcript;
 #[cfg(any(unix, windows))]
+pub(crate) mod panel;
+#[cfg(any(unix, windows))]
 pub(crate) mod tasks;
 #[cfg(any(unix, windows))]
 mod tree;
@@ -1633,16 +1635,19 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
         #[cfg(any(unix, windows))]
-        "/tasks" | "/subagents" => {
-            if let Some(filter) = tasks::TaskFilter::from_arg(arg) {
-                tasks::run(agent, filter)?;
-            } else {
-                emit_notice(
-                    fullscreen,
-                    crate::canvas::warning("Usage: /tasks [all|running|done|peers]"),
-                );
-            }
-        }
+        "/panel" | "/tasks" | "/subagents" | "/peers" if let Some(target) = panel::parse(line) => match target {
+            Ok((section, filter)) => panel::idle(agent, sink, section, filter, |agent, line| {
+                if let Some(args) = crate::mcp::command_arguments(line) {
+                    return match agent.mcp_command(args, sink)? {
+                        Some(("error", text)) => Err(text.into()),
+                        said => Ok(said.map(|(_, text)| text).unwrap_or_default()),
+                    };
+                }
+                command(line, agent, startup_args, decisions, true, sink)?;
+                Ok(PENDING_NOTICES.with(|q| std::mem::take(&mut *q.borrow_mut())).join("\n").trim().to_owned())
+            })?,
+            Err(usage) => emit_notice(fullscreen, crate::canvas::warning(usage)),
+        },
         #[cfg(any(unix, windows))]
         "/peers" => {
             let _ = tasks::peers_command(agent, arg, fullscreen)?;
@@ -1700,6 +1705,11 @@ fn command(
         }
         "/agent" | "/mode" => {
             agent_command(agent, arg, args, fullscreen, sink)?;
+        }
+        "/card" => {
+            if !crate::crew::show_next()? {
+                emit_notice(fullscreen, "The card needs a larger window, about 80 by 24.");
+            }
         }
         "/tutorial" => {
             let trimmed = arg.trim();
@@ -2030,13 +2040,7 @@ fn command(
             #[cfg(any(unix, windows))]
             if trimmed.is_empty() {
                 // `status` keeps the rules and the manual as text.
-                use crate::permissions::PermissionMode;
-                let modes = [
-                    (PermissionMode::Unrestricted, "Run everything without asking"),
-                    (PermissionMode::Ask, "Ask before edits and commands"),
-                    (PermissionMode::Auto, "Ask only when it looks risky"),
-                    (PermissionMode::ReadOnly, "Look only: no edits, no commands"),
-                ];
+                let modes = panel::permissions::MODES.map(|mode| (mode, panel::permissions::sentence(mode)));
                 let labels: Vec<_> = modes
                     .iter()
                     .map(|(mode, what)| {
@@ -2105,6 +2109,16 @@ fn command(
                     msg.push_str(&format!("\nThis run's --permission-mode `{flag}` still applies on /permissions reload."));
                 }
                 emit_notice(fullscreen, msg);
+            } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {
+                let known = agent.permissions.session_allowed_tools.remove(tool);
+                emit_notice(
+                    fullscreen,
+                    if known {
+                        format!("Typo asks again before it uses {tool}.")
+                    } else {
+                        format!("{tool} was not allowed for this session.")
+                    },
+                );
             } else if let Some(mode) = crate::permissions::PermissionMode::parse(trimmed) {
                 agent.permissions.mode = mode;
                 emit_notice(
@@ -2113,7 +2127,7 @@ fn command(
                 );
             } else {
                 return Err(format!(
-                    "Unknown /permissions argument `{trimmed}`. Use `status`, `reload`, `save`, `unrestricted`, `ask`, `auto`, or `read-only`."
+                    "Unknown /permissions argument `{trimmed}`. Use `status`, `reload`, `save`, `forget <tool>`, `unrestricted`, `ask`, `auto`, or `read-only`."
                 )
                 .into());
             }
@@ -3387,6 +3401,7 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "scoped-models"
             | "status"
             | "usage"
+            | "panel"
             | "tasks"
             | "subagents"
             | "peers"
@@ -3428,13 +3443,8 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
         return None;
     }
     match bare.to_ascii_lowercase().as_str() {
-        "tasks" | "subagents" => {
-            if tasks::TaskFilter::from_arg(arg).is_none() {
-                Some("Usage: /tasks [all|running|done|peers]".to_owned())
-            } else {
-                None
-            }
-        }
+        #[cfg(any(unix, windows))]
+        "panel" | "tasks" | "subagents" => panel::parse(trimmed)?.err().map(str::to_owned),
         "peers" => {
             let low = arg.to_ascii_lowercase();
             if matches!(low.as_str(), "on" | "enable" | "off" | "disable" | "ui" | "open") {
@@ -3502,7 +3512,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
     row(&mut out, "/login, /logout", "Connect a provider, or sign out");
     row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
-    row(&mut out, "/theme [name]", "Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
     section(&mut out, "Sessions, Agents & Peers");
     row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
@@ -3520,6 +3530,7 @@ fn slash_help_text() -> String {
     if freepi::byo_enabled() {
         row(&mut out, "/connect, /disconnect", "Add or remove a personal provider key");
     }
+    row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
     row(&mut out, "/tasks, /workflow", "Watch and control agents (/subagents) or savable workflows (/wf)");
     row(&mut out, "/shells, /jobs", "Inspect, tail or stop background shell tasks");
     row(&mut out, "/drive", "Set up Agent Drive or list files and manage recovery");
@@ -3555,7 +3566,43 @@ fn slash_help_text() -> String {
     out.trim_end().to_owned()
 }
 
+/// The top of the Freepi themes. It stays the same once the conversation starts, and leaves
+/// the folder and model to the footer.
+fn crew_header(agent: &Agent) -> String {
+    use crate::canvas::{accent, bold_accent, muted, warning};
+    let (cols, height) = terminal_dimensions();
+    let next = if agent.connection.is_some() {
+        let help = format!("{} {}", accent("/help"), muted("for commands"));
+        let plan = format!("{} {}", accent("/plan"), muted("to plan first"));
+        let panel = format!("{} {}", accent("/panel"), muted("to see everything"));
+        match cols {
+            ..50 => help,
+            50..90 => format!("{plan}   {help}"),
+            _ => format!("{plan}   {panel}   {help}"),
+        }
+    } else if has_models(agent) {
+        warning("Type /model to choose a model.")
+    } else {
+        warning("Type /login to connect a provider.")
+    };
+    let name = format!("\x1b[1mTypo\x1b[22m by {} {}", bold_accent("Freepi"), muted(env!("CARGO_PKG_VERSION")));
+    let mut rows = if cols < 62 || height < 18 { Vec::new() } else { crate::crew::logo(agent.settings.fullscreen) };
+    if rows.is_empty() {
+        return format!("\n  {}  {name}\n      {next}\n", bold_accent("›π"));
+    }
+    // The first row may hold an image, which cannot share it with text.
+    rows.resize(rows.len().max(4), String::new());
+    for (row, line) in rows[1..].iter_mut().zip([&name, &next]) {
+        let gap = crate::crew::LOGO_WIDTH + 3 - crate::width::visible_width(row).min(crate::crew::LOGO_WIDTH);
+        row.push_str(&format!("{}{line}", " ".repeat(gap)));
+    }
+    format!("\n{}\n", rows.iter().map(|row| format!("  {row}")).collect::<Vec<_>>().join("\n"))
+}
+
 fn builtin_header(agent: &Agent) -> String {
+    if crate::crew::enabled() {
+        return crew_header(agent);
+    }
     let md = markdown::Markdown::for_agent(agent);
     let cols = terminal_width();
     if cols < 52 {
@@ -3632,7 +3679,7 @@ fn builtin_header(agent: &Agent) -> String {
         ("/tutorial", "tour"),
         ("@", "files"),
         ("!", "shell"),
-        ("/tasks", "agents"),
+        ("/panel", "control"),
         ("/provider", "manage"),
         ("/theme", "colors"),
     ] {
@@ -4077,6 +4124,12 @@ pub fn run(
         editor.set_border_color(crate::canvas::border_pair());
     }
     #[cfg(any(unix, windows))]
+    if fullscreen && prompts.is_empty() && !agent.has_conversation_turns() {
+        // Loads the theme colours the card asks about.
+        markdown::Markdown::for_agent(&agent);
+        crate::crew::show_release()?;
+    }
+    #[cfg(any(unix, windows))]
     populate_history(&mut editor, &agent);
     #[cfg(any(unix, windows))]
     if fullscreen {
@@ -4308,6 +4361,15 @@ pub fn run(
             }
             crate::freepi::rooms::stop();
             crate::freepi::recap::shutdown(false);
+        }
+        // The panel was open when a turn or a scheduled prompt took over: go back to it.
+        #[cfg(any(unix, windows))]
+        if pending_commands.is_empty()
+            && initial.len() == 0
+            && panel::kept()
+            && !agent.crons.lock().unwrap().has_due(crate::session::millis())
+        {
+            pending_commands.push_back("/panel".to_owned());
         }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let line = match initial_prompt {
@@ -4818,6 +4880,7 @@ pub fn run(
                                         | "/thinking"
                                         | "/resume"
                                         | "/tree"
+                                        | "/panel"
                                         | "/tasks"
                                         | "/subagents"
                                         | "/shells"
@@ -4825,6 +4888,7 @@ pub fn run(
                                         | "/agent"
                                         | "/mode"
                                         | "/tutorial"
+                                    | "/card"
                                         | "/fork"
                                         | "/clone"
                                         | "/import"
@@ -4923,6 +4987,7 @@ pub fn run(
                                     | "/dream"
                                     | "/resume"
                                     | "/tree"
+                                    | "/panel"
                                     | "/tasks"
                                     | "/subagents"
                                     | "/shells"
@@ -4930,6 +4995,7 @@ pub fn run(
                                     | "/agent"
                                     | "/mode"
                                     | "/tutorial"
+                                    | "/card"
                                     | "/fork"
                                     | "/import"
                                     | "/trust"
@@ -4965,6 +5031,7 @@ pub fn run(
                                 | "connect" | "disconnect" | "d"
                                 | "llama"
                                 | "help"
+                                | "panel"
                                 | "provider"
                                 | "setup"
                                 | "login"
@@ -5229,6 +5296,8 @@ pub fn run(
             } else {
                 e.to_string()
             };
+            #[cfg(any(unix, windows))]
+            panel::tell_kept("The turn stopped with an error. Esc shows it in the chat.");
             let lower = error.to_ascii_lowercase();
             let next_step = if [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
                 None

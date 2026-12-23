@@ -216,8 +216,8 @@ fn finished_notice(done: usize, failed: usize) -> Option<String> {
     };
     match done {
         0 => None,
-        1 => Some(format!("Agent finished{failed} · /tasks to read its work")),
-        _ => Some(format!("All {done} agents finished{failed} · /tasks to read their work")),
+        1 => Some(format!("Agent finished{failed} · /panel to read its work")),
+        _ => Some(format!("All {done} agents finished{failed} · /panel to read their work")),
     }
 }
 
@@ -4691,11 +4691,11 @@ mod tests {
         assert_eq!(super::finished_notice(0, 0), None);
         assert_eq!(
             super::finished_notice(4, 0).unwrap(),
-            "All 4 agents finished · /tasks to read their work"
+            "All 4 agents finished · /panel to read their work"
         );
         assert_eq!(
             super::finished_notice(1, 1).unwrap(),
-            "Agent finished (1 failed) · /tasks to read its work"
+            "Agent finished (1 failed) · /panel to read its work"
         );
     }
 

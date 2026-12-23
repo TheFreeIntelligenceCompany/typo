@@ -10,7 +10,8 @@ use unicode_width::UnicodeWidthStr;
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
-    ("theme", "<name> — Choose color mode (obsidian, ember, nord, paper, system)"),
+    ("card", "Show a Freepi card"),
+    ("theme", "<name> — Choose color mode (obsidian, freepi, freepi-day, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),
     ("hive", "[take|kick USER|end] — Host or manage a shared FreePi session"),
@@ -60,6 +61,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
+    ("panel", "[section] — See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)"),
     ("tasks", "Watch, message and stop agents"),
     ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
@@ -386,6 +388,12 @@ impl Catalog {
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                "panel" => ranked(
+                    crate::interactive::panel::Section::ALL.map(|s| (s.name().to_lowercase(), s.about())),
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id.as_str(), label: id.as_str(), description: desc},
                 ),
                 "permissions" => ranked(
                     crate::permissions::PERMISSION_ARGS,

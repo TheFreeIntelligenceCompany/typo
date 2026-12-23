@@ -19,6 +19,8 @@ pub(crate) mod search;
 pub(crate) mod server;
 pub(crate) use registry::CatalogPublisher;
 pub use registry::Registry;
+#[cfg(any(unix, windows))]
+pub(crate) use registry::ServerView;
 mod stdio;
 use crate::{Error, resources as config_resources};
 use json::JsonValue as Value;
@@ -30,7 +32,7 @@ pub(crate) fn command_arguments(text: &str) -> Option<&str> {
 }
 
 pub(crate) const COMMAND_USAGE: &str =
-    "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server]";
+    "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server], /mcp enable <server>, /mcp disable <server>";
 
 pub(crate) fn command_metadata() -> Value {
     json::object! {name:"mcp",description:"Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",

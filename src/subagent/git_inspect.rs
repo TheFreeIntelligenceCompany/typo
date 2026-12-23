@@ -38,7 +38,7 @@ pub(crate) fn definition() -> Value {
     }
 }
 
-struct Git {
+pub(crate) struct Git {
     cwd: PathBuf,
     /// `filter.*` keys to blank out: a clean filter runs while git compares the working tree.
     filters: Vec<String>,
@@ -85,7 +85,7 @@ impl Git {
         cmd
     }
 
-    fn run(&self, args: &[&str], limit: usize) -> Result<String, Error> {
+    pub(crate) fn run(&self, args: &[&str], limit: usize) -> Result<String, Error> {
         let mut cmd = self.command();
         cmd.args(args);
         let out = crate::proc::capture(cmd, "", TIMEOUT, limit)
@@ -96,7 +96,13 @@ impl Git {
         Ok(out.stdout)
     }
 
-    fn open(cwd: &Path) -> Result<(Self, PathBuf), Error> {
+    /// Run from the top of the repository, where the paths git prints are valid.
+    pub(crate) fn at_root(cwd: &Path) -> Result<(Self, PathBuf), Error> {
+        let (git, root) = Self::open(cwd)?;
+        Ok((Self { cwd: root.clone(), ..git }, root))
+    }
+
+    pub(crate) fn open(cwd: &Path) -> Result<(Self, PathBuf), Error> {
         let mut git = Self { cwd: cwd.to_path_buf(), filters: Vec::new() };
         let root = git.run(&["rev-parse", "--show-toplevel"], MAX_BYTES)?;
         let mut cmd = git.command();
@@ -112,7 +118,7 @@ impl Git {
     }
 
     /// Resolve to a commit id, so a revision can neither be an option nor name a file's blob.
-    fn commit(&self, revision: &str) -> Result<String, Error> {
+    pub(crate) fn commit(&self, revision: &str) -> Result<String, Error> {
         let invalid = || Error::from(format!("Not a commit: {revision}"));
         if revision.starts_with('-') || revision.contains(':') {
             return Err(invalid());

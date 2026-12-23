@@ -537,6 +537,18 @@ pub fn reset_image_lifecycle() {
     *lock(&IMAGE_LIFECYCLE) = ImageLifecycle::default();
 }
 
+static UPLOADS_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Entering the alternate screen makes the terminal drop the images it held.
+pub(crate) fn uploads_lost() {
+    UPLOADS_LOST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Changes each time uploaded images were lost.
+pub(crate) fn uploads_epoch() -> u64 {
+    UPLOADS_LOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn data_hash(data: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     data.hash(&mut hasher);

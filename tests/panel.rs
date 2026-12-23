@@ -1,0 +1,99 @@
+#![cfg(unix)]
+//! `/panel` in a real terminal: the real program, a real git repository and a real MCP server.
+
+use std::process::Command;
+
+const SCRIPT: &str = r##"
+import fcntl, json, os, pathlib, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+exe = sys.argv[1]
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian"}')
+    (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"tools": {"command": exe, "args": ["mcp", "serve"]}}}))
+    skill = agent / "skills" / "greet"; skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: greet\ndescription: Say hello politely.\n---\nBe kind.\n")
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    git = lambda *a: subprocess.run(["git", *a], cwd=work, env=env, check=True, capture_output=True, text=True).stdout
+    git("init", "-q", "-b", "main"); git("config", "user.name", "A"); git("config", "user.email", "a@example.com")
+    (work / "one.txt").write_text("one\n"); git("add", "."); git("commit", "-qm", "first")
+    (work / "one.txt").write_text("two\n"); (work / "x\x1b[31mred.txt").write_text("new\n")
+    m, s = pty.openpty()
+    fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+    p = subprocess.Popen([exe, "panel", "--approve", "--offline", "--no-session"], stdin=s, stdout=s, stderr=s, env=env, cwd=work, preexec_fn=os.setsid, close_fds=True)
+    os.close(s)
+    buf, asked = bytearray(), set()
+    answers = {b"\x1b[?u": b"\x1b[?7u\x1b[?1;2c", b"\x1b]10;?": b"\x1b]10;rgb:ecea/e4e4/e4e4\x1b\\", b"\x1b]11;?": b"\x1b]11;rgb:0000/0000/0000\x1b\\"}
+    plain = lambda: re.sub(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))", "", buf.decode("utf8", "replace"))
+    def wait(*needles, timeout=20):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if all(n in plain() for n in needles): return
+            if select.select([m], [], [], 0.05)[0]:
+                buf.extend(os.read(m, 65536))
+                for q, a in answers.items():
+                    if q in buf and q not in asked: asked.add(q); os.write(m, a)
+        raise AssertionError(f"no {needles} in {plain()[-3000:]}")
+    def send(keys, *needles):
+        buf.clear(); os.write(m, keys if isinstance(keys, bytes) else keys.encode()); wait(*needles)
+    def click(x, y): return f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m"
+    try:
+        # `typo panel` starts on Now.
+        wait("1 Now", "Nothing is running", "2 files changed", "Esc chat")
+        # Changes: the diff, then stage and commit exactly one file.
+        send("3", "one.txt", "-one", "+two", "Space stage")
+        assert "\x1b[31mred" not in buf.decode("utf8", "replace"), "a file name must not colour the screen"
+        send(" ", "In the next commit", "C commit 1")
+        send("c", "Commit 1 file on main")
+        # Letters that are keys elsewhere are text here.
+        send("q1 fix", "q1 fix")
+        send("\r", "Committed ")
+        assert git("log", "-1", "--format=%s").strip() == "q1 fix"
+        assert git("show", "--name-only", "--format=", "HEAD").split() == ["one.txt"]
+        # MCP: the server connects while the panel is open; turning it off is saved.
+        send("5", "tools", "connected")
+        send(" ", 'MCP server "tools" is off', "Space turn on")
+        assert json.loads((agent / "mcp.json").read_text())["mcpServers"]["tools"]["enabled"] is False
+        # Permissions, by mouse: open the tab, pick the third mode, click it again to use it.
+        tabs = " 1 Now  2 Agents  3 Changes  4 Schedule  5 MCP  6 Skills  7 Permissions "
+        send(click(tabs.index("Permissions") + 4, 1), "What may Typo do without asking?", "S keep")
+        send(click(10, 6), "Enter use this")
+        send(click(10, 6), "Permission mode: ask")
+        # A skill goes into the chat.
+        send("6", "greet", "Be kind.")
+        send("u", "/skill:greet")
+        send(b"\x15", "ask mode")
+        # Ctrl+R keeps a draft, and Esc gives it back.
+        send("half a thought", "half a thought")
+        send(b"\x12", "Nothing is running")
+        # A small window says so and recovers.
+        fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 7, 30, 0, 0)); send("", "larger")
+        fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0)); send("", "This session")
+        send(b"\x1b", "half a thought")
+        os.write(m, b"\x15"); send("/panel schedule \r", "Nothing is scheduled.")
+        send("q", "ask mode")
+        os.write(m, b"/exit \r")
+        end = time.monotonic() + 8
+        while p.poll() is None and time.monotonic() < end:
+            if select.select([m], [], [], 0.05)[0]:
+                try: os.read(m, 65536)
+                except OSError: break
+        assert p.wait(timeout=3) == 0
+    finally:
+        if p.poll() is None: p.kill(); p.wait()
+        os.close(m)
+"##;
+
+#[test]
+fn panel_shows_and_controls_a_real_session() {
+    let out = Command::new("python3").args(["-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn panel_command_checks_its_section_and_needs_a_terminal() {
+    let out = Command::new(env!("CARGO_BIN_EXE_typo")).arg("panel").stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+}

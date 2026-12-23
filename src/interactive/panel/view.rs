@@ -1,0 +1,367 @@
+//! Drawing for `/panel`: turns plain data into one screen and the areas that can be
+//! clicked. Nothing here reads state or touches the terminal.
+//!
+//! Sections hand over plain text with a [`Tone`]. Control characters are removed and
+//! colour is added here only, so a file name or tool output can never style the screen.
+
+use crate::terminal::Key;
+use crate::width::visible_width;
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tone {
+    #[default]
+    Plain,
+    Dim,
+    Good,
+    Warn,
+    Bad,
+    Head,
+}
+
+impl Tone {
+    pub(crate) fn paint(self, text: &str) -> String {
+        match self {
+            Self::Plain => text.to_owned(),
+            Self::Dim => crate::canvas::muted(text),
+            Self::Good => crate::canvas::success(text),
+            Self::Warn => crate::canvas::warning(text),
+            Self::Bad => crate::canvas::error(text),
+            Self::Head => crate::canvas::bold_accent(text),
+        }
+    }
+}
+
+/// One line of a detail pane; it is wrapped to the pane.
+pub(crate) type Line = (Tone, String);
+
+pub(crate) fn plain(text: impl Into<String>) -> Line {
+    (Tone::Plain, text.into())
+}
+
+pub(crate) fn head(text: impl Into<String>) -> Line {
+    (Tone::Head, text.into())
+}
+
+pub(crate) fn dim(text: impl Into<String>) -> Line {
+    (Tone::Dim, text.into())
+}
+
+/// One row of a section's list. `id` is what a selection holds on to.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Item {
+    pub id: String,
+    pub group: &'static str,
+    pub mark: (Tone, &'static str),
+    pub title: String,
+    pub note: (Tone, String),
+    pub actions: Vec<super::Action>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum Target {
+    Section(super::Section),
+    Row(usize),
+    Agent(crate::interactive::tasks::Click),
+    Key(Key),
+}
+
+#[derive(Clone)]
+pub(crate) struct Hit {
+    pub y: usize,
+    pub x: Range<usize>,
+    pub target: Target,
+}
+
+/// What a section puts between the header and the hints. Columns start at 0.
+#[derive(Default)]
+pub(crate) struct Body {
+    pub rows: Vec<String>,
+    pub hits: Vec<Hit>,
+    pub keys: Vec<(String, u8)>,
+    pub max_scroll: usize,
+}
+
+pub(crate) struct List<'a> {
+    pub items: &'a [Item],
+    pub selected: usize,
+    pub detail: &'a [Line],
+    /// Only the detail, over the whole width.
+    pub full: bool,
+    pub scroll: usize,
+    /// Said instead of a list when there is nothing to list.
+    pub empty: &'a [Line],
+}
+
+/// Two panes from this width, stacked below it.
+const WIDE: usize = 100;
+
+fn clean(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, false)
+}
+
+fn fit(text: &str, width: usize) -> String {
+    let text = crate::session_picker::clipped_ellipsis(text, width);
+    let pad = width.saturating_sub(visible_width(&text));
+    format!("{text}{}", " ".repeat(pad))
+}
+
+fn fit_styled(text: &str, width: usize) -> String {
+    if visible_width(text) > width {
+        return crate::footer::truncate(text, width, "…");
+    }
+    format!("{text}{}", " ".repeat(width - visible_width(text)))
+}
+
+pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
+    lines
+        .iter()
+        .flat_map(|(tone, text)| {
+            let text = crate::interactive::strip_ansi_and_controls(&text.replace('\t', "    "), false);
+            if text.trim().is_empty() {
+                return vec![String::new()];
+            }
+            // Code keeps its spacing when it fits.
+            if visible_width(&text) <= width {
+                return vec![tone.paint(&text)];
+            }
+            let indent = " ".repeat((text.len() - text.trim_start().len()).min(width / 3));
+            crate::session_picker::wrap_with_hang(text.trim_start(), &indent, &indent, width.max(8))
+                .iter()
+                .map(|l| tone.paint(l))
+                .collect()
+        })
+        .collect()
+}
+
+fn item_row(item: &Item, selected: bool, width: usize) -> String {
+    let title = clean(&item.title);
+    // The title comes first; a note always keeps a third of the row.
+    let room = width.saturating_sub(6 + visible_width(&title)).max(width / 3);
+    let note = crate::session_picker::clipped_ellipsis(&clean(&item.note.1), room);
+    let note_w = visible_width(&note);
+    let title = fit(&title, width.saturating_sub(5 + note_w).max(4));
+    let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
+    if selected {
+        crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
+    } else {
+        fit_styled(&format!("  {} {title} {}", item.mark.0.paint(mark), item.note.0.paint(&note)), width)
+    }
+}
+
+/// The list with its group headings, cut to `height` around the selection.
+fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<usize>)> {
+    let mut rows: Vec<(String, Option<usize>)> = Vec::new();
+    let mut group = "";
+    for (i, item) in list.items.iter().enumerate() {
+        if item.group != group {
+            group = item.group;
+            if !rows.is_empty() {
+                rows.push((String::new(), None));
+            }
+            rows.push((Tone::Head.paint(group), None));
+        }
+        rows.push((item_row(item, i == list.selected, width), Some(i)));
+    }
+    if rows.len() <= height || height < 2 {
+        rows.truncate(height);
+        return rows;
+    }
+    let at = rows.iter().position(|(_, i)| *i == Some(list.selected)).unwrap_or(0);
+    let room = height - 1;
+    let start = at.saturating_sub(room / 2).min(rows.len() - room);
+    let hidden = rows.iter().enumerate().filter(|(y, (_, i))| i.is_some() && !(start..start + room).contains(y)).count();
+    let mut shown: Vec<_> = rows.drain(start..start + room).collect();
+    shown.push((Tone::Dim.paint(&format!("    {hidden} more (↑↓)")), None));
+    shown
+}
+
+/// Lines cut to `height`, saying how much is left. Returns how far they scroll.
+fn scrolled(lines: Vec<String>, scroll: usize, height: usize) -> (Vec<String>, usize) {
+    if lines.len() <= height || height < 2 {
+        return (lines.into_iter().take(height).collect(), 0);
+    }
+    let room = height - 1;
+    let max = lines.len() - room;
+    let top = scroll.min(max);
+    let mut shown: Vec<String> = lines.into_iter().skip(top).take(room).collect();
+    shown.push(Tone::Dim.paint(&if top < max { format!("↓ {} more · PgDn", max - top) } else { "End · PgUp".to_owned() }));
+    (shown, max)
+}
+
+pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
+    let mut body = Body::default();
+    let Some(item) = list.items.get(list.selected) else {
+        body.rows = wrap(list.empty, width);
+        body.rows.truncate(height);
+        return body;
+    };
+    let title = |w: usize| {
+        let note = clean(&item.note.1);
+        let title = clean(&item.title);
+        if note.is_empty() || visible_width(&title) + visible_width(&note) + 3 > w {
+            return Tone::Head.paint(&crate::session_picker::clipped_ellipsis(&title, w));
+        }
+        format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))
+    };
+    let pane = |w: usize, h: usize| {
+        let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(2));
+        let mut rows = vec![title(w), String::new()];
+        rows.extend(lines);
+        rows.truncate(h);
+        (rows, max)
+    };
+    let row_hits = |rows: &[(String, Option<usize>)], w: usize| {
+        rows.iter()
+            .enumerate()
+            .filter_map(|(y, (_, i))| i.map(|i| Hit { y, x: 0..w, target: Target::Row(i) }))
+            .collect::<Vec<_>>()
+    };
+    if list.full {
+        (body.rows, body.max_scroll) = pane(width, height);
+    } else if width + 2 >= WIDE {
+        let left = (width * 45 / 100).min(70);
+        let right = width - left - 3;
+        let rows = list_rows(list, left, height);
+        body.hits = row_hits(&rows, left);
+        let (side, max) = pane(right, height);
+        body.max_scroll = max;
+        let bar = Tone::Dim.paint("│");
+        body.rows = (0..height)
+            .map(|y| {
+                let l = fit_styled(rows.get(y).map_or("", |(t, _)| t.as_str()), left);
+                format!("{l} {bar} {}", side.get(y).map_or("", String::as_str))
+            })
+            .collect();
+    } else {
+        // Room for the whole list when it is short, and always some for the detail.
+        let list_h = (height * 3 / 5).max(3).min(height);
+        let rows = list_rows(list, width, list_h);
+        body.hits = row_hits(&rows, width);
+        body.rows = rows.into_iter().map(|(t, _)| t).collect();
+        let left = height.saturating_sub(body.rows.len() + 1);
+        if left >= 3 {
+            body.rows.push(Tone::Dim.paint(&"─".repeat(width)));
+            let (side, max) = pane(width, left);
+            body.rows.extend(side);
+            body.max_scroll = max;
+        }
+    }
+    body
+}
+
+/// The section tabs. When they do not fit, only the open one keeps its name.
+fn header(open: super::Section, waiting: usize, width: usize) -> (String, Vec<Hit>) {
+    let alert = match waiting {
+        0 => String::new(),
+        1 => "● 1 needs you · A".to_owned(),
+        n => format!("● {n} need you · A"),
+    };
+    let alert_w = visible_width(&alert);
+    let labels = |named: bool| -> Vec<String> {
+        super::Section::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if named || *s == open { format!(" {} {} ", i + 1, s.name()) } else { format!(" {} ", i + 1) })
+            .collect()
+    };
+    let size = |l: &[String]| l.iter().map(|t| visible_width(t)).sum::<usize>();
+    let room = width.saturating_sub(if alert.is_empty() { 0 } else { alert_w + 1 });
+    let mut names = labels(true);
+    if size(&names) > room {
+        names = labels(false);
+    }
+    let (mut line, mut hits, mut x) = (String::new(), Vec::new(), 0);
+    for (label, section) in names.iter().zip(super::Section::ALL) {
+        let w = visible_width(label);
+        line.push_str(&if section == open { crate::canvas::selected_row(label) } else { Tone::Dim.paint(label) });
+        hits.push(Hit { y: 0, x: x..x + w, target: Target::Section(section) });
+        x += w;
+    }
+    if !alert.is_empty() && x + alert_w < width {
+        line.push_str(&" ".repeat(width - x - alert_w));
+        line.push_str(&Tone::Warn.paint(&alert));
+        hits.push(Hit { y: 0, x: width - alert_w..width, target: Target::Key(Key::Text('a')) });
+    }
+    (line, hits)
+}
+
+/// The key a hint such as `X stop` or `Enter open` stands for, so hints can be clicked.
+pub(crate) fn key_of(hint: &str) -> Option<Key> {
+    let word = hint.split_whitespace().next()?;
+    let mut chars = word.chars();
+    Some(match word {
+        "Enter" => Key::Enter,
+        "Esc" => Key::Cancel,
+        "Space" => Key::Text(' '),
+        "Shift+X" => Key::Text('X'),
+        _ => match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_alphabetic() || c == '/' => Key::Text(c.to_ascii_lowercase()),
+            _ => return None,
+        },
+    })
+}
+
+/// Clickable stretches of a hint row that starts at column `x`.
+pub(crate) fn hint_hits(row: &str, y: usize, mut x: usize) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for part in row.split("   ") {
+        let w = visible_width(part);
+        if let Some(key) = key_of(part) {
+            hits.push(Hit { y, x: x..x + w, target: Target::Key(key) });
+        }
+        x += w + 3;
+    }
+    hits
+}
+
+/// Rows around a section's body: tabs, rule, notice, hints.
+pub(crate) const CHROME: usize = 4;
+/// Smaller than this there is no room for a list.
+pub(crate) const MIN: (usize, usize) = (34, 9);
+
+/// The whole screen as text rows, plus every click area in screen columns.
+pub(crate) fn screen(
+    open: super::Section,
+    waiting: usize,
+    body: Body,
+    notice: Option<&Line>,
+    width: usize,
+    height: usize,
+) -> (Vec<String>, Vec<Hit>) {
+    if width < MIN.0 || height < MIN.1 {
+        let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc back to the chat")], width.max(8));
+        rows.resize(height, String::new());
+        rows.truncate(height);
+        return (rows, Vec::new());
+    }
+    let inner = width - 2;
+    let (tabs, mut hits) = header(open, waiting, inner);
+    let mut rows = vec![tabs, Tone::Dim.paint(&"─".repeat(inner))];
+    hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 2, ..h }));
+    rows.extend(body.rows);
+    rows.resize(height - 2, String::new());
+    rows.push(notice.map(|(tone, text)| tone.paint(&crate::session_picker::clipped_ellipsis(&clean(text), inner))).unwrap_or_default());
+    let keys: Vec<(&str, u8)> = body.keys.iter().map(|(k, rank)| (k.as_str(), *rank)).collect();
+    let line = crate::interactive::tasks::hints(&keys, inner);
+    hits.extend(hint_hits(&line, height - 1, 0));
+    rows.push(Tone::Dim.paint(&line));
+    for hit in &mut hits {
+        hit.x = hit.x.start + 1..hit.x.end + 1;
+    }
+    (rows, hits)
+}
+
+/// One synchronized frame, without clearing the screen first.
+pub(crate) fn frame(rows: &[String], width: usize) -> String {
+    let inner = width.saturating_sub(2).max(1);
+    let blank = format!("{}\x1b[2K", crate::canvas::reset_seq());
+    let mut out = String::from("\x1b[?2026h\x1b[?25l");
+    for (i, row) in rows.iter().enumerate() {
+        let row = if visible_width(row) > inner { crate::footer::truncate(row, inner, "…") } else { row.clone() };
+        out.push_str(&format!("\x1b[{};1H{blank}", i + 1));
+        out.push_str(&crate::canvas::paint_line(&format!(" {row}")));
+    }
+    out.push_str("\x1b[?2026l");
+    out
+}

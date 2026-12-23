@@ -150,6 +150,10 @@ impl Keyboard {
     fn close(&mut self, id: u64) {
         self.dialogs.retain(|&open| open != id);
     }
+    /// Another dialog, perhaps of another thread, already has the alternate screen.
+    fn others(&self, id: Option<u64>) -> bool {
+        self.dialogs.iter().any(|&open| Some(open) != id)
+    }
     fn covers(&self, id: u64) -> bool {
         self.foreground || self.dialogs.last() != Some(&id)
     }
@@ -812,7 +816,17 @@ impl Terminal {
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
             crate::modal::forget();
-            write!(self.output, "\x1b[?1049h")?;
+            crate::terminal_image::uploads_lost();
+            if !keyboard().others(self.dialog) {
+                write!(self.output, "\x1b[?1049h")?;
+            }
+        }
+        if parent == Some(Mode::FullscreenEditor)
+            && crate::terminal_image::get_capabilities().images == Some(crate::terminal_image::ImageProtocol::Kitty)
+        {
+            // Images draw over text, so they would cover this dialog. The view below
+            // places them again when it repaints.
+            write!(self.output, "{}", crate::terminal_image::delete_all_kitty_placements())?;
         }
         if self.mode == Mode::FullscreenEditor {
             // The fullscreen renderer paints absolute rows that can end exactly
@@ -883,6 +897,7 @@ impl Terminal {
                     #[cfg(not(unix))]
                     let input: Result<(), Error> = Ok(());
                     let screen = if alternate {
+                        crate::terminal_image::uploads_lost();
                         write!(self.output, "\x1b[?1049h").map_err(Error::from)
                     } else {
                         Ok(())
@@ -1648,6 +1663,9 @@ fn control_key(byte: u8, mode: Mode) -> Key {
         3 if mode.is_selector() => Key::Cancel,
         3 => Key::Interrupt,
         4 => Key::Delete,
+        18 if !mode.is_selector() && mode != Mode::DialogInput => {
+            Key::Edit(EditKey::App(EditorEvent::SessionCommand("/panel")))
+        }
         18 => Key::Rename,
         1 => Key::Home,
         5 => Key::End,
@@ -1912,6 +1930,10 @@ impl Terminal {
             let end = match (parent, self.mode) {
                 (None, Mode::InlineEditor) => "\x1b[?2004l",
                 (None, _) => "\x1b[?2004l\x1b[?1049l",
+                (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor && keyboard().others(None) => {
+                    crate::modal::forget();
+                    "\x1b[H\x1b[J\x1b[?2004h"
+                }
                 (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor => {
                     "\x1b[?1049l\x1b[?2004h"
                 }
@@ -1921,7 +1943,7 @@ impl Terminal {
                 }
                 (Some(Mode::TreeSelector), _) => {
                     crate::modal::forget();
-                    "\x1b[2J\x1b[H\x1b[?2004h"
+                    "\x1b[H\x1b[J\x1b[?2004h"
                 }
                 _ => "\x1b[?2004h",
             };

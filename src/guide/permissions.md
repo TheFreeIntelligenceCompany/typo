@@ -6,6 +6,8 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 - `auto`: allow what a built-in classifier calls safe, ask otherwise
 - `read-only`: refuse anything that changes state
 
+In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`).
+
 `permissions.json` can hold `allow`, `ask` and `deny` rules. A project's `.pi/permissions.json` can only tighten what the global file allows.
 
 A rule's `path` is matched after the path is resolved (relative to the working folder, `..` collapsed, symlinks followed), so `deny` covers `./x`, `d/../x`, symlinks to `x` (dangling ones too) and the alternate spellings `read` falls back to. An `allow` path rule (even a bare `*`) never covers a path containing `..`, a symlink that leads outside it, or a symlinked folder's target by its direct path. `command` rules are plain text globs and are easy to get around (`/bin/rm` instead of `rm`); they are not a security boundary.

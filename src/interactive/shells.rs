@@ -241,7 +241,7 @@ fn open_drawer() -> Result<(), Error> {
                 }
                 // The terminal reflows the old drawer rows on resize; clear them so the
                 // redraw does not sit under a copy of the previous frame.
-                Key::Resize => term.output.write_all(b"\x1b[2J")?,
+                Key::Resize => term.output.write_all(b"\x1b[H\x1b[J")?,
                 _ => {}
             }
             last_draw = Instant::now() - Duration::from_secs(1);

@@ -373,12 +373,10 @@ fn env_flag(name: &str) -> bool {
 }
 impl AgentSettings {
     fn load(resources: &resources::Resources, args: &Args) -> Result<Self, Error> {
-        let quiet_startup = if resources.setting("quietStartup").as_bool() == Some(true) {
-            "true".to_owned()
-        } else if resources.setting("quietStartup").as_str() == Some("header") {
-            "header".to_owned()
-        } else {
-            "false".to_owned()
+        // Unset shows only the header; the resource lists are opt-in.
+        let quiet_startup = match resources.setting("quietStartup").as_bool() {
+            Some(quiet) => quiet.to_string(),
+            None => "header".to_owned(),
         };
         let default_project_trust = match resources.user_settings["defaultProjectTrust"].as_str() {
             Some(value @ ("always" | "never")) => value.to_owned(),
@@ -3862,6 +3860,15 @@ impl Agent {
     }
     pub(crate) fn mcp_status(&self) -> Option<String> {
         self.mcp.status()
+    }
+    /// Take in servers that finished connecting since the last message.
+    pub(crate) fn settle_mcp(&mut self, sink: &Events) -> Result<(), Error> {
+        let next = self.mcp.drain_ready(&self.definitions);
+        self.apply_mcp_changes(next, sink)
+    }
+    /// MCP servers and config errors, for the panel.
+    pub(crate) fn mcp_view(&self) -> (Vec<crate::mcp::ServerView>, Vec<String>) {
+        self.mcp.view()
     }
     pub(crate) fn mcp_command(
         &mut self,

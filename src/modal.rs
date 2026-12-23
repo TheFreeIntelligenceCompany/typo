@@ -178,6 +178,13 @@ pub(crate) fn take_stale() -> bool {
     stale
 }
 
+/// Where the hint of the box on screen starts, as zero-based row and column.
+pub(crate) fn hint_row(layout: Layout) -> Option<(usize, usize)> {
+    let area = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    // The hint is the row above the bottom edge, after the border and one space.
+    Some((area.end.checked_sub(3)?, layout.left + 1))
+}
+
 /// The screen was cleared or switched: no box is on it any more.
 pub(crate) fn forget() {
     *ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()) = None;

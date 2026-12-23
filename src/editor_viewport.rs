@@ -412,6 +412,7 @@ pub struct Viewport {
     fullscreen: bool,
     kitty: KittyCache,
     kitty_started: bool,
+    kitty_epoch: u64,
     /// Pi's `followSuppressedAtEnd`: search can scroll to the newest row
     /// without re-enabling follow mode.
     follow_suppressed_at_end: bool,
@@ -450,6 +451,7 @@ impl Viewport {
             fullscreen,
             kitty: KittyCache::default(),
             kitty_started: false,
+            kitty_epoch: crate::terminal_image::uploads_epoch(),
             follow_suppressed_at_end: false,
             search: SearchState::default(),
             search_styles: SearchStyles::default(),
@@ -1634,6 +1636,7 @@ impl Viewport {
                 == Some(crate::terminal_image::ImageProtocol::Kitty);
         let has_images = screen.iter().any(|line| is_image_line(line));
         let mut clear = String::new();
+        self.forget_lost_uploads();
         if kitty {
             if !self.kitty_started || (self.kitty.uploaded.is_empty() && has_images) {
                 clear = delete_all_kitty_images();
@@ -1719,6 +1722,15 @@ impl Viewport {
         Ok(true)
     }
 
+    /// Send images again once the terminal has dropped the ones it held.
+    fn forget_lost_uploads(&mut self) {
+        let epoch = crate::terminal_image::uploads_epoch();
+        if std::mem::replace(&mut self.kitty_epoch, epoch) != epoch {
+            self.kitty.uploaded.clear();
+            self.kitty.order.clear();
+        }
+    }
+
     /// Visible transcript rows, including Pi's partial-scroll Kitty crops.
     fn visible_screen(
         &self,
@@ -1763,9 +1775,11 @@ impl Viewport {
 
         // When the scroll view starts inside an image, Pi paints the nearest
         // image line from above at the first visible row with its top clipped.
+        // Rows beside an image may hold text (the Freepi header): keep that text.
         if self.top > 0 && height > 0 {
             let mut row = self.top;
-            while row > 0 {
+            // ponytail: an image taller than 256 rows loses its top crop beyond that.
+            while row > self.top.saturating_sub(256) {
                 row -= 1;
                 let line = self.row_text(row);
                 if get_kitty_image_metadata(line).is_some() {
@@ -1775,15 +1789,17 @@ impl Viewport {
                     {
                         let visible_rows =
                             height.min(metadata.rows as usize - hidden_rows);
-                        screen[0] = crate::terminal_image::crop_kitty_image_line(
+                        let image = crate::terminal_image::crop_kitty_image_line(
                             line,
                             hidden_rows as i64,
                             visible_rows as i64,
                         );
+                        screen[0] = if screen[0].trim().is_empty() {
+                            image
+                        } else {
+                            format!("{image}\r{}", screen[0])
+                        };
                     }
-                    break;
-                }
-                if !line.is_empty() {
                     break;
                 }
             }
@@ -2684,6 +2700,32 @@ mod tests {
             "recovery after a failed write transmits the image again: {:?}",
             recovery[0]
         );
+    }
+
+    #[test]
+    fn images_beside_text_survive_scrolling_and_screen_switches() {
+        let mut lines = tall_kitty_lines("viewport-beside-text");
+        lines[1].push_str("    Typo by Freepi");
+        lines.extend((0..30).map(|n| format!("row {n}")));
+        let mut viewport = Viewport::new(vec![(false, lines.join("\n"))], Scrollbar::Hidden, styles(), true)
+            .show_initial(20, 5, &mut Vec::new())
+            .unwrap();
+        viewport.top = 1;
+        let screen = viewport.visible_screen(5, None, 20, &HashMap::new());
+        assert!(is_image_line(&screen[0]) && screen[0].ends_with("\r    Typo by Freepi"), "{:?}", screen[0]);
+
+        let draw = |viewport: &mut Viewport| {
+            let mut out = Vec::new();
+            let screen = viewport.visible_screen(5, None, 20, &HashMap::new());
+            viewport.forget_lost_uploads();
+            out.extend(viewport.kitty.prepare(screen).0.join("\n").into_bytes());
+            String::from_utf8(out).unwrap()
+        };
+        draw(&mut viewport);
+        crate::terminal_image::uploads_lost();
+        assert!(draw(&mut viewport).contains("a=T"), "sent again after the screen was switched");
+        // Clearing the screen must not make the terminal delete image data.
+        assert!(!crate::canvas::clear_screen_seq().contains("\x1b[2J"));
     }
 
     #[test]

@@ -16,8 +16,8 @@ use crate::agent::Agent;
 use crate::bus::{MessageKind, PeerInfo, Recipient, TrustTier};
 use crate::modal::{self, Modal};
 use crate::subagent::{BusMessageRecord, SubagentRecord, SubagentSnapshot, SubagentStatus};
-use crate::terminal::{Key, Mode, Terminal};
-use std::io::Write;
+use crate::interactive::panel::view::{Body, Hit, Target};
+use crate::terminal::{Key, Terminal};
 use unicode_width::UnicodeWidthStr;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -341,13 +341,37 @@ fn batch_elapsed_ms(batch: &[SubagentRecord]) -> u64 {
     end.saturating_duration_since(start).as_millis() as u64
 }
 
+fn crew_number(r: &SubagentRecord) -> u64 {
+    start_order(&r.id).iter().sum()
+}
+
+fn mood(status: SubagentStatus) -> crate::crew::Mood {
+    match status {
+        SubagentStatus::Running => crate::crew::Mood::Working,
+        SubagentStatus::Completed => crate::crew::Mood::Done,
+        _ => crate::crew::Mood::Asleep,
+    }
+}
+
 /// One agent on one line. `marker` is the two-column selection cursor.
 fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
     let style = |s: &str, f: fn(&str) -> String| if plain { s.to_owned() } else { f(s) };
     let time = clock(r.elapsed_ms());
+    let theme = crate::canvas::current();
+    let glyph = if theme.crew {
+        // A selected row is one colour, so the bot hands that colour back.
+        let restore = if plain {
+            format!("{}{}\x1b[1m{}", theme.reset_to_base(), theme.selected_bg, theme.accent)
+        } else {
+            theme.reset_to_base()
+        };
+        crate::crew::mini(crew_number(r), mood(r.status), crate::crew::step(tick), &restore)
+    } else {
+        style(glyph(r.status, tick), paint(r.status))
+    };
     let number = pad_or_clip(number(&r.id), 2);
     // marker, glyph, number, name, state, activity, time
-    let fixed = 2 + 2 + 3 + 9 + time.len() + 1;
+    let fixed = 2 + crate::width::visible_width(&glyph) + 1 + 3 + 9 + time.len() + 1;
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
     let doing = if room >= 12 {
@@ -358,8 +382,7 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     let paint = paint(r.status);
     pad_or_clip_styled(
         format!(
-            "{marker}{} {number} {} {} {}{time} ",
-            style(glyph(r.status, tick), paint),
+            "{marker}{glyph} {number} {} {} {}{time} ",
             pad_or_clip(name, name_w),
             style(&pad_or_clip(state_word(r.status), 8), paint),
             style(&doing, crate::canvas::muted),
@@ -385,6 +408,13 @@ fn name_column(names: &std::collections::HashMap<String, String>, width: usize) 
         .unwrap_or(0)
         // In a narrow list the name says more than a few letters of the latest message.
         .min(if width < 60 { width.saturating_sub(22) } else { width / 3 }.clamp(12, 30))
+}
+
+/// What a click in the view lands on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Click {
+    Entry(usize),
+    Filter(TaskFilter),
 }
 
 #[derive(Clone, Debug)]
@@ -500,122 +530,93 @@ fn tabs(snap: &SubagentSnapshot, current: TaskFilter) -> Vec<TaskFilter> {
     tabs
 }
 
-/// Open the agents view.
-pub(crate) fn run(agent: &Agent, initial_filter: TaskFilter) -> Result<(), Error> {
-    // A message from here may continue a finished agent.
-    agent.sync_delegation_policy();
-    run_with_manager(&agent.subagents, initial_filter)
-}
-
-/// Open the agents view from a shared [`SubagentManager`], so it works both when
-/// idle and while agents are working for the current turn.
-pub(crate) fn run_with_manager(
-    subagents: &std::sync::Arc<crate::subagent::SubagentManager>,
-    initial_filter: TaskFilter,
-) -> Result<(), Error> {
-    let mut term = Terminal::open(Mode::TreeSelector)?;
-    term.wheel(true)?;
-    let result = browse(&mut term, subagents, initial_filter);
-    term.wheel(false)?;
-    result
-}
-
-fn browse(
-    term: &mut Terminal,
-    subagents: &std::sync::Arc<crate::subagent::SubagentManager>,
-    initial_filter: TaskFilter,
-) -> Result<(), Error> {
-    let mut state = BrowserState::new(initial_filter);
-    state.enabled = subagents.config().enabled;
-    // Start on the first working agent, else the newest one.
-    {
-        let entries = visible_entries(&subagents.snapshot(), state.filter);
-        let working = entries.iter().position(|e| matches!(e, BrowserEntry::Subagent(r) if is_working(r.status)));
-        state.select(&entries, working.unwrap_or(entries.len().saturating_sub(1)));
+/// The panel's Agents section.
+impl BrowserState {
+    /// Start on the first working agent, else the newest one.
+    pub(crate) fn start(&mut self, subagents: &crate::subagent::SubagentManager) {
+        self.enabled = subagents.config().enabled;
+        if self.selected_key.is_empty() {
+            let entries = visible_entries(&subagents.snapshot(), self.filter);
+            let working = entries.iter().position(|e| matches!(e, BrowserEntry::Subagent(r) if is_working(r.status)));
+            self.select(&entries, working.unwrap_or(entries.len().saturating_sub(1)));
+        }
     }
-    let started = std::time::Instant::now();
-    // What is on screen, so nothing is written while nothing changes.
-    let (mut screen_drawn, mut box_drawn) = (String::new(), Vec::new());
-    let mut size = (0, 0);
 
-    loop {
-        term.refresh_dimensions();
-        let snap = subagents.snapshot();
-        let entries = visible_entries(&snap, state.filter);
-        state.follow(&entries);
-        let tick = (started.elapsed().as_millis() / 120) as usize;
-        let resized = size != (term.width, term.height);
-        size = (term.width, term.height);
-        let subtitle = dialog_box(&state, &snap, crate::modal::Layout::of(term).width);
-        // Behind a dialog the view holds still, so the box never flickers.
-        if subtitle.is_none() || resized {
-            let (screen, max_scroll) = render_screen(&snap, &state, term.width, term.height, tick);
-            if state.scroll != usize::MAX {
-                state.scroll = state.scroll.min(max_scroll);
-            }
-            if screen != screen_drawn || resized {
-                term.output.write_all(screen.as_bytes())?;
-                term.output.flush()?;
-                screen_drawn = screen;
-                box_drawn.clear();
-                modal::forget();
-            }
+    pub(crate) fn body(&mut self, snap: &SubagentSnapshot, width: usize, height: usize, tick: usize) -> Body {
+        self.follow(&visible_entries(snap, self.filter));
+        let body = render(snap, self, width, height, tick);
+        if self.scroll != usize::MAX {
+            self.scroll = self.scroll.min(body.max_scroll);
         }
-        if let Some(dialog) = &subtitle
-            && dialog.rows != box_drawn
-        {
-            dialog.draw(term)?;
-            box_drawn.clone_from(&dialog.rows);
-        }
+        body
+    }
 
-        let Some(key) = term.poll_key()? else {
-            std::thread::sleep(std::time::Duration::from_millis(45));
-            continue;
-        };
-        if matches!(key, Key::Resize) {
-            size = (0, 0);
-            continue;
-        }
+    /// True closes the panel.
+    pub(crate) fn key(&mut self, snap: &SubagentSnapshot, key: Key, size: (usize, usize)) -> bool {
+        handle_key(self, snap, &visible_entries(snap, self.filter), key, size)
+    }
 
-        if let Some(dialog) = state.dialog.take() {
-            match dialog_key(term, dialog, key)? {
-                Answer::Keep(dialog) => state.dialog = Some(dialog),
-                Answer::Close => {}
-                Answer::Stop(id) => {
-                    let title = snap.records.iter().find(|r| r.id == id).map(|r| format!("{} · {}", number(&r.id), name(r)));
-                    let title = title.unwrap_or(id.clone());
-                    state.notice = Some(if subagents.abort_one(&id) {
-                        format!("Stopped {title}.")
-                    } else {
-                        format!("{title} had already finished.")
-                    });
-                }
-                Answer::StopAll => {
-                    let working = Counts::of(&subagents.snapshot().records).working;
-                    subagents.abort_all();
-                    state.notice = Some(format!("Stopped {working} {}.", plural(working)));
-                }
-                Answer::Send(to, body) => {
-                    // An agent's message shows under Messages with its delivery state.
-                    let listed = matches!(to, Recipient::Agent(_));
-                    state.notice = match subagents.send_message_direct(to, MessageKind::Direct, Some("user".to_owned()), &body) {
-                        Ok(_) => (!listed).then(|| "Message sent.".to_owned()),
-                        Err(e) => Some(format!("Not sent: {e}")),
-                    };
-                }
+    pub(crate) fn click(&mut self, snap: &SubagentSnapshot, target: Click) {
+        let entries = visible_entries(snap, self.filter);
+        match target {
+            Click::Entry(i) if i == self.selected => {
+                handle_key(self, snap, &entries, Key::Enter, (80, 24));
             }
-            // Repaint over the box.
-            if state.dialog.is_none() {
-                size = (0, 0);
-                modal::forget();
-            }
-            continue;
+            Click::Entry(i) => self.select(&entries, i),
+            Click::Filter(filter) => self.set_filter(snap, filter),
         }
+    }
 
-        if handle_key(&mut state, &snap, &entries, key, size) {
-            modal::forget();
-            return Ok(());
+    fn set_filter(&mut self, snap: &SubagentSnapshot, filter: TaskFilter) {
+        self.filter = filter;
+        self.follow(&visible_entries(snap, filter));
+        self.notice = None;
+    }
+
+    /// A dialog of this view is open.
+    pub(crate) fn asking(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub(crate) fn dialog_box(&self, snap: &SubagentSnapshot, width: usize) -> Option<Modal> {
+        dialog_box(self, snap, width)
+    }
+
+    pub(crate) fn dialog_key(
+        &mut self,
+        term: &mut Terminal,
+        subagents: &std::sync::Arc<crate::subagent::SubagentManager>,
+        snap: &SubagentSnapshot,
+        key: Key,
+    ) -> Result<(), Error> {
+        let Some(dialog) = self.dialog.take() else { return Ok(()) };
+        match dialog_key(term, dialog, key)? {
+            Answer::Keep(dialog) => self.dialog = Some(dialog),
+            Answer::Close => {}
+            Answer::Stop(id) => {
+                let title = snap.records.iter().find(|r| r.id == id).map(|r| format!("{} · {}", number(&r.id), name(r)));
+                let title = title.unwrap_or(id.clone());
+                self.notice = Some(if subagents.abort_one(&id) {
+                    format!("Stopped {title}.")
+                } else {
+                    format!("{title} had already finished.")
+                });
+            }
+            Answer::StopAll => {
+                let working = Counts::of(&subagents.snapshot().records).working;
+                subagents.abort_all();
+                self.notice = Some(format!("Stopped {working} {}.", plural(working)));
+            }
+            Answer::Send(to, body) => {
+                // An agent's message shows under Messages with its delivery state.
+                let listed = matches!(to, Recipient::Agent(_));
+                self.notice = match subagents.send_message_direct(to, MessageKind::Direct, Some("user".to_owned()), &body) {
+                    Ok(_) => (!listed).then(|| "Message sent.".to_owned()),
+                    Err(e) => Some(format!("Not sent: {e}")),
+                };
+            }
         }
+        Ok(())
     }
 }
 
@@ -623,7 +624,7 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "agent" } else { "agents" }
 }
 
-/// A key on the list or the full view. True closes the view.
+/// A key on the list or the full view, whose body is `width` by `height`. True closes the view.
 fn handle_key(
     state: &mut BrowserState,
     snap: &SubagentSnapshot,
@@ -632,7 +633,7 @@ fn handle_key(
     (width, height): (usize, usize),
 ) -> bool {
     let page = height.saturating_sub(4).max(1);
-    let max_scroll = render_screen(snap, state, width, height, 0).1;
+    let max_scroll = render(snap, state, width, height, 0).max_scroll;
     let scroll_to = |state: &mut BrowserState, to: usize| {
         state.scroll = if to >= max_scroll { usize::MAX } else { to };
     };
@@ -666,13 +667,10 @@ fn handle_key(
             state.select(entries, (state.selected + n - 1) % n);
         }
         Key::Down | Key::Text('j') => state.select(entries, (state.selected + 1) % entries.len().max(1)),
-        Key::Scope | Key::TreeCycle(_) | Key::Text('\t' | 'f' | 'F') if !state.full_output => {
+        Key::Text('f' | 'F') if !state.full_output => {
             let tabs = tabs(snap, state.filter);
             if let Some(i) = tabs.iter().position(|t| *t == state.filter) {
-                state.filter = tabs[(i + 1) % tabs.len()];
-                let next = visible_entries(snap, state.filter);
-                state.follow(&next);
-                state.notice = None;
+                state.set_filter(snap, tabs[(i + 1) % tabs.len()]);
             }
         }
         Key::Enter | Key::Text('o' | 'O') if !state.full_output && selected.is_some() => {
@@ -747,17 +745,7 @@ fn dialog_key(term: &mut Terminal, mut dialog: Dialog, key: Key) -> Result<Answe
         Dialog::Message { to, text, .. } => {
             match key {
                 Key::Enter if !text.trim().is_empty() => return Ok(Answer::Send(to.clone(), text.trim().to_owned())),
-                Key::Text(c) if !c.is_control() => text.push(c),
-                Key::Paste => text.push_str(&clean(&term.paste()?.replace(['\r', '\n', '\t'], " "))),
-                Key::Erase | Key::Delete => {
-                    text.pop();
-                }
-                Key::WordErase => {
-                    let kept = text.trim_end().rfind(' ').map_or(0, |i| i + 1);
-                    text.truncate(kept);
-                }
-                Key::Clear => text.clear(),
-                _ => {}
+                key => crate::interactive::panel::type_into(text, term, key)?,
             }
             Answer::Keep(dialog)
         }
@@ -815,7 +803,7 @@ pub(crate) fn peers_command(agent: &Agent, arg: &str, fullscreen: bool) -> Resul
         super::emit_notice(
             fullscreen,
             crate::canvas::success(&format!(
-                "Workspace peer bus enabled (ws-{hash}, 0700/0600 UDS + HMAC-SHA256). Run /peers or /tasks to inspect."
+                "Workspace peer bus enabled (ws-{hash}, 0700/0600 UDS + HMAC-SHA256). Run /peers or /panel agents to inspect."
             )),
         );
         return Ok(false);
@@ -827,10 +815,6 @@ pub(crate) fn peers_command(agent: &Agent, arg: &str, fullscreen: bool) -> Resul
             crate::canvas::muted("Workspace peer bus disabled."),
         );
         return Ok(false);
-    }
-    if trimmed.eq_ignore_ascii_case("ui") || trimmed.eq_ignore_ascii_case("open") {
-        run(agent, TaskFilter::Peers)?;
-        return Ok(true);
     }
     if !trimmed.is_empty() {
         super::emit_notice(
@@ -894,7 +878,7 @@ pub(crate) fn peers_command(agent: &Agent, arg: &str, fullscreen: bool) -> Resul
 // ---------------------------------------------------------------------------
 
 /// Key hints that fit: whole entries are dropped, never shortened. `rank` 0 stays longest.
-fn hints(entries: &[(&str, u8)], width: usize) -> String {
+pub(crate) fn hints(entries: &[(&str, u8)], width: usize) -> String {
     let mut kept: Vec<(&str, u8)> = entries.to_vec();
     loop {
         let line = kept.iter().map(|(t, _)| *t).collect::<Vec<_>>().join("   ");
@@ -1079,7 +1063,7 @@ fn list_lines(
     width: usize,
     rows: usize,
     tick: usize,
-) -> Vec<String> {
+) -> Vec<(String, Option<usize>)> {
     if entries.is_empty() {
         let none = match state.filter {
             TaskFilter::Running => "No agent is working.",
@@ -1087,7 +1071,7 @@ fn list_lines(
             TaskFilter::Peers => "No other typo session in this folder. /peers on finds them.",
             TaskFilter::All => "No agents yet.",
         };
-        return wrap(none, "  ", width);
+        return wrap(none, "  ", width).into_iter().map(|l| (l, None)).collect();
     }
     let names = names(&snap.records);
     let name_w = name_column(&names, width);
@@ -1099,11 +1083,11 @@ fn list_lines(
         shown = rows - 1;
         start = state.selected.saturating_sub(shown / 2).min(entries.len() - shown);
     }
-    let mut lines: Vec<String> = (start..start + shown)
-        .map(|i| entry_line(&entries[i], &names, i == state.selected, name_w, width, tick))
+    let mut lines: Vec<(String, Option<usize>)> = (start..start + shown)
+        .map(|i| (entry_line(&entries[i], &names, i == state.selected, name_w, width, tick), Some(i)))
         .collect();
     if overflow {
-        lines.push(crate::canvas::muted(&format!("    {} more (↑↓)", entries.len() - shown)));
+        lines.push((crate::canvas::muted(&format!("    {} more (↑↓)", entries.len() - shown)), None));
     }
     lines
 }
@@ -1117,18 +1101,17 @@ fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
     wrap(text, "", width)
 }
 
-/// Draw the whole view as one synchronized frame, without clearing the screen.
-/// Also returns how far the full view can scroll.
-fn render_screen(
+/// The whole view as rows, with what can be clicked and the keys that work now.
+fn render(
     snap: &SubagentSnapshot,
     state: &BrowserState,
     width: usize,
     height: usize,
     tick: usize,
-) -> (String, usize) {
-    let width = width.max(24);
-    let height = height.max(8);
-    let inner = width - 2;
+) -> Body {
+    let inner = width.max(22);
+    let body_h = height.max(5);
+    let mut hits: Vec<Hit> = Vec::new();
     let entries = visible_entries(snap, state.filter);
     let selected = entries.get(state.selected);
     let working = matches!(selected, Some(BrowserEntry::Subagent(r)) if is_working(r.status));
@@ -1149,7 +1132,6 @@ fn render_screen(
     let mut rows: Vec<String> = Vec::with_capacity(height);
     let mut max_scroll = 0;
     let mut keys: Vec<(&str, u8)> = Vec::new();
-    let body_h = height - 1; // the hint row
 
     if state.full_output && selected.is_some() {
         let entry = selected.expect("checked");
@@ -1166,10 +1148,14 @@ fn render_screen(
         rows.push(heading(&snap.records).1);
         let tabs = tabs(snap, state.filter);
         if !tabs.is_empty() {
+            let mut x = 0;
             let line: Vec<String> = tabs
                 .iter()
                 .map(|t| {
                     let text = format!("{} {}", t.label(), visible_entries(snap, *t).len());
+                    let w = text.len() + 2;
+                    hits.push(Hit { y: 1, x: x..x + w, target: Target::Agent(Click::Filter(*t)) });
+                    x += w + 1;
                     if *t == state.filter {
                         crate::canvas::selected_row(&format!("[{text}]"))
                     } else {
@@ -1204,22 +1190,37 @@ fn render_screen(
         if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
             rows.extend(empty_lines(state.enabled, inner).into_iter().take(room));
         } else if selected.is_none() {
-            rows.extend(list_lines(snap, &entries, state, inner, room, tick));
-        } else if width >= 100 {
-            let left = (width * 45 / 100).min(70);
+            rows.extend(list_lines(snap, &entries, state, inner, room, tick).into_iter().map(|(l, _)| l));
+        } else if inner >= 98 {
+            let left = (inner * 45 / 100).min(70);
             let right = inner - left - 3;
             let list = list_lines(snap, &entries, state, left, room, tick);
+            hits.extend(entry_hits(&list, rows.len(), left));
             let mut side = vec![detail_title(right)];
+            if crate::crew::enabled()
+                && room >= 18
+                && right >= 44
+                && let Some(BrowserEntry::Subagent(r)) = selected
+            {
+                // The title stands beside the bot.
+                let title = side.remove(0);
+                side = crate::crew::portrait(crew_number(r), mood(r.status), crate::crew::step(tick));
+                let w = right - crate::crew::PORTRAIT.0 - 3;
+                side[3].push_str(&format!("   {}", crate::footer::truncate(&title, w, "…")));
+                side.push(String::new());
+            }
             side.extend(notice.clone());
             side.extend(boxed(detail(right), room.saturating_sub(side.len()), &mut max_scroll));
             let bar = crate::canvas::muted("│");
             for i in 0..room {
-                let l = pad_or_clip_styled(list.get(i).cloned().unwrap_or_default(), left);
+                let l = pad_or_clip_styled(list.get(i).map(|(l, _)| l.clone()).unwrap_or_default(), left);
                 rows.push(format!("{l} {bar} {}", side.get(i).map_or("", String::as_str)));
             }
         } else {
             let list_h = entries.len().min((room * 2 / 5).max(3));
-            rows.extend(list_lines(snap, &entries, state, inner, list_h, tick));
+            let list = list_lines(snap, &entries, state, inner, list_h, tick);
+            hits.extend(entry_hits(&list, rows.len(), inner));
+            rows.extend(list.into_iter().map(|(l, _)| l));
             rows.push(rule(inner));
             rows.push(detail_title(inner));
             rows.extend(notice.clone());
@@ -1234,7 +1235,7 @@ fn render_screen(
             }
         }
         if !tabs.is_empty() {
-            keys.push(("Tab filter", 5));
+            keys.push(("F filter", 5));
         }
     }
     if matches!(selected, Some(BrowserEntry::Peer(_)))
@@ -1251,25 +1252,20 @@ fn render_screen(
     if matches!(selected, Some(BrowserEntry::Subagent(_))) {
         keys.push(("i details", 6));
     }
-    keys.push(("Esc back", 0));
+    if !state.full_output {
+        keys.push(("1-7 or ←→ section", 7));
+    }
+    keys.push((if state.full_output { "Esc back" } else { "Esc chat" }, 0));
 
     rows.truncate(body_h);
-    rows.resize(body_h, String::new());
-    rows.push(crate::canvas::muted(&hints(&keys, inner)));
+    Body { rows, hits, keys: keys.into_iter().map(|(k, rank)| (k.to_owned(), rank)).collect(), max_scroll }
+}
 
-    let mut out = String::from("\x1b[?2026h\x1b[?25l");
-    let blank = format!("{}\x1b[2K", crate::canvas::reset_seq());
-    for (i, row) in rows.iter().enumerate() {
-        let row = if crate::width::visible_width(row) > inner {
-            crate::footer::truncate(row, inner, "…")
-        } else {
-            row.clone()
-        };
-        out.push_str(&format!("\x1b[{};1H{blank}", i + 1));
-        out.push_str(&crate::canvas::paint_line(&format!(" {row}")));
-    }
-    out.push_str("\x1b[?2026l");
-    (out, max_scroll)
+fn entry_hits(list: &[(String, Option<usize>)], top: usize, width: usize) -> Vec<Hit> {
+    list.iter()
+        .enumerate()
+        .filter_map(|(y, (_, i))| i.map(|i| Hit { y: top + y, x: 0..width, target: Target::Agent(Click::Entry(i)) }))
+        .collect()
 }
 
 fn pad_or_clip(text: &str, width: usize) -> String {
@@ -1327,17 +1323,17 @@ pub(crate) fn render_live_panel(batch: &[SubagentRecord], width: usize, idle: bo
         rows.push(format!(" {bar}{}{bar} ", agent_row(r, &names[&r.id], " ", name_w, inner_w, tick, false)));
     }
     if batch.len() > PANEL_ROWS {
-        let more = format!(" +{} more · /tasks", batch.len() - PANEL_ROWS);
+        let more = format!(" +{} more · /panel", batch.len() - PANEL_ROWS);
         rows.push(format!(" {bar}{}{bar} ", crate::canvas::muted(&pad_or_clip(&more, inner_w))));
     }
     let hint = if Counts::of(batch).working == 0 {
-        "/tasks for details"
+        "/panel for details"
     } else if idle {
-        "/tasks to watch or stop"
+        "/panel to watch or stop"
     } else {
-        "/tasks to watch or stop · Esc twice stops all"
+        "/panel to watch or stop · Esc twice stops all"
     };
-    let hint = if UnicodeWidthStr::width(hint) > box_w.saturating_sub(5) { "/tasks" } else { hint };
+    let hint = if UnicodeWidthStr::width(hint) > box_w.saturating_sub(5) { "/panel" } else { hint };
     rows.push(edge("╰", hint, &crate::canvas::muted(hint), "╯"));
     rows
 }
@@ -1445,7 +1441,9 @@ mod tests {
     }
 
     fn screen(snap: &SubagentSnapshot, state: &BrowserState, w: usize, h: usize) -> String {
-        plain(&render_screen(snap, state, w, h, 0).0)
+        use crate::interactive::panel::{Section, view};
+        let body = render(snap, state, w - 2, h - view::CHROME, 0);
+        plain(&view::frame(&view::screen(Section::Agents, 0, body, None, w, h).0, w))
     }
 
     #[test]
@@ -1552,9 +1550,9 @@ mod tests {
     fn view_shows_task_and_hides_internals_at_every_size() {
         let snap = sample_snapshot();
         let mut state = BrowserState::new(TaskFilter::All);
-        for (w, h) in [(120, 36), (80, 24), (60, 18)] {
+        for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc back", "X stop"] {
+            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc chat", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1569,9 +1567,6 @@ mod tests {
         }
         state.internals = true;
         assert!(screen(&snap, &state, 120, 36).contains("Depth 1/3"));
-        let frame = render_screen(&snap, &state, 80, 24, 1).0;
-        assert!(frame.starts_with("\x1b[?2026h") && frame.ends_with("\x1b[?2026l"));
-        assert!(!frame.contains("\x1b[2J"), "no full clear per frame");
     }
 
     #[test]
@@ -1695,7 +1690,7 @@ mod tests {
             .collect();
         let rows = render_live_panel(&many, 80, true);
         assert_eq!(rows.len(), 8);
-        assert!(rows[6].contains("+3 more · /tasks"));
+        assert!(rows[6].contains("+3 more · /panel"));
         let mut late = many.clone();
         for r in &mut late[..7] {
             r.status = SubagentStatus::Completed;

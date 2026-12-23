@@ -246,7 +246,7 @@ with tempfile.TemporaryDirectory() as tmp:
     agent.mkdir()
     (agent / "settings.json").write_text('{"freeModeAtStartup": false}')
 
-    # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[2J (no BCE leak), Ctrl+D dismisses cleanly
+    # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[J (no BCE leak), Ctrl+D dismisses cleanly
     p, m, buf, wait_for, drain_exit = spawn(agent, work)
     try:
         wait_for(b"Color Mode")
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"\x1b[48;2;248;246;241m")
         buf.clear()
         os.write(m, b"5")  # System
-        wait_for(b"\x1b[0m\x1b[H\x1b[2J")
+        wait_for(b"\x1b[0m\x1b[H\x1b[J")
         buf.clear()
         os.write(m, b"\x1b[100;5:1u")  # Kitty Ctrl+D dismisses onboarding
         wait_for(b"Welcome to Typo!")

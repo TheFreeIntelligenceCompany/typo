@@ -1815,10 +1815,25 @@ fn post_with_headers<T>(
     })();
     let mut c = child.lock().unwrap();
     // Release transports that finish at a terminal event while their server keeps the socket open.
-    let terminal_event_received = matches!(
-        connection.descriptor["api"].as_str(),
-        Some("openai-codex-responses" | "pi-messages")
-    ) && response.is_ok();
+    // Other SSE parsers stop at `[DONE]` or a final event, or else read to the end of the
+    // transport, where curl's exit status still counts.
+    let stopped_early = private_session.is_none()
+        && !watch.reached_eof()
+        && matches!(
+            connection.descriptor["api"].as_str(),
+            Some(
+                "openai-completions"
+                    | "openai-responses"
+                    | "azure-openai-responses"
+                    | "mistral-conversations"
+            )
+        );
+    let terminal_event_received = (stopped_early
+        || matches!(
+            connection.descriptor["api"].as_str(),
+            Some("openai-codex-responses" | "pi-messages")
+        ))
+        && response.is_ok();
     if response.is_err() || terminal_event_received {
         let _ = c.kill();
     }
@@ -2138,5 +2153,55 @@ mod grammar_replay_tests {
         let model = json::object! {api:"openai-completions",id:"fixture"};
         let wire = super::wire_messages(&messages, &model, false, false, &properties).unwrap();
         assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod open_response_tests {
+    use std::io::{BufRead, Write};
+
+    #[test]
+    fn a_completed_reply_does_not_wait_for_the_response_to_close() {
+        let dir = std::env::temp_dir().join(format!("typo-open-response-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("response");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let writer_path = fifo.clone();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        // curl reads a real pipe that stays open after the last event.
+        let writer = std::thread::spawn(move || {
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(writer_path).unwrap();
+            pipe.write_all(b"data: [DONE]\n\n").unwrap();
+            let _ = held.recv_timeout(std::time::Duration::from_secs(8));
+        });
+        let connection = crate::connection::Connection::for_upstream_test(
+            json::object! {api:"openai-completions",provider:"test",id:"fixture"},
+            "off",
+            None,
+        );
+        let started = std::time::Instant::now();
+        let result = super::post_with_headers(
+            &connection,
+            &format!("file://{}", fifo.display()),
+            &json::JsonValue::new_object(),
+            Vec::new(),
+            None,
+            false,
+            &Default::default(),
+            |reader, _| {
+                for line in reader.lines() {
+                    if line? == "data: [DONE]" {
+                        return Ok(());
+                    }
+                }
+                Err("Stream ended".into())
+            },
+        );
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        writer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
     }
 }

@@ -179,6 +179,40 @@ mod unix_bus_tests {
     }
 
     #[test]
+    fn bus_bridge_survives_a_non_utf8_line_on_stdin() {
+        use std::process::{Command, Stdio};
+        let coord = AgentAddress {
+            node_id: "local".into(),
+            session_id: "s-utf8".into(),
+            agent_id: "coordinator".into(),
+            handle: "coordinator".into(),
+            depth: 0,
+            trust_tier: TrustTier::Coordinator,
+        };
+        let server = LocalUdsBusServer::start(coord, None).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(["mcp", "bus-bridge"])
+            .env("TYPO_BUS_SOCKET", server.socket_path())
+            .env("TYPO_BUS_TOKEN", server.token_hex())
+            .env("TYPO_SUBAGENT_ID", "sa-utf8")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"\xff\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        server.shutdown();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.lines().any(|l| json::parse(l).unwrap()["id"] == 1), "{stdout}");
+    }
+
+    #[test]
     fn workspace_peer_messages_are_delivered_after_the_sender_restarts() {
         let rt_root = short_tmp_dir("typo-ws-rs-rt");
         let folder = short_tmp_dir("typo-ws-rs");

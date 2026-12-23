@@ -1077,3 +1077,25 @@ fn mcp_typo_prompt_rejects_overrides_it_cannot_apply() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn a_non_utf8_line_does_not_end_the_acp_or_mcp_server() {
+    let env = TempEnv::new("non-utf8");
+    for args in [&["acp", "--offline", "--no-extensions"][..], &["mcp", "serve", "--offline"]] {
+        let mut child = env
+            .typo_cmd()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        stdin.write_all(b"{\"text\":\"\xff\"}\n").unwrap();
+        send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 1, method: "ping" });
+        let reply = read_until_id(&mut reader, 1, &mut Vec::new());
+        assert!(reply["error"].is_null(), "{args:?}: {reply}");
+        drop(stdin);
+        assert!(child.wait().unwrap().success(), "{args:?}");
+    }
+}

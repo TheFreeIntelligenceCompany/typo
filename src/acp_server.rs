@@ -110,9 +110,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
 
     let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+        if !read_line_lossy(&mut reader, &mut line)? {
             break;
         }
         let trimmed = line.trim();
@@ -578,6 +576,15 @@ fn turn_snapshot(session_id: &str, agent: &Agent) -> (Value, Option<String>) {
 
 fn session_title(agent: &Agent) -> Option<String> {
     agent.session.as_ref()?.name().map(str::to_owned)
+}
+
+/// Read the next line into `line`, replacing invalid UTF-8 instead of failing:
+/// one stray byte from a client must not end the server. False at EOF.
+pub(crate) fn read_line_lossy(reader: &mut impl BufRead, line: &mut String) -> io::Result<bool> {
+    let mut bytes = Vec::new();
+    let read = reader.read_until(b'\n', &mut bytes)?;
+    *line = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(read > 0)
 }
 
 fn create_session(

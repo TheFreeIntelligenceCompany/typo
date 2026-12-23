@@ -215,10 +215,9 @@ fn read_requests<R: BufRead>(
 ) {
     let mut line = String::new();
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
+        match crate::acp_server::read_line_lossy(&mut reader, &mut line) {
+            Ok(false) => break,
+            Ok(true) => {}
             Err(error) => {
                 let _ = queue.send(Err(error));
                 break;

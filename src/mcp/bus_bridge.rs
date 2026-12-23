@@ -118,9 +118,7 @@ pub fn run() -> Result<(), Error> {
     let mut line = String::new();
 
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+        if !crate::acp_server::read_line_lossy(&mut reader, &mut line)? {
             break;
         }
         let trimmed = line.trim();

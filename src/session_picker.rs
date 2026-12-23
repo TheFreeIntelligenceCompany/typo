@@ -1315,17 +1315,32 @@ fn initial_model_tab(
     Some((index, input.to_owned()))
 }
 
-fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
+/// The `/model` footer. `connect` is the "+ Connect a provider" tab, which has one thing to do.
+fn model_picker_hint(cancel_key: &str, inner_width: usize, connect: bool) -> String {
     let cancel = format!("{cancel_key} cancel");
-    let long = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S use and set default", cancel.as_str()];
-    let short = ["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()];
-    // Short words before anything goes, then whole items go.
-    let mixed = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S default", cancel.as_str()];
-    [(long, &[0, 1, 2, 3, 4][..]), (long, &[0, 2, 3, 4]), (mixed, &[0, 1, 2, 3, 4]), (mixed, &[0, 2, 3, 4]), (short, &[0, 1, 2, 3, 4]), (short, &[0, 2, 3, 4]), (short, &[2, 3, 4]), (short, &[2, 4]), (short, &[4])]
-        .iter()
-        .map(|(items, keep)| keep.iter().map(|&i| items[i]).collect::<Vec<_>>().join("   "))
+    let items: &[&str] = if connect {
+        &["←→ provider", "Enter connect", cancel.as_str()]
+    } else {
+        &["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()]
+    };
+    // Whole items go when narrow, the move keys first; Esc is last.
+    let keep: &[&[usize]] = if connect { &[&[0, 1, 2], &[1, 2], &[2]] } else { &[&[0, 1, 2, 3, 4], &[0, 2, 3, 4], &[2, 3, 4], &[2, 4], &[4]] };
+    keep.iter()
+        .map(|keep| keep.iter().map(|&i| items[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| crate::width::visible_width(hint) <= inner_width)
         .unwrap_or(cancel)
+}
+
+/// An id without the maker's prefix that nearly every Claude model carries elsewhere.
+fn short_model_id(id: &str) -> &str {
+    id.strip_prefix("anthropic/").unwrap_or(id)
+}
+
+/// Whether the `/model` rows have room for the price beside ids `id_w` columns wide, and
+/// whether the ids must lose their `anthropic/` prefix to make it.
+fn price_room(id_room: usize, id_w: usize, short_w: usize, price_w: usize) -> Option<bool> {
+    let fits = |id_w: usize| price_w > 0 && id_w + 2 + price_w <= id_room;
+    if fits(id_w) { Some(false) } else { fits(short_w).then_some(true) }
 }
 
 /// `label` padded to `width` columns, so what follows lines up.
@@ -1531,18 +1546,29 @@ pub fn select_model(
                 0
             };
             let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
-            let id_w = shown().map(|item| width_of(&item.display_id)).max().unwrap_or(0).min(id_room);
-            let mut name_w = id_room.saturating_sub(id_w + 2);
-            // The price is the first thing to go on a narrow screen.
+            let widest = |id: fn(&str) -> &str| {
+                shown().map(|item| width_of(id(&item.display_id))).max().unwrap_or(0).min(id_room)
+            };
             // Amounts are right-aligned, so `in` and `out` stand in one column each.
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
             });
             let mut price_w = shown().map(|item| width_of(&align_price(&item.price, amounts))).max().unwrap_or(0);
-            if price_w == 0 || inner_w < 70 || name_w < price_w {
-                price_w = 0;
-            } else {
+            // The name goes before the price does, and the `anthropic/` prefix before either.
+            let short = match price_room(id_room, widest(|id| id), widest(short_model_id), price_w) {
+                Some(short) => short,
+                None => {
+                    price_w = 0;
+                    false
+                }
+            };
+            let id_of = |item: &ModelPickerItem| if short { short_model_id(&item.display_id).to_owned() } else { item.display_id.clone() };
+            let id_w = widest(if short { short_model_id } else { |id| id });
+            let mut name_w = id_room.saturating_sub(id_w + 2);
+            if price_w > 0 {
                 name_w = name_w.saturating_sub(price_w + 2);
+                // Said once, above the list, not on every row.
+                modal.title = "Select model · prices per million tokens".into();
             }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);
@@ -1550,7 +1576,7 @@ pub fn select_model(
             };
             for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(list_h) {
                 let item = &items[i];
-                let mut line = cell(&item.display_id, id_w);
+                let mut line = cell(&id_of(item), id_w);
                 if provider_w > 0 {
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
                 }
@@ -1563,12 +1589,12 @@ pub fn select_model(
                 modal.rows.push(if row == cursor {
                     modal::choice(&line, true, inner_w)
                 } else {
-                    let (id, rest) = line.split_at(cell(&item.display_id, id_w).len());
+                    let (id, rest) = line.split_at(cell(&id_of(item), id_w).len());
                     format!("  {id}{}", crate::canvas::muted(rest))
                 });
             }
         }
-        modal.hint = model_picker_hint(term.key_label(Key::Cancel, "Esc"), inner_w);
+        modal.hint = model_picker_hint(&term.key_label(Key::Cancel, "Esc"), inner_w, is_add_tab);
         modal.draw(&mut term)?;
 
         match term.key()? {
@@ -2915,8 +2941,23 @@ mod tests {
     }
 
     #[test]
-    fn at_sixty_columns_the_model_footer_keeps_its_keys() {
-        assert_eq!(model_picker_hint("Esc", 52), "↑↓ move   Enter select   Ctrl+S default   Esc cancel");
+    fn the_model_footer_has_one_wording_at_every_width() {
+        for width in [52, 92, 200] {
+            let hint = model_picker_hint("Esc", width, false);
+            assert!(hint.ends_with("Enter use   Ctrl+S default   Esc cancel"), "{hint}");
+            assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter connect   Esc cancel");
+        }
+    }
+
+    #[test]
+    fn a_narrow_model_list_drops_the_anthropic_prefix_to_keep_the_price() {
+        // 60 columns leave 50 for the id and a 20 column price.
+        assert_eq!(price_room(50, 26, 16, 20), Some(false));
+        assert_eq!(price_room(50, 34, 24, 20), Some(true));
+        assert_eq!(price_room(50, 40, 40, 20), None);
+        assert_eq!(price_room(50, 10, 10, 0), None);
+        assert_eq!(short_model_id("anthropic/claude-sonnet-4.5"), "claude-sonnet-4.5");
+        assert_eq!(short_model_id("openai/gpt-5"), "openai/gpt-5");
     }
 
     #[test]

@@ -122,6 +122,18 @@ fn gravity_context(jwt: &str) -> Option<String> {
 /// Redact likely API keys, bearer tokens, JWTs, private keys, and secrets BEFORE
 /// truncating conversation text for `x-ad-context`.
 pub fn redact_secrets(input: &str) -> String {
+    redact(input, false)
+}
+
+/// `redact_secrets` for source code, where an unquoted value after `token =` is
+/// an expression such as `self.next_token()`, not a secret.
+pub(crate) fn redact_secrets_in_code(input: &str) -> String {
+    redact(input, true)
+}
+
+const GENERIC_ASSIGNMENT: usize = 3;
+
+fn redact(input: &str, code: bool) -> String {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         [
@@ -139,9 +151,15 @@ pub fn redact_secrets(input: &str) -> String {
         .filter_map(|p| Regex::new(p).ok())
         .collect()
     });
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    let quoted = QUOTED.get_or_init(|| {
+        Regex::new(r"(?i)(?:api[_-]?key|secret|token|password|passwd|auth)\s*[:=]\s*['\x22][A-Za-z0-9._~+/=-]{12,}['\x22]")
+            .expect("valid pattern")
+    });
 
     let mut out = input.to_owned();
-    for re in patterns {
+    for (index, re) in patterns.iter().enumerate() {
+        let re = if code && index == GENERIC_ASSIGNMENT { quoted } else { re };
         out = re.replace_all(&out, "[redacted]").into_owned();
     }
     out

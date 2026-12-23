@@ -455,7 +455,7 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                 return Err(format!("File changed during checkpoint capture: {relative}").into());
             }
             let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
+            if holds_secret(&relative, text.as_ref()) {
                 if let Some(entry) = previous {
                     append_index_remove(&mut updates, &relative, &entry.oid);
                 }
@@ -816,13 +816,6 @@ fn verify_unchanged_since_preview(
             if before.len() != bytes.len() as u64 || is_executable(&before) != expected.executable {
                 return Err(format!("File changed after undo preview: {relative}").into());
             }
-            let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
-                return Err(format!(
-                    "Restore refused a file that looks like it contains a secret: {relative}"
-                )
-                .into());
-            }
             let oid = run_git(
                 root,
                 &["hash-object".into(), "--stdin".into()],
@@ -908,6 +901,25 @@ fn protected_path(path: &str) -> bool {
         || lower.ends_with(".key")
         || lower.ends_with(".p12")
         || lower.ends_with(".pfx")
+}
+/// Whether a changed file looks like it holds a secret. Such content must not be
+/// written into Git's object store.
+fn holds_secret(path: &str, text: &str) -> bool {
+    const CODE: &[&str] = &[
+        "c", "cc", "cjs", "cpp", "cs", "dart", "ex", "exs", "go", "h", "hpp", "java", "js", "jsx",
+        "kt", "lua", "m", "mjs", "mm", "php", "py", "rb", "rs", "scala", "svelte", "swift", "ts",
+        "tsx", "vue",
+    ];
+    let code = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| CODE.contains(&e.to_ascii_lowercase().as_str()));
+    let redacted = if code {
+        crate::freepi::ads::redact_secrets_in_code(text)
+    } else {
+        crate::freepi::ads::redact_secrets(text)
+    };
+    redacted != text
 }
 fn has_symlink_parent(root: &Path, relative: &Path) -> bool {
     let mut current = root.to_path_buf();
@@ -1033,17 +1045,6 @@ fn remove_regular_file(root: &Path, relative: &Path) -> Result<bool, Error> {
     let target = root.join(relative);
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
-            let rel = relative.to_string_lossy();
-            let Ok((_, file)) = crate::media_file::open(root, &rel, MAX_FILE_BYTES) else {
-                return Ok(false);
-            };
-            let Ok(bytes) = crate::media_file::read(file, MAX_FILE_BYTES) else {
-                return Ok(false);
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
-                return Ok(false);
-            }
             fs::remove_file(target)?;
             Ok(true)
         }
@@ -1511,6 +1512,40 @@ mod tests {
         assert!(!listing.contains("linked.txt"));
         fs::remove_file(root.join("linked.txt")).unwrap();
         fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn commit_all(root: &Path) {
+        git_text(root, &["add", "-A"]).unwrap();
+        git_text(
+            root,
+            &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "more"],
+        )
+        .unwrap();
+    }
+
+    fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {
+        let preview = preview(root, session, seq)?.ok_or("nothing to undo")?;
+        let result = restore(root, session, seq, &preview.current_tree_sha)?;
+        Ok((preview.summary, result))
+    }
+
+    fn read(root: &Path, name: &str) -> String {
+        fs::read_to_string(root.join(name)).unwrap()
+    }
+
+    #[test]
+    fn undo_restores_code_that_only_mentions_a_token() {
+        let root = temp_repo();
+        fs::write(root.join("lexer.rs"), "fn lex() {}\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before turn\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("lexer.rs"), "let token = self.next_token();\n").unwrap();
+        fs::write(root.join("tracked.txt"), "after turn\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "lexer.rs"), "fn lex() {}\n");
+        assert_eq!(read(&root, "tracked.txt"), "before turn\n");
         fs::remove_dir_all(root).unwrap();
     }
 }

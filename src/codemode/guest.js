@@ -245,6 +245,17 @@
 		return json === undefined ? String(value) : json;
 	}
 
+	// Output leaves the sandbox at once, outside its memory limit, so it has its own.
+	let outputChars = 0;
+	function output(kind, data, mimeType) {
+		if (finished) return;
+		outputChars += data.length;
+		if (outputChars > 33554432) {
+			throw new RangeError("script output is larger than 33554432 characters. Write large data to a file with a tool.");
+		}
+		bridge("output", kind, data, mimeType);
+	}
+
 	function text(value) {
 		let rendered;
 		try {
@@ -252,7 +263,7 @@
 		} catch (error) {
 			throw new TypeErrorCtor(error instanceof ErrorCtor ? error.message : String(error));
 		}
-		if (!finished) bridge("output", "text", rendered);
+		output("text", rendered);
 	}
 
 	function imageUrl(value) {
@@ -307,7 +318,7 @@
 		if (!signature) {
 			throw new TypeErrorCtor("invalid image output. The image data is not a PNG, JPEG, GIF, or WebP image");
 		}
-		if (!finished) bridge("output", "image", data, signature[0]);
+		output("image", data, signature[0]);
 	}
 
 	function exit() {
@@ -325,7 +336,7 @@
 	const console = {};
 	for (const level of ["log", "info", "warn", "error", "debug"]) {
 		console[level] = (...args) => {
-			if (!finished) bridge("output", "text", args.map(format).join(" "));
+			output("text", args.map(format).join(" "));
 		};
 	}
 	Object.freeze(console);

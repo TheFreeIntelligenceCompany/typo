@@ -229,7 +229,7 @@ Exposure modes:
 
 ### Saved Code Mode tools
 
-A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other.
+A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other. A script may output 33,554,432 characters of text and images at most.
 
 | Scope | Folder | When it is saved |
 |---|---|---|

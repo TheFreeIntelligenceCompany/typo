@@ -738,6 +738,13 @@ mod tests {
     }
 
     #[test]
+    fn script_output_has_a_limit() {
+        let result = run("// @options: {\"timeout_ms\":3000}\nwhile (true) text('x'.repeat(1 << 20))");
+        assert_eq!(result["isError"], true);
+        assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
+    }
+
+    #[test]
     fn isolates_scripts_and_reports_timeout_and_unsettled_promises() {
         let result = run(
             "return [typeof process, typeof require, typeof fetch, typeof hostCall, typeof bridge]",

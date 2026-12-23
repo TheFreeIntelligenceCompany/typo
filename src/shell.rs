@@ -538,7 +538,7 @@ pub(crate) fn run_local(
 // On Linux and macOS, leave the child waitable until the reader finishes.
 const KEEP_EXITED_SHELL_ID: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
-fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
+pub(crate) fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};

@@ -461,19 +461,20 @@ impl BackgroundShellManager {
                         let mut guard = waiter_child
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        match guard.as_mut() {
-                            Some(child) => match child.try_wait() {
-                                Ok(Some(status)) => {
-                                    *guard = None;
-                                    Some(Ok(status.code().unwrap_or(-1)))
-                                }
-                                Ok(None) => None,
-                                Err(e) => {
-                                    *guard = None;
-                                    Some(Err(e.to_string()))
-                                }
-                            },
-                            None => break,
+                        let Some(child) = guard.as_mut() else { break };
+                        // While something still holds the output of a shell that has
+                        // exited, leave it unreaped: its PID stays reserved, so `stop`
+                        // can still kill the whole group. (Linux and macOS; elsewhere
+                        // the check itself reaps and the job ends with its shell.)
+                        let held = cfg!(any(target_os = "linux", target_os = "macos"))
+                            && waiter_readers.load(Ordering::Acquire) != 0;
+                        match crate::shell::shell_exited(child) {
+                            Ok(exited) if !exited || held => None,
+                            exited => {
+                                let status = exited.and_then(|_| child.wait());
+                                *guard = None;
+                                Some(status.map(|s| s.code().unwrap_or(-1)).map_err(|e| e.to_string()))
+                            }
                         }
                     };
                     if let Some(res) = done {
@@ -1058,6 +1059,49 @@ mod tests {
         let custom = crate::shell::test_settings(std::env::current_dir().unwrap(), Some("/custom/bash".into()), None, Vec::new());
         let error = manager.spawn(false, &custom, "true", None).unwrap_err();
         assert_eq!(error.to_string(), "Custom shell path not found: /custom/bash");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_shell_that_exits_leaving_children_stays_running_and_can_be_stopped() {
+        let alive = |pid: &str| {
+            let state = std::process::Command::new("ps").args(["-p", pid, "-o", "stat="]).output().unwrap();
+            let state = String::from_utf8_lossy(&state.stdout);
+            !state.trim().is_empty() && !state.trim().starts_with('Z')
+        };
+        let manager = private_manager();
+        for stop_all in [false, true] {
+            let started = manager.spawn(false, &here(), "sleep 47 & echo $!", None).unwrap();
+            // Well past the shell's own exit.
+            std::thread::sleep(Duration::from_millis(800));
+            let snapshot = manager.get(&started.id).unwrap();
+            let pid = snapshot.output_lines[0].clone();
+            let running = snapshot.status.is_running();
+            if stop_all {
+                manager.stop_all();
+            } else {
+                let _ = manager.stop(&started.id);
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while alive(&pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let survived = alive(&pid);
+            if survived {
+                let _ = std::process::Command::new("kill").arg(&pid).status();
+            }
+            assert!(running, "{:?} while its child still holds the output", snapshot.status);
+            assert!(!survived, "the child outlived the stop");
+            assert_eq!(manager.get(&started.id).unwrap().status, ShellStatus::Stopped);
+        }
+
+        // Once the children close the output, the shell's own exit status is reported.
+        let started = manager.spawn(false, &here(), "(sleep 0.6; echo late) & exit 3", None).unwrap();
+        std::thread::sleep(Duration::from_millis(450));
+        assert!(manager.get(&started.id).unwrap().status.is_running());
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(3));
+        assert_eq!(snapshot.output_lines, ["late"]);
     }
 
     #[test]

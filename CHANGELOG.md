@@ -14,6 +14,7 @@
 - **A tour that cannot reach its model says so,** and how to try again or leave it.
 - **An MCP server that is switched off reads as that.** Raw `curl` text no longer lands on the screen, the server says `Nothing answered at <host>`, and Sign in is offered only when it could help.
 - **Wording:** `←→ change value` in settings; the empty Skills tab shows the `description:` lines a skill needs; a message kept while a server is saved without a model no longer says Enter will send it.
+- **Entering or leaving the tour says where your chat went** (`/resume`).
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
   - The key screen says where to make a key, and notices when you paste another provider's key.

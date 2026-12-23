@@ -488,7 +488,7 @@ impl Registry {
                     let name = &entry.server.name;
                     match &entry.failure {
                         // A missing program says so in the row itself.
-                        Some(ConnectionFailure::Failed(error)) if !entry.disabled && error.starts_with("could not start") => {
+                        Some(ConnectionFailure::Failed(error)) if !entry.disabled && (error.starts_with("could not start") || error.starts_with("Nothing answered")) => {
                             // What to do about it is on the server's own screen.
                             format!("{name} · {}", error.split(". ").next().unwrap_or(error))
                         }

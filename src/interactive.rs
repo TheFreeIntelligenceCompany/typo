@@ -3411,6 +3411,7 @@ fn agent_command(
         return Ok(());
     }
 
+    let had_chat = agent.has_conversation_turns() && agent.session.as_ref().is_some_and(|s| !s.path.as_os_str().is_empty());
     // Default: start a clean fresh session with the new agent's dedicated system prompt & tools.
     // With `--compact` / `--carry`, carry over a factual-only summary of what was being worked on.
     let handoff = if compact_handoff {
@@ -3456,6 +3457,12 @@ fn agent_command(
         " · fresh session + factual context carried over"
     } else {
         " · fresh session"
+    };
+    // The chat leaves the screen, so say where it went.
+    let ctx_note = if had_chat && handoff.is_none() {
+        format!("{ctx_note}. Your earlier chat is saved: /resume")
+    } else {
+        ctx_note.to_owned()
     };
     let notice = match activated {
         None => crate::canvas::muted(&format!("Agent mode: default (off){ctx_note}")),
@@ -5623,7 +5630,7 @@ pub fn run(
                 sink.edit_draft(crate::events::EditorChange::Set(line));
                 match connected {
                     // Saving a server without a model leaves nothing to send to yet.
-                    Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: press Enter to see the list again."),
+                    Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),

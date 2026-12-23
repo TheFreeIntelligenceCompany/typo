@@ -679,21 +679,23 @@ impl Footer {
             _ => id,
         });
         let model_width = crate::width::visible_width(label);
-        if left_width + 2 + model_width > width {
+        const UNPROMPTED: &str = "runs without asking";
+        // What Typo may do matters more than token counts.
+        let unprompted_width = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        if unprompted_width + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
             let mode = mode.unwrap_or_default();
             for context in [context.as_str(), context.trim_end_matches(auto)] {
                 let short = format!("{mode}{}", theme.paint(tone, context));
                 let short_width = crate::width::visible_width(&short);
-                if short_width + 2 + model_width <= width {
+                if unprompted_width + short_width + 2 + model_width <= width {
                     (left, left_width) = (short, short_width);
                     break;
                 }
             }
         }
-        const UNPROMPTED: &str = "runs without asking";
-        if self.unprompted && UNPROMPTED.len() + 1 + left_width + 2 + model_width <= width {
+        if self.unprompted && unprompted_width + left_width + 2 + model_width <= width {
             left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
             left_width += UNPROMPTED.len() + 1;
         }

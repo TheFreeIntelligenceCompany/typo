@@ -16,6 +16,7 @@
 - **`/undo` names the files it will change** and warns that your own edits to them go too. `/undo back` brings back what the last undo replaced.
 - **A command typed while Typo answers says it is queued** instead of vanishing until the reply ends.
 - **`Ctrl+C` while Typo answers says what it does:** `Esc` stops the reply and a second `Ctrl+C` exits. After `Esc`, Typo says when a background command is still running.
+- **Narrow windows keep `runs without asking` in the footer** and drop token counts instead.
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.

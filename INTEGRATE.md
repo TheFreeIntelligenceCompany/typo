@@ -24,6 +24,11 @@ open items yourself. Then do any findings listed under "From the last first-time
 Keep the decisions listed in the pull request. If nothing is new since the last run, change nothing and say so.
 
 ## From the last first-time users
+**Status, Dec 23, 7 PM ET.** The branches `ux-final-providers`, `ux-final-adversary`, `ux-final-control` and
+`ux-final-pixels` are merged into the pull request branch up to 90b6eb4, and items 1, 3, 4, 6, 8, 10 to 20, 23, 25 and 26
+are done. Items 2, 5, 7, 9, 21, 22, 24 and 27 are being done on a laptop right now: do not start them. Merge only commits
+that are newer than those, run the full tests, and stop.
+
 (Items 12 to 19 belong to the `claude/ux-final-pixels` run. Do them only if that branch did not.)
 1. After the user denies a call, the model refuses a later, new request ("I'm instructed not to retry denied tool calls").
    Reword what the model is told: "The user denied this call. Do not retry it or work around it on your own. If the user

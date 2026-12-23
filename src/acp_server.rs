@@ -299,7 +299,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                let outcome = switch_session_model(&mut agent, model_id);
+                let outcome = switch_session_model(&mut agent, model_id, "acp");
                 drop(agent);
                 if !is_notification {
                     match outcome {
@@ -378,7 +378,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
                 };
                 let res: Result<Value, Error> = {
                     let apply = match config_id {
-                        "model" => switch_session_model(&mut agent, val),
+                        "model" => switch_session_model(&mut agent, val, "acp"),
                         "mode" => PermissionMode::parse(val)
                             .map(|m| {
                                 agent.permissions.mode = m;
@@ -1136,7 +1136,11 @@ fn list_sessions(
     object! { sessions: sessions }
 }
 
-fn switch_session_model(agent: &mut Agent, model_id: &str) -> Result<(), Error> {
+pub(crate) fn switch_session_model(
+    agent: &mut Agent,
+    model_id: &str,
+    origin: &str,
+) -> Result<(), Error> {
     if model_id.is_empty() {
         return Err("modelId cannot be empty".into());
     }
@@ -1150,7 +1154,7 @@ fn switch_session_model(agent: &mut Agent, model_id: &str) -> Result<(), Error> 
     }
     .cloned()
     .ok_or_else(|| format!("Model `{model_id}` not found in available catalog"))?;
-    let _ = agent.switch_model(&found, None, "acp")?;
+    let _ = agent.switch_model(&found, None, origin)?;
     Ok(())
 }
 

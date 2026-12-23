@@ -1038,3 +1038,42 @@ fn mcp_serve_cancels_a_running_tool_call_and_answers_ping_during_it() {
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
     assert!(!env.work_dir.join("marker").exists());
 }
+
+#[test]
+fn mcp_typo_prompt_rejects_overrides_it_cannot_apply() {
+    let env = TempEnv::new("mcp-bad-override");
+    env.write_mock_models();
+    // The configured provider refuses connections: a turn that runs anyway
+    // reports a connection failure rather than the override.
+    let models = env.agent_dir.join("models.json");
+    let text = fs::read_to_string(&models)
+        .unwrap()
+        .replace("https://local.test", "http://127.0.0.1:9");
+    fs::write(&models, text).unwrap();
+    let call = |id: u64, key: &str, value: &str| {
+        let mut arguments = object! { prompt: "hi" };
+        arguments[key] = value.into();
+        object! { jsonrpc: "2.0", id: id, method: "tools/call", params: {
+            name: "typo_prompt", arguments: arguments
+        } }
+    };
+    let mut child = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut notes = Vec::new();
+    for (id, key, value) in [(1, "model", "nope/nope"), (2, "thinking", "enormous")] {
+        send_json(&mut stdin, &call(id, key, value));
+        let reply = read_until_id(&mut reader, id, &mut notes);
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(text.contains(value), "{reply}");
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

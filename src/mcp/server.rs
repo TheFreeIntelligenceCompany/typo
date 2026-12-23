@@ -705,20 +705,19 @@ impl McpServerState {
         } else {
             self.policy.mode
         };
-        if let Some(model_spec) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            if let Ok(avail) = catalog::available(&agent.prompt_resources.providers) {
-                let found = if let Some((prov, id)) = model_spec.split_once('/') {
-                    avail.iter().find(|m| m["provider"] == prov && m["id"] == id)
-                } else {
-                    avail.iter().find(|m| m["id"] == model_spec)
-                };
-                if let Some(m) = found {
-                    let _ = agent.switch_model(m, None, "mcp");
-                }
-            }
+        if let Some(model) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            && let Err(e) = crate::acp_server::switch_session_model(agent, model, "mcp")
+        {
+            return tool_err(&e.to_string());
         }
         if let Some(thinking) = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            let _ = agent.set_thinking(thinking);
+            // `set_thinking` clamps to the model, which would hide a misspelt level.
+            if !crate::thinking::LEVELS.contains(&thinking) {
+                return tool_err(&format!("Unknown thinking level `{thinking}`"));
+            }
+            if let Err(e) = agent.set_thinking(thinking) {
+                return tool_err(&e.to_string());
+            }
         }
 
         let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {

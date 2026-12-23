@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.
 - **Fixed: after a resize or `/resume`, calls are listed in the order they ran,** each with its own result.
 - **Fixed: a failure that recovery could not get past stays on screen after a resize.**
@@ -10,20 +11,13 @@
 - **`/quit` typed during a reply asks before it stops background commands.**
 - **Fixed: nothing is cut from an approval.** Long tool arguments and written lines wrap, and a long reason scrolls with `PgDn` and starts on *Deny*.
 - **An edit waiting for approval shows its `- ` and `+ ` rows in the diff colours.**
-
 - **`/panel` no longer cuts the permission mode at 100 columns:** it reads `Run without asking`.
-
 - **The two hint rows in `/resume` and `/tree` are the same grey.**
-
 - **`/resume` marks the open session with `✓`.**
-
 - **Deleting the open session says what to do:** type `/new`, then delete it.
-
 - **`/panel` footers end `Esc close`.**
-
 - **A finished agent is named as it was while it ran:** the same number and name, `done`, a `0:29` clock and `/panel`.
 - **The two Anthropic setup screens use one name:** `Connect Anthropic`, then `API key · Anthropic`.
-
 - **The first-start theme screen shows `c color-blind` at 60 columns too.**
 - **With no model chosen, an unsent message shows once,** in the box, and Typo says `Ctrl+L` chooses a model.
 - **A server you add by address that does not answer now offers `Add a key`,** also when it runs on this computer.

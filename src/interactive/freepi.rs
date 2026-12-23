@@ -384,7 +384,28 @@ pub(super) fn shield_command(arg: &str) -> Result<String, Error> {
     .into())
 }
 
-const NO_GIT: &str = "Can't undo: this folder is not the root of a Git project, so earlier changes were not saved. Run !git init to make later changes undoable.";
+/// Everything /undo still needs here, in one sentence, so no fix leads to a second refusal.
+fn undo_needs(git: bool, trusted: bool, writable: bool) -> Option<String> {
+    let needs: Vec<&str> = [
+        (git, "a Git project whose root is this folder (run !git init)"),
+        (trusted, "your trust in this folder (run /trust)"),
+        (writable, "write access (run /permissions)"),
+    ]
+    .into_iter()
+    .filter_map(|(met, need)| (!met).then_some(need))
+    .collect();
+    let (last, rest) = needs.split_last()?;
+    let list = if rest.is_empty() { (*last).to_owned() } else { format!("{} and {last}", rest.join(", ")) };
+    Some(format!("Undo needs {list}."))
+}
+
+fn missing_for_undo(agent: &Agent) -> Option<String> {
+    undo_needs(
+        agent.settings.shell.cwd.join(".git").exists(),
+        agent.prompt_resources.trusted,
+        agent.permissions.mode != PermissionMode::ReadOnly,
+    )
+}
 
 /// After a turn that wrote files where /undo cannot work: say so once, before it is needed.
 pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
@@ -398,17 +419,17 @@ pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
             })
         })
     };
-    if !agent.settings.shell.cwd.join(".git").exists() && wrote() && !SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        emit_notice(fullscreen, "/undo can't take these changes back, because this folder is not a Git project. Run !git init to make later changes undoable.");
+    if let Some(needs) = missing_for_undo(agent)
+        && wrote()
+        && !SAID.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        emit_notice(fullscreen, format!("/undo can't take these changes back. {needs} Only later changes are saved."));
     }
 }
 
 fn checkpoint_session(agent: &Agent) -> Result<&str, Error> {
-    if !agent.prompt_resources.trusted || agent.permissions.mode == PermissionMode::ReadOnly {
-        return Err("Undo needs a trusted project with write access. Run /trust or /permissions.".into());
-    }
-    if !agent.settings.shell.cwd.join(".git").exists() {
-        return Err(NO_GIT.into());
+    if let Some(needs) = missing_for_undo(agent) {
+        return Err(format!("Can't undo: earlier changes were not saved. {needs}").into());
     }
     if agent
         .session
@@ -626,4 +647,17 @@ pub(super) fn before_send(
     }
     capture(agent, fullscreen);
     Ok(true)
+}
+
+#[cfg(test)]
+mod undo_needs_tests {
+    #[test]
+    fn every_missing_thing_is_named_at_once() {
+        assert_eq!(super::undo_needs(true, true, true), None);
+        assert_eq!(
+            super::undo_needs(false, false, true).unwrap(),
+            "Undo needs a Git project whose root is this folder (run !git init) and your trust in this folder (run /trust)."
+        );
+        assert!(super::undo_needs(true, false, true).unwrap().starts_with("Undo needs your trust"));
+    }
 }

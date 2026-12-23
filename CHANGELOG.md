@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The two Anthropic setup screens use one name:** `Connect Anthropic`, then `API key · Anthropic`.
+
 - **The first-start theme screen shows `c color-blind` at 60 columns too.**
 - **With no model chosen, an unsent message shows once,** in the box, and Typo says `Ctrl+L` chooses a model.
 - **A server you add by address that does not answer now offers `Add a key`,** also when it runs on this computer.

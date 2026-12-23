@@ -2724,6 +2724,18 @@ impl Live {
             && !(compact_freepi
                 && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
         {
+            if kind == "tool_execution_start" && !id.is_empty() {
+                self.tool_args.insert(id.to_owned(), event["args"].clone());
+            }
+            if kind == "tool_execution_end"
+                && let Some(args) = self.tool_args.remove(id)
+                && self.under.as_deref() != Some(id)
+                && let Some(name) = event["toolName"].as_str().filter(|name| *name != "subagent")
+                && let Some(header) = render_bus_tool_call(name, &args, super::terminal_width())
+            {
+                // Another call was printed since this one started: say whose result this is.
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+            }
             return super::render(event, out);
         }
         let generic_tool = event["toolName"] != "codemode";
@@ -3451,19 +3463,21 @@ mod tests {
 
     #[test]
     fn a_result_never_lands_under_another_call() {
-        let mut live = Live::default();
-        let mut out = Vec::new();
-        for event in [
-            object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
-            object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
-            object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
-        ] {
-            live.render(&event, false, false, &Display::default(), &mut out).unwrap();
+        for fullscreen in [false, true] {
+            let mut live = Live::default();
+            let mut out = Vec::new();
+            for event in [
+                object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
+                object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
+                object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
+            ] {
+                live.render(&event, fullscreen, false, &Display::default(), &mut out).unwrap();
+            }
+            let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
+            let result = shown.find("Successfully wrote").unwrap();
+            let header = shown[..result].rfind('●').unwrap();
+            assert!(shown[header..result].contains("a.txt"), "{shown}");
         }
-        let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
-        let result = shown.find("Successfully wrote").unwrap();
-        let header = shown[..result].rfind('●').unwrap();
-        assert!(shown[header..result].contains("a.txt"), "{shown}");
     }
 
     #[test]

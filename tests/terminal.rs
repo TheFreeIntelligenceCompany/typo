@@ -91,6 +91,18 @@ fn session_selection_on_a_pseudoterminal() {
     assert!(status.success());
 }
 
+#[test]
+fn renaming_a_searched_session_keeps_it_selected() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/session_picker_rename.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn clipboard_image_paste_through_the_terminal() {

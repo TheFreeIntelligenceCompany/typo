@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub(crate) const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const INTERVAL: Duration = Duration::from_millis(80);
 /// Most commands finish sooner; after this the working line names the command.
 const SLOW_COMMAND: Duration = Duration::from_secs(10);

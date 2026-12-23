@@ -29,6 +29,15 @@ pub(crate) fn esc_says(word: &'static str) -> EscWord {
 
 pub(crate) struct EscWord(Option<&'static str>);
 
+/// [`esc_says`] for a screen opened straight from the message box: a caller that opened it
+/// from another screen has already said `back`, and keeps its word.
+#[must_use = "the word lasts as long as the guard"]
+pub(crate) fn esc_says_unless_set(word: &'static str) -> EscWord {
+    let previous = ESC.get();
+    ESC.set(previous.or(Some(word)));
+    EscWord(previous)
+}
+
 impl Drop for EscWord {
     fn drop(&mut self) {
         ESC.set(self.0);

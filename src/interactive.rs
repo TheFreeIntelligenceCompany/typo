@@ -1380,8 +1380,15 @@ fn select_model(
             Some(crate::session_picker::ModelPick::AddProvider) => {
                 #[cfg(any(unix, windows))]
                 {
-                    let _ = provider_setup::connect(agent, args, sink)?;
+                    let connected = {
+                        let _esc = crate::modal::esc_says("back");
+                        provider_setup::connect(agent, args, sink)?
+                    };
                     let _ = agent.update_footer_providers();
+                    // Esc goes back one screen, to the models.
+                    if !connected {
+                        return select_model(agent, args, fullscreen, query, sink);
+                    }
                 }
                 return Ok(());
             }

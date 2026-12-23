@@ -69,6 +69,11 @@ pub(super) fn prompt_field_validated(
     Ok(matches!(prompt.read(&mut value, validate)?, Answer::Submit).then_some(value))
 }
 
+/// A model ID as typed or pasted, without the quotes and spaces around it.
+fn bare_id(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || "\"'`\u{201c}\u{201d}\u{2018}\u{2019}".contains(c))
+}
+
 pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>, Error> {
     let subtitle = if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
@@ -116,7 +121,12 @@ pub(super) fn read_checked_key(
     offline: bool,
 ) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
-    let mut subtitle = if endpoint.is_some() { "Paste your key. Typo checks it before saving." } else { "Paste your key." }.to_owned();
+    let mut subtitle = if endpoint.is_some() {
+        "Paste your key. Typo checks it first. If there is no answer, it is saved unchecked."
+    } else {
+        "Paste your key."
+    }
+    .to_owned();
     if let Some(page) = crate::provider_names::key_page(provider) {
         subtitle.push_str(&format!("\nNo key yet? Make one at {page}."));
     }
@@ -361,11 +371,65 @@ pub(super) fn mark_key(id: &str, checked: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// The model the user's settings start Typo with.
+fn default_model() -> Result<Option<(String, String)>, Error> {
+    let settings = resources::config(&resources::agent_dir()?, "settings.json")?;
+    Ok(settings["defaultProvider"]
+        .as_str()
+        .zip(settings["defaultModel"].as_str())
+        .map(|(provider, model)| (provider.to_owned(), model.to_owned())))
+}
+
+/// Connecting a provider never changes what the next start uses. Call before anything is
+/// saved: a model that was only picked automatically is written down, or the new provider
+/// could outrank it. `false` for the first provider, whose model becomes the default.
+pub(super) fn keep_default(agent: &mut Agent, args: &Args) -> Result<bool, Error> {
+    if default_model()?.is_some() {
+        return Ok(true);
+    }
+    let Some(conn) = &agent.connection else {
+        return Ok(false);
+    };
+    // A model named on the command line is for this run only.
+    if args.model.is_none() && args.provider.is_none() && args.models.is_empty() {
+        let model = object! {provider: conn.provider.as_str(), id: conn.model.as_str()};
+        super::persist_model_default(agent, &model, false)?;
+    }
+    Ok(true)
+}
+
+/// What the next start uses, when that is not the model in use now.
+pub(super) fn default_note(agent: &Agent) -> Result<String, Error> {
+    let Some((provider, model)) = default_model()? else {
+        return Ok(String::new());
+    };
+    let current = agent.connection.as_ref();
+    if current.is_some_and(|c| c.provider == provider && c.model == model) {
+        return Ok(String::new());
+    }
+    let usable = catalog::available(&agent.prompt_resources.providers)?
+        .iter()
+        .any(|m| m["provider"] == provider.as_str() && m["id"] == model.as_str());
+    let start = format!(
+        "{} on {}",
+        super::printable(&model),
+        super::printable(&crate::provider_names::shown_name(&provider))
+    );
+    let lead = if usable {
+        format!("Next start still uses {start}")
+    } else {
+        // Its key is gone or its server is: a restart picks another model on its own.
+        format!("Your default, {start}, cannot be used now")
+    };
+    let change = if current.is_some() { "makes this one the default" } else { "changes it" };
+    Ok(format!(" {lead}; Ctrl+S in /model {change}."))
+}
+
 fn activate_model(
     agent: &mut Agent,
     provider: &str,
     model_id: &str,
-    // Editing a provider is not choosing what Typo starts with.
+    // Connecting or editing a provider is not choosing what Typo starts with.
     keep_default: bool,
     sink: &Events,
 ) -> Result<bool, Error> {
@@ -625,6 +689,7 @@ fn save_key(
     let Some((key, checked)) = read_checked_key(&agent.prompt_resources.providers, &format!("{verb} · {name}"), id, args.offline)? else {
         return Ok(false);
     };
+    let keep = keep_default(agent, args)?;
     saved.publish(&resources::agent_dir()?, id, Some(&key), None)?;
     mark_key(id, checked)?;
     crate::radius_catalog::refresh_background(
@@ -635,14 +700,18 @@ fn save_key(
     refresh_current_provider(agent, id)?;
     let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
-        && activate_model(agent, id, "", false, sink)?
+        && activate_model(agent, id, "", keep, sink)?
         && let Some(conn) = &agent.connection
     {
         note.push_str(&format!(" Selected {}.", conn.model));
     } else {
         agent.update_footer_providers()?;
+        if let Some(conn) = &agent.connection {
+            note.push_str(&format!(" You are still on {}.", conn.model));
+        }
         note.push_str(" Use /model to switch.");
     }
+    note.push_str(&default_note(agent)?);
     if !checked {
         note.push_str(&not_checked_for(&agent.prompt_resources.providers, id, args.offline)?);
     }
@@ -707,16 +776,18 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         return Ok(false);
     };
     let (provider_id, provider_name) = &entries[index];
-    let Some(model_id) = prompt_field(
+    let Some(model_id) = prompt_field_validated(
         &format!("Add a model · {provider_name}"),
         "Type the model ID from the provider's documentation.",
         "such as qwen3:32b",
         false,
         false,
+        |id| if bare_id(id).is_empty() { Err("Enter a model ID.".into()) } else { Ok(()) },
     )?
     else {
         return Ok(false);
     };
+    let model_id = bare_id(&model_id).to_owned();
     let Some(ctx_str) = prompt_field_validated(
         &format!("Context window · {model_id}"),
         "How many tokens the model can read at once. Press Enter for 200000.",
@@ -745,19 +816,21 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             .unwrap_or(200_000)
     };
 
+    let keep = keep_default(agent, args)?;
     add_model_definition(&dir, &provider_id, &model_id, context_window)?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let mut switched = activate_model(agent, provider_id, &model_id, false, sink)?;
+    let mut switched = activate_model(agent, provider_id, &model_id, keep, sink)?;
     if !switched {
         // The model needs a connection: ask for the key now rather than leave it hidden.
         super::auth::login(agent, args, provider_id, sink)?;
-        switched = activate_model(agent, provider_id, &model_id, false, sink)?;
+        switched = activate_model(agent, provider_id, &model_id, keep, sink)?;
     }
     if switched {
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::success(&format!(
-                "Added {model_id} to {provider_name} and selected it."
+                "Added {model_id} to {provider_name} and selected it.{}",
+                default_note(agent)?
             )),
         );
     } else {
@@ -1079,6 +1152,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     }
     // Esc from a provider comes back to its row.
     let mut at = None;
+    // What just happened, shown on the list: the message in the chat is behind it.
+    let mut note = String::new();
     loop {
         let saved = saved_providers(agent)?;
         let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
@@ -1095,15 +1170,30 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
+        let title = match std::mem::take(&mut note) {
+            done if done.is_empty() => title.to_owned(),
+            done => format!("{title}\n{done}"),
+        };
         let picked = {
             let _esc = crate::modal::esc_says("close");
-            crate::session_picker::select_provider_at(title, &options, "", at)?
+            crate::session_picker::select_provider_at(&title, &options, "", at)?
         };
         at = picked;
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),
-            Some(index) if index < saved.len() => provider_menu(agent, args, sink, &saved[index])?,
+            Some(index) if index < saved.len() => {
+                let provider = &saved[index];
+                let done = provider_menu(agent, args, sink, provider)?;
+                if !done && !saved_providers(agent)?.iter().any(|p| p.id == provider.id) {
+                    note = if crate::freepi::is_freepi_provider(&provider.id) {
+                        format!("Signed out of {}.", provider.name)
+                    } else {
+                        format!("Removed {}.", provider.name)
+                    };
+                }
+                done
+            }
             Some(index) => match index - saved.len() {
                 0 => connect(agent, args, sink)?,
                 1 => add_model(agent, args, sink)?,
@@ -1173,6 +1263,12 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                 let keyless = disk["providers"][id]["apiKey"] == "local" && !auth[id].is_object();
                 match &agent.connection {
                     Some(c) if c.provider == id && unchecked => format!("in use · {} · key not checked", c.model),
+                    // Signed out while still selected: say the key is gone.
+                    Some(c) if c.provider == id && !auth[id].is_object() && !keyless && !environment.contains(&id)
+                        && !disk["providers"][id].has_key("apiKey") && disk["providers"][id]["typoSetup"] == true =>
+                    {
+                        format!("in use · {} · no key saved", c.model)
+                    }
                     Some(c) if c.provider == id => format!("in use · {}", c.model),
                     _ if environment.contains(&id) => "key from your environment".into(),
                     _ if unchecked => "key saved, not checked".into(),
@@ -1255,8 +1351,8 @@ fn provider_menu(
         Do::Account => {
             super::auth::login_account(agent, args, id, sink)
         }
-        // Back to the list, which shows that it is gone.
-        Do::Remove => return remove_provider(agent, provider).map(|_| false),
+        // Once removed, the check below goes back to the list. Esc on the question stays here.
+        Do::Remove => remove_provider(agent, provider).map(|_| false),
     }?;
     if done {
         return Ok(true);
@@ -1448,5 +1544,16 @@ mod field_tests {
         assert_eq!(super::byte_at("héllo", 9), 0);
         assert_eq!(super::edited("abcdef", 1, 4, false), "a\x1b[7mb\x1b[27mcd");
         assert_eq!(super::edited("abcdef", 5, 4, true), "•••\x1b[7m•\x1b[27m");
+    }
+}
+
+#[cfg(test)]
+mod model_id_tests {
+    #[test]
+    fn quotes_and_spaces_around_a_model_id_are_dropped() {
+        for typed in ["\"qwen3:32b\"", " 'qwen3:32b' ", "`qwen3:32b`", "\u{201c}qwen3:32b\u{201d}", "\" qwen3:32b \""] {
+            assert_eq!(super::bare_id(typed), "qwen3:32b", "{typed}");
+        }
+        assert_eq!(super::bare_id("\"\""), "");
     }
 }

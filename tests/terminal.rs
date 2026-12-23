@@ -288,6 +288,18 @@ fn an_address_is_tried_before_a_key_is_asked_for_and_a_provider_can_be_renamed()
 }
 
 #[test]
+fn connecting_a_provider_keeps_the_default_and_leaving_or_removing_does_as_asked() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_default.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn provider_login_rotates_credentials_and_logout_removes_them_live() {
     let status = Command::new("python3")
         .args([

@@ -133,18 +133,25 @@ fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Res
     resolve(value).map(Some)
 }
 
-/// A provider name with a letter or two left out, such as `antropic`.
+/// A provider name with a letter or two left out, or one wrong, such as `antropic`.
 fn near_name(text: &str) -> Option<&'static str> {
     let text = text.trim();
     let length = text.chars().count();
     if length < 5 || !text.chars().all(|ch| ch.is_ascii_alphabetic()) {
         return None;
     }
+    let typed = text.to_ascii_lowercase();
     crate::provider_names::PROVIDERS
         .iter()
         .map(|&(id, _, _)| id)
         .find(|id| {
-            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &text.to_ascii_lowercase()).is_some()
+            (length..=length + 2).contains(&id.len()) && crate::fuzzy::score_word(id, &typed).is_some()
+        })
+        .or_else(|| {
+            crate::provider_names::PROVIDERS
+                .iter()
+                .map(|&(id, _, _)| id)
+                .find(|id| crate::fuzzy::one_letter_off(&crate::fuzzy::squeeze(id), &typed))
         })
         .map(crate::provider_names::display_name)
 }
@@ -169,7 +176,20 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         options: false,
     };
     // Another provider's name would put two look-alikes in every list.
+    let disk = resources::config(&resources::agent_dir()?, "models.json")?;
+    let taken = |typed: &str| {
+        let same = |other: &str| crate::fuzzy::squeeze(other) == crate::fuzzy::squeeze(typed);
+        disk["providers"].entries().any(|(id, provider)| {
+            let name = provider["name"].as_str();
+            // Its own name or ID stays free to it.
+            name.unwrap_or(id) != current && id != current
+                && (same(id) || name.is_some_and(same))
+        })
+    };
     let free = |typed: &str| {
+        if taken(typed) {
+            return Err("You already have a provider with that name. Pick another name.".to_owned());
+        }
         match crate::provider_names::named(typed) {
             Some(taken) if Some(taken) != crate::provider_names::named(current) => Err(format!(
                 "{} is a provider Typo already knows. Pick another name.",
@@ -338,17 +358,33 @@ pub(super) fn fetch(
     key: &str,
 ) -> Result<Option<Result<Vec<DiscoveredModel>, DiscoveryError>>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
-    crate::modal::Modal {
-        rows: vec![canvas::muted(&format!("Checking with {}…", ep.base))],
-        hint: "Esc cancel".into(),
-        ..crate::modal::Modal::new(format!("Connect {}", crate::provider_names::shown_name(&ep.id)))
-    }
-    .draw(&mut term)?;
+    let title = format!("Connect {}", crate::provider_names::shown_name(&ep.id));
+    let started = std::time::Instant::now();
     let cancel = Cancellation::with_timeout(Duration::from_secs(10));
     std::thread::scope(|scope| {
         let job =
             scope.spawn(|| catalog::discover_endpoint(&ep.id, &ep.base, ep.api, key, &cancel));
+        let mut shown = None;
         while !job.is_finished() {
+            // It moves and counts, so a slow server does not look like a hang.
+            let elapsed = started.elapsed();
+            let frame = (elapsed.as_millis() / 100) as usize;
+            if shown != Some(frame) {
+                shown = Some(frame);
+                let frames = crate::working_indicator::FRAMES;
+                let line = format!(
+                    "{} Checking with {}… {}s",
+                    frames[frame % frames.len()],
+                    ep.base,
+                    elapsed.as_secs()
+                );
+                crate::modal::Modal {
+                    rows: crate::modal::text(&line, crate::modal::Layout::of(&term).width, canvas::muted),
+                    hint: "Esc stop".into(),
+                    ..crate::modal::Modal::new(title.as_str())
+                }
+                .draw(&mut term)?;
+            }
             match term.wait_key(Duration::from_millis(35))? {
                 Some(Key::Cancel | Key::Interrupt | Key::Eof) => {
                     cancel.abort();
@@ -466,6 +502,7 @@ fn key_prompt(
     issue: &str,
     raw: &mut String,
     name: &str,
+    offline: bool,
 ) -> Result<Answer, Error> {
     let can_reuse = saved.key(ep).is_some();
     let replacing = saved.auth["key"].is_string() || can_reuse;
@@ -479,8 +516,10 @@ fn key_prompt(
         "Leave blank to use the configured key."
     } else if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
+    } else if offline {
+        "Paste your key. You are offline, so it is not checked."
     } else {
-        "Paste your key. Typo checks it before saving."
+        "Paste your key. Typo tries it first. If the server does not answer, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
@@ -607,7 +646,7 @@ fn choose(
             add("Change its name, address or format", Edit);
         }
     } else if action != Action::Models {
-        add("Save without a model", Save);
+        add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
     }
     loop {
         let Some(index) = select_provider(&title, &options, "")? else {
@@ -621,14 +660,17 @@ fn choose(
                 false,
                 false,
                 |id| {
-                    if id.len() > 512 || id.chars().any(char::is_whitespace) {
+                    let id = super::bare_id(id);
+                    if id.is_empty() {
+                        Err("Enter a model ID.".into())
+                    } else if id.len() > 512 || id.chars().any(char::is_whitespace) {
                         Err("Enter one model ID without spaces.".into())
                     } else {
                         Ok(())
                     }
                 },
             )? {
-                return Ok(Manual(id));
+                return Ok(Manual(super::bare_id(&id).to_owned()));
             }
         } else {
             return Ok(actions.swap_remove(index));
@@ -784,7 +826,7 @@ fn attempt(
         saved.can_edit()?;
         let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
-            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name)? {
+            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {
@@ -793,7 +835,7 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                    if crate::session_picker::confirm_leaving(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
                         return Ok(false);
                     }
                     continue;
@@ -821,6 +863,11 @@ fn attempt(
             Err(DiscoveryError::Unreachable)
         } else {
             let Some(mut result) = fetch(&ep, key)? else {
+                // Stopped: back one screen, to the key, with the key still in it.
+                if prompted {
+                    (ask, probing) = (true, false);
+                    continue;
+                }
                 return Ok(false);
             };
             if action == Action::Add && not_here(&result) {
@@ -919,6 +966,7 @@ fn attempt(
         if let Some(name) = &chosen_name {
             entry["name"] = name.as_str().into();
         }
+        let keep = super::keep_default(agent, args)?;
         saved.publish(&dir, &ep.id, new_key, Some(entry))?;
         // Listing again with the saved key also checks it.
         if new_key.is_some() || !matches!(listing, Err(DiscoveryError::Unreachable)) && !key.is_empty() {
@@ -937,9 +985,6 @@ fn attempt(
                 if models.len() == 1 { "" } else { "s" }
             ));
         }
-        let settings = resources::config(&dir, "settings.json")?;
-        let default = settings["defaultProvider"].as_str().zip(settings["defaultModel"].as_str());
-        let keep_default = action != Action::Add && default.is_some();
         let silent = matches!(listing, Err(DiscoveryError::Unreachable)) && !offline;
         if let (true, Some(_), Some(conn)) = (silent, selected, agent.connection.as_ref().filter(|c| c.provider != ep.id)) {
             // Never move a working chat to a server that does not answer.
@@ -949,12 +994,9 @@ fn attempt(
             ));
             agent.update_footer_providers()?;
         } else if let Some(model) = selected
-            && super::activate_model(agent, &ep.id, model, keep_default, sink)?
+            && super::activate_model(agent, &ep.id, model, keep, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
-            if let Some((provider, start)) = default.filter(|&(provider, start)| keep_default && (provider != ep.id || start != model)) {
-                message.push_str(&format!(" Next start still uses {start} on {}.", crate::provider_names::shown_name(provider)));
-            }
             if silent {
                 message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }
@@ -971,6 +1013,7 @@ fn attempt(
                 message.push_str(" Use /model to switch.");
             }
         }
+        message.push_str(&super::default_note(agent)?);
         if new_key.is_some() && !checked {
             // With no models there is nothing to send a first message to.
             if models.is_empty() && selected.is_none() {
@@ -1041,6 +1084,7 @@ mod spelling_tests {
     fn a_name_with_a_missing_letter_is_suggested() {
         assert_eq!(super::near_name("antropic"), Some("Anthropic"));
         assert_eq!(super::near_name("openroutr"), Some("OpenRouter"));
+        assert_eq!(super::near_name("mistrel"), Some("Mistral"));
         assert_eq!(super::near_name("blorpity"), None);
         assert_eq!(super::near_name("https"), None);
     }

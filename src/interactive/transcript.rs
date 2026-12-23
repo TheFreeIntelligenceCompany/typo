@@ -168,6 +168,10 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
             if host.is_empty() {
                 return Some(format!("Could not reach {name}. Check its address in /provider."));
             }
+            if name == "FreePi" {
+                // Its address is not the user's to change.
+                return Some(format!("Could not reach FreePi ({host}). Check your connection, then try again."));
+            }
             let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
             let first = if local { "Start it" } else { "Check your connection" };
             let at = if host.is_empty() { String::new() } else { format!(" ({host})") };

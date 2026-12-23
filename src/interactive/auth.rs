@@ -481,6 +481,15 @@ fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error>
     Ok(true)
 }
 
+/// A failure to reach FreePi in the words other failures use, not `curl`'s.
+fn freepi_words(error: Error, base: &str) -> Error {
+    let endpoint = ("FreePi".to_owned(), base.to_owned());
+    match super::transcript::plain_error(&error.to_string(), Some(&endpoint)) {
+        Some(plain) => plain.into(),
+        None => error,
+    }
+}
+
 /// Ask for a FreePi token and check it with FreePi before it is saved.
 fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
     {
@@ -503,7 +512,7 @@ fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
             Err(error) if error.to_string().starts_with("unauthorized") => {
                 issue = "FreePi rejected this token. Paste another one, or press Esc.".to_owned();
             }
-            Err(error) => issue = printable(&error.to_string()),
+            Err(error) => issue = printable(&freepi_words(error, &base).to_string()),
         }
     }
 }
@@ -531,7 +540,7 @@ fn freepi_login(dir: &Path, device_login: bool) -> Result<Option<String>, Error>
             }
             cancelled
         });
-        if cancelled { Ok(None) } else { result.map(Some) }
+        if cancelled { Ok(None) } else { result.map(Some).map_err(|error| freepi_words(error, &crate::freepi::base_url())) }
     })?
 }
 
@@ -636,7 +645,8 @@ fn freepi_guest_login(
         ..crate::modal::Modal::new("Try FreePi as a guest")
     }
     .draw(&mut term)?;
-    let result = crate::freepi::auth::run_guest_login(dir)?;
+    let result = crate::freepi::auth::run_guest_login(dir)
+        .map_err(|error| freepi_words(error, &crate::freepi::base_url()))?;
     let me = crate::freepi::api::MeResponse {
         guest: true,
         ..Default::default()
@@ -842,6 +852,7 @@ fn login_with_method(
     choices.sort_by_cached_key(|p| super::provider_setup::provider_sort_key(&p.id, &p.name));
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
+    let disk = resources::config(&dir, "models.json")?;
     let name_of = |p: &Provider| match p.id.as_str() {
         "openai" => "OpenAI / ChatGPT".to_owned(),
         "anthropic" => "Anthropic / Claude".to_owned(),
@@ -869,7 +880,9 @@ fn login_with_method(
         .map(|(index, p)| {
             let name = crate::session_picker::clipped_ellipsis(&name_of(p), name_width);
             let pad = " ".repeat(name_width - crate::width::visible_width(&name));
+            let keyless = disk["providers"][&p.id]["apiKey"] == "local" && !auth[&p.id].is_object();
             let method = match (p.oauth, p.api && !account_only) {
+                _ if keyless => "needs no key",
                 (true, true) => "account or key",
                 (true, false) => "account",
                 _ if p.id == "anthropic" => "account or key",
@@ -926,6 +939,8 @@ fn login_with_method(
             &choices[0]
         } else {
             // Text that matches no provider goes to the last row, which can be an address.
+            // Opened from the message box, Esc only closes: nothing is lost.
+            let _esc = crate::modal::esc_says_unless_set("close");
             let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,
@@ -1047,7 +1062,11 @@ fn login_with_method(
                 let started = match freepi_guest_login(&dir, args.offline, first_task_project) {
                     // Another way to connect is one key away, so stay where it is offered.
                     Err(error) if asked => {
-                        issue = format!("{} Sign in or create an account instead: it is free too.", printable(&error.to_string()));
+                        issue = printable(&error.to_string());
+                        // Signing in needs the same network, so it is no way around that.
+                        if !issue.starts_with("Could not reach") {
+                            issue.push_str(" Sign in or create an account instead: it is free too.");
+                        }
                         continue;
                     }
                     started => started?,
@@ -1128,6 +1147,7 @@ fn login_with_method(
         continue 'connect;
         }
     };
+    let keep = super::provider_setup::keep_default(agent, args)?;
     if guest_result.is_none() {
         save_login(
             &dir,
@@ -1175,7 +1195,7 @@ fn login_with_method(
                         }
                         true
                     };
-                if switched {
+                if switched && !keep {
                     let settings = resources::update_global_settings(|s| {
                         s["defaultProvider"] = provider.id.as_str().into();
                         s["defaultModel"] = id.as_str().into();
@@ -1184,6 +1204,8 @@ fn login_with_method(
                     agent
                         .extension_commands()
                         .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+                }
+                if switched {
                     selected = Some(id);
                 }
             }
@@ -1219,8 +1241,13 @@ fn login_with_method(
     } else {
         String::new()
     };
-    let choose = if selected.is_none() && guidance.is_none() { " Use /model to choose a model." } else { "" };
-    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{check}")));
+    let choose = match &agent.connection {
+        _ if selected.is_some() || guidance.is_some() => String::new(),
+        Some(conn) => format!(" You are still on {}. Use /model to switch.", conn.model),
+        None => " Use /model to choose a model.".to_owned(),
+    };
+    let next = super::provider_setup::default_note(agent)?;
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{next}{check}")));
     if let Some(reason) = guidance {
         super::emit_notice(
             agent.settings.fullscreen,
@@ -1362,6 +1389,15 @@ mod tests {
         }
         assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
         assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
+    }
+
+    #[test]
+    fn freepi_without_a_network_reads_like_other_failures() {
+        // A real request to a port nothing listens on.
+        let base = "http://127.0.0.1:9";
+        let error = crate::freepi::api::fetch_me(base, "token").err().unwrap();
+        let shown = freepi_words(error, base).to_string();
+        assert_eq!(shown, "Could not reach FreePi (127.0.0.1:9). Check your connection, then try again.");
     }
 
     #[test]

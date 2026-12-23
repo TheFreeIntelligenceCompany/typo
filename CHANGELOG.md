@@ -9,6 +9,21 @@
 - **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
 - **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.
 - **After you deny a call, the model may make it again when you ask for it.** It used to read the denial as a lasting ban.
+- **A server that needs no key says so in the connect list, and one you signed out of while using it says `no key saved`.**
+- **A provider cannot be renamed to the name of another of your providers.**
+- **A default that cannot be used is named as such** instead of promising that the next start still uses it.
+
+- **`Checking with …` moves and counts the seconds,** and `Esc stop` returns to the key you typed.
+- **The first session with a provider shows the thinking level a restart shows,** instead of `off` or `low` until you restart.
+
+- **Fixed: connecting a provider no longer changes which model Typo starts with.** Adding a second provider, the first key for a saved one, or signing in keeps your default and says `Next start still uses <model> on <provider>; Ctrl+S in /model makes this one the default.` Only the first provider sets it.
+- **`Esc` on `Remove <name>?` returns to that provider's menu,** and the provider list says `Removed <name>.` afterwards.
+- **Replacing a key says what happens when the server does not answer:** you choose what to do (`Save the key anyway`), or, for providers with their own key screen, it is saved unchecked.
+- **`Connect a provider` names what `Esc` does:** `Esc back` from `/model` and `/provider`, which it now returns to, and `Esc close` when opened from the message box.
+- **`Ctrl+C` on `Leave without saving?` leaves,** without saving, instead of returning to the key.
+- **Quotes and spaces around a model ID are dropped** when you type or paste one.
+- **FreePi setup without a network says `Could not reach FreePi`** and to check the connection, instead of showing `curl` text.
+- **Provider search forgives typing mistakes.** `deep-seek`, `mistrel`, `antropik` and `gemeni` find their provider: hyphens, dots and spaces are ignored, and one wrong letter is accepted in names of five letters or more, after real matches. With no match it says `No provider matches "…". Check the spelling, or add it by address.`
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.

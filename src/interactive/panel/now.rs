@@ -33,7 +33,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             "goal".into(),
             (Tone::Good, "◎"),
             format!("Goal: {}", first(&goal.objective)),
-            (Tone::Dim, format!("follow-up {} of {}", goal.continuations_used, goal.max_continuations)),
+            (Tone::Dim, format!("step {} of {}", goal.continuations_used + 1, goal.max_continuations + 1)),
             vec![Action::open("read"), Action::new("X", "clear goal", Act::ClearGoal).ask("Clear this goal?", "Typo stops following up on it. The current turn finishes.", "clear")],
         );
     }
@@ -42,7 +42,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     if done < todos.items.len() {
         running(
             "todos".into(),
-            (Tone::Good, "☰"),
+            (Tone::Good, "≡"),
             "Task list".into(),
             (Tone::Dim, format!("{done} of {} done", todos.items.len())),
             vec![Action::open("read")],

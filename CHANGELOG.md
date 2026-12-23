@@ -24,7 +24,14 @@
 - **Fixed: a server you add cannot take the name of a provider Typo already knows.**
 - **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
 - **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
+- **Fixed: the arrow keys, `Home` and `End` move the cursor** in address, name and key fields.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.
+- **Fixed: a tool's result stays under its own call.** With several calls at once, an edit's diff could appear under the command that ran beside it.
+- **You can read a whole change before you allow it.** `PgUp` and `PgDn` scroll a long command or edit inside the question, and the line below says how much is left.
+- **Reopening a conversation keeps its permission mode** when that mode asks more than your default, and Typo says so.
+- **`/undo` is clearer.** Each checkpoint shows the message it was saved before, and the question names the files. In a folder that is not a Git project, Typo says after its first change that `/undo` cannot take it back.
+- **Adding a server that does not answer** no longer moves your chat to it.
+- **`runs without asking` shows at 80 columns too,** and the light theme's faint text is easier to read.
 - **Esc goes back one screen** in provider setup, and what you typed there is still there.
 - **Fixed: resizing the terminal while Typo asks for approval no longer blanks the conversation.** The latest messages are wrapped again for the new size and stay below the question.
 - **`/logout` asks before it removes a key or signs you out.**

@@ -187,6 +187,8 @@ impl Field<'_> {
         use crate::session_picker::{clipped_ellipsis, clipped_middle};
         let mut term = Terminal::open(Mode::DialogInput)?;
         let mut problem = (!note.is_empty()).then(|| note.to_owned());
+        // Characters after the cursor, so it stays at the end until an arrow moves it.
+        let mut after = 0;
         loop {
             let width = Layout::of(&term).width;
             let mut modal = Modal::new(self.title);
@@ -196,8 +198,12 @@ impl Field<'_> {
             }
             let space = width.saturating_sub(3).max(1);
             let cursor = "\x1b[7m \x1b[27m";
+            let count = value.chars().count();
+            after = after.min(count);
             let shown = if value.is_empty() {
                 format!("{cursor}{}", muted(&clipped_ellipsis(self.placeholder, space)))
+            } else if after > 0 {
+                edited(value, count - after, space, self.secret)
             } else if self.secret {
                 format!("{}{cursor}", "•".repeat(value.chars().count().min(space)))
             } else {
@@ -235,7 +241,11 @@ impl Field<'_> {
                     }
                     continue;
                 }
-                Key::Text(ch) if !ch.is_control() => value.push(ch),
+                Key::Text(ch) if !ch.is_control() => value.insert(byte_at(value, after), ch),
+                Key::Left => after = (after + 1).min(value.chars().count()),
+                Key::Right => after = after.saturating_sub(1),
+                Key::Home => after = value.chars().count(),
+                Key::End => after = 0,
                 Key::Paste => {
                     let pasted = term.paste()?;
                     if pasted.trim().chars().any(char::is_control) {
@@ -245,20 +255,51 @@ impl Field<'_> {
                     if problem.is_some() && !pasted.trim().is_empty() {
                         value.clear();
                     }
-                    value.push_str(pasted.trim());
+                    value.insert_str(byte_at(value, after), pasted.trim());
                 }
-                Key::Erase | Key::Delete => {
-                    value.pop();
+                Key::Erase => {
+                    let at = byte_at(value, after);
+                    if let Some((start, _)) = value[..at].char_indices().next_back() {
+                        value.remove(start);
+                    }
                 }
-                Key::Clear => value.clear(),
+                Key::Delete if after > 0 => {
+                    value.remove(byte_at(value, after));
+                    after -= 1;
+                }
+                Key::Clear => {
+                    value.clear();
+                    after = 0;
+                }
                 Key::WordErase => {
-                    value.truncate(value.trim_end().rfind(char::is_whitespace).unwrap_or(0));
+                    let at = byte_at(value, after);
+                    let start = value[..at].trim_end().rfind(char::is_whitespace).unwrap_or(0);
+                    value.replace_range(start..at, "");
                 }
                 _ => continue,
             }
             problem = None;
         }
     }
+}
+
+/// Where the cursor is, `after` characters from the end.
+fn byte_at(value: &str, after: usize) -> usize {
+    match after {
+        0 => value.len(),
+        _ => value.char_indices().rev().nth(after - 1).map_or(0, |(at, _)| at),
+    }
+}
+
+/// The part of a field around a cursor that is not at the end.
+fn edited(value: &str, at: usize, space: usize, secret: bool) -> String {
+    let chars: Vec<char> = value.chars().map(|ch| if secret { '•' } else { ch }).collect();
+    let start = at.saturating_sub(space.saturating_sub(1));
+    let end = chars.len().min(start + space);
+    let before: String = chars[start..at].iter().collect();
+    let under: String = chars.get(at).into_iter().collect();
+    let rest: String = chars[(at + 1).min(end)..end].iter().collect();
+    format!("{before}\x1b[7m{under}\x1b[27m{rest}")
 }
 
 pub(super) fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
@@ -1377,5 +1418,17 @@ mod add_model_tests {
         super::add_model_definition(&dir, "local", "m", 8000).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("models.json")).unwrap(), text);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    #[test]
+    fn the_cursor_moves_by_characters_and_stays_in_the_field() {
+        assert_eq!(super::byte_at("héllo", 0), 6);
+        assert_eq!(super::byte_at("héllo", 4), 1);
+        assert_eq!(super::byte_at("héllo", 9), 0);
+        assert_eq!(super::edited("abcdef", 1, 4, false), "a\x1b[7mb\x1b[27mcd");
+        assert_eq!(super::edited("abcdef", 5, 4, true), "•••\x1b[7m•\x1b[27m");
     }
 }

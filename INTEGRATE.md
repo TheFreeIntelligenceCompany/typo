@@ -44,3 +44,7 @@ The second run only does what the first left.
     they ran after (`history_text` in src/interactive.rs). Keep call order, and keep each result under its own call.
 14. A result line of `background_shell` wraps to column 0, and its text tells the model to `call background_shell(action: …)`,
     which models repeat to the user. Keep the indent; word the hint so it is only for the model.
+15. In a folder that is neither trusted nor a Git project, Typo says `!git init` makes later changes undoable, but `/undo`
+    also needs trust (`tell_no_undo` and `checkpoint_session` in src/interactive/freepi.rs). Name everything missing at once.
+16. Check on screen that a conversation left in ask mode reopens in ask mode, with its notice (`keep_mode` in
+    src/interactive.rs), for `--session`, `--continue` and `/resume`, and that `--permission-mode` still wins. Add a test.

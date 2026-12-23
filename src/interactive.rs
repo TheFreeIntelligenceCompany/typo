@@ -2958,7 +2958,12 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             .map(|pair| std::ptr::from_ref(pair[0]))
             .collect()
     };
-    for entry in entries {
+    // Results already printed under their calls.
+    let mut placed = std::collections::HashSet::<*const Value>::new();
+    for (at, &entry) in entries.iter().enumerate() {
+        if placed.contains(&std::ptr::from_ref(&entry["message"])) {
+            continue;
+        }
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
         }
@@ -3003,23 +3008,16 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             part["type"] == "toolCall"
                 && in_row(part["name"].as_str().unwrap_or(""), part["id"].as_str().unwrap_or(""))
         };
-        let split = message["role"] == "assistant" && message["content"].members().any(shares_row);
-        // What the model wrote, then the shared rows, then the calls with their own card.
-        let part = |calls: bool| {
-            let mut part = json::object! {role:"assistant",content:[]};
-            for block in message["content"].members() {
-                if (block["type"] == "toolCall") == calls && !shares_row(block) {
-                    let _ = part["content"].push(block.clone());
-                }
-            }
-            if calls {
-                part["stopReason"] = message["stopReason"].clone();
-                part["errorMessage"] = message["errorMessage"].clone();
-            }
-            part
-        };
+        let calls = || message["content"].members().filter(|part| part["type"] == "toolCall");
+        // With a shared row or several calls, what the model wrote comes first and then
+        // each call in the order it was made, its result right under it.
+        let split = message["role"] == "assistant" && (calls().any(shares_row) || calls().nth(1).is_some());
         let shown = if split {
-            show(&part(false), &rendered, &mut output, &mut last_block)
+            let mut said = json::object! {role:"assistant",content:[]};
+            for block in message["content"].members().filter(|part| part["type"] != "toolCall") {
+                let _ = said["content"].push(block.clone());
+            }
+            show(&said, &rendered, &mut output, &mut last_block)
         } else {
             show(message, &rendered, &mut output, &mut last_block)
         };
@@ -3038,21 +3036,35 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
         if split {
-            if rows.0.checked_add(1) != Some(output.len()) {
-                let gap = last_block.is_some_and(|last| last != transcript::Block::Tool);
-                rows = (output.len(), if gap { "\n" } else { "" }, Default::default());
-                output.push((false, String::new()));
-                last_block = Some(transcript::Block::Tool);
-            }
-            for call in message["content"].members().filter(|part| shares_row(part)) {
+            for call in calls() {
                 let id = call["id"].as_str().unwrap_or("");
-                rows.2.start(id, call["name"].as_str().unwrap_or("tool"), &call["arguments"]);
-                if let Some(result) = results.get(id) {
-                    rows.2.end(id, result, result["isError"] == true);
+                // This reply's own result: some providers reuse call ids.
+                let result = entries[at + 1..]
+                    .iter()
+                    .map(|entry| &entry["message"])
+                    .find(|m| m["role"] == "toolResult" && m["toolCallId"] == id);
+                if shares_row(call) {
+                    if rows.0.checked_add(1) != Some(output.len()) {
+                        let gap = last_block.is_some_and(|last| last != transcript::Block::Tool);
+                        rows = (output.len(), if gap { "\n" } else { "" }, Default::default());
+                        output.push((false, String::new()));
+                        last_block = Some(transcript::Block::Tool);
+                    }
+                    rows.2.start(id, call["name"].as_str().unwrap_or("tool"), &call["arguments"]);
+                    if let Some(result) = result {
+                        rows.2.end(id, result, result["isError"] == true);
+                    }
+                    output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
+                } else {
+                    show(&json::object! {role:"assistant",content:[call.clone()]}, &rendered, &mut output, &mut last_block);
+                    if let Some(result) = result {
+                        show(result, &rendered, &mut output, &mut last_block);
+                        placed.insert(std::ptr::from_ref(result));
+                    }
                 }
             }
-            output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
-            show(&part(true), &rendered, &mut output, &mut last_block);
+            let status = json::object! {role:"assistant",content:[],stopReason:message["stopReason"].clone(),errorMessage:message["errorMessage"].clone()};
+            show(&status, &rendered, &mut output, &mut last_block);
         }
     }
     output.into_iter()

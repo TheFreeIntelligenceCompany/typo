@@ -92,6 +92,18 @@ fn session_selection_on_a_pseudoterminal() {
 }
 
 #[test]
+fn reopened_calls_keep_their_order_and_their_results() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/history_order.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn renaming_a_searched_session_keeps_it_selected() {
     let status = Command::new("python3")
         .args([

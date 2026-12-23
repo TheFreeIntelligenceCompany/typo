@@ -898,7 +898,7 @@ export class DefaultPackageManager {
             try {
                 child = spawn(command, args, {
                     cwd: options.cwd ?? this.cwd,
-                    env: {...process.env, ...options.env},
+                    env: commandEnv(command, options.env),
                     stdio: ["ignore", "pipe", "pipe"],
                 });
             } catch (error) {
@@ -929,7 +929,7 @@ export class DefaultPackageManager {
             try {
                 child = spawn(command, args, {
                     cwd: options.cwd ?? this.cwd,
-                    env: {...process.env, ...options.env},
+                    env: commandEnv(command, options.env),
                     stdio: ["ignore", "pipe", "pipe"],
                 });
             } catch (error) {
@@ -974,7 +974,7 @@ export class DefaultPackageManager {
     runCommandSync(command, args, options = {}) {
         const result = spawnSync(command, args, {
             cwd: options.cwd ?? this.cwd,
-            env: {...process.env, ...options.env},
+            env: commandEnv(command, options.env),
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
         });

@@ -307,3 +307,22 @@ fn pinned_git_packages_have_no_updates() {
     ));
     assert_eq!(value, 0);
 }
+
+#[test]
+fn package_git_commands_ignore_an_inherited_git_dir() {
+    let f = Fixture::new("git-dir");
+    remote(&f);
+    f.value(&format!("{MANAGER}await pm.install(\"git:example.test/o/r\");\nsettingsManager.setPackages([\"git:example.test/o/r\"]);\nawait settingsManager.flush();"));
+    f.git(".", &["clone", "-q", "source", "victim"]);
+    f.write("victim/mine.txt", "unpushed\n");
+    f.git("victim", &["add", "mine.txt"]);
+    f.git("victim", &["commit", "-qm", "unpushed"]);
+    let head = f.git("victim", &["rev-parse", "HEAD"]);
+    f.write("source/extensions/e.js", "export default function () { /* newer */ }\n");
+    f.git("source", &["commit", "-qam", "newer"]);
+    f.probe(
+        "",
+        &format!("{MANAGER}process.env.GIT_DIR = path.join(root, \"victim/.git\");\nprocess.env.GIT_WORK_TREE = path.join(root, \"victim\");\nawait pm.update();"),
+    );
+    assert_eq!(f.git("victim", &["rev-parse", "HEAD"]), head);
+}

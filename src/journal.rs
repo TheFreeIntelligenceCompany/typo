@@ -277,11 +277,19 @@ pub fn parse_window(text: &str) -> Result<(Option<u64>, String), Error> {
     Ok((Some(ms), trimmed))
 }
 
-fn sessions_dir() -> Result<PathBuf, Error> {
+/// The folder sessions are written to, by the same precedence as at startup: environment, then
+/// project settings, then global settings, then the agent directory.
+pub(crate) fn sessions_dir() -> Result<PathBuf, Error> {
     for name in ["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"] {
         if let Some(dir) = std::env::var_os(name).filter(|d| !d.is_empty()) {
             return Ok(PathBuf::from(dir));
         }
+    }
+    let cwd = std::env::current_dir()?;
+    let global = resources::runtime_settings(&resources::agent_dir()?);
+    let local = resources::runtime_settings(&cwd.join(".pi"));
+    if let Some(dir) = local["sessionDir"].as_str().or_else(|| global["sessionDir"].as_str()).filter(|d| !d.is_empty()) {
+        return crate::path_input::resolve(&cwd, &crate::path_input::normalize(dir)?);
     }
     Ok(resources::agent_dir()?.join("sessions"))
 }

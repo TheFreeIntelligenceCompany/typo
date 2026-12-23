@@ -77,7 +77,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     }
     let dir = match dir {
         Some(dir) => dir,
-        None => sessions_dir()?,
+        None => crate::journal::sessions_dir()?,
     };
     let cutoff = since.map(|window| crate::bus::now_ms().saturating_sub(window));
     let mut digest = Digest::default();
@@ -104,15 +104,6 @@ fn parse_since(text: &str) -> Result<Option<u64>, Error> {
         "d" => Ok(Some(number.saturating_mul(DAY_MS))),
         _ => Err(format!("Cannot read --since {text}: use a number and h or d, or all").into()),
     }
-}
-
-fn sessions_dir() -> Result<PathBuf, Error> {
-    for name in ["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"] {
-        if let Some(dir) = std::env::var_os(name).filter(|d| !d.is_empty()) {
-            return Ok(PathBuf::from(dir));
-        }
-    }
-    Ok(crate::resources::agent_dir()?.join("sessions"))
 }
 
 /// Every `.jsonl` file in the folder and one level below it (one folder per working directory).

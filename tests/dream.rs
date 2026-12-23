@@ -80,3 +80,18 @@ fn a_session_started_long_ago_still_counts_for_what_happened_in_the_window() {
     assert!(digest.starts_with("No sessions found"), "{digest}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_session_folder_from_settings_is_the_one_read() {
+    let dir = scratch("settings");
+    record(&dir.join("elsewhere"), NOW, NOW, "from the configured folder", "no");
+    std::fs::create_dir_all(dir.join("agent")).unwrap();
+    let settings = json::object! { sessionDir: dir.join("elsewhere").to_string_lossy().as_ref() };
+    std::fs::write(dir.join("agent/settings.json"), settings.dump()).unwrap();
+    for command in ["dream", "journal"] {
+        let out = typo(&dir, &[command, "--since", "all"], "");
+        assert!(!out.contains("No sessions found") && !out.contains("No session activity"), "{command}: {out}");
+    }
+    assert!(typo(&dir, &["dream", "--since", "all"], "").contains("from the configured folder"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

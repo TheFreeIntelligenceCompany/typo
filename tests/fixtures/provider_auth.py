@@ -98,6 +98,10 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"Remove a key or sign-in")
         send("fixture")
         expect(b"Remove the Fixture Cloud key?")
+        # A leftover Enter removes nothing, and the question says why.
+        send("")
+        expect(b"This question just opened.")
+        assert "fixture" in json.loads(auth.read_text())
         time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("")
         expect(b"Removed the Fixture Cloud key.")

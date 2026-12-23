@@ -2407,11 +2407,9 @@ fn delete_session(
 }
 
 /// The right-hand column of a `/resume` row: folder (All scope, wide terminals),
-/// message count and age. Empty below 56 columns, where the title needs the room.
+/// message count and age. Below 56 columns only the age, where the title needs the room.
 fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
-    if width < 56 {
-        return String::new();
-    }
+    let narrow = width < 56;
     let mut parts = Vec::new();
     if all && width >= 76 && !item.cwd.is_empty() {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -2422,7 +2420,9 @@ fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usi
         parts.push(clipped_middle(&cwd, 24));
     }
     let n = item.message_count;
-    parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    if !narrow {
+        parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    }
     if item.modified > 0 && now_ms >= item.modified {
         let secs = (now_ms - item.modified) / 1000;
         parts.push(if secs < 60 {
@@ -2758,7 +2758,7 @@ mod tests {
         let all = row_meta(&many, true, now, 100);
         assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
         assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
-        assert_eq!(row_meta(&many, true, now, 40), "");
+        assert_eq!(row_meta(&one, true, now, 54), "3m ago");
     }
 
     #[test]

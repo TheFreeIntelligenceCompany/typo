@@ -10,6 +10,8 @@ Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** i
 
 `/model` shows each model's price per million tokens when the catalog knows it. `/favourites` (also `/favorites` or `/scoped-models`) picks your Favourite models: **Enter** adds or removes, **Ctrl+S** saves, **Esc** discards unsaved changes. Ctrl+P switches between them, and a `/model` search with no favourite match searches every model. The first model you choose with `/model` is saved as the default. Later choices last for the session unless you press **Ctrl+S** in the picker.
 
+A thinking level you pick in the chat, with `/thinking` or `Shift+Tab`, is remembered for that model (`modelThinkingLevels` in settings), so `off` stays `off` after a restart. **Ctrl+S** in `/thinking` also makes it the default for models you have not set. Clear a remembered level in `/settings` → **Default thinking level per model**. RPC, the SDK and `--thinking` change only the current run.
+
 With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted.
 
 An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc opens Typo without saving a choice, and Typo asks again next time. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.

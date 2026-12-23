@@ -18,6 +18,9 @@ the submenu, restarts the process, sends ordinary prompts to a loopback
 OpenAI-compatible recorder, and compares the recorded request bodies. No real
 provider or credential is used.
 
+Typo differs on one point: a level picked in the chat with `/thinking` or `Shift+Tab`
+is also written here for the current model, so it survives a restart.
+
 ## Settings row
 
 | UI text | Value |

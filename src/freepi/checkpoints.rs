@@ -24,6 +24,8 @@ const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(2);
 const RESTORE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+/// What opening the `/undo` list may spend counting files.
+const COUNT_BUDGET: Duration = Duration::from_secs(1);
 const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -349,6 +351,26 @@ pub(crate) fn preview(
         current_tree_sha: current.tree_sha,
         summary,
     }))
+}
+
+/// How many files restoring each checkpoint would write or remove, for the list to say.
+/// One snapshot serves every row. A row the time does not reach says nothing.
+pub(crate) fn change_counts(cwd: &Path, checkpoints: &[Checkpoint]) -> Vec<Option<usize>> {
+    let deadline = Instant::now() + COUNT_BUDGET;
+    let mut counts = vec![None; checkpoints.len()];
+    let Ok((root, current)) = repo_root(cwd).and_then(|root| {
+        let current = snapshot_tree(&root, COUNT_BUDGET)?;
+        Ok((root, current))
+    }) else {
+        return counts;
+    };
+    for (checkpoint, count) in checkpoints.iter().zip(&mut counts) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        *count = plan(&root, checkpoint, &current).ok().map(|plan| plan.writes.len() + plan.removals.len());
+    }
+    counts
 }
 
 struct Plan {
@@ -1908,6 +1930,21 @@ mod tests {
             &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "more"],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn each_checkpoint_counts_the_files_its_restore_would_change() {
+        let root = temp_repo();
+        fs::write(root.join("a.txt"), "one").unwrap();
+        capture(&root, "s", 1).unwrap();
+        fs::write(root.join("a.txt"), "two").unwrap();
+        capture(&root, "s", 2).unwrap();
+        fs::write(root.join("b.txt"), "new").unwrap();
+        let entries = list(&root, "s").unwrap();
+        assert_eq!(change_counts(&root, &entries), [Some(2), Some(1)]);
+        let listed = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(listed.files.len(), 2);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {

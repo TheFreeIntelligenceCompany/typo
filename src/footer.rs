@@ -144,6 +144,8 @@ pub(crate) struct Footer {
     permission_mode: Option<&'static str>,
     /// Everything runs without a question: said in words, and only when it fits.
     unprompted: bool,
+    /// `/plan` is waiting for a go-ahead.
+    pub(crate) planning: bool,
     freehand: bool,
     active_agent: Option<String>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
@@ -469,6 +471,7 @@ impl Footer {
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
                 .map(crate::permissions::PermissionMode::as_str),
             unprompted: agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
+            planning: session.is_some_and(|session| crate::builtin_files::planning(session.branch_entries())),
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
             subagents: Some(agent.subagents.clone()),
@@ -676,9 +679,13 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
-        if let Some(mode) = self.permission_mode {
+        // What changes how Typo acts: "ask mode", "planning", or both.
+        let mode = self.permission_mode.map(|mode| format!("{mode} mode"));
+        let modes = [mode, self.planning.then(|| "planning".to_owned())].into_iter().flatten().collect::<Vec<_>>();
+        let modes = (!modes.is_empty()).then(|| modes.join(" "));
+        if let Some(modes) = &modes {
             // First on the line: truncation cuts from the end.
-            left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
+            left = format!("{} {left}", theme.paint("warning", modes));
         }
         let mut left_width = crate::width::visible_width(&left);
         // When both do not fit, which model answers matters more than token counts.
@@ -694,17 +701,21 @@ impl Footer {
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
-            let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
+            let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
             let mode = mode.unwrap_or_default();
             let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
             let bare = context.trim_end_matches(auto);
-            let shorter = [(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            let mut shorter = vec![(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            if self.planning {
+                // The words for what Typo may do come before any count.
+                shorter.push(("", ""));
+            }
             'fit: for room in [unprompted, 0] {
                 if room == 0 && left_width + 2 + model_width <= width {
                     break;
                 }
-                for (stats, context) in shorter {
+                for &(stats, context) in &shorter {
                     let short = format!("{mode}{stats}{}", theme.paint(tone, context));
                     let short_width = crate::width::visible_width(&short);
                     if room + short_width + 2 + model_width <= width {
@@ -1167,6 +1178,7 @@ mod tests {
             service_tier: None,
             permission_mode: None,
             unprompted: false,
+            planning: false,
             freehand: false,
             active_agent: None,
             subagents: None,
@@ -1398,6 +1410,15 @@ mod tests {
         assert!(line.starts_with("ask mode "), "{line}");
         // Narrow terminals cut from the end, so the badge stays.
         assert!(plain(&footer, 20)[1].starts_with("ask mode"));
+        footer.planning = true;
+        for width in [120, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.starts_with("ask mode planning "), "{line}");
+        }
+        (footer.permission_mode, footer.unprompted) = (None, true);
+        footer.model.as_mut().unwrap().id = "devstral-medium-latest".into();
+        let line = &plain(&footer, 60)[1];
+        assert!(line.starts_with("runs without asking planning"), "{line}");
     }
 
     #[test]

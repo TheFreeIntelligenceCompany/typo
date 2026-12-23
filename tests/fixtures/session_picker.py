@@ -230,8 +230,12 @@ with tempfile.TemporaryDirectory() as temp:
                         until(b"\x1b[7m \x1b[0m")
                     os.write(master, b"/name\r")
                     until(("Session name: " + ("Active Ω" if accept else "Destination")).encode())
-                os.write(master, b"!pwd\r")
-                until(str(project).encode())
+                # Read the folder from a file: on screen a long path wraps.
+                (project / "location").unlink()
+                os.write(master, b"!pwd > location; echo folder-shown\r")
+                until(b"Running")
+                until(b"  folder-shown")
+                assert (project / "location").read_text().strip() == str(project)
                 os.write(master, b"/quit\r")
             assert drain_wait(proc, 5, master) == 0
             restored = termios.tcgetattr(slave)

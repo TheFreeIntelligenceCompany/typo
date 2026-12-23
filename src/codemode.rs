@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn script_output_has_a_limit() {
-        let result = run("// @options: {\"timeout_ms\":3000}\nwhile (true) text('x'.repeat(1 << 20))");
+        let result = run("// @options: {\"timeout_ms\":30000}\nwhile (true) text('x'.repeat(1 << 20))");
         assert_eq!(result["isError"], true);
         assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
     }

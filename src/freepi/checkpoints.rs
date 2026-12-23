@@ -2,12 +2,15 @@
 
 use crate::Error;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -58,7 +61,31 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         return Err("Checkpoint sequence already exists.".into());
     }
     let existing = list(&root, &session)?;
-    let snapshot = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
+    let key = (root.clone(), session.clone());
+    let remember = |blocked: Blocked| {
+        if let Ok(mut all) = BLOCKED.lock() {
+            all.insert(key.clone(), blocked);
+        }
+    };
+    let earlier = BLOCKED.lock().ok().and_then(|mut all| all.remove(&key));
+    if let Some(earlier) = &earlier
+        && earlier.strikes >= earlier.allowed
+        && earlier.still_holds(&root)
+    {
+        remember(earlier.clone());
+        return Err(earlier.message.clone().into());
+    }
+    let snapshot = match snapshot_tree(&root, CAPTURE_TIMEOUT) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            let message = error.to_string();
+            if message.contains("limit") || message.contains("timed out") {
+                let strikes = earlier.map_or(0, |e| e.strikes) + 1;
+                remember(Blocked::new(&root, message, strikes));
+            }
+            return Err(error);
+        }
+    };
     if let Some(last) = existing.last()
         && last.tree_sha == snapshot.tree_sha
         && read_record(&root, &last.commit_sha)?.as_ref() == Some(&snapshot.record)
@@ -78,6 +105,97 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         reference,
         created_at: now(),
     }))
+}
+
+/// A project too big or slow to save is not tried again on every message.
+static BLOCKED: LazyLock<Mutex<HashMap<(PathBuf, String), Blocked>>> =
+    LazyLock::new(Default::default);
+/// How long the check for a change may hold up a message.
+const RECHECK_TIMEOUT: Duration = Duration::from_millis(300);
+
+#[derive(Clone)]
+struct Blocked {
+    message: String,
+    strikes: u32,
+    allowed: u32,
+    cause: Cause,
+}
+
+#[derive(Clone)]
+enum Cause {
+    /// One file is over the size limit.
+    File(String),
+    /// Too many files, bytes or seconds: worth another try after a commit, or
+    /// once fewer files are changed.
+    Project { head: String, changed: usize },
+}
+
+impl Blocked {
+    fn new(root: &Path, message: String, strikes: u32) -> Self {
+        // A slow first run is often a cold disk cache, so time gets one retry.
+        let slow = message.contains("time limit") || message.contains("timed out");
+        let cause = match message.split_once("size limit: ") {
+            Some((_, path)) => Cause::File(path.to_owned()),
+            None => {
+                let (head, changed) = project_state(root);
+                Cause::Project {
+                    head,
+                    changed: changed.unwrap_or(0),
+                }
+            }
+        };
+        Self {
+            message,
+            strikes,
+            allowed: if slow { 2 } else { 1 },
+            cause,
+        }
+    }
+
+    fn still_holds(&self, root: &Path) -> bool {
+        match &self.cause {
+            Cause::File(path) => fs::symlink_metadata(root.join(path))
+                .is_ok_and(|meta| meta.len() > MAX_FILE_BYTES),
+            Cause::Project { head, changed } => {
+                let (now_head, now_changed) = project_state(root);
+                now_head == *head && now_changed.is_none_or(|count| count >= *changed)
+            }
+        }
+    }
+}
+
+/// HEAD and the number of changed files, or `None` when counting is too slow.
+fn project_state(root: &Path) -> (String, Option<usize>) {
+    let head = resolve_head(root).unwrap_or_default();
+    let changed = run_git(
+        root,
+        &[
+            "status".into(),
+            "--porcelain=v1".into(),
+            "-z".into(),
+            "--untracked-files=all".into(),
+        ],
+        &[],
+        None,
+        RECHECK_TIMEOUT,
+    )
+    .ok()
+    .map(|out| out.split(|b| *b == 0).filter(|r| !r.is_empty()).count());
+    (head, changed)
+}
+
+fn resolve_head(root: &Path) -> Option<String> {
+    run_git(
+        root,
+        &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )
+    .ok()
+    .and_then(|s| String::from_utf8(s).ok())
+    .map(|s| s.trim().to_owned())
+    .filter(|s| valid_oid(s))
 }
 
 pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
@@ -482,6 +600,10 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             deadline,
         )?;
         dirty.extend(parse_flagged_paths(&flags)?);
+        // Refuse before reading thousands of files, not after.
+        if dirty.len() > MAX_FILES {
+            return Err("Working tree exceeds checkpoint file count limit.".into());
+        }
         let mut record = Record::default();
         let ignored = run_git_before(
             root,
@@ -502,6 +624,11 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             record.kept.insert(String::from_utf8_lossy(path).into_owned());
         }
         let mut updates = Vec::new();
+        // Accepted bytes wait in the private directory to be hashed in one go,
+        // so Git stores exactly what was checked.
+        let mut staged: Vec<(&str, String)> = Vec::new();
+        let mut staged_list = Vec::new();
+        let mut staged_bytes = 0u64;
         for (path, entry) in &index_entries {
             if protected_path(path)
                 || !safe_relative(path)
@@ -513,19 +640,23 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                 record.kept.insert(path.clone());
             }
         }
-        for relative in dirty {
-            if !safe_relative(&relative) {
+        for relative in &dirty {
+            if Instant::now() >= deadline {
+                return Err("Checkpoint operation exceeded its time limit.".into());
+            }
+            let relative: &str = relative;
+            if !safe_relative(relative) {
                 return Err("A changed project path cannot be safely checkpointed.".into());
             }
-            let previous = index_entries.get(&relative);
-            if protected_path(&relative) {
-                record.skipped.insert(relative.clone());
+            let previous = index_entries.get(relative);
+            if protected_path(relative) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
-            let path = root.join(&relative);
+            let path = root.join(relative);
             let reservation = crate::file_mutation::reserve(&path)?;
             reservation.wait();
             let metadata = match fs::symlink_metadata(&path) {
@@ -536,10 +667,10 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                     // A directory that replaced a tracked file is listed file by
                     // file. `dir/` is a nested repository, which is not saved.
                     if !metadata.is_dir() || relative.ends_with('/') {
-                        record.skipped.insert(relative.clone());
+                        record.skipped.insert(relative.to_owned());
                     }
                     if let Some(entry) = previous {
-                        append_index_remove(&mut updates, &relative, &entry.oid);
+                        append_index_remove(&mut updates, relative, &entry.oid);
                     }
                     continue;
                 }
@@ -550,51 +681,72 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                     ) =>
                 {
                     if let Some(entry) = previous {
-                        append_index_remove(&mut updates, &relative, &entry.oid);
+                        append_index_remove(&mut updates, relative, &entry.oid);
                     }
                     continue;
                 }
                 Err(error) => return Err(error.into()),
             };
-            if has_symlink_parent(root, Path::new(&relative)) {
-                record.skipped.insert(relative.clone());
+            if has_symlink_parent(root, Path::new(relative)) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
             if metadata.len() > MAX_FILE_BYTES {
                 return Err(format!("File exceeds checkpoint size limit: {relative}").into());
             }
-            let bytes = read_file(root, &relative)?;
+            let bytes = read_file(root, relative)?;
             if bytes.len() as u64 != metadata.len() {
                 return Err(format!("File changed during checkpoint capture: {relative}").into());
             }
             let text = String::from_utf8_lossy(&bytes);
-            if holds_secret(&relative, text.as_ref()) {
-                record.skipped.insert(relative.clone());
+            if holds_secret(relative, text.as_ref()) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
-            let oid = run_git_before(
-                root,
-                &["hash-object".into(), "-w".into(), "--stdin".into()],
-                &[],
-                Some(bytes),
-                deadline,
-            )?;
-            let oid = String::from_utf8_lossy(&oid).trim().to_owned();
-            if !valid_oid(&oid) {
-                return Err("Git returned an invalid checkpoint object id.".into());
+            staged_bytes = staged_bytes.saturating_add(bytes.len() as u64);
+            if staged_bytes > MAX_TOTAL_BYTES {
+                return Err("Working tree exceeds the 512 MiB checkpoint size limit.".into());
             }
             let mode = if is_executable(&metadata) {
                 "100755"
             } else {
                 "100644"
             };
-            append_index_update(&mut updates, mode, &oid, &relative);
+            let copy = index.dir.join(staged.len().to_string());
+            fs::write(&copy, &bytes)?;
+            staged_list.extend_from_slice(copy.to_string_lossy().as_bytes());
+            staged_list.push(b'\n');
+            staged.push((mode, relative.to_owned()));
+        }
+        if !staged.is_empty() {
+            // One Git process for all files, allowed the whole remaining budget.
+            let oids = run_git_limited(
+                root,
+                &[
+                    "hash-object".into(),
+                    "-w".into(),
+                    "--no-filters".into(),
+                    "--stdin-paths".into(),
+                ],
+                &[],
+                Some(staged_list),
+                deadline.saturating_duration_since(Instant::now()),
+                MAX_GIT_OUTPUT,
+            )?;
+            let oids = String::from_utf8_lossy(&oids);
+            let oids: Vec<_> = oids.lines().collect();
+            if oids.len() != staged.len() || !oids.iter().all(|oid| valid_oid(oid)) {
+                return Err("Git returned an invalid checkpoint object id.".into());
+            }
+            for ((mode, relative), oid) in staged.iter().zip(oids) {
+                append_index_update(&mut updates, mode, oid, relative);
+            }
         }
         if !updates.is_empty() {
             let updates = deduplicate_index_info(&updates)?;
@@ -808,17 +960,7 @@ fn read_record(root: &Path, commit: &str) -> Result<Option<Record>, Error> {
 }
 
 fn make_commit(root: &Path, snapshot: &Snapshot, title: &str) -> Result<String, Error> {
-    let head = run_git(
-        root,
-        &["rev-parse".into(), "--verify".into(), "HEAD".into()],
-        &[],
-        None,
-        Duration::from_secs(2),
-    )
-    .ok()
-    .and_then(|s| String::from_utf8(s).ok())
-    .map(|s| s.trim().to_owned())
-    .filter(|s| valid_oid(s));
+    let head = resolve_head(root);
     let mut args = vec![
         "-c".into(),
         "commit.gpgsign=false".into(),
@@ -1269,9 +1411,8 @@ struct TempIndex {
 }
 impl Drop for TempIndex {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_file(self.path.with_extension("lock"));
-        let _ = fs::remove_dir(&self.dir);
+        // Private to this snapshot: the index, its lock and the staged copies.
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 fn temp_index() -> Result<TempIndex, Error> {
@@ -1460,7 +1601,7 @@ fn run_git_limited(
             let _ = err_thread.join();
             return Err("Git checkpoint command timed out.".into());
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(1));
     }
 }
 fn read_bounded(reader: &mut impl Read, max: usize) -> Result<Vec<u8>, String> {
@@ -1898,6 +2039,76 @@ mod tests {
         let refs = git_text(&root, &["for-each-ref", "--format=%(refname)", PREFIX]).unwrap();
         assert_eq!(refs.lines().filter(|r| r.contains("/pre-undo-")).count(), 30);
         assert!(!refs.contains("pre-undo-1-00000000"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn many_changed_files_and_odd_names_are_saved_together() {
+        let root = temp_repo();
+        let names: Vec<String> = (0..40)
+            .map(|n| format!("f{n}.txt"))
+            .chain(["new\nline.txt".into(), "\"quoted\".txt".into(), "cr.txt\r".into()])
+            .collect();
+        for name in &names {
+            fs::write(root.join(name), format!("{name}\r\nbefore\r\n")).unwrap();
+        }
+        capture(&root, "s", 1).unwrap().unwrap();
+        for name in &names {
+            fs::write(root.join(name), "after\n").unwrap();
+        }
+        undo_to(&root, "s", 1).unwrap();
+        for name in &names {
+            assert_eq!(read(&root, name), format!("{name}\r\nbefore\r\n"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_too_large_is_not_retried_until_it_shrinks() {
+        let root = temp_repo();
+        let big = fs::File::create(root.join("big.bin")).unwrap();
+        big.set_len(MAX_FILE_BYTES + 1).unwrap();
+        let first = capture(&root, "s", 1).unwrap_err().to_string();
+        // A content filter would be reported by any real attempt.
+        git_text(&root, &["config", "filter.x.clean", "cat"]).unwrap();
+        assert_eq!(capture(&root, "s", 1).unwrap_err().to_string(), first);
+        big.set_len(1).unwrap();
+        let second = capture(&root, "s", 1).unwrap_err().to_string();
+        assert!(second.contains("content filter"), "{second}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn too_many_files_are_not_retried_until_something_changes() {
+        let root = temp_repo();
+        for n in 0..=MAX_FILES {
+            fs::write(root.join(format!("f{n}")), "").unwrap();
+        }
+        let first = capture(&root, "s", 1).unwrap_err().to_string();
+        git_text(&root, &["config", "filter.x.clean", "cat"]).unwrap();
+        assert_eq!(capture(&root, "s", 1).unwrap_err().to_string(), first);
+        git_text(
+            &root,
+            &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "next"],
+        )
+        .unwrap();
+        let second = capture(&root, "s", 1).unwrap_err().to_string();
+        assert!(second.contains("content filter"), "{second}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_slow_snapshot_is_retried_once_then_only_after_a_change() {
+        let root = temp_repo();
+        fs::write(root.join("a"), "a").unwrap();
+        let message = "Checkpoint operation exceeded its time limit.".to_owned();
+        let first = Blocked::new(&root, message.clone(), 1);
+        assert!(first.strikes < first.allowed);
+        let second = Blocked::new(&root, message, 2);
+        assert!(second.strikes >= second.allowed && second.still_holds(&root));
+        fs::remove_file(root.join("a")).unwrap();
+        assert!(!second.still_holds(&root));
         fs::remove_dir_all(root).unwrap();
     }
 }

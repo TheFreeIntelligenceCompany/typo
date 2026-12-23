@@ -2968,7 +2968,7 @@ mod tests {
 
     #[test]
     fn a_narrow_model_picker_footer_fits_and_shows_cancel() {
-        let hint = model_picker_hint("Esc", 16);
+        let hint = model_picker_hint("Esc", 16, false);
         assert!(crate::width::visible_width(&hint) <= 16);
         assert!(hint.contains("Esc"));
     }

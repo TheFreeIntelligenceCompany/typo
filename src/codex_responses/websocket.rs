@@ -540,6 +540,11 @@ fn publish_stats(hooks: Option<&crate::extensions::ModelHooks>, session: Option<
     }
 }
 
+/// The text of one request frame, with lone surrogates removed as on the HTTP paths.
+fn frame_text(frame: &Value) -> String {
+    crate::unicode::sanitized_dump(frame)
+}
+
 pub(crate) fn complete(
     options: Options<'_>,
     body: &Value,
@@ -580,7 +585,7 @@ pub(crate) fn complete(
             }
             entry
                 .socket
-                .send_text(&frame.dump(), &sink.cancel)
+                .send_text(&frame_text(&frame), &sink.cancel)
                 .map_err(Failure::Transport)?;
             loop {
                 let idle = options.idle_timeout.unwrap_or(Duration::from_secs(180));
@@ -710,6 +715,13 @@ pub(crate) fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_frame_carries_no_lone_surrogate() {
+        let frame = object! {input: [json::parse(r#""cut \ud83d""#).unwrap()]};
+        let text = frame_text(&frame);
+        assert!(!text.to_ascii_lowercase().contains("\\ud83d"), "{text}");
+    }
     #[test]
     fn continuation_requires_identical_options_and_full_prefix() {
         let original = object! {model:"m",input:["first"],tools:[]};

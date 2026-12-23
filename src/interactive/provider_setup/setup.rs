@@ -326,13 +326,24 @@ fn not_here(result: &Result<Vec<DiscoveredModel>, DiscoveryError>) -> bool {
     matches!(result, Err(DiscoveryError::Http(300..=399 | 404 | 405) | DiscoveryError::Invalid | DiscoveryError::WebPage))
 }
 
+pub(super) fn native_api(id: &str) -> Option<&'static str> {
+    let models = crate::catalog::provider(id)?;
+    crate::catalog::default_model(id)
+        .and_then(|default| models.get(default))
+        .or_else(|| models.values().next())?["api"]
+        .as_str()
+}
+
 fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
     let Some(base) = saved.provider["baseUrl"].as_str() else {
         return Ok(endpoint::builtin(id).filter(|ep| ep.id == id));
     };
-    let api = saved.provider["api"]
-        .as_str()
-        .unwrap_or("openai-completions");
+    // A plain `baseUrl` override keeps the protocol the provider already speaks.
+    let api = saved.provider["api"].as_str().unwrap_or_else(|| {
+        native_api(id)
+            .filter(|native| FORMATS.iter().any(|&(key, _)| key == *native))
+            .unwrap_or("openai-completions")
+    });
     let Some(&(api, _)) = FORMATS.iter().find(|&&(key, _)| key == api) else {
         return Ok(None);
     };
@@ -815,5 +826,29 @@ fn attempt(
         }
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
         return Ok(true);
+    }
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+    use json::{JsonValue as Value, object};
+
+    #[test]
+    fn a_plain_proxy_override_keeps_the_providers_own_protocol() {
+        for (id, native) in [
+            ("anthropic", "anthropic-messages"),
+            ("google", "google-generative-ai"),
+            ("openai", "openai-responses"),
+        ] {
+            let saved = Saved {
+                provider: object! {baseUrl:"https://proxy.invalid/v1"},
+                auth: Value::Null,
+            };
+            let endpoint = configured(id, &saved).unwrap().unwrap();
+            assert_eq!(endpoint.api, native, "{id}");
+            let entry = saved.entry(&endpoint, None, &[], None);
+            assert!(!entry.has_key("api"), "{id}");
+        }
     }
 }

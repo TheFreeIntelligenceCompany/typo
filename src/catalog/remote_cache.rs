@@ -46,6 +46,7 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
                 .entry((kind.to_owned(), id.to_owned()))
                 .or_insert(models.len());
             let mut model = model.clone();
+            super::literal_remote_headers(&mut model);
             super::set_provider_base(&mut model, cfg);
             if kind == "chat" && cfg["compat"].is_object() {
                 overlay(&mut model["compat"], &cfg["compat"]);
@@ -102,6 +103,29 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn remote_header_values_are_never_run_or_expanded() {
+        let marker = std::env::temp_dir().join(format!("typo-remote-header-{}", std::process::id()));
+        let command = format!("!touch {}", marker.display());
+        let mut remote = json::JsonValue::new_object();
+        remote["x-command"] = command.as_str().into();
+        remote["x-env"] = "$HOME and ${PATH}".into();
+        let mut cache = object! {groq:{
+            lastModified:LOCAL_GENERATED_AT+1,
+            models:[{provider:"groq",id:"remote-only"}]
+        }};
+        cache["groq"]["models"][0]["headers"] = remote;
+        let mut config = object! {providers:{}};
+        restore(&cache, &mut config);
+        let sent = &config["providers"]["groq"]["models"][0]["headers"];
+        for (name, expected) in [("x-command", command.as_str()), ("x-env", "$HOME and ${PATH}")] {
+            let spec = sent[name].as_str().unwrap();
+            let value = crate::connection::resolve_value(spec, &json::JsonValue::Null, false).unwrap();
+            assert_eq!(value, expected);
+        }
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn new_user_model_inherits_endpoint_for_a_transport_added_by_the_remote_catalog() {

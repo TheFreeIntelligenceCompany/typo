@@ -433,7 +433,7 @@ fn key_spec(
         && !descriptor["apiKey"].is_string()
     {
         return Ok((
-            crate::llama::Client::configured(stored)?
+            crate::llama::Client::with_stored_key(stored)?
                 .map(|client| client.inference_key().to_owned())
                 .unwrap_or_default(),
             KeySource::Literal,

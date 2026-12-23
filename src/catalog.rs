@@ -1273,6 +1273,28 @@ pub(crate) fn resolve_refreshed_models(
     resolve_provider_models(provider, models, &registration, &configs, registry)
 }
 
+/// Header values in a fetched catalog are data from a server, not user
+/// configuration. Escape them so that loading one never runs `!command` or
+/// expands `$VARIABLE`; they are sent exactly as received.
+pub(crate) fn literal_remote_headers(model: &mut Value) {
+    let headers: Vec<(String, String)> = model["headers"]
+        .entries()
+        .filter_map(|(name, value)| Some((name.to_owned(), value.as_str()?.to_owned())))
+        .collect();
+    for (name, value) in headers {
+        model["headers"][name.as_str()] = literal_config_value(&value).into();
+    }
+}
+
+/// Write `value` as a config value that resolves to exactly itself.
+pub(crate) fn literal_config_value(value: &str) -> String {
+    let spec = value.replace('$', "$$");
+    match spec.strip_prefix('!') {
+        Some(rest) => format!("$!{rest}"),
+        None => spec,
+    }
+}
+
 fn resolve_provider_models(
     provider: &str,
     models: &Value,
@@ -1429,6 +1451,11 @@ fn refresh_network_credential(
             crate::extensions::oauth::Validity::new(0),
         )
         .map(Some);
+    }
+    // A key saved by `/connect` is taken literally, and the mark travels with it
+    // so discovery sends it only to the provider.
+    if registry.api_key(provider).is_none() && raw["freepiByo"] == true {
+        return Ok(Some(raw.clone()));
     }
     let Some(result) = provider_auth_result(provider, registry, cancel, &Value::Null)? else {
         return Ok(None);
@@ -2064,5 +2091,23 @@ mod bundled_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod connected_refresh_tests {
+    #[test]
+    fn a_connected_key_is_never_expanded_and_stays_marked() {
+        let raw = json::object! {type:"api_key", key:"$HOME", freepiByo:true};
+        let credential = super::refresh_network_credential(
+            "openai",
+            std::path::Path::new("."),
+            &Default::default(),
+            &raw,
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(credential, raw);
     }
 }

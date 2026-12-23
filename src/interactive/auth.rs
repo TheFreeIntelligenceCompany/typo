@@ -304,6 +304,15 @@ pub(super) fn byo_disconnect(agent: &mut Agent, reference: &str) -> Result<(), E
     Ok(())
 }
 
+/// The `auth.json` record for a llama.cpp sign-in with the key as typed.
+fn llama_record(url: &str, key: &str) -> Value {
+    let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url}};
+    if !key.is_empty() {
+        record["key"] = crate::catalog::literal_config_value(key).into();
+    }
+    record
+}
+
 fn credential(
     registry: &crate::catalog::ProviderRegistrations,
     provider: &Provider,
@@ -326,11 +335,7 @@ fn credential(
         };
         let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
         client.list(false)?;
-        let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url.as_str()}};
-        if !key.is_empty() {
-            record["key"] = key.into()
-        }
-        return Ok(Some(record));
+        return Ok(Some(llama_record(&url, &key)));
     }
     if provider.id == "amazon-bedrock" {
         let options = [
@@ -528,6 +533,20 @@ fn freepi_login(dir: &Path, device_login: bool) -> Result<Option<String>, Error>
         });
         if cancelled { Ok(None) } else { result.map(Some) }
     })?
+}
+
+fn save_login(
+    dir: &Path,
+    provider: &str,
+    previous: &Value,
+    stored: &Value,
+    pre_persisted_freepi: bool,
+) -> Result<(), Error> {
+    resources::update_auth_json(dir, |doc| {
+        update_login_record(doc, provider, previous, stored, pre_persisted_freepi)?;
+        Ok(true)
+    })?;
+    Ok(())
 }
 
 fn update_login_record(
@@ -1100,15 +1119,13 @@ fn login_with_method(
         }
     };
     if guest_result.is_none() {
-        resources::update_json(&dir, "auth.json", |doc| {
-            update_login_record(
-                doc,
-                &provider.id,
-                &auth[&provider.id],
-                &stored,
-                pre_persisted_freepi,
-            )
-        })?;
+        save_login(
+            &dir,
+            &provider.id,
+            &auth[&provider.id],
+            &stored,
+            pre_persisted_freepi,
+        )?;
     }
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
@@ -1255,9 +1272,9 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         super::emit_notice(agent.settings.fullscreen, msg);
         return Ok(());
     }
-    resources::update_json(&dir, "auth.json", |doc| {
+    resources::update_auth_json(&dir, |doc| {
         doc.remove(id);
-        Ok(())
+        Ok(true)
     })?;
     refresh_current(agent, id)?;
     if oauth {
@@ -1285,6 +1302,32 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_llama_key_is_sent_as_typed() {
+        for key in ["sk$local", "!starts-like-a-command", "a$$b"] {
+            let record = llama_record("http://127.0.0.1:8080", key);
+            let client = crate::llama::Client::with_stored_key(&record).unwrap().unwrap();
+            assert_eq!(client.inference_key(), key);
+        }
+    }
+
+    #[test]
+    fn a_finished_sign_in_is_saved_after_a_token_refresh_releases_the_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-login-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, refresh) = resources::lock_auth_json(&dir, || false).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(refresh);
+        });
+        let stored = object! {type:"api_key", key:"new"};
+        let saved = save_login(&dir, "openai", &Value::Null, &stored, false);
+        holder.join().unwrap();
+        saved.unwrap();
+        assert_eq!(resources::auth_config(&dir).unwrap()["openai"], stored);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn model(provider: &str, id: &str) -> Value {
         object! {provider: provider, id: id}

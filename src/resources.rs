@@ -339,6 +339,23 @@ pub fn update_json(
     )
 }
 
+/// Write `auth.json` for something the user just did: a sign-in, a key, a
+/// logout. A token refresh elsewhere can hold the lock for longer than the short
+/// writers wait, and giving up would throw the new credential away.
+pub(crate) fn update_auth_json(
+    dir: &Path,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    let (path, lock) = lock_auth_json(dir, || false)?;
+    update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), |doc| {
+        // Adding a key to anything else would replace the whole file.
+        if !doc.is_object() {
+            return Err("Expected auth.json to contain an object".into());
+        }
+        update(doc)
+    })
+}
+
 /// Read under the writer lock and replace the file only when the callback requests a write.
 pub fn update_json_if(
     dir: &Path,
@@ -778,6 +795,13 @@ fn lock_json_with_timing(
 ) -> Result<JsonLock, Error> {
     fs::create_dir_all(dir)?;
     let path = lock_path(&dir.join(name));
+    // A token refresh holds `auth.json.lock` across a network request and only
+    // renews it every 15 seconds, so no writer may call it stale any sooner.
+    let stale = if name == "auth.json" {
+        timing.stale.max(ASYNC_LOCK.stale)
+    } else {
+        timing.stale
+    };
     let start = Instant::now();
     loop {
         if cancel() {
@@ -794,7 +818,7 @@ fn lock_json_with_timing(
             Err(error) => return Err(error.into()),
         };
         if snapshot.is_dir {
-            if is_stale(&snapshot, timing.stale) && reclaim_observed_lock(&path, &snapshot)? {
+            if is_stale(&snapshot, stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
         } else if timing.recover_legacy_files && reclaim_legacy_lock_file(&path)? {

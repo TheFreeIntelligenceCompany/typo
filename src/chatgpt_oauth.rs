@@ -276,10 +276,7 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
             if let Some(listener) = &setup.listener {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        if stream
-                            .set_read_timeout(Some(Duration::from_millis(500)))
-                            .is_err()
-                        {
+                        if crate::oauth_http::prepare_callback(&stream).is_err() {
                             prompt.notice(
                                 term,
                                 "Could not read callback. Paste the final URL or retry.",

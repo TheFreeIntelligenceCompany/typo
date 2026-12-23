@@ -85,6 +85,18 @@ impl<'a> Headers<'a> {
     }
 }
 
+/// A stream cut off mid-frame is a dropped connection; "ended without" is what
+/// the retry policy recognizes, as for a cut between frames.
+const TRUNCATED: &str = "Bedrock stream ended without a stop reason (truncated frame)";
+
+fn truncated(error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+        TRUNCATED.into()
+    } else {
+        error.into()
+    }
+}
+
 // Validate both checksums before exposing the event. Read incrementally so an inflated
 // length in a truncated frame cannot cause an allocation of the declared length.
 fn frame(input: &mut impl BufRead, data: &mut Vec<u8>) -> Result<Option<usize>, Error> {
@@ -92,7 +104,7 @@ fn frame(input: &mut impl BufRead, data: &mut Vec<u8>) -> Result<Option<usize>, 
         return Ok(None);
     }
     let mut prelude = [0u8; 12];
-    input.read_exact(&mut prelude)?;
+    input.read_exact(&mut prelude).map_err(truncated)?;
     let number = |i: usize| u32::from_be_bytes(prelude[i..i + 4].try_into().unwrap());
     if crc(&prelude[..8], 0) != number(8) {
         return Err("Invalid Amazon Event Stream prelude CRC".into());
@@ -107,10 +119,10 @@ fn frame(input: &mut impl BufRead, data: &mut Vec<u8>) -> Result<Option<usize>, 
     data.clear();
     input.take(len as u64).read_to_end(data)?;
     if data.len() != len {
-        return Err("Truncated Amazon Event Stream frame".into());
+        return Err(TRUNCATED.into());
     }
     let mut end = [0; 4];
-    input.read_exact(&mut end)?;
+    input.read_exact(&mut end).map_err(truncated)?;
     if crc(data, crc(&prelude, 0)) != u32::from_be_bytes(end) {
         return Err("Invalid Amazon Event Stream message CRC".into());
     }
@@ -609,6 +621,20 @@ mod tests {
             None,
             None,
         )
+    }
+
+    #[test]
+    fn a_stream_cut_inside_a_frame_is_retried() {
+        let good = event("messageStart", object! {role:"assistant"});
+        for len in [5, 12, 20, good.len() - 2] {
+            let error = frame(&mut &good[..len], &mut Vec::new())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                crate::retry::Retry::load(&Value::Null, crate::resources::EnabledSetting::new("retry", &Value::Null, &Value::Null)).delay(0, &error).is_some(),
+                "{len}: {error}"
+            );
+        }
     }
 
     #[test]

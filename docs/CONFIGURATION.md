@@ -192,6 +192,10 @@ Header precedence (lowest to highest, case-insensitive):
 2. `modelOverrides[id].headers`
 3. Matching `models[]` entry `headers`
 
+`!command` and `$VARIABLE` are resolved only in headers you write yourself
+(`models.json` and extensions). Headers that arrive with a fetched model catalog
+(pi.dev, a Radius gateway) are sent exactly as received.
+
 ## MCP Servers (`mcp.json`)
 
 Manage stdio or Streamable HTTP MCP servers via CLI or by editing `mcp.json`:

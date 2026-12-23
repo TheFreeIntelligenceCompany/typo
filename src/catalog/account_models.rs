@@ -372,8 +372,8 @@ pub(crate) fn merge_discovered_models(
                 baseUrl: provider_cfg["baseUrl"].as_str().or_else(|| template["baseUrl"].as_str()).unwrap_or(""),
                 reasoning: infer_reasoning(provider, &item.id),
                 input: ["text", "image"],
-                contextWindow: item.context_window.unwrap_or_else(|| template["contextWindow"].as_u64().unwrap_or(128_000)),
-                maxTokens: item.max_tokens.unwrap_or_else(|| template["maxTokens"].as_u64().unwrap_or(16_384)),
+                contextWindow: item.context_window.filter(|n| *n > 0).unwrap_or(128_000),
+                maxTokens: item.max_tokens.filter(|n| *n > 0).unwrap_or(16_384),
                 cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
             };
             if provider == "chatgpt" {
@@ -534,6 +534,12 @@ pub(crate) fn discover_endpoint(
     listing
 }
 
+/// Whether server text repeats the API key, which must not be saved or shown.
+/// A short word such as `llama` is a placeholder key that real model names contain.
+fn echoes_key(text: &str, key: &str) -> bool {
+    !key.is_empty() && (text == key || key.len() >= 12 && text.contains(key))
+}
+
 #[cfg(any(unix, windows))]
 fn list_endpoint(
     provider: &str,
@@ -594,11 +600,11 @@ fn list_endpoint(
         }
         let page = parse_provider_models(parser, &body, &known).map_err(|_| Invalid)?;
         for mut model in page {
-            if !key.is_empty() && model.id.contains(key) {
+            if echoes_key(&model.id, key) {
                 continue;
             }
             model.name = model.name.filter(|name| {
-                sanitize_model_id(name).is_some() && (key.is_empty() || !name.contains(key))
+                sanitize_model_id(name).is_some() && !echoes_key(name, key)
             });
             models.entry(model.id.clone()).or_insert(model);
         }
@@ -642,6 +648,16 @@ fn discovery_override(cfg: &Value, is_oauth: bool) -> Option<&str> {
         .map(|s| s.trim_end_matches('/'))
 }
 
+/// Where one credential's model list may be requested from.
+fn discovery_base<'a>(cfg: &'a Value, credential: &Value, is_oauth: bool) -> Option<&'a str> {
+    // A key saved by `/connect` is for the provider's own service, whatever
+    // `models.json` points at.
+    if credential["freepiByo"] == true {
+        return None;
+    }
+    discovery_override(cfg, is_oauth)
+}
+
 /// Query the provider's official authenticated models endpoint and persist the
 /// entitled model list into `models-store.json`.
 ///
@@ -665,7 +681,7 @@ pub(crate) fn refresh_if_supported(
     if !discovery_allowed(provider, extension_owned) {
         return Ok(None);
     }
-    let custom_base = discovery_override(provider_cfg, is_oauth);
+    let custom_base = discovery_base(provider_cfg, credential, is_oauth);
 
     let (url, headers): (String, Vec<String>) = match provider {
         "chatgpt" | "openai" | "openai-codex" => {
@@ -768,6 +784,31 @@ pub(crate) fn refresh_if_supported(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_short_placeholder_key_does_not_hide_models_that_contain_it() {
+        assert!(!super::echoes_key("llama-3-8b", "llama"));
+        assert!(super::echoes_key("echo-sk-0123456789abcdef", "sk-0123456789abcdef"));
+        assert!(super::echoes_key("sk1", "sk1"));
+    }
+
+    #[test]
+    fn a_new_model_does_not_borrow_an_unrelated_models_limits() {
+        let discovered = [super::DiscoveredModel {
+            id: "gpt-unlisted-model".into(),
+            name: None,
+            context_window: None,
+            max_tokens: None,
+        }];
+        let merged = super::merge_discovered_models(
+            "openai",
+            &discovered,
+            &json::JsonValue::Null,
+            &json::JsonValue::Null,
+        );
+        assert_eq!(merged[0]["contextWindow"], 128_000);
+        assert_eq!(merged[0]["maxTokens"], 16_384);
+    }
+
     use super::*;
 
     #[test]
@@ -775,6 +816,15 @@ mod tests {
         assert!(discovery_allowed("openai", false));
         assert!(!discovery_allowed("openai", true));
         assert!(!discovery_allowed("not-a-native-provider", false));
+    }
+
+    #[test]
+    fn a_connected_key_is_only_sent_to_the_providers_own_origin() {
+        let cfg = object! {baseUrl:"http://127.0.0.1:40471/v1"};
+        let connected = object! {type:"api_key", key:"sk-test", freepiByo:true};
+        assert_eq!(discovery_base(&cfg, &connected, false), None);
+        let ordinary = object! {type:"api_key", key:"sk-test"};
+        assert!(discovery_base(&cfg, &ordinary, false).is_some());
     }
 
     #[test]

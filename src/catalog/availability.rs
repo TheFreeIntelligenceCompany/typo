@@ -76,7 +76,7 @@ pub(super) fn provider_auth(
         return Ok(has_key || crate::timp::is_configured());
     }
     if provider == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
-        return Ok(crate::llama::Client::configured(record)?.is_some());
+        return Ok(crate::llama::Client::configured(record).ok().flatten().is_some());
     }
     // Configured providers expose a check method. A stored key takes priority;
     // unexecuted models.json command keys and resolved templates pass that check.
@@ -260,6 +260,23 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn an_invalid_llama_url_does_not_fail_the_listing_of_every_provider() {
+        let registry = ProviderRegistrations::default();
+        let router = object! {llamaRouter: true};
+        let record = object! {type:"api_key", env:{LLAMA_BASE_URL:"localhost:8080"}};
+        let available = provider_auth(
+            crate::llama::ID,
+            &router,
+            &record,
+            &Value::Null,
+            &registry,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert!(!available);
     }
 
     #[test]

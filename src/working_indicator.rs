@@ -26,7 +26,13 @@ impl Retry {
             "escape" => " · Esc to stop".to_owned(),
             key => format!(" · {key} to stop"),
         };
-        format!("{}. Trying again ({} of {}){key}", self.reason, self.attempt, self.max_attempts)
+        let long = format!("{}. Trying again ({} of {}){key}", self.reason, self.attempt, self.max_attempts);
+        // The key that stops it must not fall off a narrow terminal.
+        if crate::width::visible_width(&long) + 4 <= crate::interactive::terminal_width() {
+            long
+        } else {
+            format!("{}. Retry {}/{}{key}", self.reason, self.attempt, self.max_attempts)
+        }
     }
 }
 struct State {

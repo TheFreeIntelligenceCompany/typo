@@ -491,7 +491,9 @@ impl Registry {
                         Some(ConnectionFailure::Failed(error)) if !entry.disabled && error.starts_with("could not start") => {
                             format!("{name} · {error}")
                         }
-                        _ => format!("{name} · {}", self.state_of(entry)),
+                        // The default exposure goes without saying.
+                        _ if entry.exposure == "codemode" => format!("{name} · {}", self.state_of(entry)),
+                        _ => format!("{name} · {} · {}", self.state_of(entry), entry.exposure),
                     }
                 })
                 .collect();

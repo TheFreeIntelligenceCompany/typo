@@ -1466,6 +1466,10 @@ pub(crate) fn closest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> O
 
 /// The suggestion for `/word` when nothing has that name.
 fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
+    // Words a letter count cannot connect.
+    if ["colour", "color", "colours", "colors"].contains(&word.to_ascii_lowercase().as_str()) {
+        return Some(format!("Unknown command \"/{word}\". Did you mean /theme?"));
+    }
     let commands = agent.commands();
     let others: Vec<&str> = commands.iter().filter_map(|c| c["name"].as_str()).collect();
     let skill = format!("skill:{word}");
@@ -1473,7 +1477,7 @@ fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
         .iter()
         .copied()
         .find(|name| *name == skill)
-        .or_else(|| closest(word, crate::editor_completion::builtin_names().map(|name| name as &str).chain(others.iter().copied())))
+        .or_else(|| closest(word, crate::editor_completion::builtin_names().map(|name| name as &str).chain(others.iter().copied()).chain(["exit"])))
         .map(|name| format!("Unknown command \"/{word}\". Did you mean /{name}?"));
     found
 }
@@ -3941,9 +3945,9 @@ fn builtin_header(agent: &Agent) -> String {
             }
         });
     let subtitle = if agent.connection.is_some() {
-        "Fast, lightweight Rust coding-agent harness."
+        "A terminal coding assistant."
     } else {
-        "Type /login to connect a provider."
+        "Coding assistant. Run /login."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
@@ -4565,6 +4569,8 @@ pub fn run(
     // The message held back because its `@path` names no file; sent if submitted again.
     #[cfg(any(unix, windows))]
     let mut unsent_path: Option<String> = None;
+    // A line held because it looked like a mistyped command; Enter again sends it.
+    let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
     let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -5470,7 +5476,9 @@ pub fn run(
                         let suggestion = (!known_command && !trimmed.contains('\n') && !bare.is_empty() && !bare.contains('/'))
                             .then(|| unknown_command(bare, &agent))
                             .flatten();
+                        let confirmed = held_command.take().as_deref() == Some(line);
                         if (agent.connection.is_none() || bare_single_slash || suggestion.is_some())
+                            && !confirmed
                             && trimmed.starts_with('/')
                             && !trimmed.starts_with("//")
                             && !known_command
@@ -5480,9 +5488,15 @@ pub fn run(
                             if trimmed != cmd_word {
                                 sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
                             }
-                            let msg = suggestion.unwrap_or_else(|| {
+                            let mut msg = suggestion.unwrap_or_else(|| {
                                 format!("Unknown command \"{cmd_word}\". Type /help to see commands.")
                             });
+                            // More than a name may be a message that happens to start with a
+                            // slash: it is held once, and a second Enter sends it as it is.
+                            if trimmed != cmd_word && agent.connection.is_some() {
+                                held_command = Some(line.to_owned());
+                                msg.push_str(" Press Enter again to send it as a message.");
+                            }
                             let warning = crate::canvas::warning(&msg);
                             #[cfg(any(unix, windows))]
                             if fullscreen {

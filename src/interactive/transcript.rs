@@ -2612,7 +2612,9 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
-            let text = plain_error(detail, display.endpoint.as_ref()).unwrap_or_else(|| {
+            // Esc while waiting to try again is not a failure to report.
+            let stopped = (detail == "Retry cancelled").then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
             let clean = printable(&text);

@@ -20,7 +20,7 @@ pub(crate) fn output_file(kind: &str) -> io::Result<(PathBuf, File)> {
         bytes.map(|b| format!("{b:02x}")).concat()
     ));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

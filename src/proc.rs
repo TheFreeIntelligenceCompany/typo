@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -35,10 +34,9 @@ pub(crate) struct Captured {
     pub stderr: String,
 }
 
+/// A private (0600), unpredictably named file, as for shell output logs.
 fn scratch() -> std::io::Result<fs::File> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(".typo-proc-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-    let file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+    let (path, file) = crate::shell::output_file("proc")?;
     // Unlinked at once where the platform allows it; the open handle keeps working.
     let _ = fs::remove_file(&path);
     Ok(file)
@@ -136,6 +134,17 @@ mod tests {
     fn output_is_capped() {
         let got = capture(shell("yes x | head -c 100000"), "", Duration::from_secs(5), 100).unwrap();
         assert_eq!(got.stdout.len(), 100);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_scratch_files_are_private_and_not_guessable() {
+        let script = "stat -L -c %a /proc/self/fd/1 /proc/self/fd/2; readlink /proc/self/fd/1";
+        let got = capture(shell(script), "", Duration::from_secs(5), 1000).unwrap();
+        let lines: Vec<&str> = got.stdout.lines().collect();
+        assert_eq!(&lines[..2], ["600", "600"], "{}", got.stdout);
+        let guessable = format!(".typo-proc-{}-", std::process::id());
+        assert!(!lines[2].contains(&guessable), "{}", lines[2]);
     }
 
     #[test]

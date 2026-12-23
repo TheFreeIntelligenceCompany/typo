@@ -44,6 +44,8 @@ Standard input is one JSON object: `session_id`, `transcript_path`, `cwd`, `hook
   - `{"hookSpecificOutput": {"permissionDecision": "allow" | "ask" | "deny", "permissionDecisionReason": "...", "updatedInput": {...}, "additionalContext": "..."}}` for `PreToolUse`: `allow` skips the approval prompt, `ask` forces it, `deny` refuses, `updatedInput` replaces the tool's arguments. A hook can never allow what a `deny` rule, the hard safety floor or the credential-file guard refuses, but its `allow` does skip the approval prompt, so only trusted projects' hooks should be able to say it.
   - `{"systemMessage": "..."}` shows the user a message.
 
+Only the first 1 MiB of standard output is read, and you are told when more was written. A cut-off JSON reply to `PreToolUse` or `UserPromptSubmit` blocks, since what it decided cannot be known.
+
 A hook that fails to start, times out, or exits with anything but 0 or 2 does not block: it only warns. A security check must exit 2 to enforce anything. Commands for one event run at the same time. A command that runs past its `timeout` (default 60 seconds) is killed and reported. If hooks disagree the strictest wins (`deny`, then `ask`, then `allow`).
 
 ## Tips

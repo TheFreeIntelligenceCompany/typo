@@ -306,6 +306,16 @@ fn interpret(event: Event, command: &str, result: Result<crate::proc::Captured, 
         }
     }
     let text = finished.stdout.trim();
+    if finished.truncated {
+        outcome.notices.push(format!("hook `{command}` wrote over 1 MiB; the rest was cut off"));
+        // A cut JSON reply cannot be read, and it may have said no.
+        if text.is_empty() || text.starts_with('{') {
+            if matches!(event, Event::PreToolUse | Event::UserPromptSubmit) {
+                outcome.block = Some(format!("blocked because hook `{command}` replied with over 1 MiB, which cannot be read"));
+            }
+            return outcome;
+        }
+    }
     let parsed = if text.starts_with('{') { json::parse(text).ok().filter(Value::is_object) } else { None };
     let Some(reply) = parsed else {
         if event.text_is_context() && !text.is_empty() {
@@ -436,7 +446,7 @@ mod tests {
 
     #[test]
     fn exit_codes_and_json_replies_become_decisions() {
-        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into() });
+        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into(), truncated: false });
         let blocked = interpret(Event::PreToolUse, "c", done(2, "", "not here\n"));
         assert_eq!(blocked.block.as_deref(), Some("not here"));
         let warned = interpret(Event::PreToolUse, "c", done(1, "", "oops\nmore"));
@@ -468,6 +478,33 @@ mod tests {
         merge(&mut merged, Outcome { permission: Some(Permission::Ask), block: Some("b".into()), ..Default::default() });
         assert_eq!(merged.permission, Some(Permission::Deny));
         assert_eq!(merged.block.as_deref(), Some("a\nb"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_over_the_output_limit_is_reported_and_does_not_let_the_action_through() {
+        // A deny whose reason pushes the JSON past 1 MiB.
+        let deny = r#"printf '{"decision":"block","reason":"'; head -c 1100000 /dev/zero | tr '\\0' x; printf '"}'"#;
+        let run = |event: Event, command: &str| {
+            let settings = object! {hooks: {[event.name()]: [ {hooks: [ {command: command} ]} ]}};
+            Hooks::load(&settings, None).run(&input(event, None, Path::new("/")))
+        };
+        for event in [Event::PreToolUse, Event::UserPromptSubmit] {
+            let outcome = run(event, deny);
+            assert!(outcome.block.as_deref().is_some_and(|b| b.contains("over 1 MiB")), "{:?}", outcome.notices);
+            assert!(outcome.context.is_empty());
+            assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+        }
+        for event in [Event::PostToolUse, Event::SessionStart, Event::Stop] {
+            let outcome = run(event, deny);
+            assert!(outcome.block.is_none() && outcome.context.is_empty(), "{:?}", outcome.block);
+            assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+        }
+        // Plain text is cut, not refused.
+        let outcome = run(Event::UserPromptSubmit, "head -c 1100000 /dev/zero | tr '\\0' y");
+        assert!(outcome.block.is_none());
+        assert_eq!(outcome.context[0].len(), MAX_OUTPUT);
+        assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
     }
 
     #[cfg(unix)]

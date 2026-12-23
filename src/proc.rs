@@ -32,6 +32,8 @@ pub(crate) struct Captured {
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+    /// The command wrote more to standard output than `stdout` holds.
+    pub truncated: bool,
 }
 
 /// A private (0600), unpredictably named file, as for shell output logs.
@@ -89,7 +91,8 @@ pub(crate) fn capture(mut cmd: Command, stdin: &str, timeout: Duration, limit: u
             Err(error) => return Err(format!("could not wait: {error}")),
         }
     };
-    Ok(Captured { code: status.code(), stdout: read_back(out, limit), stderr: read_back(err, limit) })
+    let truncated = out.metadata().is_ok_and(|meta| meta.len() > limit as u64);
+    Ok(Captured { code: status.code(), stdout: read_back(out, limit), stderr: read_back(err, limit), truncated })
 }
 
 /// A user-supplied number of seconds as a timeout: positive, and no more than a day.

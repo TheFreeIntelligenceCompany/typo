@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The provider list and other menus fill the same box as `/model` and `/settings`,** so the keys stay in one place.
 - **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.
 - **`/undo` shows as much of each message as the window has room for.**
 - **`/resume` shows the sort order at 60 columns,** and a second line of keys never holds just one.

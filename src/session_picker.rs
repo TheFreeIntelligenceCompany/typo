@@ -2137,7 +2137,8 @@ fn select_preference(
             modal.rows.resize(modal.rows.len() + layout.gap, String::new());
         }
         let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
-        modal.min_rows = modal.rows.len() + labels.len();
+        // The hint stays at the bottom, as under /model and /settings, however short the list.
+        modal.min_rows = layout.rows;
         modal.counter = position(cursor, rows.len(), height);
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {

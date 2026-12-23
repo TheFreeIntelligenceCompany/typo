@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as directory:
         (root/"denied").unlink()
         (root/"poll-count").unlink()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         auth = root/"auth.json"
         doc = json.loads(auth.read_text())

@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as directory:
         (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("\x1b[7m \x1b[0m")
         (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b")
         expect("\x1b[7m \x1b[0m");assert (root/"auth.json").read_bytes() == b"{}"
-        login();expect("ABCD-EFGH");expect("Enabling models");expect("Logged in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
+        login();expect("ABCD-EFGH");expect("Enabling models");expect("Signed in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["refresh"]=="github-secret" and stored["enterpriseUrl"]=="company.test"
         assert stored["availableModelIds"]==["gpt-4o","claude-fable-5"],stored

@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(b"\x1b[7m \x1b[0m")
                 assert (d/"auth.json").read_bytes() == b"{}" and not (d/"polls").exists()
         expect(b"Enabling Meta Model API access")
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         (d/"denied").touch()
         send("/login meta\t")

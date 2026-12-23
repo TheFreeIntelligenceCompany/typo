@@ -266,6 +266,11 @@ pub(super) fn provider_sort_key(id: &str, name: &str) -> (usize, String) {
     (rank, name.to_lowercase())
 }
 
+/// Worth carrying from the provider search to the address screen, which hides a key.
+pub(super) fn is_address_or_key(text: &str) -> bool {
+    text.contains(['.', ':', '/']) || endpoint::looks_like_key(text)
+}
+
 pub(super) fn is_popular(id: &str) -> bool {
     POPULAR_PROVIDERS.contains(&id)
 }

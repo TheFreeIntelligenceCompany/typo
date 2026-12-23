@@ -5190,6 +5190,23 @@ pub fn run(
                 }
                 Err(error)
             }
+            // With nothing connected the message cannot go anywhere yet: connect first, keep it.
+            Ok(false) if agent.connection.is_none() && !has_models(&agent)
+                && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
+            {
+                let connected = provider_setup::connect(&mut agent, args, &sink);
+                sink.edit_draft(crate::events::EditorChange::Set(line));
+                match connected {
+                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
+                    Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
+                    Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
+                }
+                if fullscreen {
+                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                continue;
+            }
             Ok(false) => {
                 if let Some(h) = &herdr { h.blocked(); }
                 let mut prepared = None;

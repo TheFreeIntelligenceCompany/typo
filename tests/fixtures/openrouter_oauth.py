@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
                             if select.select([master],[],[],0.05)[0]:buf.extend(os.read(master,32768))
                         res=conn.getresponse();assert res.status==status;res.read();conn.close()
                 else:send(params["callback_url"][0]+"?code=grant-fixture")
-                expect("Logged in to OpenRouter");expect("\x1b[7m \x1b[0m")
+                expect("Signed in to OpenRouter");expect("\x1b[7m \x1b[0m")
                 assert json.loads(auth.read_text())["openrouter"]==record
             send("/quit");assert drain_wait(proc, 10, master) == 0
         finally:

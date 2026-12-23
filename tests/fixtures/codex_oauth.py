@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory() as folder:
         (root/"browser-url").write_text(url)
         state=parse_qs(urlsplit(url).query)["state"][0]
         send("http://localhost:1455/auth/callback?code=browser-grant-code&state="+state)
-        expect(b"Logged in to OpenAI Codex")
+        expect(b"Signed in to OpenAI Codex")
         expect(b"\x1b[7m \x1b[0m")
         auth=root/"auth.json"
         record=json.loads(auth.read_text())["openai-codex"]
@@ -129,7 +129,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"On another device, with a code")
         send("device")
         expect(b"ABCD-TEST")
-        expect(b"Logged in to OpenAI Codex")
+        expect(b"Signed in to OpenAI Codex")
         expect(b"\x1b[7m \x1b[0m")
         doc=json.loads(auth.read_text())
         assert doc["openai-codex"]["accountId"]=="account-device"

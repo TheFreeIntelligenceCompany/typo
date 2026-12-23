@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as d:
         (root/"polls").unlink()
         before=time.time()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         record=json.loads((root/"auth.json").read_text())["xai"]
         assert record["access"]=="synthetic-access" and record["refresh"]=="synthetic-refresh"

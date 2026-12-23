@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as d:
         assert again["state"]!=q["state"] and again["nonce"]!=again["state"] and again["client_id"]==["dynamic_agent_client"]
         (root/"challenge").write_text(again["code_challenge"][0])
         send(callback_url(redirect, "browser-grant", again["state"][0]))
-        expect(b"Logged in to OpenAI")
+        expect(b"Signed in to OpenAI")
         expect(b"\x1b[7m \x1b[0m")
         auth=root/"auth.json"
         doc=json.loads(auth.read_text())

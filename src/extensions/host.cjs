@@ -4762,4 +4762,11 @@ async function handle(request) {
     }
 }
 
+// A timer or watcher that throws must not take every other extension with it.
+// Rejections from `handle` itself arrive here too.
+function logUncaught(error) {
+    try { console.error("Extension error:", error?.stack ?? error); } catch {}
+}
+process.on("uncaughtException", logUncaught);
+process.on("unhandledRejection", logUncaught);
 createInterface({input:process.stdin, crlfDelay:Infinity}).on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))));

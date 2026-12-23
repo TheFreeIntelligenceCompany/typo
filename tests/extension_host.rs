@@ -132,6 +132,19 @@ fn aborting_a_slow_handler_keeps_the_other_extensions_running() {
 }
 
 #[test]
+fn a_message_from_a_timer_does_not_end_the_host() {
+    let mut c = Client::new(
+        "timer",
+        r#"pi.registerCommand("later", {handler: async () => {
+            setTimeout(() => pi.sendMessage({customType: "x", content: "late", display: true}), 100);
+        }});"#,
+    );
+    assert_eq!(c.command("later")["success"], true);
+    thread::sleep(Duration::from_millis(500));
+    c.ping();
+}
+
+#[test]
 fn killing_typo_does_not_orphan_the_host() {
     let mut c = Client::new(
         "orphan",

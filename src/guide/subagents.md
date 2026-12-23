@@ -2,7 +2,7 @@
 
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`.
 
-- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle.
+- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits.
 - `wait_subagent` waits for, inspects or aborts them
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 

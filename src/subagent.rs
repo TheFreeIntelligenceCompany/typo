@@ -904,6 +904,11 @@ impl SubagentManager {
             conversations: Default::default(),
         });
 
+        #[cfg(unix)]
+        if mgr.config.is_child() && std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1") {
+            stop_when_parent_exits();
+        }
+
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
         #[cfg(unix)]
         if let (Ok(sock), Ok(token)) = (
@@ -4629,6 +4634,23 @@ fn reloaded_child_ended(pid: u32) -> bool {
         Ok(status) => status.is_some(),
         Err(_) => !crate::bus::pid_alive(pid),
     }
+}
+
+/// A background child has its own process group and ignores the end of its input, which is how it
+/// outlives a parent that replaces itself (`exec` keeps the process id). When the parent process
+/// is really gone, nobody will collect its work or enforce its time limit, so it stops.
+#[cfg(unix)]
+fn stop_when_parent_exits() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let parent = std::os::unix::process::parent_id();
+        let _ = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
+        });
+    });
 }
 
 // Preserve explicit exclusions, including when the parent or agent has no

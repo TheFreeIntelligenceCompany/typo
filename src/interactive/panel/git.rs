@@ -387,8 +387,10 @@ fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     if !conflicts.trim().is_empty() {
         return Err("Resolve the conflicts first, then mark each file resolved".into());
     }
-    // Fails when something is staged.
-    let all = change(cwd, &["diff", "--cached", "--quiet"], &[], "", Duration::from_secs(60)).is_ok();
+    // Fails when something is staged. Settings that hide a submodule from `diff` must not
+    // make a staged one look like nothing.
+    let cached = ["diff", "--cached", "--quiet", "--ignore-submodules=none"];
+    let all = change(cwd, &cached, &[], "", Duration::from_secs(60)).is_ok();
     if all {
         change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
     }
@@ -555,6 +557,21 @@ mod tests {
         read_status(&top).unwrap();
         read_detail(&top, "file:sub").unwrap();
         assert!(!marker.exists(), "a submodule's filter ran");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_staged_submodule_hidden_from_diff_is_still_the_only_thing_committed() {
+        let (root, top) = with_submodule("submodule-ignore");
+        git_in(&top, &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"]);
+        git_in(&top, &["commit", "-qam", "ignore"]);
+        std::fs::write(top.join("sub/f.txt"), "two\n").unwrap();
+        git_in(&top.join("sub"), &["commit", "-qam", "bump"]);
+        git_in(&top, &["add", "-f", "sub"]);
+        std::fs::write(top.join("secret.env"), "KEY=1\n").unwrap();
+        commit(&top, "bump sub").unwrap();
+        let files = read_status(&top).unwrap().files;
+        assert_eq!(files.iter().map(|f| (f.path.as_str(), f.index)).collect::<Vec<_>>(), [("secret.env", '?')]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

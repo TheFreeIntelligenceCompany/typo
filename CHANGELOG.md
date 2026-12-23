@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Adding a provider is easier.**
-  - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
+  - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`. `/login deep-seek` opens DeepSeek too.
   - The key screen says where to make a key, and notices when you paste another provider's key.
   - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
   - You can name a server while you add it, and change its name, address or format later in `/provider`.
@@ -20,6 +20,40 @@
 - **Fixed (FreePi): a sent message includes the file path of its pasted image.**
 - **Fixed: taking queued messages back keeps the large pastes in your draft.**
 - **Fixed: `Ctrl+Y` brings back a large paste with its content.** A cut `[paste #1 …]` label no longer comes back as plain text or picks up a later paste.
+- **Every screen follows the same rules.** Footers name the keys and say whether `Esc` goes back, closes, cancels or denies. Removing, stopping and signing out ask first. Empty screens say what to do next. Switches read `on` and `off`.
+- **Typing never answers an approval.** A question that opens while you type keeps your text in the message box, and `Enter` does nothing until you pick a choice.
+- **`/favourites` replaces scoped models** (`/favorites` and `/scoped-models` still work). `/model` shows each model's price per million tokens, and searches every model when no favourite matches.
+- **Easier to find things.** `/settings` has plain one-line descriptions, `/theme` has a search line, a mistyped theme suggests the nearest one, and lists forgive one wrong or swapped letter or a stray hyphen.
+- **Commands do what you typed.** `Enter` never runs a guessed command; Typo asks `Did you mean …?`. New: `/context`, `/skills`, `/cost`, `/shortcuts`, and `exit`, `quit`, `:q` or `bye` to leave.
+- **`!` commands stream their output** inside the conversation, and `Esc` stops them. An `@path` that names no file keeps your message in the box. Typo names skills that did not load.
+- **Provider errors are plain sentences** that name the command to fix them. Retries share one line, and reasoning is set apart from the answer.
+- **`/mcp add` and `/mcp remove`** work inside Typo, and a server that cannot start says why.
+- **Readable colours in every theme.** `light` now brings its own background.
+- **`/undo` works with every provider**, not only FreePi, and is faster. It never deletes or overwrites a file the checkpoint did not save, keeps file permissions, restores files and folders that swapped places, restores code that only mentions a token, and keeps working after 30 changed turns.
+- **Safer permissions.**
+  - A project's `.pi/settings.json` can only tighten your permission mode, and an unknown `permissionMode` refuses every tool call.
+  - `deny` rules are honoured or reported, malformed `allow` rules are ignored, path rules cover numeric and media arguments, and wildcard `allow` rules no longer match `@../` or `file://` parent paths.
+  - The hard safety floor catches `cd` behind wrappers, SSH keys through links, and more forms of pipe-to-shell and raw disk writes. `bash` rules and hooks also apply to background shells.
+  - An agent's tool list and Freehand mode also apply to batched calls and calls from scripts, and `auto` asks when the classifier could not see the whole call.
+  - A binary hot-reload asks on its own and shows the file.
+- **Safer projects and packages.** Before you trust a folder, its `sessionDir` and Claude Code settings are not applied, and the trust question marks settings that run code. Oversized settings files and expanding YAML are refused. Passwords in package URLs are hidden in messages, and package git commands ignore `GIT_DIR`.
+- **Secrets stay private.** Long values are kept whole at the hidden prompt, `Ctrl+C` works there, a pasted multi-line value is refused, a linked `secrets.json` is kept, and vault values are hidden in your `!` command output and in timeout errors.
+- **Safer network use.** Headers from a fetched model catalog are never run or expanded, a `/connect` key is never sent to a custom address, and Radius sign-in opens only web addresses.
+- **Fixed: provider replies.** A finished reply no longer hangs while the server holds the connection open, a Codex retry no longer repeats text or tool calls, a Bedrock stream cut mid-frame is retried, and one broken emoji no longer breaks later Codex turns.
+- **Fixed: models and keys.** A newly found model gets default limits instead of another model's, models are no longer dropped because a local key is a short word, a `models.json` address override keeps its API format and comments, and the thinking level survives a model without thinking. A `llama.cpp` key stored as `$NAME` is resolved, and a bad `LLAMA_BASE_URL` no longer hides every provider.
+- **Fixed: signing in.** Codex and ChatGPT sign-in finishes on macOS and Windows, and a sign-in or `/logout` during a token refresh no longer loses tokens.
+- **Fixed: file tools.** `edit` refuses files that are not UTF-8, keeps unchanged line endings, keeps the old content when a write fails, and never stops a loose match mid-line. `read`, `edit` and `grep` refuse pipes and devices instead of hanging.
+- **Fixed: shells and hooks.** Background shells run in your configured shell, keep running while their child processes hold the output, and survive output that is not UTF-8. `Esc` or `Ctrl+C` stops running hooks. A cut-off hook reply blocks. Code Mode limits script output and stops its worker when Typo is killed.
+- **Fixed: subagents.** Fixed a deadlock and endless waits after a reload, background agents stop when their Typo quits, stopping an external agent ends all its processes, and a subagent can no longer use a folder that escapes the project's rules.
+- **Fixed: goals, agents and workflows.** A goal is not reported complete while finished tasks are unverified, a cleared goal takes its task list with it, the assistant hears what you did to an agent, and an agent file keeps its limits despite a byte order mark or list-style frontmatter. Workflows no longer stay `running` forever or run a different workflow than the broken project one.
+- **Fixed: `/panel`.** Committing staged files never adds everything, submodules are handled safely, `/shells` opens running commands, and a refused commit keeps your message.
+- **Fixed: `typo cron` and `typo trigger`.** Restricted day-of-month and weekday fields, clock changes, `--max-runs`, skipped runs, logs, updates, interrupted runs, concurrent edits and token names all behave correctly.
+- **Fixed: journals, `/dream` and `/import`.** They honour `sessionDir`, read the newest messages, report a failing `--model`, and `/import` finds Claude Code and all Codex histories.
+- **Fixed: terminal output.** Text from tools, providers and the footer can no longer send control sequences to your terminal. A paste into a list no longer selects anything, `keybindings.json` key names ignore case, and math and tables render correctly.
+- **Fixed: updates and reload.** A Cargo build is never replaced, a copy outside a managed install stays put, slow downloads finish, an `rg` or `fd` download stops when its checksum cannot be fetched, and a reload does not send your startup prompt again.
+- **Fixed: extensions.** One bad request or an ignored abort no longer brings down the extension host, it exits with Typo, and the SDK writes sessions privately and atomically.
+- **Fixed: videos.** Paid videos left behind by `/new`, `/resume` or a provider switch are named with their ID, and text limits count characters, not bytes.
+- **Fixed: MCP.** Sign-in completes on macOS, `typo_prompt` rejects an unknown model or thinking level and applies `read_only` to that call only, reading a session never changes its file, and the bus bridge no longer returns an old message as a reply.
 
 ## 0.1.26
 

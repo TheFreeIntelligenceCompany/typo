@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a failure that recovery could not get past stays on screen after a resize.**
 - **Fixed: an `/undo` that changes nothing keeps your previous `/undo back`.**
 - **`/mcp remove` asks first** also for a server of a project you have not trusted.
 - **`/quit` typed during a reply asks before it stops background commands.**

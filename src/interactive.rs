@@ -2822,8 +2822,12 @@ pub(crate) fn tool_display(agent: &Agent) -> Value {
 
 /// Failed replies that a retry left out of the context.
 fn retried_attempts<'a>(entries: &[&'a Value]) -> std::collections::HashSet<&'a str> {
+    // Recovery also leaves out a failure it then could not get past: without a later
+    // reply, that error is all the user has to read.
+    let last_reply = entries.iter().rposition(|e| e["message"]["role"] == "assistant");
     let failed: std::collections::HashSet<&str> = entries
         .iter()
+        .take(last_reply.unwrap_or(0))
         .filter(|e| e["message"]["stopReason"] == "error")
         .filter_map(|e| e["id"].as_str())
         .collect();
@@ -6304,7 +6308,7 @@ mod retried_attempts_tests {
     fn only_failures_that_were_retried_are_left_out() {
         let entry = |id: &str, stop: &str| json::object! {type:"message",id:id,message:{role:"assistant",stopReason:stop}};
         let omit = |target: &str| json::object! {type:"context_edit",targetId:target,replacement:super::Value::Null};
-        let entries = [entry("a", "error"), omit("a"), entry("b", "stop"), omit("b"), entry("c", "error")];
+        let entries = [entry("a", "error"), omit("a"), entry("b", "stop"), omit("b"), entry("c", "error"), omit("c")];
         let found = super::retried_attempts(&entries.iter().collect::<Vec<_>>());
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a"]);
     }

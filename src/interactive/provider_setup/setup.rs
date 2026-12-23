@@ -753,7 +753,7 @@ pub(super) fn run(
         }
         super::refresh_current_provider(agent, &ep.id)?;
         let mut message = if new_key.is_some() {
-            super::saved_key_note(&name, saved.auth["key"].is_string(), checked)
+            super::saved_key_note(&name, saved.auth["key"].is_string())
         } else {
             format!("Saved {name}.")
         };
@@ -778,6 +778,9 @@ pub(super) fn run(
             } else {
                 message.push_str(" Use /model to switch.");
             }
+        }
+        if new_key.is_some() && !checked {
+            message.push_str(super::NOT_CHECKED);
         }
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&message));
         return Ok(true);

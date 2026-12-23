@@ -5289,6 +5289,10 @@ pub fn run(
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
             }
+            // An answer proves the key, whatever could be checked when it was pasted.
+            if result.is_ok() && !sink.cancel.aborted() && let Some(connection) = &agent.connection {
+                let _ = provider_setup::mark_key(&connection.provider, true);
+            }
             idle_plan = if result.is_ok() && !sink.cancel.aborted() && pending_commands.is_empty() {
                 crate::idle_compaction::Plan::for_turn(&agent)
             } else {

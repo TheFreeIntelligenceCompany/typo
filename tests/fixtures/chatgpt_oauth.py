@@ -96,6 +96,8 @@ with tempfile.TemporaryDirectory() as d:
         send(callback_url(redirect, "bad", "wrong"))
         expect(b"Wrong login")
         os.write(master,b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert (root/"auth.json").read_bytes() == b"{}"
         again, redirect = login(False)

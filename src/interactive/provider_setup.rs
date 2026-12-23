@@ -282,6 +282,11 @@ fn resolve_provider_reference(entries: &[(String, String)], reference: &str) -> 
     {
         return Some(index);
     }
+    if let Some(index) = crate::provider_names::named(reference)
+        .and_then(|known| entries.iter().position(|(id, _)| id == known))
+    {
+        return Some(index);
+    }
     let mut matches = entries
         .iter()
         .enumerate()
@@ -507,11 +512,12 @@ fn manage(
     setup::run(agent, args, sink, Some(&entries[index].0), action, "")
 }
 
-pub(super) fn saved_key_note(name: &str, replaced: bool, checked: bool) -> String {
-    let did = if replaced { "Replaced the" } else { "Saved" };
-    let check = if checked { "" } else { " It is not checked yet: the first message will show whether it works." };
-    format!("{did} API key for {name}.{check}")
+pub(super) fn saved_key_note(name: &str, replaced: bool) -> String {
+    format!("{} API key for {name}.", if replaced { "Replaced the" } else { "Saved" })
 }
+
+/// Ends the message about a key the provider has not answered yet.
+pub(super) const NOT_CHECKED: &str = " The key is not checked yet: your first message will show whether it works.";
 
 /// Providers with bespoke transports keep their setup and refresh paths.
 fn save_key(
@@ -540,7 +546,7 @@ fn save_key(
         args.offline,
     );
     refresh_current_provider(agent, id)?;
-    let mut note = saved_key_note(name, replacing, checked);
+    let mut note = saved_key_note(name, replacing);
     if saved.auth.is_null()
         && activate_model(agent, id, "", sink)?
         && let Some(conn) = &agent.connection
@@ -549,6 +555,9 @@ fn save_key(
     } else {
         agent.update_footer_providers()?;
         note.push_str(" Use /model to switch.");
+    }
+    if !checked {
+        note.push_str(NOT_CHECKED);
     }
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&note));
     Ok(true)

@@ -1677,7 +1677,7 @@ fn select_preference(
                 if typed.contains(['.', ':', '/']) {
                     format!("+ Add {typed}")
                 } else {
-                    "+ Not in the list. Add it by its address".to_owned()
+                    "+ Not in the list? Add it by address".to_owned()
                 }
             });
             modal.rows.push(modal::choice(add.as_deref().unwrap_or(label), row == cursor, w));

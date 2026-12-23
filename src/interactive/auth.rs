@@ -890,7 +890,7 @@ fn login_with_method(
     }
     let (rows, mut labels): (Vec<Row>, Vec<String>) = rows.into_iter().unzip();
     if allow_custom {
-        labels.push("+ Add by address or name\tanother custom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
+        labels.push("+ Not in the list? Add it by address\tanother url custom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
     }
     let mut picked = None;
     let mut guest_result = None;
@@ -1174,6 +1174,7 @@ fn login_with_method(
         crate::freepi::refresh_session_async(args.offline);
     }
     let selection = selected
+        .as_ref()
         .map(|id| format!(" Selected {id}."))
         .unwrap_or_default();
     let success = if guest_result.is_some() {
@@ -1181,10 +1182,11 @@ fn login_with_method(
     } else if use_oauth {
         format!("Signed in to {}.", provider.name)
     } else {
-        super::provider_setup::saved_key_note(&provider.name, auth[&provider.id]["key"].is_string(), stored["unchecked"] != true)
+        super::provider_setup::saved_key_note(&provider.name, auth[&provider.id]["key"].is_string())
     };
+    let check = if stored["unchecked"] == true { super::provider_setup::NOT_CHECKED } else { "" };
     let choose = if selected.is_none() && guidance.is_none() { " Use /model to choose a model." } else { "" };
-    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}")));
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{check}")));
     if let Some(reason) = guidance {
         super::emit_notice(
             agent.settings.fullscreen,

@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as directory:
     try:
         expect("\x1b[7m \x1b[0m")
         (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("\x1b[7m \x1b[0m")
-        (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b")
+        (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b");expect("Use an API key");os.write(master,b"\x1b")
         expect("\x1b[7m \x1b[0m");assert (root/"auth.json").read_bytes() == b"{}"
         login();expect("ABCD-EFGH");expect("Enabling models");expect("Signed in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]

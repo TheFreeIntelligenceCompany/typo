@@ -148,6 +148,8 @@ with tempfile.TemporaryDirectory() as folder:
         login("device")
         expect(b"TRY-123")
         os.write(master, b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master, b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert (auth.read_bytes() if auth.exists() else None) == before
         (root/"deny").touch()

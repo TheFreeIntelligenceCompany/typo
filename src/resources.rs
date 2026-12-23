@@ -778,6 +778,13 @@ fn lock_json_with_timing(
 ) -> Result<JsonLock, Error> {
     fs::create_dir_all(dir)?;
     let path = lock_path(&dir.join(name));
+    // A token refresh holds `auth.json.lock` across a network request and only
+    // renews it every 15 seconds, so no writer may call it stale any sooner.
+    let stale = if name == "auth.json" {
+        timing.stale.max(ASYNC_LOCK.stale)
+    } else {
+        timing.stale
+    };
     let start = Instant::now();
     loop {
         if cancel() {
@@ -794,7 +801,7 @@ fn lock_json_with_timing(
             Err(error) => return Err(error.into()),
         };
         if snapshot.is_dir {
-            if is_stale(&snapshot, timing.stale) && reclaim_observed_lock(&path, &snapshot)? {
+            if is_stale(&snapshot, stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
         } else if timing.recover_legacy_files && reclaim_legacy_lock_file(&path)? {

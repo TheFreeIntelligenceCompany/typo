@@ -53,6 +53,10 @@ with tempfile.TemporaryDirectory() as temp:
         send("\x1b[B\r", "Restored checkpoint #1.")
         assert (work / "one.txt").read_text() == "one\n"
         assert not (work / "added.txt").exists()
+        # Ask mode belongs to the conversation: a turn runs in it, then it is reopened.
+        run("/permissions ask", "Permission mode: ask.")
+        run("change two", "Could not reach")
+        time.sleep(0.5)
         os.write(m, b"/exit \r")
         end = time.monotonic() + 8
         while p.poll() is None and time.monotonic() < end:
@@ -60,6 +64,13 @@ with tempfile.TemporaryDirectory() as temp:
                 try: os.read(m, 65536)
                 except OSError: break
         assert p.wait(timeout=3) == 0
+        os.close(m)
+        m, s = pty.openpty()
+        fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+        buf.clear(); asked.clear()
+        p = subprocess.Popen([exe, "--approve", "--continue"], stdin=s, stdout=s, stderr=s, env=env, cwd=work, preexec_fn=os.setsid, close_fds=True)
+        os.close(s)
+        wait("This conversation used ask mode, so it still does.", "ask mode")
     finally:
         if p.poll() is None: p.kill(); p.wait()
         os.close(m)

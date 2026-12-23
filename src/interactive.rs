@@ -4609,6 +4609,8 @@ pub fn run(
     let mut idle_plan: Option<crate::idle_compaction::Plan> = None;
     if agent.args.permission_mode.is_none() {
         keep_mode(&mut agent, fullscreen);
+        #[cfg(any(unix, windows))]
+        flush_notices(&mut editor);
     }
     if let Some(draft) = handoff_draft {
         sink.edit_draft(crate::events::EditorChange::Set(draft));

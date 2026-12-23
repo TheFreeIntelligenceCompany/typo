@@ -1,7 +1,7 @@
 //! Match all edits against one snapshot and preserve untouched lines on fuzzy matches.
 use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
-use similar::{ChangeTag, group_diff_ops};
+use similar::{ChangeTag, DiffTag, group_diff_ops};
 
 mod diff;
 use std::{
@@ -65,6 +65,55 @@ fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 
         }
         None
     })
+}
+
+/// The line ending of each terminated line of `s`, in the order `lf` turns them into `\n`.
+fn line_endings(mut s: &str) -> Vec<&str> {
+    let mut endings = Vec::new();
+    while let Some(at) = s.find(['\r', '\n']) {
+        let length = if s[at..].starts_with("\r\n") { 2 } else { 1 };
+        endings.push(&s[at..at + length]);
+        s = &s[at + length..];
+    }
+    endings
+}
+
+/// Turn the edited LF text back into the file's line endings. Unchanged lines keep the ending
+/// each had in `original`; new and changed lines get the detected one.
+fn restore_line_endings<'a>(original: &str, old: &str, new: &'a str) -> std::borrow::Cow<'a, str> {
+    let endings = line_endings(original);
+    let detected = match original.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        Some(_) => "\n",
+        None => endings.first().copied().unwrap_or("\n"),
+    };
+    if endings.iter().all(|ending| *ending == detected) {
+        return if detected == "\n" {
+            new.into()
+        } else {
+            new.replace('\n', detected).into()
+        };
+    }
+    let old_lines: Vec<_> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<_> = new.split_inclusive('\n').collect();
+    let mut result = String::with_capacity(original.len());
+    for operation in diff::line_operations(&old_lines, &new_lines) {
+        let kept = (operation.tag() == DiffTag::Equal).then(|| operation.old_range().start);
+        for (offset, index) in operation.new_range().enumerate() {
+            let Some(line) = new_lines[index].strip_suffix('\n') else {
+                result.push_str(new_lines[index]);
+                continue;
+            };
+            let mut ending = kept.map_or(detected, |start| endings[start + offset]);
+            // An empty line ending in LF right after a lone CR would merge into one CRLF.
+            if line.is_empty() && ending == "\n" && result.ends_with('\r') {
+                ending = "\r";
+            }
+            result.push_str(line);
+            result.push_str(ending);
+        }
+    }
+    result.into()
 }
 
 struct Edit {
@@ -329,16 +378,9 @@ pub fn execute(
     let (bom, text) = text
         .strip_prefix('\u{feff}')
         .map_or(("", text), |t| ("\u{feff}", t));
-    let crlf = text
-        .split_once('\n')
-        .is_some_and(|(s, _)| s.ends_with('\r'));
     let old = lf(text);
     let new = apply(&old, &edits, path)?;
-    let content = if crlf {
-        std::borrow::Cow::Owned(new.replace('\n', "\r\n"))
-    } else {
-        std::borrow::Cow::Borrowed(new.as_str())
-    };
+    let content = restore_line_endings(text, &old, &new);
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -569,5 +611,15 @@ mod tests {
         assert_eq!(replace("foobar\nfoo", &[("foo \t", "X")]).unwrap(), "foobar\nX");
         // An exact match in the middle of a line is still exact.
         assert_eq!(replace("foo bar\n", &[("foo ", "X")]).unwrap(), "Xbar\n");
+    }
+
+    #[test]
+    fn edit_keeps_the_line_endings_of_unchanged_lines() {
+        let (result, after) = edit_file(b"one\r\ntwo\nthree\rfour\r\n", "two", "TWO\nextra");
+        result.unwrap();
+        assert_eq!(after, b"one\r\nTWO\r\nextra\r\nthree\rfour\r\n");
+        let (result, after) = edit_file(b"\xef\xbb\xbfa\nb\r\nc\n", "b\nc\n", "b\nC\n");
+        result.unwrap();
+        assert_eq!(after, b"\xef\xbb\xbfa\nb\r\nC\n");
     }
 }

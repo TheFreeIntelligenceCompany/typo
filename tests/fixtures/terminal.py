@@ -359,7 +359,7 @@ module.exports = pi => {
         assert json.loads((root / "settings-view").read_text())["defaultTools"] == ["read", "+tool_search"]
         assert not any(cmd["name"] == "review" for cmd in json.loads((root / "catalog-result").read_text()))
         # The removed template is now a mistyped command: asked about, not sent.
-        send("/review removed", b"Did you mean /resume?")
+        send("/review removed", b"Did you mean /preview?")
         os.write(master, b"\x03")
         send("after removal")
         body = last_request()

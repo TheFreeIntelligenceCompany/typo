@@ -101,7 +101,8 @@ for mode in ("regular","fullscreen"):
             assert json.loads((root/"dimensions").read_text())==[65,40],mode
             contexts=[json.loads(line) for line in (root/"widths").read_text().splitlines()]
             assert {c["messageType"] for c in contexts}=={"user","assistant-thinking","assistant"},contexts
-            assert all(c["availableWidth"]==65-2*pad and c["isStreaming"] is False for c in contexts),contexts
+            # Reasoning is two columns narrower: its bar.
+            assert all(c["availableWidth"]==65-2*pad-2*(c["messageType"]=="assistant-thinking") and c["isStreaming"] is False for c in contexts),contexts
             if mode=="fullscreen":
                 assert b"\x1b]8;;https://example.org/guide\x1b\\" in output
                 assert b"guide (https:" not in plain

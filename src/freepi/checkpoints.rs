@@ -58,9 +58,6 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         return Err("Checkpoint sequence already exists.".into());
     }
     let existing = list(&root, &session)?;
-    if existing.len() >= MAX_PER_SESSION {
-        return Err("This session has reached its 30 checkpoint limit.".into());
-    }
     let snapshot = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
     if let Some(last) = existing.last()
         && last.tree_sha == snapshot.tree_sha
@@ -70,6 +67,10 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
     }
     let commit = make_commit(&root, &snapshot, "FreePi turn checkpoint")?;
     update_ref(&root, &reference, &commit)?;
+    let excess = (existing.len() + 1).saturating_sub(MAX_PER_SESSION);
+    for old in &existing[..excess] {
+        delete_ref(&root, &old.reference, &old.commit_sha);
+    }
     Ok(Some(Checkpoint {
         seq,
         commit_sha: commit,
@@ -268,25 +269,6 @@ pub(crate) fn restore(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
         );
     }
-    let refs = run_git(
-        &root,
-        &[
-            "for-each-ref".into(),
-            "--format=%(refname)".into(),
-            format!("{PREFIX}/{}", safe_session(session_id)),
-        ],
-        &[],
-        None,
-        Duration::from_secs(2),
-    )?;
-    if String::from_utf8_lossy(&refs)
-        .lines()
-        .filter(|r| r.contains("/pre-undo-"))
-        .count()
-        >= MAX_PER_SESSION
-    {
-        return Err("This session has reached its 30 recovery checkpoint limit.".into());
-    }
     let pre_commit = make_commit(&root, &current, "FreePi recovery checkpoint before undo")?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
@@ -295,6 +277,7 @@ pub(crate) fn restore(
         TEMP_ID.fetch_add(1, Ordering::Relaxed) as u32
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
+    prune_recovery_refs(&root, &safe_session(session_id))?;
     let plan = plan(&root, &checkpoint, &current)?;
     // Check everything up front so an unsafe path stops the undo untouched.
     for path in plan.removals.iter().chain(plan.writes.keys()) {
@@ -889,6 +872,45 @@ fn update_ref(root: &Path, reference: &str, oid: &str) -> Result<(), Error> {
         None,
         Duration::from_secs(2),
     )?;
+    Ok(())
+}
+
+/// A ref that fails to delete only leaves one extra checkpoint behind.
+fn delete_ref(root: &Path, reference: &str, oid: &str) {
+    let _ = run_git(
+        root,
+        &[
+            "update-ref".into(),
+            "--no-deref".into(),
+            "-d".into(),
+            reference.into(),
+            oid.into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    );
+}
+
+/// Recovery ref names start with their time, so name order is age order.
+fn prune_recovery_refs(root: &Path, session: &str) -> Result<(), Error> {
+    let output = run_git(
+        root,
+        &[
+            "for-each-ref".into(),
+            "--sort=refname".into(),
+            "--format=%(refname) %(objectname)".into(),
+            format!("{PREFIX}/{session}/pre-undo-*"),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let text = String::from_utf8_lossy(&output);
+    let refs: Vec<_> = text.lines().filter_map(|line| line.split_once(' ')).collect();
+    for (reference, oid) in &refs[..refs.len().saturating_sub(MAX_PER_SESSION)] {
+        delete_ref(root, reference, oid);
+    }
     Ok(())
 }
 
@@ -1877,6 +1899,29 @@ mod tests {
         assert_eq!(read(&root, "private.txt"), "before\n");
         let mode = fs::metadata(root.join("private.txt")).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_checkpoints_and_recovery_points_make_room_for_new_ones() {
+        let root = temp_repo();
+        for seq in 1..=31 {
+            fs::write(root.join("tracked.txt"), format!("turn {seq}\n")).unwrap();
+            capture(&root, "s", seq).unwrap().unwrap();
+        }
+        let saved = list(&root, "s").unwrap();
+        assert_eq!(saved.len(), 30);
+        assert_eq!(saved.first().unwrap().seq, 2);
+        assert_eq!(saved.last().unwrap().seq, 31);
+        for n in 0..MAX_PER_SESSION {
+            let old = format!("{PREFIX}/s/pre-undo-1-{n:08x}");
+            update_ref(&root, &old, &saved[0].commit_sha).unwrap();
+        }
+        fs::write(root.join("tracked.txt"), "edit\n").unwrap();
+        undo_to(&root, "s", 31).unwrap();
+        let refs = git_text(&root, &["for-each-ref", "--format=%(refname)", PREFIX]).unwrap();
+        assert_eq!(refs.lines().filter(|r| r.contains("/pre-undo-")).count(), 30);
+        assert!(!refs.contains("pre-undo-1-00000000"));
         fs::remove_dir_all(root).unwrap();
     }
 }

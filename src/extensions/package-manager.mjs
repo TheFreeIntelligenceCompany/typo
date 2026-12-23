@@ -1919,7 +1919,11 @@ export class DefaultPackageManager {
                 if (!existsSync(installedPath)) {
                     if (!(await installMissing())) continue;
                 } else if (resolvedScope === "temporary" && !parsed.pinned && !isOfflineModeEnabled()) {
-                    await this.updateGit(parsed, resolvedScope);
+                    try {
+                        await this.updateGit(parsed, resolvedScope);
+                    } catch {
+                        // Keep the cached checkout when a refresh fails.
+                    }
                 }
                 metadata.baseDir = installedPath;
                 metadata.packageRoot = installedPath;

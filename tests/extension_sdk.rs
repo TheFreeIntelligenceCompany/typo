@@ -294,6 +294,18 @@ fn a_leftover_directory_is_not_treated_as_a_package_checkout() {
 }
 
 #[test]
+fn a_cached_temporary_source_survives_an_unreachable_remote() {
+    let f = Fixture::new("temporary");
+    remote(&f);
+    let body = format!(
+        "{MANAGER}const r = await pm.resolveExtensionSources([\"git:example.test/o/r\"], {{temporary: true}});\nreturn r.extensions.length;"
+    );
+    assert_eq!(f.value(&body), 1);
+    fs::rename(f.path("source"), f.path("moved")).unwrap();
+    assert_eq!(f.value(&body), 1);
+}
+
+#[test]
 fn pinned_git_packages_have_no_updates() {
     let f = Fixture::new("pinned");
     remote(&f);

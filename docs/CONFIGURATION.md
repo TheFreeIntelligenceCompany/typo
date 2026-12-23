@@ -53,7 +53,7 @@ Project-local overrides live in `<project>/.pi/` (gated by project trust unless 
 
 The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there.
 
-A project `sessionDir` is stricter: the session is chosen before the trust prompt, so it applies only when trust was already decided (`--approve`, a saved decision in `trust.json`, or `defaultProjectTrust: "always"`). Otherwise the global `sessionDir` or the default folder is used, including on the run where you first answer the prompt.
+A project `sessionDir` is stricter, because the session is chosen before the trust prompt. A distrusted project (`--no-approve` or a saved refusal) chooses nothing. Until trust is decided, only a plain folder inside the project counts; anywhere else needs `--approve`, a saved decision in `trust.json` or `defaultProjectTrust: "always"`.
 
 At startup a legacy `commands/` directory is renamed to `prompts/`. For the project this happens before trust, so it is skipped when `.pi` or `.pi/commands` is a symlink.
 

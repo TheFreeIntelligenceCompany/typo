@@ -90,7 +90,7 @@ Official Pi reports a JSON `SyntaxError` for the last case; Rust returns
 | `config.test.ts` / `config.ts:getAgentDir`: `PI_CODING_AGENT_DIR` with `~` and file URL | `agent_dir()` now uses `path_input::normalize` (tilde + `file://`); same for `PI_CODING_AGENT_SESSION_DIR` in `Session::directory` |
 | `model-config.ts` + `config-value-migration.test.ts`: commented / malformed `models.json`, schema errors, literal uppercase keys | `src/model_config.rs` unit tests; `model_listing_accepts_commented_files_and_recovers_from_invalid_configuration` |
 | `resolve-config-value.test.ts`: literals, `$ENV`/`${ENV}`, `$$`/`$!` escapes, `!command`, credential-scoped env first | `src/connection.rs:expand_environment` / `resolve_value` (credential `env` map checked before process env, empty treated as missing) |
-| Session dir: CLI > `PI_CODING_AGENT_SESSION_DIR` > settings `sessionDir` (project over global, project only when trust was decided before the run) > default | `src/startup_session.rs:resolve_launch_paths` and `Session::directory` |
+| Session dir: CLI > `PI_CODING_AGENT_SESSION_DIR` > settings `sessionDir` (project over global, project outside its own folder only when trust was decided before the run, never when refused) > default | `src/startup_session.rs:resolve_launch_paths` and `Session::directory` |
 | `PI_OFFLINE` truthiness (`1`/`true`/`yes`, case-insensitive) in `main.ts:isTruthyEnvFlag` | `resources::offline` |
 
 ## Invalid configurations

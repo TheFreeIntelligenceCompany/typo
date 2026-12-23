@@ -1091,6 +1091,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     }
     // Esc from a provider comes back to its row.
     let mut at = None;
+    // What just happened, shown on the list: the message in the chat is behind it.
+    let mut note = String::new();
     loop {
         let saved = saved_providers(agent)?;
         let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
@@ -1107,15 +1109,30 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
+        let title = match std::mem::take(&mut note) {
+            done if done.is_empty() => title.to_owned(),
+            done => format!("{title}\n{done}"),
+        };
         let picked = {
             let _esc = crate::modal::esc_says("close");
-            crate::session_picker::select_provider_at(title, &options, "", at)?
+            crate::session_picker::select_provider_at(&title, &options, "", at)?
         };
         at = picked;
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),
-            Some(index) if index < saved.len() => provider_menu(agent, args, sink, &saved[index])?,
+            Some(index) if index < saved.len() => {
+                let provider = &saved[index];
+                let done = provider_menu(agent, args, sink, provider)?;
+                if !done && !saved_providers(agent)?.iter().any(|p| p.id == provider.id) {
+                    note = if crate::freepi::is_freepi_provider(&provider.id) {
+                        format!("Signed out of {}.", provider.name)
+                    } else {
+                        format!("Removed {}.", provider.name)
+                    };
+                }
+                done
+            }
             Some(index) => match index - saved.len() {
                 0 => connect(agent, args, sink)?,
                 1 => add_model(agent, args, sink)?,
@@ -1267,8 +1284,8 @@ fn provider_menu(
         Do::Account => {
             super::auth::login_account(agent, args, id, sink)
         }
-        // Back to the list, which shows that it is gone.
-        Do::Remove => return remove_provider(agent, provider).map(|_| false),
+        // Once removed, the check below goes back to the list. Esc on the question stays here.
+        Do::Remove => remove_provider(agent, provider).map(|_| false),
     }?;
     if done {
         return Ok(true);

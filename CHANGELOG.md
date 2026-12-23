@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`Esc` on `Remove <name>?` returns to that provider's menu,** and the provider list says `Removed <name>.` afterwards.
 - **Replacing a key says what happens when the server does not answer:** you choose what to do (`Save the key anyway`), or, for providers with their own key screen, it is saved unchecked.
 - **`Connect a provider` names what `Esc` does:** `Esc back` from `/model` and `/provider`, which it now returns to, and `Esc close` when opened from the message box.
 - **`Ctrl+C` on `Leave without saving?` leaves,** without saving, instead of returning to the key.

@@ -285,6 +285,8 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
                 "--format=%an, %ad%n%n%B", "--date=format:%Y-%m-%d %H:%M", &commit, "--"],
             MAX_DIFF + 1,
         )?
+    } else if let Some(path) = id.strip_prefix("untracked:") {
+        return new_file(&root.join(path));
     } else {
         let path = id.strip_prefix("file:").unwrap_or(id);
         let head = git.run(&["rev-parse", "--verify", "--quiet", "HEAD"], 256).is_ok();

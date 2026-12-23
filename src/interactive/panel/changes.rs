@@ -20,6 +20,13 @@ fn word(file: &File) -> (Tone, &'static str) {
     }
 }
 
+/// `git rm --cached` leaves one path as both a staged deletion and an untracked file.
+/// Rows are picked by id, so the second of the two needs its own.
+fn row_id(file: &File, all: &[File]) -> String {
+    let second = file.index == '?' && all.iter().any(|f| f.index != '?' && f.path == file.path);
+    format!("{}:{}", if second { "untracked" } else { "file" }, file.path)
+}
+
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let Some(Ok(status)) = &ctx.git.status else { return Vec::new() };
     let staged = status.files.iter().filter(|f| f.staged()).count();
@@ -44,7 +51,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             });
             actions.extend(commit.clone());
             Item {
-                id: format!("file:{}", f.path),
+                id: row_id(f, &status.files),
                 group: if f.staged() { "In the next commit" } else { "Changed" },
                 mark: if f.staged() { (Tone::Good, "✓") } else { (Tone::Dim, "·") },
                 title: f.path.clone(),
@@ -87,4 +94,19 @@ pub(super) fn notice(ctx: &Ctx) -> Option<Line> {
     };
     let more = if status.more > 0 { format!(", first {} shown", status.files.len()) } else { String::new() };
     Some(dim(format!("On {} · {files}{more}", status.branch)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_listed_twice_gets_two_row_ids() {
+        let file = |index, tree| File { path: "a.txt".into(), index, tree, ..File::default() };
+        let files = [file('D', ' '), file('?', '?')];
+        assert_ne!(row_id(&files[0], &files), row_id(&files[1], &files));
+        // Alone, a new file keeps its id when it is staged, so the cursor stays on it.
+        let (new, added) = (file('?', '?'), file('A', ' '));
+        assert_eq!(row_id(&new, std::slice::from_ref(&new)), row_id(&added, std::slice::from_ref(&added)));
+    }
 }

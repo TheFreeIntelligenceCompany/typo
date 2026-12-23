@@ -688,13 +688,24 @@ fn safe_relative_path(value: &str) -> Option<PathBuf> {
     (!result.as_os_str().is_empty()).then_some(result)
 }
 
+fn archive_command(url: &str, destination: &Path) -> Command {
+    let mut command = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream");
+    // A release is far larger than a manifest: allow slow links, but give up on
+    // a stalled one. curl takes the last value of a repeated option.
+    command.args([
+        "--max-time",
+        "900",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "30",
+    ]);
+    command.arg("--output").arg(destination).arg("--").arg(url);
+    command
+}
+
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
-    let output = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream")
-        .arg("--output")
-        .arg(destination)
-        .arg("--")
-        .arg(&artifact.archive_url)
-        .output()?;
+    let output = archive_command(&artifact.archive_url, destination).output()?;
     check_fetch(&output)?;
     let mut file = fs::File::open(destination)?;
     let size = file.metadata()?.len();
@@ -1206,4 +1217,20 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn the_archive_download_is_not_cut_off_after_thirty_seconds() {
+        let command = archive_command("https://example.invalid/a.tar.gz", Path::new("/tmp/a"));
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        // curl takes the last value of a repeated option.
+        let last = |flag: &str| {
+            args.iter()
+                .rposition(|a| a == flag)
+                .map(|at| args[at + 1].clone())
+        };
+        assert_eq!(last("--max-time").as_deref(), Some("900"));
+        assert!(last("--speed-limit").is_some() && last("--speed-time").is_some());
+        assert_eq!(args.last().unwrap(), "https://example.invalid/a.tar.gz");
+    }
+
 }

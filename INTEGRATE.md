@@ -66,5 +66,12 @@ Keep the decisions listed in the pull request. If nothing is new since the last 
 23. `/panel` Cost keeps `agents still to be added $0.001` after every agent finished. Fold it into the agents row.
 24. A background command is called `background command`, `shell`, `sh-1` and `/shells`. In text for people say
     "background command 1"; keep the command name `/shells`.
+25. **Undo without Git is a surprise** (seen twice): nothing tells the person before or just after the first write; they learn
+    it from `/undo`, when it is too late. `tell_no_undo` should have said it after the turn: find out why it does not show,
+    and fix that. Also say it once in the first approval of a file change in such a folder:
+    `Undo is off here: this folder is not a Git project. !git init turns it on.` Only once per session.
+26. A table cell that starts with `$` in the last column shows a stray pipe: `|tea|$2|` over `|pie|$3|` draws `$2|`. The `$` is
+    probably read as the start of math across the cell border. Prices in tables are common: fix it, with a test.
+27. `/resume`: `Name: All` and `Ctrl+N named` are not understood. Use `Names: all` and `Ctrl+N only named`.
 
 More may be appended below. The voice plan (`claude/voice-plan`) is separate work: never merge it here.

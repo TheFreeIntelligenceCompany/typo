@@ -310,6 +310,25 @@ pub(crate) fn grep(
     grep_filtered(cwd, args, cancel, agent_dir.as_deref(), None, deny)
 }
 
+/// The file of a ripgrep `--json` event. A name that is not UTF-8 arrives as base64 `bytes`.
+fn event_path(data: &Value) -> Option<PathBuf> {
+    if let Some(text) = data["path"]["text"].as_str() {
+        return Some(PathBuf::from(text));
+    }
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data["path"]["bytes"].as_str()?)
+        .ok()?;
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(bytes)
+    };
+    #[cfg(not(unix))]
+    let path = String::from_utf8_lossy(&bytes).into_owned();
+    Some(PathBuf::from(path))
+}
+
 /// Room-scoped search. Search roots are constrained to the project and every
 /// candidate is filtered before its path or contents are formatted for output.
 pub(crate) fn room_search(
@@ -418,7 +437,7 @@ fn grep_filtered(
     });
     let mut matches = Vec::new();
     let mut match_count = 0;
-    let mut credential_cache: HashMap<String, bool> = HashMap::new();
+    let mut credential_cache: HashMap<PathBuf, bool> = HashMap::new();
     let read = (|| -> Result<(), Error> {
         for line in BufReader::new(stdout).lines() {
             let line = line?;
@@ -429,30 +448,24 @@ fn grep_filtered(
                 continue;
             }
             let data = &event["data"];
-            if let Some(file) = data["path"]["text"].as_str() {
-                let candidate = Path::new(file);
-                if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, candidate)) {
-                    continue;
-                }
-                let hidden = *credential_cache.entry(file.to_owned()).or_insert_with(|| {
-                    let file = path.join(file);
-                    crate::permissions::is_credential_file(&file, agent_dir)
-                        || crate::permissions::hidden_from_search(deny, &file, cwd)
-                });
-                if hidden {
-                    continue;
-                }
+            // Every filter below sees the real name, so no file slips past them.
+            let Some(file) = event_path(data) else {
+                continue;
+            };
+            if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file)) {
+                continue;
+            }
+            let hidden = *credential_cache.entry(file.clone()).or_insert_with(|| {
+                let file = path.join(&file);
+                crate::permissions::is_credential_file(&file, agent_dir)
+                    || crate::permissions::hidden_from_search(deny, &file, cwd)
+            });
+            if hidden {
+                continue;
             }
             match_count += 1;
-            if let (Some(file), Some(n)) = (
-                data["path"]["text"].as_str(),
-                data["line_number"].as_usize(),
-            ) {
-                matches.push((
-                    PathBuf::from(file),
-                    n,
-                    data["lines"]["text"].as_str().map(str::to_owned),
-                ));
+            if let Some(n) = data["line_number"].as_usize() {
+                matches.push((file, n, data["lines"]["text"].as_str().map(str::to_owned)));
             }
             if match_count as f64 >= limit {
                 break;
@@ -769,5 +782,31 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         let result = grep(&root, &object! {pattern:"needle",context:1}, &Cancellation::default(), &[]).unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(result["content"][0]["text"], "log.txt-2- before\nlog.txt:3: needle\nlog.txt-4- after");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grep_shows_and_filters_files_whose_names_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = |bytes: &'static [u8]| std::ffi::OsStr::from_bytes(bytes);
+        let root = std::env::temp_dir().join(format!("typo-grep-bytes-{}-{}", std::process::id(), crate::session::millis()));
+        let agent = root.join("agent");
+        fs::create_dir_all(&agent).unwrap();
+        fs::create_dir_all(root.join("private")).unwrap();
+        fs::write(agent.join("auth.json"), "needle credential\n").unwrap();
+        // Another name for the credential file, and a file a deny rule covers.
+        fs::hard_link(agent.join("auth.json"), root.join(name(b"key\xff"))).unwrap();
+        fs::write(root.join("private").join(name(b"no\xfe")), "needle denied\n").unwrap();
+        fs::write(root.join(name(b"caf\xe9.txt")), "needle visible\n").unwrap();
+        let rule = object! {tool:"read",path:"private/**"};
+        let deny = [crate::permissions::PermissionRule::from_json(&rule).unwrap()];
+        for context in [0, 1] {
+            let args = object! {pattern:"needle",context:context};
+            let result = grep_filtered(&root, &args, &Cancellation::default(), Some(&agent), None, &deny).unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.starts_with("caf\u{fffd}.txt:1: needle visible"), "{text}");
+            assert!(!text.contains("credential") && !text.contains("denied"), "{text}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 }

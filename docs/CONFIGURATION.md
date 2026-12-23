@@ -439,6 +439,7 @@ Use `read-only` or `ask` mode when these matter.
 - `edit` leaves each unchanged line with the ending it had, so a file with mixed endings stays mixed. New and changed lines get the file's ending (that of its first line feed). Pi rewrites every line with one ending. In a mixed file, an edit past the 4,000-line diff cap treats everything between the first and last changed lines as changed.
 - `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices.
 - `grep` context lines are counted by line feeds, like its line numbers, and carriage returns are removed from them. Pi also breaks context at a lone carriage return, which shows the wrong lines around a match.
+- `grep` shows matches from files whose names are not UTF-8, with `U+FFFD` for the unreadable bytes. The credential-file and `deny` rule filters are applied to the real name first.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)
 

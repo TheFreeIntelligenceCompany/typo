@@ -932,7 +932,8 @@ pub fn prepare_run(
             )
             .into());
         }
-        if prev.status == "running" {
+        // Where runs are locked, holding the lock proves a `running` run's process is gone.
+        if prev.status == "running" && !cfg!(unix) {
             return Err(format!(
                 "Run \"{rid}\" is currently marked `running`; wait for it to finish or abort it before resuming"
             )
@@ -1018,6 +1019,18 @@ pub fn prepare_run(
     }
 }
 
+/// Held while a run executes, so two processes never drive one run and a run whose process died
+/// can be told apart from a live one.
+fn lock_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
+    if !is_valid_id(run_id) {
+        return Err(format!("Invalid run id \"{run_id}\"").into());
+    }
+    let dir = runs_dir(agent_dir);
+    fs::create_dir_all(&dir)?;
+    crate::fsutil::lock(&dir.join(format!("{run_id}.lock")), false)?
+        .ok_or_else(|| format!("Run \"{run_id}\" is already running; wait for it to finish").into())
+}
+
 /// Execute a workflow DAG wave-by-wave using `SubagentManager`.
 /// Each wave of ready steps runs concurrently in bounded batches via `std::thread::scope`.
 #[allow(clippy::too_many_arguments)]
@@ -1044,7 +1057,12 @@ pub fn execute_workflow(
             .into());
         }
     }
+    let resumed_lock = resume_run_id.map(|id| lock_run(agent_dir, id)).transpose()?;
     let mut run = prepare_run(spec, provided_inputs, resume_run_id, agent_dir)?;
+    let _run_lock = match resumed_lock {
+        Some(lock) => lock,
+        None => lock_run(agent_dir, &run.run_id)?,
+    };
     save_run(agent_dir, &run)?;
 
     let step_map: BTreeMap<&str, &WorkflowStep> =
@@ -1127,8 +1145,16 @@ pub fn execute_workflow(
         let mut wave_jobs: Vec<(usize, Value)> = Vec::with_capacity(ready.len());
         for &idx in &ready {
             let def = step_map[run.steps[idx].id.as_str()];
-            let mut prompt =
-                interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot)?;
+            let mut prompt = match interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot) {
+                Ok(prompt) => prompt,
+                Err(error) => {
+                    let step = &mut run.steps[idx];
+                    step.status = "failed".to_owned();
+                    step.error = Some(error.to_string());
+                    step.finished_at = Some(crate::session::millis());
+                    continue;
+                }
+            };
             let mut args = object! {
                 task: prompt.as_str(),
                 role: def.role.as_deref().unwrap_or(def.id.as_str()),
@@ -1208,7 +1234,7 @@ pub fn execute_workflow(
 
         // Mark wave steps running and persist before spawning.
         let wave_start = crate::session::millis();
-        for &idx in &ready {
+        for &(idx, _) in &wave_jobs {
             run.steps[idx].status = "running".to_owned();
             run.steps[idx].started_at = Some(wave_start);
         }
@@ -1476,6 +1502,68 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-wf-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_step_whose_template_cannot_be_filled_fails_the_run_instead_of_leaving_it_running() {
+        let agent_dir = temp("unfilled");
+        let spec = WorkflowSpec::from_json(&object! {
+            name: "unfilled",
+            inputs: { note: { required: false } },
+            steps: [{ id: "a", prompt: "Say {{inputs.note}}" }]
+        })
+        .unwrap();
+        let subagents = SubagentManager::new(Default::default(), agent_dir.clone(), "wf".into(), None).unwrap();
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "none".into(),
+            thinking: None,
+            service_tier: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
+        };
+        let run = execute_workflow(
+            &spec,
+            &BTreeMap::new(),
+            None,
+            &agent_dir,
+            &subagents,
+            &AgentModes::default(),
+            &[],
+            &inherited,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert_eq!(run.status, "failed");
+        assert!(run.steps[0].error.as_deref().unwrap().contains("inputs.note"));
+        assert_eq!(load_run(&agent_dir, &run.run_id).unwrap().status, "failed");
+        let _ = fs::remove_dir_all(&agent_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_left_running_by_a_dead_process_can_be_resumed_but_a_live_one_cannot() {
+        let agent_dir = temp("stale");
+        let spec = WorkflowSpec::from_json(&object! { name: "stale", steps: [{ id: "a", prompt: "x" }] }).unwrap();
+        let run = prepare_run(&spec, &BTreeMap::new(), None, &agent_dir).unwrap();
+        save_run(&agent_dir, &run).unwrap();
+        let held = lock_run(&agent_dir, &run.run_id).unwrap();
+        assert!(lock_run(&agent_dir, &run.run_id).is_err(), "a live run is locked");
+        drop(held);
+        let _held = lock_run(&agent_dir, &run.run_id).unwrap();
+        let resumed = prepare_run(&spec, &BTreeMap::new(), Some(&run.run_id), &agent_dir).unwrap();
+        assert_eq!(resumed.steps[0].status, "pending");
+        let _ = fs::remove_dir_all(&agent_dir);
+    }
 
     #[test]
     fn validates_dag_and_rejects_cycles_and_unknown_deps() {

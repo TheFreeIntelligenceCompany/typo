@@ -89,6 +89,11 @@ static IMAGE_MARKER: LazyLock<Regex> =
 pub(crate) struct Pastes(Vec<String>, bool);
 
 impl Pastes {
+    /// Move the registry out for undo. The FreePi paste rules stay.
+    fn take(&mut self) -> Self {
+        Self(std::mem::take(&mut self.0), self.1)
+    }
+
     fn insert(&mut self, text: String) -> String {
         if self.1 {
             let trimmed = text.trim();
@@ -228,10 +233,15 @@ impl Pastes {
         }
         IMAGE_MARKER
             .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
-                self.image_path(c).map_or_else(
-                    || c[0].to_owned(),
-                    |path| format!("{} ({})", &c[0], path.display()),
-                )
+                let Some(path) = self.image_path(c) else {
+                    return c[0].to_owned();
+                };
+                // A sent message recalled from history already names the file.
+                let path = format!(" ({})", path.display());
+                let named = c
+                    .get(0)
+                    .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
+                format!("{}{}", &c[0], if named { "" } else { &path })
             })
             .into_owned()
     }
@@ -293,12 +303,68 @@ impl Pastes {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// One kill-ring entry. It owns the contents of the paste markers it holds, so a
+/// yank still works after the draft's registry was cleared or renumbered.
+struct Kill {
+    text: String,
+    pastes: Vec<(std::ops::Range<usize>, String)>,
+}
+
+impl Kill {
+    fn new(text: String, pastes: &Pastes) -> Self {
+        let found = MARKER
+            .captures_iter(&text)
+            .filter_map(|captures| {
+                let content = pastes.content(&captures)?.to_owned();
+                Some((captures.get(0)?.range(), content))
+            })
+            .collect();
+        Self { text, pastes: found }
+    }
+
+    fn append(&mut self, other: Self) {
+        let offset = self.text.len();
+        self.text.push_str(&other.text);
+        self.pastes.extend(
+            other
+                .pastes
+                .into_iter()
+                .map(|(span, content)| (span.start + offset..span.end + offset, content)),
+        );
+    }
+
+    /// The text to insert, with its markers renumbered into `pastes`.
+    fn restore(&self, pastes: &mut Pastes) -> String {
+        let mut restored = String::new();
+        let mut copied = 0;
+        for (span, content) in &self.pastes {
+            let id = match pastes.0.iter().position(|known| known == content) {
+                Some(index) => index + 1,
+                None => {
+                    pastes.0.push(content.clone());
+                    pastes.0.len()
+                }
+            };
+            // Keep the size label: everything after the id.
+            let label = self.text[span.clone()]
+                .trim_start_matches("[paste #")
+                .trim_start_matches(|c: char| c.is_ascii_digit());
+            restored.push_str(&self.text[copied..span.start]);
+            restored.push_str(&format!("[paste #{id}{label}"));
+            copied = span.end;
+        }
+        restored.push_str(&self.text[copied..]);
+        restored
+    }
+}
+
+#[derive(Clone, PartialEq)]
 enum Action {
     Typing,
     Other,
     Kill,
-    Yank,
+    /// The text the last yank inserted.
+    Yank(String),
 }
 
 #[cfg(any(not(windows), test))]
@@ -450,6 +516,18 @@ enum PasteUndo {
     Reinsert { index: usize, content: String },
 }
 
+/// How to undo replacing the draft `old_before` + `old_after` with `text`.
+/// Queued messages are restored in front of the draft, whose paste markers
+/// are then still on screen and keep their contents.
+fn replaced_pastes(text: &str, old_before: &str, old_after: &str, pastes: &mut Pastes) -> PasteUndo {
+    let draft = format!("{old_before}{old_after}");
+    if !draft.is_empty() && text.ends_with(&draft) {
+        PasteUndo::Truncate(pastes.0.len())
+    } else {
+        PasteUndo::Restore(pastes.take())
+    }
+}
+
 fn apply_changes(
     changes: Vec<EditorChange>,
     before: &mut String,
@@ -464,13 +542,13 @@ fn apply_changes(
                 if text.strip_prefix(before.as_str()) == Some(after.as_str()) {
                     before.push_str(after);
                     after.clear();
-                    pastes.0.clear();
                     continue;
                 }
+                let paste_undo = replaced_pastes(&text, before, after, pastes);
                 undo.push((
                     std::mem::replace(before, text),
                     std::mem::take(after),
-                    PasteUndo::Restore(std::mem::take(pastes)),
+                    paste_undo,
                 ));
             }
             EditorChange::Paste(text) if !text.is_empty() => {
@@ -484,10 +562,11 @@ fn apply_changes(
                 before.push_str(&inserted);
             }
             EditorChange::Restore { text, cursor } => {
+                let paste_undo = replaced_pastes(&text, before, after, pastes);
                 undo.push((
                     std::mem::replace(before, text[..cursor].into()),
                     std::mem::replace(after, text[cursor..].into()),
-                    PasteUndo::Restore(std::mem::take(pastes)),
+                    paste_undo,
                 ));
             }
             _ => {}
@@ -915,7 +994,7 @@ pub struct Editor {
     show_hardware_cursor: bool,
     copy_on_select: bool,
     wheel: crate::wheel_scroll::WheelScrollAccelerator,
-    kills: Vec<String>,
+    kills: Vec<Kill>,
     last_interrupt: Option<std::time::Instant>,
     last_empty_escape: Option<std::time::Instant>,
     /// When Esc last offered to stop the background agents.
@@ -2817,6 +2896,7 @@ impl Editor {
                             ));
                             menu.apply(&self.commands, &mut before, &mut after)?;
                             menu.dismiss();
+                            action = Action::Other;
                         }
                         self.widgets.suggestions =
                             menu.rows(&self.commands, self.layout_width() + 1, self.term.height);
@@ -2982,6 +3062,8 @@ impl Editor {
                             menu.submit_after_apply() || before.trim_start().starts_with('/');
                         menu.apply(&self.commands, &mut before, &mut after)?;
                         menu.dismiss();
+                        // A completion ends the yank chain and kill run.
+                        action = Action::Other;
                         key = if submit && menu_action == Key::Enter && key == Key::Enter {
                             Key::Enter
                         } else {
@@ -3006,8 +3088,17 @@ impl Editor {
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
             // Dialogs read their own keys, so an Esc that closed one never gets
-            // here. Any other key withdraws the offer.
-            if !matches!(key, Key::Cancel | Key::Release | Key::Resize | Key::Edit(_)) {
+            // here. Any other key withdraws the offer. A pointer that only moves
+            // (and a report with no meaning) is not a key.
+            if !matches!(
+                key,
+                Key::Cancel
+                    | Key::Release
+                    | Key::Resize
+                    | Key::Edit(_)
+                    | Key::Mouse(_)
+                    | Key::Ignore
+            ) {
                 self.withdraw_stop_offer();
             }
             if key == Key::Cancel && self.turn.is_none() && self.escape_agents() != AgentEsc::NoAgents {
@@ -3033,6 +3124,8 @@ impl Editor {
                     | Key::PageDown
                     | Key::Resize
                     | Key::Edit(EditKey::RefreshWidgets)
+                    | Key::Mouse(_)
+                    | Key::Ignore
             ) {
                 preferred = None;
             }
@@ -3045,7 +3138,10 @@ impl Editor {
                 ));
                 index = self.history.len();
             };
-            let pending_jump = if matches!(key, Key::Resize | Key::Edit(EditKey::RefreshWidgets)) {
+            let pending_jump = if matches!(
+                key,
+                Key::Resize | Key::Edit(EditKey::RefreshWidgets) | Key::Mouse(_) | Key::Ignore
+            ) {
                 None
             } else {
                 jump_forward.take()
@@ -3194,7 +3290,7 @@ impl Editor {
                                 undo.push((
                                     std::mem::take(&mut before),
                                     std::mem::take(&mut after),
-                                    PasteUndo::Restore(std::mem::take(&mut pastes)),
+                                    PasteUndo::Restore(pastes.take()),
                                 ));
                             }
                             index = self.history.len();
@@ -3274,9 +3370,8 @@ impl Editor {
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
-                    if !pastes.0.is_empty() {
-                        before = pastes.expand(&before);
-                    }
+                    // Image chips expand without a registered paste.
+                    before = pastes.expand(&before);
                     let before = if single_line {
                         before
                     } else {
@@ -3347,10 +3442,6 @@ impl Editor {
                             && id <= pastes.0.len()
                             && !Pastes::contains_id(&before, id)
                             && !Pastes::contains_id(&after[len..], id)
-                            && !self
-                                .kills
-                                .iter()
-                                .any(|entry| Pastes::contains_id(entry, id))
                         {
                             let content = pastes.0.remove(id - 1);
                             undo.push((
@@ -3464,10 +3555,6 @@ impl Editor {
                             && id <= pastes.0.len()
                             && !Pastes::contains_id(&before[..start], id)
                             && !Pastes::contains_id(&after, id)
-                            && !self
-                                .kills
-                                .iter()
-                                .any(|entry| Pastes::contains_id(entry, id))
                         {
                             let content = pastes.0.remove(id - 1);
                             undo.push((
@@ -3529,14 +3616,14 @@ impl Editor {
                         action = previous;
                         continue;
                     }
+                    let mut deleted = Kill::new(deleted, &pastes);
                     if previous == Action::Kill
                         && let Some(last) = self.kills.last_mut()
                     {
                         if backward {
-                            last.insert_str(0, &deleted);
-                        } else {
-                            last.push_str(&deleted);
+                            std::mem::swap(last, &mut deleted);
                         }
+                        last.append(deleted);
                     } else {
                         const MAX_KILLS: usize = 100;
                         if self.kills.len() >= MAX_KILLS {
@@ -3551,18 +3638,22 @@ impl Editor {
                         continue;
                     }
                     if matches!(key, Key::Edit(EditKey::YankPop)) {
-                        if previous != Action::Yank || self.kills.len() < 2 {
+                        let Action::Yank(yanked) = &previous else {
+                            continue;
+                        };
+                        if self.kills.len() < 2 || !before.ends_with(yanked.as_str()) {
                             continue;
                         }
                         remember();
-                        before.truncate(before.len() - self.kills.last().unwrap().len());
+                        before.truncate(before.len() - yanked.len());
                         self.kills.rotate_right(1);
                     } else {
                         remember();
                     }
-                    if let Some(text) = self.kills.last() {
-                        before.push_str(text);
-                        action = Action::Yank;
+                    if let Some(kill) = self.kills.last() {
+                        let text = kill.restore(&mut pastes);
+                        before.push_str(&text);
+                        action = Action::Yank(text);
                     }
                 }
                 Key::Up
@@ -3673,6 +3764,7 @@ impl Editor {
                 ));
                 menu.apply(&self.commands, &mut before, &mut after)?;
                 menu.dismiss();
+                action = Action::Other;
             }
             let text = format!("{before}{after}");
             if !search_handled
@@ -3987,12 +4079,249 @@ mod tests {
     }
 
     #[test]
+    fn submitting_an_image_chip_sends_its_path_once() {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-chip-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        let (path, id) = crate::media_file::write_paste_for_test(&root, ICON).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.freepi_mode = true;
+        let paste = format!("\x1b[200~{}\x1b[201~", path.display());
+        // Paste and send, then recall that message from history and send it again.
+        let mut submitted = Vec::new();
+        for keys in [[paste.as_str(), "\r"], ["\x1b[A", "\r"]] {
+            editor.suite.as_mut().unwrap().commands = keys
+                .iter()
+                .map(|key| SuiteCommand::ReadKey(key.as_bytes().to_vec()))
+                .collect();
+            let text = editor
+                .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                    editor.term.key()
+                })
+                .unwrap();
+            submitted.push(text.unwrap());
+        }
+        crate::media_file::clear_paste_for_test(id);
+        std::fs::remove_dir_all(root).unwrap();
+        let sent = format!("[Image #{id}] ({})", path.display());
+        assert_eq!(submitted, [sent.clone(), sent]);
+    }
+
+    #[test]
     fn freepi_windows_path_spacing_keeps_path_spaces() {
         let mut pastes = Pastes::default();
         pastes.1 = true;
         let path = r"C:\Users\Ada Lovelace\draft image.png";
         assert_eq!(pastes.prepare_paste(path, "see", ""), format!(" {path}"));
         assert_eq!(pastes.prepare_paste(path, "see ", ""), path);
+    }
+
+    /// Drive the real key loop: `key` bytes, then read back the observed drafts.
+    fn run_keys(commands: Vec<json::JsonValue>) -> json::JsonValue {
+        suite_case(&json::object! { commands: json::JsonValue::Array(commands) })
+    }
+
+    fn key(data: &str) -> json::JsonValue {
+        json::object! { op: "key", data: data }
+    }
+
+    fn paste_key(text: &str) -> json::JsonValue {
+        key(&format!("\x1b[200~{text}\x1b[201~"))
+    }
+
+    fn observe() -> json::JsonValue {
+        json::object! { op: "expanded" }
+    }
+
+    fn expanded(result: &json::JsonValue) -> Vec<String> {
+        result["snapshots"]
+            .members()
+            .map(|snapshot| snapshot["expanded"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn lines(name: &str) -> String {
+        (0..16).map(|n| format!("{name} {n}")).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn yanked_paste_markers_keep_their_content() {
+        let (a, b) = (lines("alpha"), lines("beta"));
+        let (ctrl_c, ctrl_u, ctrl_w, ctrl_y) = ("\x03", "\x15", "\x17", "\x19");
+        // Clearing the prompt drops the registry; the kill ring must not.
+        let result = run_keys(vec![
+            paste_key(&a), key(ctrl_u), key(ctrl_c), key(ctrl_y), observe(),
+            // A later paste must not take over the killed marker.
+            key(ctrl_u), key("\r"), paste_key(&b), key(ctrl_y), observe(),
+        ]);
+        assert_eq!(expanded(&result), [a.clone(), format!("{b}{a}")]);
+        // Consecutive kills merge, and keep both contents.
+        let result = run_keys(vec![
+            paste_key(&a), paste_key(&b), key(ctrl_w), key(ctrl_w), key(ctrl_c),
+            key(ctrl_y), observe(),
+        ]);
+        assert_eq!(expanded(&result), [format!("{a}{b}")]);
+    }
+
+    #[test]
+    fn removing_a_marker_does_not_rebind_killed_markers() {
+        let (a, b, c) = (lines("alpha"), lines("beta"), lines("gamma"));
+        // Kill B (marker #2), then delete A so that numbering shifts.
+        let result = run_keys(vec![
+            paste_key(&a), paste_key(&b), key("\x17"), key("\x7f"), paste_key(&c),
+            key("\x19"), observe(),
+        ]);
+        assert_eq!(expanded(&result), [format!("{c}{b}")]);
+    }
+
+    #[test]
+    fn yank_pop_replaces_exactly_what_was_yanked() {
+        let a = lines("alpha");
+        let result = run_keys(vec![
+            key("x"), key("y"), key("\x15"), key("q"), key("\r"),
+            paste_key(&a), key("\x15"), key("\x03"),
+            key("\x19"), observe(), key("\x1by"), observe(), key("\x1by"), observe(),
+        ]);
+        assert_eq!(expanded(&result), [a.clone(), "xy".to_owned(), a]);
+    }
+
+    #[test]
+    fn restoring_queued_messages_keeps_the_drafts_pastes() {
+        let content = lines("alpha");
+        let queued = |draft: &str| format!("queued\n\n{draft}");
+        let restored = |draft: &str| EditorChange::Restore {
+            text: queued(draft),
+            cursor: queued(draft).len(),
+        };
+        let set = |draft: &str| EditorChange::Set(queued(draft));
+        let same = |draft: &str| EditorChange::Set(draft.to_owned());
+        for (change, expected) in [
+            (&restored as &dyn Fn(&str) -> EditorChange, queued(&content)),
+            (&set, queued(&content)),
+            (&same, content.clone()),
+        ] {
+            let mut pastes = Pastes::default();
+            pastes.1 = true;
+            let mut before = pastes.insert(content.clone());
+            let (mut after, mut undo) = (String::new(), Vec::new());
+            let change = change(&before);
+            apply_changes(vec![change], &mut before, &mut after, &mut pastes, &mut undo);
+            assert_eq!(pastes.expand(&before), expected);
+        }
+        // Replacing the draft drops its pastes but not the FreePi paste rules.
+        let mut pastes = Pastes::default();
+        pastes.1 = true;
+        let mut before = pastes.insert(content.clone());
+        let (mut after, mut undo) = (String::new(), Vec::new());
+        apply_changes(
+            vec![
+                EditorChange::Set("new".into()),
+                EditorChange::Paste("a\nb\nc\nd".into()),
+            ],
+            &mut before,
+            &mut after,
+            &mut pastes,
+            &mut undo,
+        );
+        assert_eq!(before, "new[paste #1 +4 lines]");
+    }
+
+    #[test]
+    fn yank_pop_after_tab_completion_leaves_the_completion_alone() {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-yank-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("aéééé"), "").unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.commands = crate::editor_completion::Catalog::for_files(root.clone());
+        let mut keys = [
+            "z", "z", "\x15", "@", "a", "\x1b", "\x15", "\x19", "\t", "\x1by", "\r",
+        ]
+        .into_iter();
+        let sent = editor
+            .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                // Let each file lookup finish before the next key.
+                if editor.completion_pending {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                let Some(key) = keys.next() else {
+                    return Ok(Key::Eof);
+                };
+                editor.term.replay_component_input(key.as_bytes().to_vec());
+                editor.term.key()
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("@aéééé"));
+    }
+
+    /// What a fullscreen terminal reads while the pointer moves with no button
+    /// held, and a report the editor has no use for.
+    fn idle_keys() -> [Key; 2] {
+        let motion = crate::terminal::decode_escape_sequence(
+            b"\x1b[<35;5;5M",
+            crate::terminal::Mode::FullscreenEditor,
+        );
+        assert!(matches!(motion, Key::Mouse(_)));
+        [motion, Key::Ignore]
+    }
+
+    /// Run the key loop over decoded keys. Returns what was sent, and whether an
+    /// offer made beforehand still stood once every key had been handled.
+    fn drive(keys: Vec<Key>) -> (Option<String>, bool) {
+        let root =
+            std::env::temp_dir().join(format!("typo-editor-mouse-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        let mut editor = Editor::for_suite(Terminal::for_suite(input, output, 80, 10));
+        editor.stop_agents_offered = Some(std::time::Instant::now());
+        let mut stands = false;
+        let mut keys = keys.into_iter();
+        let sent = editor
+            .read_with(Vec::new(), "", false, |_, _, _, _| Ok(Vec::new()), |editor| {
+                Ok(keys.next().unwrap_or_else(|| {
+                    stands = editor.stop_agents_offered.is_some();
+                    Key::Eof
+                }))
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        (sent, stands)
+    }
+
+    #[test]
+    fn mouse_motion_keeps_a_pending_jump_and_column() {
+        let text = |text: &str| text.chars().map(Key::Text).collect::<Vec<_>>();
+        for idle in idle_keys() {
+            let mut keys = text("abc");
+            keys.extend([Key::Home, Key::Edit(EditKey::JumpForward), idle]);
+            keys.extend([Key::Text('c'), Key::Text('|'), Key::Enter]);
+            assert_eq!(drive(keys).0.as_deref(), Some("ab|c"));
+
+            let mut keys = text("abcdef");
+            keys.push(Key::Edit(EditKey::Newline));
+            keys.extend(text("x"));
+            keys.push(Key::Edit(EditKey::Newline));
+            keys.extend(text("abcdef"));
+            keys.extend([Key::Up, idle, Key::Up, Key::Text('|'), Key::Enter]);
+            assert_eq!(drive(keys).0.as_deref(), Some("abcdef|\nx\nabcdef"));
+        }
+    }
+
+    #[test]
+    fn mouse_motion_keeps_the_stop_offer() {
+        for idle in idle_keys() {
+            assert!(drive(vec![idle]).1);
+        }
     }
 
     // Pi's word-navigation tests use a large paste between "hello" and "world".

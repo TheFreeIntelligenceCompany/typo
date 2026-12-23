@@ -198,6 +198,12 @@ pub struct Catalog {
     login: std::cell::OnceCell<Vec<(String, String, String)>>,
 }
 impl Catalog {
+    /// File completion alone, rooted at a test's own directory.
+    #[cfg(test)]
+    pub(crate) fn for_files(cwd: std::path::PathBuf) -> Self {
+        Self { cwd, limit: 5, ..Self::default() }
+    }
+
     pub fn load(agent: &Agent) -> Self {
         let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
         let shown = |name: &str| match name {
@@ -1107,7 +1113,9 @@ impl Menu {
             }
             let slash = prefix.starts_with('/')
                 && before.rsplit('\n').next().unwrap_or("").trim().is_empty()
-                && !prefix[1..].contains('/');
+                && !prefix[1..].contains('/')
+                // An absolute path already has its slash.
+                && !value.starts_with('/');
             let directory = item["label"].as_str().is_some_and(|s| s.ends_with('/'));
             if slash {
                 before.push('/');
@@ -1273,6 +1281,17 @@ mod tests {
             cursorLine: cursor_line,
             cursorCol: before.encode_utf16().count(),
         }
+    }
+
+    #[test]
+    fn completing_an_absolute_directory_on_a_later_line_keeps_one_slash() {
+        let item = object! {value: "/usr/", label: "usr/"};
+        let result = suite_apply(&["see", "/us"], 1, 3, &item, "/us");
+        assert_eq!(result["lines"][1], "/usr/");
+        // A command name still gets its slash.
+        let item = object! {value: "model", label: "model"};
+        let result = suite_apply(&["/mo"], 0, 3, &item, "/mo");
+        assert_eq!(result["lines"][0], "/model ");
     }
 
     #[test]

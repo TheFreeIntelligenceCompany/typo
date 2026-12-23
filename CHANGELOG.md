@@ -14,6 +14,12 @@
 - **`/logout` asks before it removes a key or signs you out.**
 - **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
 - **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
+- **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**
+- **Fixed: `Tab` completing `/us` to `/usr/` on a later line no longer adds a second slash.**
+- **Fixed: a crash when pressing `Alt+Y` after `Tab` completed a yanked file name.**
+- **Fixed (FreePi): a sent message includes the file path of its pasted image.**
+- **Fixed: taking queued messages back keeps the large pastes in your draft.**
+- **Fixed: `Ctrl+Y` brings back a large paste with its content.** A cut `[paste #1 …]` label no longer comes back as plain text or picks up a later paste.
 
 ## 0.1.26
 

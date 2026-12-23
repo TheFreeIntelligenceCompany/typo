@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as temp:
     # /resume: a line break in the paste must not open the highlighted session.
     screen = Screen([binary, "--resume"], env, root)
     try:
-        screen.until(b"Resume Session")
+        screen.until(b"Resume a session")
         screen.paste("Atl\nas")
         screen.until(b"Search: Atlas")
         screen.type(b"\r")
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as temp:
         screen.type(b"\x1b")
 
         screen.type(b"/tree\r")
-        screen.until(b"Session Tree")
+        screen.until(b"Session tree")
         screen.paste("hist\nory\n")
         screen.until(b"Search: history")
         screen.type(b"\x1b")

@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
         d.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ,HOME=str(root),PI_CODING_AGENT_DIR=str(agent),PATH=str(root)+os.pathsep+os.environ["PATH"],TERM="xterm-256color")
     (launch/".pi/settings.json").write_text('{"sessionDir":"history"}')
+    # A project's sessionDir counts only once the project is trusted.
+    (agent/"trust.json").write_text(json.dumps({str(launch):True}))
     (launch/"attach.txt").write_text("LAUNCH-ATTACHMENT")
     (launch/"my-skill/SKILL.md").write_text("---\nname: source-skill\ndescription: Launcher skill\n---\nSkill body")
     (launch/"from-launch.md").write_text("---\ndescription: Launcher prompt\n---\nPROMPT-FROM-LAUNCH")

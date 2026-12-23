@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not a Git project or not trusted. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
+- **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
+- **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.
+- **After you deny a call, the model may make it again when you ask for it.** It used to read the denial as a lasting ban.
 - **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
 - **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
 - **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.

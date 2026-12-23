@@ -605,6 +605,8 @@ fn valid_dollar(content: &str, after: &str) -> bool {
 
 fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
     let mut out = String::with_capacity(line.len());
+    // A formula cannot reach across a table's cell border: `|$2|$3|` holds two prices.
+    let row = line.trim_start().starts_with('|');
     let mut i = 0;
     while i < line.len() {
         if line[i..].starts_with('`') {
@@ -640,6 +642,7 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
                 let after = &line[close_start + close.len()..];
                 if !content.is_empty()
                     && !content.contains('\n')
+                    && !(row && content.contains('|'))
                     && (open != "$" || valid_dollar(content, after))
                 {
                     let index = spans.len();
@@ -656,7 +659,7 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
                     continue;
                 }
             } else if open.starts_with('\\')
-                || looks_like_pending_math(&line[content_start..])
+                || !(row && line[content_start..].contains('|')) && looks_like_pending_math(&line[content_start..])
             {
                 let index = spans.len();
                 spans.push(MathSpan {
@@ -1544,6 +1547,19 @@ mod tests {
         assert_eq!(quote, "│ ⎛ 1 ⎞\n│ ⎝ 2 ⎠");
         let list = plain.render_untransformed("- $\\begin{pmatrix}1\\\\2\\end{pmatrix}$", 40);
         assert_eq!(list, "- ⎛ 1 ⎞\n  ⎝ 2 ⎠");
+    }
+
+    #[test]
+    fn a_price_in_a_table_stays_in_its_cell() {
+        let plain = Markdown { styled: false, hyperlinks: false, output_pad: 0, ..Default::default() };
+        let shown = plain.render("|item|cost|was|\n|---|---|---|\n|tea|$2|$4|\n|pie|free|$3|", 60, "assistant", false);
+        for (item, cells) in [("tea", ["$2", "$4"]), ("pie", ["free", "$3"])] {
+            let row = shown.lines().find(|line| line.contains(item)).unwrap();
+            let found: Vec<_> = row.split('│').map(str::trim).filter(|cell| !cell.is_empty()).collect();
+            assert_eq!(found, [item, cells[0], cells[1]], "{shown}");
+        }
+        let math = plain.render("|a|b|\n|---|---|\n|x|$x^2$|", 60, "assistant", false);
+        assert!(math.contains("x²"), "{math}");
     }
 
     #[test]

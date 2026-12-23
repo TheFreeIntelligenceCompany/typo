@@ -5985,6 +5985,8 @@ pub fn run(
             } else {
                 None
             };
+            // Fullscreen queues notices; show them now, not after the next command.
+            flush_notices(&mut editor);
         }
         let was_cancelled = sink.cancel.aborted();
         if let Err(e) = result {

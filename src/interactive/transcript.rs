@@ -866,6 +866,13 @@ pub(crate) fn render_subagent_card(
 
 /// Clean single-line call header for native subagent/bus tools AND built-in
 /// file/shell tools (Muse Code / Claude Code / FreePi style — never raw JSON).
+/// Another call was printed since this one started: name the call its result belongs to again,
+/// on one row and without its preview, so it does not read as a second call.
+fn result_header(header: &str) -> String {
+    let name = header.trim_start_matches('\n').lines().next().unwrap_or_default();
+    format!("{name}{}", crate::canvas::muted(" · result"))
+}
+
 pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
     let max_w = width.saturating_sub(2).max(36);
     match name {
@@ -2748,8 +2755,7 @@ impl Live {
                 && let Some(name) = event["toolName"].as_str().filter(|name| *name != "subagent")
                 && let Some(header) = render_bus_tool_call(name, &args, super::terminal_width())
             {
-                // Another call was printed since this one started: say whose result this is.
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
             }
             return super::render(event, out);
         }
@@ -3221,11 +3227,10 @@ impl Live {
                         })
                 };
                 if !output.is_empty() {
-                    // Another call was printed since this one started: say whose result this is.
                     if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
                         let header = render_bus_tool_call(name, &args, super::terminal_width())
                             .unwrap_or_else(|| generic_header(&event["toolName"], &args));
-                        writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
                     }
                     writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
@@ -3499,7 +3504,9 @@ mod tests {
             let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
             let result = shown.find("Successfully wrote").unwrap();
             let header = shown[..result].rfind('●').unwrap();
-            assert!(shown[header..result].contains("a.txt"), "{shown}");
+            assert!(shown[header..result].contains("a.txt · result"), "{shown}");
+            // The preview belongs to the call, not to its result.
+            assert_eq!(shown.matches("     x").count(), 1, "{shown}");
         }
     }
 

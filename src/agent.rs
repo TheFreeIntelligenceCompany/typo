@@ -6866,7 +6866,7 @@ impl Agent {
             PromptChoice::Deny => {
                 self.pause_goal_for_deny();
                 Ok(Some(format!(
-                    "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
+                    "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed. This is only about this call: if the user asks for it again, make the call, and they will be asked again."
                 )))
             }
         }

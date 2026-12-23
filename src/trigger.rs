@@ -615,6 +615,24 @@ fn generated_secret_name(name: &str) -> String {
     format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"))
 }
 
+/// A vault name for a new token that no trigger, secret or environment variable already has:
+/// `a-b`, `a_b` and `A-B` would otherwise all write the same one.
+fn free_secret_name(name: &str, triggers: &[Trigger]) -> String {
+    let base = generated_secret_name(name);
+    let taken = |candidate: &str| {
+        secret_value(candidate).is_some()
+            || triggers.iter().any(|t| [&t.token_secret, &t.hmac_secret].into_iter().any(|s| s.as_deref() == Some(candidate)))
+    };
+    std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}_{n}"))).find(|candidate| !taken(candidate)).unwrap_or(base)
+}
+
+/// Whether `add` could have made `secret` for the trigger `name`.
+fn is_generated_for(name: &str, secret: &str) -> bool {
+    secret
+        .strip_prefix(&generated_secret_name(name))
+        .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('_').is_some_and(|n| n.parse::<u32>().is_ok()))
+}
+
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
     let _ = getrandom::getrandom(&mut bytes);
@@ -686,7 +704,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
                 kept = true;
             }
             _ => {
-                let secret = generated_secret_name(name);
+                let secret = free_secret_name(name, &all);
                 let token = random_token();
                 crate::secret_command::store(&secret, &token)?;
                 token_secret = Some(secret.clone());
@@ -763,13 +781,13 @@ fn remove(args: &[String]) -> Result<ExitCode, Error> {
     };
     let removed = all.remove(index);
     save(&all)?;
-    let generated = generated_secret_name(name);
-    // `a-b` and `a_b` share a generated name, so keep it while another trigger still uses it.
-    let still_used = all.iter().any(|t| t.token_secret.as_deref() == Some(generated.as_str()));
-    if removed.token_secret.as_deref() == Some(generated.as_str()) && !still_used && crate::secret_command::forget(&generated)? {
-        println!("Removed trigger `{name}` and its generated token {generated}.");
-    } else {
-        println!("Removed trigger `{name}`.");
+    // Another trigger may name it with --token-secret, so keep it while one still does.
+    let generated = removed.token_secret.filter(|secret| {
+        is_generated_for(name, secret) && !all.iter().any(|t| t.token_secret.as_deref() == Some(secret.as_str()))
+    });
+    match generated {
+        Some(secret) if crate::secret_command::forget(&secret)? => println!("Removed trigger `{name}` and its generated token {secret}."),
+        _ => println!("Removed trigger `{name}`."),
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -289,3 +289,21 @@ fn triggers_added_at_the_same_time_are_all_kept() {
     let listing = env.run(&["trigger", "list"]);
     assert_eq!(String::from_utf8_lossy(&listing.stdout).lines().count(), 16);
 }
+
+#[test]
+fn a_new_trigger_never_takes_over_another_triggers_token() {
+    let env = Env::new("collide");
+    assert!(env.run(&["trigger", "add", "a-b", "p"]).status.success());
+    let token = |name: &str| String::from_utf8_lossy(&env.run(&["secret", "get", name, "--show"]).stdout).trim().to_owned();
+    let first = token("TYPO_TRIGGER_A_B_TOKEN");
+    assert!(!first.is_empty());
+    for other in ["a_b", "A-B"] {
+        assert!(env.run(&["trigger", "add", other, "p"]).status.success(), "{other}");
+    }
+    assert_eq!(token("TYPO_TRIGGER_A_B_TOKEN"), first);
+    let listing = String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).into_owned();
+    assert!(listing.contains("TYPO_TRIGGER_A_B_TOKEN_2") && listing.contains("TYPO_TRIGGER_A_B_TOKEN_3"), "{listing}");
+    assert!(env.run(&["trigger", "rm", "a_b"]).status.success());
+    assert!(token("TYPO_TRIGGER_A_B_TOKEN_2").is_empty());
+    assert_eq!(token("TYPO_TRIGGER_A_B_TOKEN"), first);
+}

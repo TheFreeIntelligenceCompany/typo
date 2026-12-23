@@ -856,11 +856,10 @@ class OutputAccumulator {
         if (!this.tempFileStream) return;
         const stream = this.tempFileStream;
         this.tempFileStream = undefined;
-        await new Promise((resolve, reject) => {
-            const onError = (error) => { stream.off("finish", onFinish); reject(error); };
-            const onFinish = () => { stream.off("error", onError); resolve(); };
-            stream.once("error", onError);
-            stream.once("finish", onFinish);
+        if (stream.errored) { this.tempFileFailed = true; return; }
+        await new Promise((resolve) => {
+            stream.once("error", resolve);
+            stream.once("finish", resolve);
             stream.end();
         });
     }
@@ -868,6 +867,7 @@ class OutputAccumulator {
     // finish() and closeTempFile(). Output longer than maxBytes keeps its first and last maxBytes/2
     // bytes around an omission marker.
     async readFullOutput(maxBytes) {
+        if (this.tempFileFailed) return {content: this.getSnapshotText(), truncated: true};
         if (!this.tempFilePath) return {content: new TextDecoder().decode(Buffer.concat(this.rawChunks)), truncated: false};
         const file = await fsOpen(this.tempFilePath, "r");
         try {
@@ -941,6 +941,8 @@ class OutputAccumulator {
         if (this.tempFilePath) return;
         this.tempFilePath = path.join(tmpdir(), `${this.tempFilePrefix}-${randomBytes(8).toString("hex")}.log`);
         this.tempFileStream = createWriteStream(this.tempFilePath);
+        // Without a listener a full or missing temp directory ends the host.
+        this.tempFileStream.on("error", () => { this.tempFileFailed = true; });
         for (const chunk of this.rawChunks) this.tempFileStream.write(chunk);
         this.rawChunks = [];
     }
@@ -1018,7 +1020,7 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 emitOutputUpdate();
                 const snapshot = output.snapshot({persistIfTruncated: true});
                 await output.closeTempFile();
-                return snapshot;
+                return output.tempFileFailed ? {...snapshot, fullOutputPath: undefined} : snapshot;
             };
             const formatOutput = (snapshot, empty = "(no output)") => {
                 const truncation = snapshot.truncation;
@@ -1026,11 +1028,12 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 let details;
                 if (truncation.truncated) {
                     details = {truncation, fullOutputPath: snapshot.fullOutputPath};
+                    const full = snapshot.fullOutputPath ? `. Full output: ${snapshot.fullOutputPath}` : "";
                     const startLine = truncation.totalLines - truncation.outputLines + 1;
                     const endLine = truncation.totalLines;
-                    if (truncation.lastLinePartial) text += `\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${formatSize(output.getLastLineBytes())}). Full output: ${snapshot.fullOutputPath}]`;
-                    else if (truncation.truncatedBy === "lines") text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}. Full output: ${snapshot.fullOutputPath}]`;
-                    else text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Full output: ${snapshot.fullOutputPath}]`;
+                    if (truncation.lastLinePartial) text += `\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${formatSize(output.getLastLineBytes())})${full}]`;
+                    else if (truncation.truncatedBy === "lines") text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}${full}]`;
+                    else text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit)${full}]`;
                 }
                 return {text, details};
             };

@@ -140,3 +140,16 @@ fn settings_and_credentials_come_from_the_typo_agent_directory() {
     assert_eq!(json::parse(&saved).unwrap()["theme"], "light");
     assert!(!f.path(".pi").exists());
 }
+
+#[test]
+fn an_unwritable_temp_directory_does_not_crash_the_bash_tool() {
+    let f = Fixture::new("tmpdir");
+    let value = f.value(
+        r#"process.env.TMPDIR = path.join(root, "missing");
+        const bash = sdk.createBashTool(path.join(root, "work"));
+        const out = await bash.execute("1", {command: "seq 1 20000; sleep 1"}, undefined, undefined);
+        return {tail: out.content[0].text.includes("20000"), full: out.details?.fullOutputPath ?? null};"#,
+    );
+    assert_eq!(value["tail"], true);
+    assert!(value["full"].is_null(), "{}", value.dump());
+}

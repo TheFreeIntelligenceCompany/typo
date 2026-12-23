@@ -198,21 +198,11 @@ pub(crate) fn write_contents(
 /// file cannot be read; the caller then relies on the reservation alone.
 fn read_start(file: &mut std::fs::File, length: u64) -> Option<Vec<u8>> {
     use std::io::{Read, Seek};
-    let read = |source: &mut std::fs::File| {
-        let mut bytes = Vec::new();
-        source.rewind().ok()?;
-        source.take(length).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
-    };
-    let bytes = read(file);
-    // `write` opens its target write-only; Linux can reopen that same file for reading.
-    #[cfg(target_os = "linux")]
-    let bytes = bytes.or_else(|| {
-        use std::os::fd::AsRawFd;
-        read(&mut std::fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?)
-    });
+    let mut bytes = Vec::new();
     file.rewind().ok()?;
-    bytes
+    let read = file.by_ref().take(length).read_to_end(&mut bytes);
+    file.rewind().ok()?;
+    read.ok().map(|_| bytes)
 }
 
 /// Allocate room for `length` bytes, so a full disk, quota or size limit is reported before

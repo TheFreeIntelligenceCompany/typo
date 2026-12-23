@@ -201,7 +201,8 @@ fn analyze(name: &str, text: &str, cutoff: Option<u64>, digest: &mut Digest) {
                     stat.errors += 1;
                     errors += 1;
                     digest.errors += 1;
-                    let key = (tool.clone(), failure_key(&output));
+                    // Hidden before numbers are masked and the line is clipped, while the value still matches.
+                    let key = (tool.clone(), failure_key(&redacted(&output)));
                     digest.failures.entry(key).or_insert((0, name.to_owned())).0 += 1;
                     last_failed_tool = Some(tool);
                 }
@@ -308,9 +309,12 @@ fn is_correction(text: &str) -> bool {
 
 /// One line of at most `max` characters, with any vault value replaced by its name.
 fn shorten(text: &str, max: usize) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clipped: String = if one_line.chars().count() > max { one_line.chars().take(max).collect::<String>() + "…" } else { one_line };
-    crate::secret_command::redact(&clipped).unwrap_or(clipped)
+    let one_line = redacted(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() > max { one_line.chars().take(max).collect::<String>() + "…" } else { one_line }
+}
+
+fn redacted(text: &str) -> String {
+    crate::secret_command::redact(text).unwrap_or_else(|| text.to_owned())
 }
 
 fn top<K: Clone, V: Ord + Copy>(map: &HashMap<K, V>, limit: usize, min: V) -> Vec<(K, V)> {

@@ -18,7 +18,7 @@ typo cron install                   # once: launchd (macOS) or cron (Linux) runs
 typo cron status
 ```
 
-The schedule is an interval (`30s`, `5m`, `2h`) or a five-field cron expression in local time. Job names are unique: without `--name` a job is named after the prompt's first four words, and a name already in use is refused (the error gives that job's id). A job that was missed while the computer slept runs once when it wakes, not once per missed time. Add `--cwd`, `--model provider/model`, `--tools read,grep`, `--timeout 10m` or `--max-runs 5` as needed.
+The schedule is an interval (`30s`, `5m`, `2h`) or a five-field cron expression in local time. As in cron, when both the day of month and the day of week are restricted (neither starts with `*`), a day matching either one runs. Job names are unique: without `--name` a job is named after the prompt's first four words, and a name already in use is refused (the error gives that job's id). A job that was missed while the computer slept runs once when it wakes, not once per missed time. Add `--cwd`, `--model provider/model`, `--tools read,grep`, `--timeout 10m` or `--max-runs 5` as needed.
 
 The `scheduled_job` tool does the same from a session (actions: list, create, show, update, pause, resume, delete, run, logs). A job it creates is read-only unless a mode is requested, and never gets more freedom than the session that created it. `cron_create` is different: it loops inside the open session only.
 

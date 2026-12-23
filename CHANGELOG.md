@@ -11,6 +11,7 @@
 - **Small things for a first visit:** `/skills` appears in the `/` list and the empty Skills tab says where to write one; `/exti` and `/colour` get a suggestion; the theme search says when nothing matches; at 60 columns the retry line keeps `Esc to stop`; stopping a retry says `Stopped trying.`; the footer shows no context figure until there is a model.
 - **`!command` output appears below what was already on screen.** After `/help` or a notice it was drawn above them, out of sight.
 - **MCP changes say what happened.** Changing exposure or turning a server on or off is confirmed; adding a server that cannot start says why at once; a mistyped web address adds nothing; removing an unknown name is answered without asking.
+- **A tour that cannot reach its model says so,** and how to try again or leave it.
 - **Adding a provider is easier.**
   - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`, `deep-seek`.
   - The key screen says where to make a key, and notices when you paste another provider's key.

@@ -5556,6 +5556,7 @@ pub fn run(
                 }
             }
         };
+        let tour_opening = line.starts_with("Start the Typo interactive tutorial");
         sink.hide_thinking = agent.settings.hide_thinking;
         sink.transcript_display = agent.settings.transcript_display.clone();
         sink.transcript_display.lock().unwrap().freepi = agent.connection.as_ref()
@@ -5758,6 +5759,12 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{shown}");
             }
+            // The tour's opening message was not typed by the reader: say what became of the tour.
+            let next_step = if tour_opening {
+                Some("The tour needs a working model. Start it or pick another with /model, then type /tutorial again. /tutorial off leaves the tour.")
+            } else {
+                next_step
+            };
             if crate::terminal::process_signal() == 0
                 && let Some(next_step) = next_step
             {

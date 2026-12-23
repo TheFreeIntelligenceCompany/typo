@@ -611,7 +611,7 @@ impl McpServerState {
 
         let sid = if let Some(existing_id) = requested_sid {
             if !self.sessions.contains_key(existing_id) {
-                match self.open_or_create_agent(Some(existing_id), args) {
+                match self.open_or_create_agent(Some(existing_id)) {
                     Ok((actual_id, agent)) => {
                         self.sessions.insert(actual_id.clone(), agent);
                         actual_id
@@ -622,7 +622,7 @@ impl McpServerState {
                 existing_id.to_owned()
             }
         } else {
-            match self.open_or_create_agent(None, args) {
+            match self.open_or_create_agent(None) {
                 Ok((actual_id, agent)) => {
                     self.sessions.insert(actual_id.clone(), agent);
                     actual_id
@@ -633,10 +633,12 @@ impl McpServerState {
 
         let agent = self.sessions.get_mut(&sid).unwrap();
 
-        // Apply optional per-call overrides (only tightening allowed for read_only)
-        if args["read_only"] == true {
-            agent.permissions.mode = PermissionMode::ReadOnly;
-        }
+        // Set on every call: `read_only` restricts this turn, not the session.
+        agent.permissions.mode = if args["read_only"] == true {
+            PermissionMode::ReadOnly
+        } else {
+            self.policy.mode
+        };
         if let Some(model_spec) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
             if let Ok(avail) = catalog::available(&agent.prompt_resources.providers) {
                 let found = if let Some((prov, id)) = model_spec.split_once('/') {
@@ -739,7 +741,6 @@ impl McpServerState {
     fn open_or_create_agent(
         &self,
         requested_sid: Option<&str>,
-        call_args: &Value,
     ) -> Result<(String, Agent), Error> {
         let mut args = self.cfg.base_args.clone();
         if let Some(sid) = requested_sid {
@@ -760,11 +761,6 @@ impl McpServerState {
         };
 
         let mut agent = Agent::load_in(&args, session, &self.cfg.cwd)?;
-        agent.permissions.mode = if call_args["read_only"] == true {
-            PermissionMode::ReadOnly
-        } else {
-            self.policy.mode
-        };
         let actual_id = agent
             .session
             .as_ref()
@@ -1126,6 +1122,38 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn typo_prompt_read_only_applies_to_that_call_only() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: Some(PermissionMode::Unrestricted),
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let (sid, mut agent) = state.open_or_create_agent(None).unwrap();
+        // With no connection a turn fails before any request leaves the process.
+        agent.connection = None;
+        state.sessions.insert(sid.clone(), agent);
+        let out: Arc<Mutex<Box<dyn Write + Send>>> =
+            Arc::new(Mutex::new(Box::new(io::sink())));
+        for (read_only, expected) in [
+            (true, PermissionMode::ReadOnly),
+            (false, PermissionMode::Unrestricted),
+        ] {
+            let call = object! { prompt: "hi", session_id: sid.as_str(), read_only: read_only };
+            state.tool_typo_prompt(&call, &Value::Null, &out);
+            assert_eq!(state.sessions[&sid].permissions.mode, expected);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

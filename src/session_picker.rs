@@ -2121,8 +2121,10 @@ fn delete_session(
     loop {
         let layout = Layout::of(term);
         let mut rows = modal::text(target, layout.width, crate::canvas::accent);
-        rows.truncate(layout.rows.saturating_sub(1).max(1));
-        rows.push(crate::canvas::muted("The conversation moves to the trash, or is deleted if there is none."));
+        // What is lost is read in full, in the same plain text as every confirmation.
+        let lost = modal::text("The conversation moves to the trash, or is deleted if there is none.", layout.width, plain);
+        rows.truncate(layout.rows.saturating_sub(lost.len()).max(1));
+        rows.extend(lost);
         Modal {
             rows,
             hint: term.selection_hint("delete", false),

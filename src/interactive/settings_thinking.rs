@@ -204,6 +204,10 @@ fn draw_levels(
     };
     if layout.rows > options.len() {
         modal.rows.push(crate::canvas::muted("Step 2 of 2: default level for this model"));
+        // As step 1 and every other list: a blank row under the header, where it fits.
+        if layout.rows > options.len() + 1 {
+            modal.rows.resize(1 + layout.gap, String::new());
+        }
     }
     let height = layout.rows - modal.rows.len();
     let start = (cursor + 1).saturating_sub(height);

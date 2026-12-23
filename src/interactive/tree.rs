@@ -553,10 +553,10 @@ fn select(
                             &[
                                 (crate::canvas::bold_accent, format!("Session tree · {}", modes[mode])),
                                 (crate::session_picker::plain, String::new()),
-                                (crate::session_picker::plain, format!("  → {}", row.text)),
-                                (crate::canvas::muted, "  Label (empty to remove):".to_owned()),
+                                (crate::session_picker::plain, format!("→ {}", row.text)),
+                                (crate::canvas::muted, "Label (empty to remove):".to_owned()),
                             ],
-                            "  > ",
+                            "› ",
                             &label_hint,
                             &row.label,
                             true,

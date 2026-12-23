@@ -365,6 +365,8 @@ fn activate_model(
     agent: &mut Agent,
     provider: &str,
     model_id: &str,
+    // Editing a provider is not choosing what Typo starts with.
+    keep_default: bool,
     sink: &Events,
 ) -> Result<bool, Error> {
     let available = catalog::available(&agent.prompt_resources.providers)?;
@@ -394,7 +396,9 @@ fn activate_model(
         && !agent.scope.iter().any(|item| {
             crate::model_scope::key(&item.model) == crate::model_scope::key(model)
         });
-    super::persist_model_default(agent, model, extend_scope)?;
+    if !keep_default {
+        super::persist_model_default(agent, model, extend_scope)?;
+    }
     agent.update_footer_providers()?;
     Ok(true)
 }
@@ -631,7 +635,7 @@ fn save_key(
     refresh_current_provider(agent, id)?;
     let mut note = saved_key_note(&name, replacing);
     if saved.auth.is_null()
-        && activate_model(agent, id, "", sink)?
+        && activate_model(agent, id, "", false, sink)?
         && let Some(conn) = &agent.connection
     {
         note.push_str(&format!(" Selected {}.", conn.model));
@@ -743,11 +747,11 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
 
     add_model_definition(&dir, &provider_id, &model_id, context_window)?;
     let _ = crate::model_config::load(&dir.join("models.json"))?;
-    let mut switched = activate_model(agent, provider_id, &model_id, sink)?;
+    let mut switched = activate_model(agent, provider_id, &model_id, false, sink)?;
     if !switched {
         // The model needs a connection: ask for the key now rather than leave it hidden.
         super::auth::login(agent, args, provider_id, sink)?;
-        switched = activate_model(agent, provider_id, &model_id, sink)?;
+        switched = activate_model(agent, provider_id, &model_id, false, sink)?;
     }
     if switched {
         super::emit_notice(
@@ -1073,6 +1077,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             return Ok(true);
         }
     }
+    // Esc from a provider comes back to its row.
+    let mut at = None;
     loop {
         let saved = saved_providers(agent)?;
         let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
@@ -1091,8 +1097,9 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
         let picked = {
             let _esc = crate::modal::esc_says("close");
-            select_provider(title, &options, "")?
+            crate::session_picker::select_provider_at(title, &options, "", at)?
         };
+        at = picked;
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),
@@ -1171,7 +1178,7 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     _ if unchecked => "key saved, not checked".into(),
                     _ if auth[id].is_object() => "connected".into(),
                     _ if keyless => "added, needs no key".into(),
-                    _ => "added, no key".into(),
+                    _ => "added, no key saved".into(),
                 }
             },
             active: active == Some(id),
@@ -1227,7 +1234,12 @@ fn provider_menu(
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));
     }
     let labels: Vec<_> = choices.iter().map(|(label, _)| (*label).to_owned()).collect();
-    let Some(index) = select_provider(&provider.name, &labels, "")? else {
+    // Two servers can offer the same models: the address tells them apart.
+    let title = match resources::config(&resources::agent_dir()?, "models.json")?["providers"][id]["baseUrl"].as_str() {
+        Some(address) => format!("{}\n{}", provider.name, super::printable(address)),
+        None => provider.name.clone(),
+    };
+    let Some(index) = select_provider(&title, &labels, "")? else {
         return Ok(false);
     };
     let done = match choices[index].1 {
@@ -1301,6 +1313,7 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             Ok(found)
         },
     )?;
+    let was_default = resources::config(&dir, "settings.json")?["defaultProvider"] == id;
     // Otherwise Typo keeps looking for it, and the next model chosen is not remembered.
     resources::update_json_if(
         &dir,
@@ -1311,6 +1324,8 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             if default {
                 doc.remove("defaultProvider");
                 doc.remove("defaultModel");
+                // Typo must not start on some other provider nobody chose.
+                doc["removedDefaultProvider"] = name.as_str().into();
             }
             Ok(default)
         },
@@ -1331,6 +1346,9 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
                 " Choose another model with /model."
             });
         }
+    }
+    if was_default && agent.connection.is_some() {
+        message.push_str(" It was your default: choose a new one with Ctrl+S in /model.");
     }
     agent.update_footer_providers()?;
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&message));

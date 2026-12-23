@@ -90,18 +90,23 @@ pub(super) fn valid_key_for(id: &str, text: &str) -> Result<(), String> {
     })
 }
 
-fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, Error> {
+/// `current` is the address being replaced: leaving the field blank keeps it.
+fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Result<Option<Endpoint>, Error> {
+    let subtitle = current.map_or_else(
+        || "Paste its API address, or type a name like Groq, Ollama or LM Studio.".to_owned(),
+        |current| format!("Now {current}\nPaste the new address, or press Enter to keep this one."),
+    );
     let field = Field {
         title,
-        subtitle: "Paste its API address, or type a name like Groq, Ollama or LM Studio.",
-        placeholder: "localhost:11434 or https://…/v1",
+        subtitle: &subtitle,
+        placeholder: if current.is_some() { "New address" } else { "localhost:11434 or https://…/v1" },
         action: "next",
-        allow_blank: false,
+        allow_blank: current.is_some(),
         secret: false,
         options: false,
     };
     let valid = |s: &str| {
-        if known_provider(s).is_some() {
+        if s.is_empty() && current.is_some() || known_provider(s).is_some() {
             return Ok(());
         }
         endpoint::parse(s).map(|_| ()).map_err(|error| {
@@ -120,6 +125,9 @@ fn endpoint_field(title: &str, value: &mut String) -> Result<Option<Endpoint>, E
         note = problem;
     }
     if !matches!(field.read_with_note(value, valid, &note)?, Answer::Submit) {
+        return Ok(None);
+    }
+    if value.is_empty() {
         return Ok(None);
     }
     resolve(value).map(Some)
@@ -207,8 +215,8 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> R
             }
         }
         Some(1) => {
-            let mut typed = ep.base.clone();
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed)?.filter(|next| !next.base.is_empty()) {
+            let mut typed = String::new();
+            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
                 // A name the user chose outlives a corrected address.
                 let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
                 let keep = keep_format && !endpoint::names_format(&typed, &next);
@@ -278,9 +286,25 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
     let sent = if has_key { Some("key") } else { has_headers(&saved.provider).then_some("custom headers") };
     if let Some(sent) = sent
         && (unencrypted || host(&after.base) != host(&before.base))
-        && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? Typo used {} only with {} until now.", after.base, if has_key { "it" } else { "them" }, before.base))?
+        && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? {} saved for {}.", after.base, if has_key { "It was" } else { "They were" }, before.base))?
     {
         return Ok(false);
+    }
+    // A working address is not replaced by a dead one without saying so. No key is sent here.
+    if after.base != before.base && !resources::offline(args.offline) {
+        let Some(answer) = fetch(&after, "")? else {
+            return Ok(false);
+        };
+        let nothing = match answer {
+            Err(DiscoveryError::Unreachable) => Some("Nothing answered at"),
+            Err(DiscoveryError::WebPage) => Some("There is only a web page at"),
+            _ => None,
+        };
+        if let Some(nothing) = nothing
+            && !crate::session_picker::confirm(&format!("Save this address anyway? {nothing} {}. Esc keeps {}.", after.base, before.base))?
+        {
+            return Ok(false);
+        }
     }
     resources::update_json(&dir, "models.json", |doc| {
         let provider = &mut doc["providers"][id];
@@ -306,7 +330,7 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         return Ok(true);
     }
     // A new address is worth trying at once.
-    run(agent, args, sink, Some(id), Action::Models, "")
+    run(agent, args, sink, Some(id), Action::Models, "The new address is saved.")
 }
 
 pub(super) fn fetch(
@@ -437,6 +461,8 @@ fn key_prompt(
     ep: &Endpoint,
     saved: &Saved,
     action: Action,
+    // The server has already turned a request away for want of a key.
+    required: bool,
     issue: &str,
     raw: &mut String,
     name: &str,
@@ -446,6 +472,7 @@ fn key_prompt(
     // Every hosted provider Typo knows needs a key.
     let needs_key = !endpoint::is_local(ep) && endpoint::builtin(&ep.id).is_some_and(|known| known == *ep);
     let allow_blank = issue.is_empty()
+        && !required
         && action != Action::Key
         && (can_reuse || saved.auth.is_null() && !needs_key);
     let instruction = if allow_blank && can_reuse {
@@ -500,6 +527,8 @@ fn choose(
     again: bool,
     name: &str,
     current: Option<&str>,
+    has_key: bool,
+    note: &str,
 ) -> Result<Choice, Error> {
     use Choice::*;
     let mut options = Vec::new();
@@ -532,6 +561,10 @@ fn choose(
         Err(DiscoveryError::Http(404 | 405) | DiscoveryError::Invalid) => format!("This provider does not list its models\n{} answered. Type the model ID from its documentation.", ep.base),
         Err(DiscoveryError::Http(status)) => format!("The provider returned an error (HTTP {status})\n{} could not list its models.", ep.base),
     };
+    let title = match note {
+        "" => title,
+        note => format!("{title}\n{note}"),
+    };
     let mut add = |name: &str, value| {
         options.push(name.to_owned());
         actions.push(value);
@@ -551,7 +584,7 @@ fn choose(
         } else if !matches!(listing, Err(DiscoveryError::Unreachable)) {
             add("Change the key", Key);
         } else if action == Action::Add && !endpoint::is_local(ep) {
-            add("Enter the key now", Key);
+            add(if has_key { "Change the key" } else { "Enter the key now" }, Key);
         }
         if !page {
             add("Change its name, address or format", Edit);
@@ -563,8 +596,11 @@ fn choose(
     if listing.is_ok() {
         let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
         match current {
-            Some(model) => add(&format!("Add {them}, keep using {model}"), Save),
-            None => add(&format!("Add {them}, choose later"), Save),
+            Some(model) if action == Action::Add => add(&format!("Add {them}, keep using {model}"), Save),
+            None if action == Action::Add => add(&format!("Add {them}, choose later"), Save),
+            // Already saved: this only declines a switch.
+            Some(model) => add(&format!("Keep using {model}"), Save),
+            None => add("Choose later", Save),
         }
         if action == Action::Add {
             add("Change its name, address or format", Edit);
@@ -607,6 +643,7 @@ pub(super) fn run(
     sink: &Events,
     id: Option<&str>,
     action: Action,
+    // What was typed to get here; when reloading models, a line to show above the choices.
     typed: &str,
 ) -> Result<bool, Error> {
     let mut typed = typed.to_owned();
@@ -657,7 +694,7 @@ fn attempt(
     } else {
         // An address already typed in the provider list is not asked for again.
         let ready = !*from_field && (known_provider(typed).is_some() || endpoint::parse(typed).is_ok());
-        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed)? };
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed, None)? };
         *from_field = !ready && entered.is_some();
         let Some(ep) = entered else {
             return Ok(false);
@@ -674,6 +711,9 @@ fn attempt(
     let mut chosen_name = saved.provider["name"].as_str().map(str::to_owned);
     let mut numbered: Option<(String, u32)> = None;
     let mut again = false;
+    let mut prompted = false;
+    let mut required = false;
+    let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
     // An address nobody vouched for is tried without a key first: a typing mistake shows
@@ -743,19 +783,32 @@ fn attempt(
         saved.can_edit()?;
         let name = chosen_name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
         if ask {
-            match key_prompt(&ep, &saved, action, &issue, &mut raw, &name)? {
-                Answer::Cancel => return Ok(false),
+            match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name)? {
+                Answer::Cancel => {
+                    // What was typed is gone once this screen closes, so say so first.
+                    let lost = match (!raw.is_empty(), chosen_name != saved_name) {
+                        (true, true) => "key and name",
+                        (true, false) => "key",
+                        (false, true) => "name",
+                        (false, false) => return Ok(false),
+                    };
+                    if crate::session_picker::confirm(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
                 Answer::Options => {
                     let base = ep.base.clone();
                     edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
                     issue.clear();
                     if ep.base != base {
+                        required = false;
                         probing = unknown(&ep);
                         ask = !probing && !endpoint::is_local(&ep);
                     }
                     continue;
                 }
-                Answer::Submit => {}
+                Answer::Submit => prompted = true,
             }
         }
         let normalized = endpoint::api_key(&raw)?;
@@ -804,6 +857,7 @@ fn attempt(
             };
             raw.clear();
             ask = true;
+            required = true;
             continue;
         }
         let repair =
@@ -812,8 +866,11 @@ fn attempt(
             Choice::Save
         } else {
             {
-            let current = agent.connection.as_ref().map(|c| c.model.as_str());
-            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current)?
+            let current = agent.connection.as_ref().map(|c| {
+                format!("{} on {}", c.model, crate::provider_names::shown_name(&c.provider))
+            });
+            let note = if action == Action::Models { typed.as_str() } else { "" };
+            choose(&ep, &listing, action, offline, std::mem::take(&mut again), &name, current.as_deref(), !key.is_empty(), note)?
         }
         };
         issue.clear();
@@ -826,6 +883,12 @@ fn attempt(
                 manual
             }
             Choice::Save => None,
+            // Back one screen, to the key, with the key still in it.
+            Choice::Cancel if std::mem::take(&mut prompted) => {
+                ask = true;
+                probing = false;
+                continue;
+            }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
                 raw.clear();
@@ -873,6 +936,9 @@ fn attempt(
                 if models.len() == 1 { "" } else { "s" }
             ));
         }
+        let settings = resources::config(&dir, "settings.json")?;
+        let default = settings["defaultProvider"].as_str().zip(settings["defaultModel"].as_str());
+        let keep_default = action != Action::Add && default.is_some();
         let silent = matches!(listing, Err(DiscoveryError::Unreachable)) && !offline;
         if let (true, Some(_), Some(conn)) = (silent, selected, agent.connection.as_ref().filter(|c| c.provider != ep.id)) {
             // Never move a working chat to a server that does not answer.
@@ -882,9 +948,12 @@ fn attempt(
             ));
             agent.update_footer_providers()?;
         } else if let Some(model) = selected
-            && super::activate_model(agent, &ep.id, model, sink)?
+            && super::activate_model(agent, &ep.id, model, keep_default, sink)?
         {
             message.push_str(&format!(" Selected {model}."));
+            if let Some((provider, start)) = default.filter(|&(provider, start)| keep_default && (provider != ep.id || start != model)) {
+                message.push_str(&format!(" Next start still uses {start} on {}.", crate::provider_names::shown_name(provider)));
+            }
             if silent {
                 message.push_str(&format!(" Nothing answers at {}: start that server before you send a message.", ep.base));
             }

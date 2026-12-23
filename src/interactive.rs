@@ -1153,6 +1153,7 @@ fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -
     let settings = crate::resources::update_global_settings(|settings| {
         settings["defaultProvider"] = model["provider"].clone();
         settings["defaultModel"] = model["id"].clone();
+        settings.remove("removedDefaultProvider");
         let reference = format!("{}/{}", model["provider"], model["id"]);
         if extend_scope
             && settings["enabledModels"].is_array()
@@ -1414,14 +1415,25 @@ fn select_model(
         } else if !target_is_freepi {
             // Two providers can serve a model of the same name.
             let provider = model["provider"].as_str().unwrap_or("");
-            emit_notice(
-                fullscreen,
-                format!(
-                    "Model: {} on {}.",
-                    printable(&agent.selected()?.model),
-                    printable(&crate::provider_names::shown_name(provider))
-                ),
+            let mut note = format!(
+                "Model: {} on {}.",
+                printable(&agent.selected()?.model),
+                printable(&crate::provider_names::shown_name(provider))
             );
+            // A switch lasts for this session, so say so before someone relies on it.
+            let settings = crate::resources::config(&crate::resources::agent_dir()?, "settings.json");
+            if let Ok(settings) = settings
+                && let (Some(default_provider), Some(default_model)) =
+                    (settings["defaultProvider"].as_str(), settings["defaultModel"].as_str())
+                && (default_provider != provider || default_model != agent.selected()?.model)
+            {
+                note.push_str(&format!(
+                    " Next start uses {} on {}; Ctrl+S in /model makes this one the default.",
+                    printable(default_model),
+                    printable(&crate::provider_names::shown_name(default_provider))
+                ));
+            }
+            emit_notice(fullscreen, note);
         }
     }
     Ok(())
@@ -4065,6 +4077,8 @@ fn builtin_header(agent: &Agent) -> String {
         });
     let subtitle = if agent.connection.is_some() {
         "A terminal coding assistant."
+    } else if has_models(agent) {
+        "Type /model to choose a model."
     } else {
         "Coding assistant. Run /login."
     };
@@ -4091,7 +4105,13 @@ fn builtin_header(agent: &Agent) -> String {
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
     // Most useful first: whole hints drop off the end on a narrow terminal.
-    let first = if agent.connection.is_some() { ("/model", "switch") } else { ("/login", "connect") };
+    let first = if agent.connection.is_some() {
+        ("/model", "switch")
+    } else if has_models(agent) {
+        ("/model", "choose")
+    } else {
+        ("/login", "connect")
+    };
     let mut hint_bar = String::new();
     let mut used = 0;
     for (name, label) in [
@@ -5726,7 +5746,8 @@ pub fn run(
                 let kept = ["/login", "/provider", "/model"].iter().fold(line.as_str(), |line, command| line.strip_suffix(command).unwrap_or(line));
                 sink.edit_draft(crate::events::EditorChange::Set(kept.to_owned()));
                 match connected {
-                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
+                    Ok(true) if agent.connection.is_some() => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
+                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. It can be sent once a model is loaded."),
                     Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }

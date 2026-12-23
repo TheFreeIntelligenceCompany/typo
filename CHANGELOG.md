@@ -15,7 +15,7 @@
   - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
   - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format, and Typo asks before your saved key or custom headers would go to another server or lose `https`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
-  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription, for tasks handed to Claude Code.
+  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription (it runs Claude Code, not Typo's own chat).
 - **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts; servers you add now get text as a string (`compat.requiresStringContent`). A reply that stops half way now says so in plain words.
 - **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
 - **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
@@ -25,6 +25,12 @@
 - **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
 - **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
 - **Fixed: the arrow keys, `Home` and `End` move the cursor** in address, name and key fields.
+- **Fixed: changing a server's address asks before it saves one where nothing answers,** and pasting a new address no longer adds it to the end of the old one.
+- **Fixed: `Esc` after a server does not answer goes back to the key you typed,** and leaving it asks before the key or name is dropped.
+- **Fixed: the first question's footer says `Esc skip`,** and it names the setting that changes the answer.
+- **Clearer with more than one server:** a `/model` switch says which model the next start uses, a narrow footer keeps the name of a server you added, the provider's menu shows its address, and a changed address says it is saved.
+- **Fixed: changing a provider and picking a model no longer changes what Typo starts with,** and a server that needs a key never says you can leave it blank.
+- **Fixed: after you remove the provider Typo starts with, it does not pick another by itself.** It asks you to choose a model.
 - **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.
 - **Fixed: a tool's result stays under its own call.** With several calls at once, an edit's diff could appear under the command that ran beside it.
 - **You can read a whole change before you allow it.** `PgUp` and `PgDn` scroll a long command or edit inside the question, and the line below says how much is left.

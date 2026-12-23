@@ -1137,7 +1137,11 @@ impl Agent {
         let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
         let default_provider = resources.setting("defaultProvider").as_str();
         let private_default = default_provider == Some(crate::freepi::PRIVATE_PROVIDER_ID);
-        let initial = if args.model.is_none() && args.provider.is_none() && !existing {
+        // The provider Typo started with was removed: the next one is the user's choice.
+        let removed_default = (args.model.is_none() && args.provider.is_none() && args.models.is_empty() && !existing && default_provider.is_none())
+            .then(|| resources.setting("removedDefaultProvider").as_str().map(str::to_owned))
+            .flatten();
+        let initial = if args.model.is_none() && args.provider.is_none() && !existing && removed_default.is_none() {
             crate::model_scope::startup(
                 &scope, default_provider, resources.setting("defaultModel").as_str(),
                 startup_preference, !args.models.is_empty(),
@@ -1211,6 +1215,11 @@ impl Agent {
             Some((m.provider.clone(), m.id.clone()))
         } else if let Some(m) = initial {
             Some((m.model["provider"].to_string(), m.model["id"].to_string()))
+        } else if let Some(name) = &removed_default {
+            model_fallback_message = Some(format!(
+                "{name}, which Typo started with, was removed. Choose a model with /model."
+            ));
+            None
         } else if !existing && private_default
             && (!scope.is_empty() || !args.models.is_empty())
         {

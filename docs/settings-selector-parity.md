@@ -15,6 +15,7 @@ under the global user settings file (`$PI_CODING_AGENT_DIR/settings.json`).
 "Next render" means the already-running UI picks the value up on its next
 editor/transcript refresh; "next startup" means the value is read when the
 process starts.
+The Typo menu shows `true` and `false` as `on` and `off`; the file still holds the booleans.
 
 | Label | JSON path | Values (default) | Effect |
 | --- | --- | --- | --- |

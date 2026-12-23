@@ -201,11 +201,16 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     if std::thread::Builder::new()
         .name(name)
         .spawn(move || {
-            let reader = BufReader::new(pipe);
-            for line in reader.lines().map_while(Result::ok) {
+            // Bytes, not `lines()`: stopping at the first byte that is not UTF-8 would
+            // close the pipe and kill the command with SIGPIPE at its next write.
+            let mut reader = BufReader::new(pipe);
+            let mut bytes = Vec::new();
+            while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+                let line = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
                 if let Ok(mut st) = inner.lock() {
-                    st.push_line(line);
+                    st.push_line(String::from_utf8_lossy(line).into_owned());
                 }
+                bytes.clear();
             }
             reader_count.fetch_sub(1, Ordering::AcqRel);
         })
@@ -914,6 +919,39 @@ mod tests {
         };
         assert_eq!(notice, "Background shell job finished: exited (3) · two");
         assert_eq!(mgr.take_finished_notice(), None);
+    }
+
+    #[cfg(unix)]
+    fn private_manager() -> BackgroundShellManager {
+        BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) }
+    }
+
+    #[cfg(unix)]
+    fn finished(manager: &BackgroundShellManager, id: &str) -> ShellSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = manager.get(id).unwrap();
+            if !snapshot.status.is_running() || Instant::now() >= deadline {
+                return snapshot;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    fn here() -> crate::shell::Settings {
+        crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_reader_or_the_command() {
+        let manager = private_manager();
+        let script = "printf 'first\\n\\377\\376 bytes\\n'; sleep 0.3; echo second; sleep 0.1; echo last";
+        let started = manager.spawn(false, &here(), script, None).unwrap();
+        let snapshot = finished(&manager, &started.id);
+        assert_eq!(snapshot.status, ShellStatus::Exited(0), "{:?}", snapshot.output_lines);
+        assert_eq!(snapshot.output_lines, ["first", "\u{fffd}\u{fffd} bytes", "second", "last"]);
     }
 
     #[test]

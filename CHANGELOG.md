@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The first session with a provider shows the thinking level a restart shows,** instead of `off` or `low` until you restart.
+
 - **Fixed: connecting a provider no longer changes which model Typo starts with.** Adding a second provider, the first key for a saved one, or signing in keeps your default and says `Next start still uses <model> on <provider>; Ctrl+S in /model makes this one the default.` Only the first provider sets it.
 - **`Esc` on `Remove <name>?` returns to that provider's menu,** and the provider list says `Removed <name>.` afterwards.
 - **Replacing a key says what happens when the server does not answer:** you choose what to do (`Save the key anyway`), or, for providers with their own key screen, it is saved unchecked.

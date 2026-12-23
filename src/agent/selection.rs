@@ -81,7 +81,9 @@ impl Selection<'_> {
                 .or(next.model_default_thinking.as_deref())
                 .or(carried)
                 .or(next.global_thinking.as_deref())
-                .unwrap_or(self.thinking()),
+                // The first model of a session starts at the level a restart would give it,
+                // not at the "off" that stands for having no model.
+                .unwrap_or(self.connection.as_ref().map_or("medium", |c| c.thinking)),
         );
         if next.descriptor["reasoning"] != true {
             next.kept_thinking = carried.or_else(|| {

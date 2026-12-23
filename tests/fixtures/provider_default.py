@@ -1,14 +1,17 @@
 """Connecting a second provider keeps the default; leaving and removing answer as asked."""
 from pty_helpers import drain_wait
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 with tempfile.TemporaryDirectory() as folder:
@@ -99,3 +102,41 @@ with tempfile.TemporaryDirectory() as folder:
     finally:
         proc.terminate()
         drain_wait(proc, 10, master)
+
+# The first provider of all: the thinking level shown is the one a restart shows too.
+with tempfile.TemporaryDirectory() as folder:
+    env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm"}
+
+    def session(steps):
+        master, slave = pty.openpty()
+        # Wide enough for the footer to keep the level.
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+        proc = subprocess.Popen([sys.argv[1], "--offline", "--tui-mode", "regular"], cwd=folder, env=env, stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        pending = bytearray()
+
+        def expect(marker):
+            limit = time.monotonic() + 30
+            while marker not in pending:
+                assert select.select([master], [], [], max(0, limit - time.monotonic()))[0], (marker, bytes(pending[-900:]))
+                pending.extend(os.read(master, 16384))
+            del pending[:pending.index(marker) + len(marker)]
+
+        try:
+            expect(b"\x1b[7m \x1b[0m")
+            steps(expect, lambda text: os.write(master, text.encode()))
+        finally:
+            proc.terminate()
+            drain_wait(proc, 10, master)
+
+    def first(expect, send):
+        send("/login\r")
+        expect(b"Connect a provider")
+        send("groq\r")
+        expect(b"API key")
+        send("gsk_made_up_key\r")
+        expect(b"Selected openai/gpt-oss-120b")
+        expect("\u2022 medium".encode())
+
+    session(first)
+    session(lambda expect, send: expect("\u2022 medium".encode()))

@@ -63,6 +63,14 @@ pub(crate) fn device_timeout(slowed: bool) -> Error {
     }
 }
 
+/// Make an accepted callback connection wait for its request. macOS and Windows
+/// hand out sockets that inherit the listener's nonblocking mode, where a read
+/// timeout does nothing and a request still in flight fails at once.
+pub(crate) fn prepare_callback(stream: &std::net::TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))
+}
+
 pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
     let mut request = BufReader::new(stream.take(8192));
     let mut line = String::new();
@@ -76,5 +84,29 @@ pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
         if header == b"\r\n" || header == b"\n" {
             return Some(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    #[test]
+    fn a_callback_socket_waits_for_a_request_that_arrives_late() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            let mut client = std::net::TcpStream::connect(address).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            client.write_all(b"GET").unwrap();
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        // The mode macOS and Windows give a socket from a nonblocking listener.
+        stream.set_nonblocking(true).unwrap();
+        super::prepare_callback(&stream).unwrap();
+        let mut request = [0; 3];
+        stream.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"GET");
+        browser.join().unwrap();
     }
 }

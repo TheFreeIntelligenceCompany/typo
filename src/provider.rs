@@ -352,10 +352,9 @@ fn chat_tools(
     Ok(tools)
 }
 
-/// Text-only content as one string, for a provider Typo does not ship.
+/// Text-only content as one string, where `compat.requiresStringContent` asks for it.
 fn plain_text(parts: &[json::JsonValue], model: &json::JsonValue) -> Option<String> {
-    let provider = model["provider"].as_str()?;
-    if crate::catalog::provider(provider).is_some() {
+    if model["compat"]["requiresStringContent"] != true {
         return None;
     }
     let texts = parts
@@ -438,8 +437,7 @@ fn wire_messages(
                 if parts.is_empty() {
                     continue;
                 }
-                // Every OpenAI-compatible server takes a string; some servers people run
-                // themselves fail on a list of parts. Bundled providers keep the list.
+                // Some servers people run themselves fail on a list of parts.
                 wire["content"] = match plain_text(&parts, model) {
                     Some(text) => text.into(),
                     None => parts.into(),

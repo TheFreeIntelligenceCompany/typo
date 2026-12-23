@@ -9,7 +9,7 @@
   - You can name a server while you add it, and change its name, address or format later in `/provider`.
   - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
   - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription, for tasks handed to Claude Code.
-- **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts. A reply that stops half way now says so in plain words.
+- **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts; servers you add now get text as a string (`compat.requiresStringContent`). A reply that stops half way now says so in plain words.
 - **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
 - **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
 - **Fixed: signing in from a small window** keeps the instructions and the waiting line; a long link is shortened and `Tab` still copies all of it.

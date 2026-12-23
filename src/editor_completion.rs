@@ -1215,13 +1215,15 @@ impl Menu {
             .selected
             .saturating_sub(count / 2)
             .min(items.len() - count);
-        // Descriptions start in one column, whichever rows are on screen.
+        // Descriptions start in one column, just past the longest name shown.
         let label_width = items
             .members()
+            .skip(start)
+            .take(count)
             .map(|item| item["label"].as_str().unwrap_or("").width())
             .max()
             .unwrap_or(0)
-            .clamp(16, 30);
+            .min(30);
         items
             .members()
             .enumerate()

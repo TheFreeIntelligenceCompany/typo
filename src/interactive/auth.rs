@@ -881,8 +881,11 @@ fn login_with_method(
                 true => "connected",
                 false => "",
             };
+            // One column: what you have, or else how to connect. A second one was cut
+            // at 60 columns, and `/provider` words a connected row the same way.
+            let note = if status.is_empty() { method } else { status };
             // After the tab: words the search also finds.
-            (Row::Known(index), format!("{name}{pad}  {method:<14}  {status}\t{} {} {}", p.id, p.name, crate::provider_names::also(&p.id)))
+            (Row::Known(index), format!("{name}{pad}  {note}\t{} {} {}", p.id, p.name, crate::provider_names::also(&p.id)))
         })
         .collect();
     // The best-known local servers follow the popular providers, where they are seen without scrolling.

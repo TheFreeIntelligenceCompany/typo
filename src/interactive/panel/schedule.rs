@@ -16,7 +16,7 @@ fn add() -> Action {
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let now = crate::session::millis();
     let note = |on: bool, next: u64, raw: &str| {
-        if on { (Tone::Good, format!("{} · {raw}", automation::relative(next, now))) } else { (Tone::Dim, format!("paused · {raw}")) }
+        if on { (Tone::Good, format!("{} · {raw}", if next <= now { "due now".to_owned() } else { automation::relative(next, now) })) } else { (Tone::Dim, format!("paused · {raw}")) }
     };
     let mark = |on: bool| if on { (Tone::Good, "●") } else { (Tone::Dim, "○") };
     let delete = |act: Act, name: &str| Action::new("X", "delete", act).ask(&format!("Delete \"{name}\"?"), "It will not run again.", "delete");

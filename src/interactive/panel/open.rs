@@ -52,7 +52,8 @@ pub(crate) fn parse(line: &str) -> Option<Result<(Section, TaskFilter), &'static
 fn in_front(text: &str, before: &str, after: &str) -> EditorChange {
     let rest = format!("{before}{after}");
     // A command replaces an unsent command of the same kind instead of stacking.
-    let rest = if rest.trim_start().starts_with('/') { "" } else { rest.as_str() };
+    let same = ["/skill:", "/loop "].iter().any(|kind| text.starts_with(kind) && rest.trim_start().starts_with(kind));
+    let rest = if same { "" } else { rest.as_str() };
     EditorChange::Restore { text: format!("{text}{rest}"), cursor: text.len() + rest.len() }
 }
 
@@ -65,11 +66,18 @@ pub(crate) fn idle(
     mut run: impl FnMut(&mut Agent, &str) -> Result<String, Error>,
 ) -> Result<(), Error> {
     let mut panel = kept_slot().take().unwrap_or_else(|| Panel::new(section, filter));
+    let draft = sink.editor_context();
+    let part = |key: &str| draft[key].as_str().unwrap_or_default().to_owned();
+    let drafting = !(part("before") + &part("after")).is_empty();
     loop {
+        // An agent asked something while a command ran: never cover its question.
+        while crate::working_indicator::open_dialogs() > 0 && !sink.shutdown_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         agent.sync_delegation_policy();
         let mut fresh = || {
             agent.settle_mcp(sink).ok()?;
-            let mut src = Source::from_agent(agent);
+            let mut src = Source { drafting, ..Source::from_agent(agent) };
             if let Some(session) = &agent.session {
                 src.cost = Cost::of(&session.transcript);
             }
@@ -83,8 +91,6 @@ pub(crate) fn idle(
                 return Ok(());
             }
             Outcome::Draft(text) => {
-                let draft = sink.editor_context();
-                let part = |key: &str| draft[key].as_str().unwrap_or_default().to_owned();
                 sink.edit_draft(in_front(&text, &part("before"), &part("after")));
                 return Ok(());
             }
@@ -148,5 +154,6 @@ mod tests {
         };
         assert_eq!(text(in_front("/skill:a ", "fix ", "it")), ("/skill:a fix it".to_owned(), 15));
         assert_eq!(text(in_front("/skill:a ", "/skill:b ", "")).0, "/skill:a ");
+        assert_eq!(text(in_front("/skill:a ", "/tmp/x is broken", "")).0, "/skill:a /tmp/x is broken");
     }
 }

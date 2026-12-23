@@ -51,6 +51,8 @@ pub(crate) struct Source {
     pub cost: Cost,
     /// Set while a turn runs; true once it ended.
     pub turn: Option<Arc<AtomicBool>>,
+    /// The chat holds an unsent message, which a due `/loop` prompt waits for.
+    pub drafting: bool,
 }
 
 impl Source {
@@ -75,6 +77,7 @@ impl Source {
             trusted: agent.prompt_resources.trusted,
             cost: Cost::default(),
             turn: None,
+            drafting: false,
         }
     }
 
@@ -86,7 +89,7 @@ impl Source {
     pub(crate) fn must_leave(&self) -> bool {
         match &self.turn {
             Some(done) => done.load(Ordering::SeqCst),
-            None => self.crons.lock().unwrap().has_due(crate::session::millis()),
+            None => !self.drafting && self.crons.lock().unwrap().has_due(crate::session::millis()),
         }
     }
 

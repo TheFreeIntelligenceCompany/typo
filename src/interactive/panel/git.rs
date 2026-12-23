@@ -20,6 +20,8 @@ const COMMIT_TIMEOUT: Duration = Duration::from_secs(900);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct File {
     pub path: String,
+    /// What a renamed file was called.
+    pub old: Option<String>,
     /// The two letters of `git status --short`.
     pub index: char,
     pub tree: char,
@@ -67,6 +69,7 @@ pub(crate) enum Job {
     Commit(String),
 }
 
+#[derive(Clone)]
 pub(crate) struct Git {
     jobs: mpsc::Sender<Job>,
     state: Arc<Mutex<State>>,
@@ -77,11 +80,22 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl Git {
-    pub(crate) fn start(cwd: PathBuf) -> Self {
+    /// The worker for this folder. It outlives the panel, so a commit whose hooks are
+    /// still running reports its result when the panel is opened again.
+    pub(crate) fn of(cwd: &Path) -> Self {
+        static WORKER: Mutex<Option<(PathBuf, Git)>> = Mutex::new(None);
+        let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+        match &*worker {
+            Some((folder, git)) if folder == cwd => git.clone(),
+            _ => worker.insert((cwd.to_owned(), Self::start(cwd.to_owned()))).1.clone(),
+        }
+    }
+
+    fn start(cwd: PathBuf) -> Self {
         let (jobs, inbox) = mpsc::channel::<Job>();
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
-        // It ends when the panel closes and drops the sender.
+        // It ends when another folder takes its place and the sender is dropped.
         std::thread::spawn(move || {
             for job in inbox {
                 run(job, &cwd, &shared);
@@ -144,7 +158,7 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             lock(state).detail = Some((id, lines, Instant::now()));
         }
         Job::Stage(path, stage) => {
-            let result = change(cwd, if stage { &["add", "--"] } else { &["reset", "-q", "--"] }, Some(&path), "", Duration::from_secs(60));
+            let result = stage_file(cwd, &path, stage);
             let mut state = lock(state);
             state.read_at = None;
             state.notice = result.err().map(|e| (Tone::Bad, e.to_string()));
@@ -160,6 +174,16 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             });
         }
     }
+}
+
+fn stage_file(cwd: &Path, path: &str, stage: bool) -> Result<(), Error> {
+    if stage {
+        return change(cwd, &["add", "--"], &[path], "", COMMIT_TIMEOUT).map(drop);
+    }
+    // A renamed file is two changes; leaving one staged would commit a deletion.
+    let old = read_status(cwd)?.files.into_iter().find(|f| f.path == path).and_then(|f| f.old);
+    let paths: Vec<&str> = std::iter::once(path).chain(old.as_deref()).collect();
+    change(cwd, &["reset", "-q", "--"], &paths, "", COMMIT_TIMEOUT).map(drop)
 }
 
 fn explain(error: &str) -> String {
@@ -205,13 +229,12 @@ fn parse_status(text: &str) -> Status {
         let mut chars = field.chars();
         let (Some(index), Some(tree)) = (chars.next(), chars.next()) else { continue };
         let Some(path) = field.get(3..) else { continue };
-        if matches!(index, 'R' | 'C') || matches!(tree, 'R' | 'C') {
-            fields.next(); // the old name
-        }
+        let old = if matches!(index, 'R' | 'C') || matches!(tree, 'R' | 'C') { fields.next() } else { None };
+        let old = old.filter(|_| index == 'R').map(str::to_owned);
         if status.files.len() == MAX_FILES {
             status.more += 1;
         } else {
-            status.files.push(File { path: path.to_owned(), index, tree, lines: None });
+            status.files.push(File { path: path.to_owned(), old, index, tree, lines: None });
         }
     }
     status
@@ -334,10 +357,10 @@ fn new_file(path: &Path) -> Result<Vec<Line>, Error> {
 }
 
 /// A command that changes the repository, with the user's own hooks and filters.
-fn change(cwd: &Path, args: &[&str], path: Option<&str>, stdin: &str, timeout: Duration) -> Result<String, Error> {
+fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Duration) -> Result<String, Error> {
     let (_, root) = ReadOnly::open(cwd)?;
     let mut cmd = crate::process_env::command("git");
-    cmd.current_dir(root).args(args).args(path);
+    cmd.current_dir(root).args(args).args(paths);
     for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         cmd.env_remove(key);
     }
@@ -357,20 +380,20 @@ fn change(cwd: &Path, args: &[&str], path: Option<&str>, stdin: &str, timeout: D
 /// Commit what is staged, or everything when nothing is.
 fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
     // Adding everything would mark a conflict as resolved, markers and all.
-    let conflicts = change(cwd, &["diff", "--name-only", "--diff-filter=U"], None, "", Duration::from_secs(30))?;
+    let conflicts = change(cwd, &["diff", "--name-only", "--diff-filter=U"], &[], "", Duration::from_secs(30))?;
     if !conflicts.trim().is_empty() {
         return Err("Resolve the conflicts first, then mark each file resolved".into());
     }
-    let status = read_status(cwd)?;
-    let all = !status.files.iter().any(File::staged);
+    // Fails when something is staged.
+    let all = change(cwd, &["diff", "--cached", "--quiet"], &[], "", Duration::from_secs(60)).is_ok();
     if all {
-        change(cwd, &["add", "--all"], None, "", Duration::from_secs(60))?;
+        change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
     }
-    if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], None, message, COMMIT_TIMEOUT) {
+    if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], &[], message, COMMIT_TIMEOUT) {
         if all {
             // Nothing was staged before, so leave nothing staged.
             // With a path, git keeps an unfinished merge.
-            let _ = change(cwd, &["reset", "-q", "--"], Some("."), "", Duration::from_secs(60));
+            let _ = change(cwd, &["reset", "-q", "--"], &["."], "", COMMIT_TIMEOUT);
         }
         return Err(if e.to_string().contains("tell me who you are") {
             "git needs your name and email: git config --global user.name and user.email".into()
@@ -378,7 +401,7 @@ fn commit(cwd: &Path, message: &str) -> Result<String, Error> {
             e
         });
     }
-    Ok(change(cwd, &["rev-parse", "--short", "HEAD"], None, "", Duration::from_secs(30))?.trim().to_owned())
+    Ok(change(cwd, &["rev-parse", "--short", "HEAD"], &[], "", Duration::from_secs(30))?.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -419,7 +442,7 @@ mod tests {
         std::fs::write(dir.join("one.txt"), "one\n").unwrap();
         std::fs::write(dir.join("-odd [no].txt"), "odd\n").unwrap();
         // No commit yet: staging, unstaging and committing all work.
-        let stage = |path: &str, on: bool| change(&dir, if on { &["add", "--"] } else { &["reset", "-q", "--"] }, Some(path), "", Duration::from_secs(30)).unwrap();
+        let stage = |path: &str, on: bool| stage_file(&dir, path, on).unwrap();
         stage("-odd [no].txt", true);
         assert_eq!(read_status(&dir).unwrap().files.iter().filter(|f| f.staged()).count(), 1, "a pattern in a name matches only that file");
         stage("-odd [no].txt", false);
@@ -451,6 +474,13 @@ mod tests {
         commit(&dir, "all").unwrap();
         assert!(read_status(&dir).unwrap().files.is_empty());
         assert!(commit(&dir, "nothing").is_err());
+        // Unstaging a rename unstages both halves.
+        git(&["mv", "one.txt", "moved.txt"]);
+        assert_eq!(read_status(&dir).unwrap().files[0].old.as_deref(), Some("one.txt"));
+        stage("moved.txt", false);
+        assert!(!read_status(&dir).unwrap().files.iter().any(File::staged));
+        std::fs::rename(dir.join("moved.txt"), dir.join("one.txt")).unwrap();
+        assert!(read_status(&dir).unwrap().files.is_empty());
         // An unresolved conflict is never committed.
         git(&["checkout", "-q", "-b", "side"]);
         std::fs::write(dir.join("one.txt"), "side\n").unwrap();

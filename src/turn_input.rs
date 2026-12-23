@@ -999,7 +999,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     if let Some(target) = crate::interactive::panel::parse(&text) {
                         editor.add_history(&text);
                         hooks.clear_draft();
-                        changes = open_panel(editor, hooks, live, Some(target), ("", ""), &mut commands);
+                        // After the cleared draft, so what the panel puts there stays.
+                        let put = open_panel(editor, hooks, live, Some(target), ("", ""), &mut commands);
+                        hooks.draft.lock().unwrap().changes.extend(put);
                         continue;
                     }
                 }

@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("provider", "Your providers: models, keys, add or remove"),
-    ("card", "Show a Freepi card (test build)"),
+    ("card", "Show a Freepi card"),
     ("theme", "<name> — Choose color mode (obsidian, freepi, freepi-day, ember, nord, paper, system)"),
     ("help", "Show available slash commands and shortcuts"),
     ("drive", "Manage your FreePi Agent Drive"),

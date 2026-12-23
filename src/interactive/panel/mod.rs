@@ -229,7 +229,7 @@ impl Panel {
     }
 
     fn drive(&mut self, term: &mut Terminal, mut src: Source, fresh: &mut dyn FnMut() -> Option<Source>) -> Result<Outcome, Error> {
-        let git = git::Git::start(src.cwd.clone());
+        let git = git::Git::of(&src.cwd);
         let started = Instant::now();
         let scheduler = crate::automation::installed();
         self.agents.start(&src.subagents);
@@ -674,6 +674,9 @@ impl Panel {
             Act::Job(id, on) => self.notice = said(crate::automation::set_enabled(&id, on)),
             Act::DropJob(id) => self.notice = said(crate::automation::remove(&id)),
             Act::Stage(path, on) => git.ask(git::Job::Stage(path, on)),
+            Act::AskCommit if git.state().working.is_some() => {
+                self.notice = Some((Tone::Warn, "The last commit is still running.".to_owned()));
+            }
             Act::AskCommit => self.dialog = Some(Dialog::Commit { text: String::new() }),
         }
         Ok(None)

@@ -3,7 +3,7 @@
 //! Drawn only with the `freepi` themes. Bots stay out of the conversation.
 
 use crate::{Error, terminal::{Mode, Terminal}};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Rgb = [u8; 3];
 const INK: Rgb = [5, 5, 5];
@@ -313,7 +313,8 @@ pub(crate) fn show_next() -> Result<bool, Error> {
 pub(crate) fn show_release() -> Result<(), Error> {
     let marker = crate::resources::agent_dir()?.join(concat!(".card-", env!("CARGO_PKG_VERSION")));
     if enabled() && !marker.exists() && show(&CARDS[0])? {
-        std::fs::write(marker, "1\n")?;
+        // At worst the card shows again next time.
+        let _ = std::fs::write(marker, "1\n");
     }
     Ok(())
 }

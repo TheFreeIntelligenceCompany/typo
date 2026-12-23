@@ -5,8 +5,8 @@
 //! so ZERO secrets appear in CLI argv and ZERO temp files are written to disk.
 
 use super::process::{
-    apply_bus_bridge_env, configure_isolated_process_group, reap_harness_child, run_bounded_probe,
-    scrub_typo_secrets, terminate_process_group,
+    apply_bus_bridge_env, configure_isolated_process_group, finish_harness_child, Watchdog, run_bounded_probe,
+    scrub_typo_secrets,
 };
 use super::{
     HarnessAuthState, HarnessEvent, HarnessLaunchContext, HarnessProbeResult, HarnessSpec,
@@ -16,9 +16,8 @@ use crate::subagent::Cancellation;
 use json::JsonValue as Value;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
     let ver_args = if spec.version_args.is_empty() {
@@ -198,28 +197,7 @@ pub(crate) fn run(
         })
     });
 
-    let done_flag = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let wd_done = done_flag.clone();
-    let wd_timed_out = timed_out.clone();
-    let wd_cancel = cancel.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
-    let watchdog = std::thread::Builder::new()
-        .name(format!("typo-codex-wd-{}", ctx.spec.id))
-        .spawn(move || {
-            while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
-                if wd_cancel.aborted() || expired {
-                    if expired {
-                        wd_timed_out.store(true, Ordering::Relaxed);
-                    }
-                    terminate_process_group(pid, Duration::from_millis(1200));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-        .ok();
+    let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
@@ -242,19 +220,13 @@ pub(crate) fn run(
         parse_codex_event(&ev, &mut final_text, &mut turn_error, on_event);
     }
 
-    done_flag.store(true, Ordering::Relaxed);
-    reap_harness_child(&mut child, pid);
-    if let Some(w) = watchdog {
-        let _ = w.join();
-    }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    let timed_out = watchdog.finish();
+    finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    if timed_out.load(Ordering::Relaxed) {
+    if timed_out {
         return Err(format!("OpenAI Codex harness timed out after {}s", ctx.spec.timeout_secs).into());
     }
     if let Some(err) = turn_error {

@@ -10,7 +10,7 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
-    configure_isolated_process_group, reap_harness_child, run_bounded_probe, scrub_typo_secrets,
+    configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
 use super::{
@@ -165,7 +165,11 @@ pub(crate) fn run(
         .name(format!("typo-acp-wd-{}", ctx.spec.id))
         .spawn(move || {
             let mut last = Instant::now();
+            let mut lingering = Lingering::default();
             while !wd_done.load(Ordering::Relaxed) {
+                if lingering.stop(pid) {
+                    break;
+                }
                 let now = Instant::now();
                 if wd_asking.load(Ordering::Relaxed) {
                     deadline += now - last;
@@ -217,13 +221,10 @@ pub(crate) fn run(
 
     done_flag.store(true, Ordering::Relaxed);
     *stdin.lock().unwrap() = None;
-    reap_harness_child(&mut child, pid);
     if let Some(w) = watchdog {
         let _ = w.join();
     }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());

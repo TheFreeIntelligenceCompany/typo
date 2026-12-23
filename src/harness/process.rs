@@ -4,6 +4,7 @@
 use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::{
+    Cancellation,
     ENV_SUBAGENT_API_KEY, ENV_SUBAGENT_CUSTOM_API, ENV_SUBAGENT_CUSTOM_BASE_URL,
     ENV_SUBAGENT_CUSTOM_MODEL, ENV_SUBAGENT_CUSTOM_PROVIDER,
 };
@@ -11,7 +12,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -134,6 +136,100 @@ pub fn reap_harness_child(child: &mut Child, pid: u32) {
                 let _ = child.wait();
                 return;
             }
+        }
+    }
+}
+
+/// Stops a harness that is cancelled or out of time while the caller reads its output.
+pub(crate) struct Watchdog {
+    done: Arc<AtomicBool>,
+    timed_out: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    pub(crate) fn start(pid: u32, cancel: &Cancellation, timeout: Duration) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let (wd_done, wd_timed_out, wd_cancel) = (done.clone(), timed_out.clone(), cancel.clone());
+        let deadline = Instant::now() + timeout;
+        let thread = std::thread::Builder::new()
+            .name(format!("typo-harness-wd-{pid}"))
+            .spawn(move || {
+                let mut lingering = Lingering::default();
+                while !wd_done.load(Ordering::Relaxed) {
+                    if lingering.stop(pid) {
+                        break;
+                    }
+                    let expired = Instant::now() >= deadline;
+                    if wd_cancel.aborted() || expired {
+                        if expired {
+                            wd_timed_out.store(true, Ordering::Relaxed);
+                        }
+                        terminate_process_group(pid, Duration::from_millis(1200));
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+            .ok();
+        Self { done, timed_out, thread }
+    }
+
+    /// Call once the output has ended and before reaping. True when the time ran out.
+    pub(crate) fn finish(&mut self) -> bool {
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.timed_out.load(Ordering::Relaxed)
+    }
+}
+
+/// Notices a harness that has exited while something it started still holds its output open: the
+/// read would otherwise last as long as that process does.
+#[derive(Default)]
+pub(crate) struct Lingering(Option<Instant>);
+
+impl Lingering {
+    /// Kill what is left of the group a moment after its leader exits. True once done.
+    pub(crate) fn stop(&mut self, pid: u32) -> bool {
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+            let Some(leader) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return false };
+            // NOWAIT leaves the exit status for the caller to reap.
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            if matches!(waitid(WaitId::Pid(leader), options), Ok(Some(_))) && self.0.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(1) {
+                kill_leftovers(pid);
+                return true;
+            }
+        }
+        let _ = pid;
+        false
+    }
+}
+
+fn kill_leftovers(pid: u32) {
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = pid;
+}
+
+/// Reap a harness whose output has ended, stop whatever it left behind, and let its error reader
+/// finish. A process that left the group can still hold the pipe, so the wait is bounded.
+pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<std::thread::JoinHandle<()>>) {
+    reap_harness_child(child, pid);
+    kill_leftovers(pid);
+    if let Some(thread) = stderr {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
         }
     }
 }
@@ -262,5 +358,25 @@ mod tests {
         terminate_process_group(pid, Duration::from_millis(300));
         reaper.join().unwrap().unwrap();
         assert!(gone(line.trim().parse().unwrap()));
+    }
+
+    #[test]
+    fn a_process_left_holding_the_output_neither_hangs_the_run_nor_times_it_out() {
+        for script in ["sleep 30 & echo done", "sleep 30 >/dev/null & echo done"] {
+            let mut child = shell(script);
+            let pid = child.id();
+            let started = Instant::now();
+            let mut watchdog = Watchdog::start(pid, &Cancellation::default(), Duration::from_secs(8));
+            let mut stderr = child.stderr.take().unwrap();
+            let errors = std::thread::spawn(move || {
+                let _ = stderr.read_to_end(&mut Vec::new());
+            });
+            let mut output = String::new();
+            child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+            let timed_out = watchdog.finish();
+            finish_harness_child(&mut child, pid, Some(errors));
+            assert_eq!(output, "done\n", "{script}");
+            assert!(!timed_out && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
+        }
     }
 }

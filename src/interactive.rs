@@ -1542,6 +1542,7 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
     if words.first().is_some_and(|w| w == "add") && words.get(2).is_some_and(|w| w == "--" || w == "--url") {
         words.remove(2);
     }
+    let mut added = None;
     let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
         (Some("add"), Some(name), Some(option))
             if ["--env", "--cwd", "--header", "--bearer-token-env-var", "--exposure", "--description"].contains(&option.as_str()) =>
@@ -1553,7 +1554,13 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
             let typed = words[1..].join(" ");
             return Err(format!("Give the server a name first: /mcp add <name> {typed}").into());
         }
+        (Some("add"), Some(_), Some(target))
+            if target.contains("://") && !target.starts_with("http://") && !target.starts_with("https://") =>
+        {
+            return Err(format!("\"{target}\" is not a web address. Use http:// or https://. Nothing added.").into());
+        }
         (Some("add"), Some(name), Some(target)) => {
+            added = Some(name.clone());
             let separator = if target.starts_with("http://") || target.starts_with("https://") { "--url" } else { "--" };
             let mut edit = vec![name.clone(), separator.to_owned()];
             edit.extend_from_slice(&words[2..]);
@@ -1561,9 +1568,12 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
         }
         (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
             #[cfg(any(unix, windows))]
-            if !crate::session_picker::confirm(&format!(
-                "Remove {name}? Typo forgets this MCP server and its tools. /mcp add brings it back."
-            ))? {
+            // A name that is not there is answered at once, not asked about.
+            if agent.mcp_view().0.iter().any(|server| server.name == *name)
+                && !crate::session_picker::confirm(&format!(
+                    "Remove {name}? Typo forgets this MCP server and its tools. To get it back, add it again with /mcp add."
+                ))?
+            {
                 return Ok(());
             }
             crate::mcp::edit_command(&words[1..], false)?
@@ -1573,7 +1583,12 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
     };
     agent.reload(args, sink)?;
     agent.settle_mcp(sink)?;
-    emit_notice(fullscreen, message);
+    // Whether it works is the next thing to know.
+    let failed = added.and_then(|name| {
+        let server = agent.mcp_view().0.into_iter().find(|server| server.name == name)?;
+        Some(format!("\n{name} {}", server.error?))
+    });
+    emit_notice(fullscreen, message + failed.as_deref().unwrap_or(""));
     Ok(())
 }
 

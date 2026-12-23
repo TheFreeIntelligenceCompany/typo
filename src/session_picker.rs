@@ -941,7 +941,9 @@ pub(crate) fn confirm_leaving(message: &str) -> Result<bool, Error> {
 }
 
 fn ask(message: &str, interrupt: bool) -> Result<bool, Error> {
-    let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    // A list reads Ctrl+C as Esc, so telling them apart takes a dialog's keys.
+    let mode = if interrupt { crate::terminal::Mode::DialogInput } else { crate::terminal::Mode::Selector };
+    let mut term = Terminal::open(mode)?;
     // It discards, wherever it was opened from.
     let _esc = modal::esc_says("cancel");
     let message = clean_lines(message);

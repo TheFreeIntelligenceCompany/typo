@@ -136,6 +136,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert time.monotonic() < deadline
             read_available(master, pending, 0.2)
         proc.send_signal(signal.SIGTERM)
+        # The last frame needs a reader: a pseudoterminal holds very little.
+        deadline = time.monotonic() + 5
+        while proc.poll() is None and time.monotonic() < deadline:
+            read_available(master, pending, 0.1)
         assert proc.wait(timeout=5) == 0
         time.sleep(0.3)
         assert sleep_pids(token) == []

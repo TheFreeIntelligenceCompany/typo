@@ -761,6 +761,8 @@ pub(crate) fn run(
     hooks.stream().extend(pending);
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
+    let shell = prepared.is_none() && prompt.starts_with('!');
+    let message = shell.then(|| crate::working_indicator::swap_message("Running"));
     crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
@@ -793,6 +795,10 @@ pub(crate) fn run(
             let _done = done;
             terminal.enter_turn_thread();
             match prepared {
+                None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, |chunk| {
+                    let _ = crate::working_indicator::output(chunk.as_bytes());
+                })
+                .map(|()| String::new()),
                 Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
                 None => worker_agent.prompt(prompt, images, worker_sink),
             }.map_err(|error| error.to_string())
@@ -814,6 +820,9 @@ pub(crate) fn run(
     hooks.finish();
     // A turn that failed before it started never reports `agent_end`.
     crate::working_indicator::active(false)?;
+    if let Some(message) = message {
+        crate::working_indicator::swap_message(&message);
+    }
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
@@ -977,6 +986,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 // Extensions are dispatched immediately, even with Alt+Enter:
                 // upstream sends the submission through `session.prompt`, which
                 // checks extension commands before deciding to queue it.
+                let text = crate::interactive::canonical_command(&text).to_owned();
                 if live.is_extension_command(&text) {
                     live.spawn_command(&text);
                     editor.add_history(&text);
@@ -1005,15 +1015,15 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         continue;
                     }
                 }
+                if !follow_up && crate::interactive::exit_word(&text) {
+                    hooks.shutdown.store(true, Ordering::SeqCst);
+                    hooks.cancel.abort();
+                    break;
+                }
                 if editor.commands.immediate_command(&text) {
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
                     if !follow_up {
-                        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
-                            hooks.shutdown.store(true, Ordering::SeqCst);
-                            hooks.cancel.abort();
-                            break;
-                        }
                         if matches!(text.as_str(), "/new" | "/clear") {
                             if let Some(subagents) = hooks.subagents.clone() {
                                 if subagents.has_running() {

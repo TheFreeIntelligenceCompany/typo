@@ -468,8 +468,12 @@ impl Viewport {
             if *prompt {
                 self.prompts.push(self.rows.len());
             }
+            #[cfg(any(unix, windows))]
+            let help = text.contains(crate::interactive::HELP_MARK).then(crate::interactive::help_notice);
+            #[cfg(not(any(unix, windows)))]
+            let help: Option<String> = None;
             self.rows
-                .extend(display_rows(text, width).into_iter().map(|content| Row {
+                .extend(display_rows(help.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
                     message: i,
                     content,
                 }));

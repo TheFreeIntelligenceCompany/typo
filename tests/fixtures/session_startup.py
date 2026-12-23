@@ -156,7 +156,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect(b"\x1b[7m \x1b[0m")
                 if scenario == "normalized":
                     os.write(m, b"/clone\r")
-                    expect(b"Cloned to new session")
+                    expect(b"Cloned to a new session")
                 os.write(m,b"/quit\r")
             assert drain_wait(p, 20, m) == 0
             if scenario=="resume":assert (root/"audit").read_text().splitlines()[-1]=="session "+str(target)

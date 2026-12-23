@@ -15,25 +15,18 @@ static DEFAULT_FRAMES: LazyLock<Vec<String>> = LazyLock::new(|| FRAMES.map(str::
 struct Retry {
     attempt: u64,
     max_attempts: u64,
-    deadline: Instant,
     interrupt_key: String,
+    /// What failed, in a few words.
+    reason: String,
 }
 impl Retry {
-    fn remaining_seconds(&self) -> u64 {
-        let millis = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis();
-        u64::try_from(millis.div_ceil(1000)).unwrap_or(u64::MAX)
-    }
     fn message(&self) -> String {
-        format!(
-            "Retrying ({}/{}) in {}s... ({} to cancel)",
-            self.attempt,
-            self.max_attempts,
-            self.remaining_seconds(),
-            self.interrupt_key
-        )
+        let key = match self.interrupt_key.as_str() {
+            "" => String::new(),
+            "escape" => " · Esc to stop".to_owned(),
+            key => format!(" · {key} to stop"),
+        };
+        format!("{}. Trying again ({} of {}){key}", self.reason, self.attempt, self.max_attempts)
     }
 }
 struct State {
@@ -155,6 +148,8 @@ fn turn_line(s: &State) -> Option<String> {
             Some(running) if running >= SLOW_COMMAND && s.message == "Working" => {
                 format!("Running a command for {} · {}{stop}", duration(running), s.stop_key)
             }
+            // A `!command` the user started.
+            _ if s.message == "Running" => format!("Running · {} · {} stop", duration(s.since.elapsed()), s.stop_key),
             _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
         };
     }
@@ -285,16 +280,16 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
 pub(crate) fn retry_start(
     attempt: u64,
     max_attempts: u64,
-    delay_ms: u64,
     interrupt_key: &str,
+    reason: &str,
 ) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
     s.retry = Some(Retry {
         attempt,
         max_attempts,
-        deadline: Instant::now() + Duration::from_millis(delay_ms),
         interrupt_key: interrupt_key.to_owned(),
+        reason: clean(reason),
     });
     s.active = true;
     s.partial_line = false;

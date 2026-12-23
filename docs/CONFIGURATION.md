@@ -211,6 +211,8 @@ typo mcp login docs
 typo mcp logout docs
 ```
 
+Inside Typo, `/mcp add <name> <command or URL>` adds a server to the global `mcp.json` and connects it, and `/mcp remove <name>` removes it after asking. A server whose program is missing shows `could not start: "<program>" not found`.
+
 Inside Typo, `/panel mcp` lists every server with its state, tools and errors, and can sign in, reconnect or turn a server on and off (`/mcp enable docs`, `/mcp disable docs`).
 
 Signing in from inside Typo (`/mcp login docs`) opens the browser and shows the sign-in link in a box. **Tab** copies the whole link. If the browser cannot reach this machine, paste the address it was redirected to and press **Enter**. **Esc** cancels.

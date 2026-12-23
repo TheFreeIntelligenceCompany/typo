@@ -321,6 +321,22 @@ fn pinned_git_packages_have_no_updates() {
 }
 
 #[test]
+fn an_invalid_ignore_range_does_not_stop_resource_loading() {
+    let f = Fixture::new("ignore-range");
+    f.write("agent/skills/.gitignore", "[z-a]\n");
+    f.write(
+        "agent/skills/ok/SKILL.md",
+        "---\nname: ok\ndescription: fine\n---\nbody\n",
+    );
+    let value = f.value(
+        r#"const loader = new sdk.DefaultResourceLoader({cwd: process.cwd(), agentDir: path.join(root, "agent")});
+        await loader.reload();
+        return loader.getSkills().skills.map((s) => s.name).filter((n) => n === "ok");"#,
+    );
+    assert_eq!(value, json::array!["ok"]);
+}
+
+#[test]
 fn package_git_commands_ignore_an_inherited_git_dir() {
     let f = Fixture::new("git-dir");
     remote(&f);

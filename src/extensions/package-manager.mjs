@@ -372,7 +372,12 @@ function parseIgnoreRule(line, base) {
     if (!pattern) return null;
     const body = ignoreGlobToSource(pattern);
     const source = anchored ? `^${body}$` : `(?:^|/)${body}$`;
-    return {base, negated, directoryOnly, regex: new RegExp(source)};
+    try {
+        return {base, negated, directoryOnly, regex: new RegExp(source)};
+    } catch {
+        // A range such as [z-a] matches nothing, so the rule is dropped.
+        return null;
+    }
 }
 
 function ignoreGlobToSource(pattern) {

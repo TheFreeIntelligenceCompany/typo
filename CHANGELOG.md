@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A provider cannot be renamed to the name of another of your providers.**
 - **A default that cannot be used is named as such** instead of promising that the next start still uses it.
 
 - **`Checking with …` moves and counts the seconds,** and `Esc stop` returns to the key you typed.

@@ -176,7 +176,20 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         options: false,
     };
     // Another provider's name would put two look-alikes in every list.
+    let disk = resources::config(&resources::agent_dir()?, "models.json")?;
+    let taken = |typed: &str| {
+        let same = |other: &str| crate::fuzzy::squeeze(other) == crate::fuzzy::squeeze(typed);
+        disk["providers"].entries().any(|(id, provider)| {
+            let name = provider["name"].as_str();
+            // Its own name or ID stays free to it.
+            name.unwrap_or(id) != current && id != current
+                && (same(id) || name.is_some_and(same))
+        })
+    };
     let free = |typed: &str| {
+        if taken(typed) {
+            return Err("You already have a provider with that name. Pick another name.".to_owned());
+        }
         match crate::provider_names::named(typed) {
             Some(taken) if Some(taken) != crate::provider_names::named(current) => Err(format!(
                 "{} is a provider Typo already knows. Pick another name.",

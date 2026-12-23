@@ -1183,9 +1183,52 @@ function normalizeForFuzzyMatch(text) {
         .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
 }
 function countOccurrences(content, search) {
-    let count = 0;
-    for (let index = content.indexOf(search); index !== -1; index = content.indexOf(search, index + search.length)) count++;
-    return count;
+    return normalizeForFuzzyMatch(content).split(normalizeForFuzzyMatch(search)).length - 1;
+}
+// Exact match first; otherwise both sides are matched in normalized space.
+function findEditText(content, oldText) {
+    const index = content.indexOf(oldText);
+    if (index !== -1) return {index, length: oldText.length, fuzzy: false};
+    const needle = normalizeForFuzzyMatch(oldText);
+    return {index: normalizeForFuzzyMatch(content).indexOf(needle), length: needle.length, fuzzy: true};
+}
+function replaceSpans(content, replacements, offset = 0) {
+    let result = content;
+    for (let i = replacements.length - 1; i >= 0; i--) {
+        const {index, length, newText} = replacements[i];
+        result = result.slice(0, index - offset) + newText + result.slice(index - offset + length);
+    }
+    return result;
+}
+// `base` is the normalized view of `original`. Only the lines a replacement
+// touches come from `base`; every other line keeps its original bytes.
+function replacePreservingLines(original, base, replacements) {
+    const lines = (text) => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
+    const originalLines = lines(original);
+    let offset = 0;
+    const spans = lines(base).map((line) => ({start: offset, end: offset += line.length}));
+    if (originalLines.length !== spans.length) throw new Error("Cannot preserve unchanged lines because the base content has a different line count.");
+    const groups = [];
+    for (const replacement of replacements) {
+        const startLine = spans.findIndex((span) => replacement.index >= span.start && replacement.index < span.end);
+        let endLine = startLine;
+        while (endLine >= 0 && endLine < spans.length && spans[endLine].end < replacement.index + replacement.length) endLine++;
+        if (startLine < 0 || endLine >= spans.length) throw new Error("Replacement range is outside the base content.");
+        const current = groups[groups.length - 1];
+        if (current && startLine < current.endLine) {
+            current.endLine = Math.max(current.endLine, endLine + 1);
+            current.replacements.push(replacement);
+        } else groups.push({startLine, endLine: endLine + 1, replacements: [replacement]});
+    }
+    let next = 0;
+    let result = "";
+    for (const group of groups) {
+        const start = spans[group.startLine].start;
+        result += originalLines.slice(next, group.startLine).join("")
+            + replaceSpans(base.slice(start, spans[group.endLine - 1].end), group.replacements, start);
+        next = group.endLine;
+    }
+    return result + originalLines.slice(next).join("");
 }
 function applyEdits(content, edits, filePath) {
     const normalized = edits.map((edit) => ({oldText: normalizeToLF(edit.oldText), newText: normalizeToLF(edit.newText)}));
@@ -1194,18 +1237,12 @@ function applyEdits(content, edits, filePath) {
             throw new Error(normalized.length === 1 ? `oldText must not be empty in ${filePath}.` : `edits[${i}].oldText must not be empty in ${filePath}.`);
         }
     }
-    const useFuzzy = normalized.some((edit) => !content.includes(edit.oldText));
+    const useFuzzy = normalized.some((edit) => findEditText(content, edit.oldText).fuzzy);
     const replacementBase = useFuzzy ? normalizeForFuzzyMatch(content) : content;
     const matched = [];
     for (let i = 0; i < normalized.length; i++) {
         const edit = normalized[i];
-        let index = replacementBase.indexOf(edit.oldText);
-        if (index === -1 && !useFuzzy) {
-            const fuzzyBase = normalizeForFuzzyMatch(content);
-            const fuzzyEdit = normalizeForFuzzyMatch(edit.oldText);
-            index = fuzzyBase.indexOf(fuzzyEdit);
-            if (index !== -1) throw new Error(`Could not find the exact text in ${filePath}. The old text must match exactly including all whitespace and newlines.`);
-        }
+        const {index, length} = findEditText(replacementBase, edit.oldText);
         if (index === -1) {
             throw new Error(normalized.length === 1
                 ? `Could not find the exact text in ${filePath}. The old text must match exactly including all whitespace and newlines.`
@@ -1217,7 +1254,7 @@ function applyEdits(content, edits, filePath) {
                 ? `Found ${occurrences} occurrences of the text in ${filePath}. The text must be unique. Please provide more context to make it unique.`
                 : `Found ${occurrences} occurrences of edits[${i}] in ${filePath}. Each oldText must be unique. Please provide more context to make it unique.`);
         }
-        matched.push({editIndex: i, index, length: edit.oldText.length, newText: edit.newText});
+        matched.push({editIndex: i, index, length, newText: edit.newText});
     }
     matched.sort((a, b) => a.index - b.index);
     for (let i = 1; i < matched.length; i++) {
@@ -1225,11 +1262,9 @@ function applyEdits(content, edits, filePath) {
             throw new Error(`edits[${matched[i - 1].editIndex}] and edits[${matched[i].editIndex}] overlap in ${filePath}. Merge them into one edit or target disjoint regions.`);
         }
     }
-    let result = replacementBase;
-    for (let i = matched.length - 1; i >= 0; i--) {
-        const edit = matched[i];
-        result = result.slice(0, edit.index) + edit.newText + result.slice(edit.index + edit.length);
-    }
+    const result = useFuzzy
+        ? replacePreservingLines(content, replacementBase, matched)
+        : replaceSpans(replacementBase, matched);
     if (content === result) {
         throw new Error(normalized.length === 1
             ? `No changes made to ${filePath}. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.`

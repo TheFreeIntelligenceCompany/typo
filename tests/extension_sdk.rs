@@ -1,0 +1,123 @@
+//! Regressions for the SDK that JS extensions import, driven through the real binary.
+#![cfg(unix)]
+use json::JsonValue as Value;
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+
+struct Fixture {
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("typo-ext-sdk-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        fs::create_dir(dir.join("agent")).unwrap();
+        fs::create_dir(dir.join("work")).unwrap();
+        Self { dir }
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+    fn git(&self, dir: &str, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(self.path(dir))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+    /// Runs `body` as an extension command in the real binary and returns the
+    /// value it produced. `shell` runs before the binary, for resource limits.
+    fn probe(&self, shell: &str, body: &str) -> Value {
+        let out = self.path("out.json");
+        let _ = fs::remove_file(&out);
+        let script = self.write(
+            "probe.js",
+            &format!(
+                r#"import * as sdk from "@earendil-works/pi-coding-agent";
+import fs from "node:fs";
+import path from "node:path";
+export default function (pi) {{
+  pi.registerCommand("probe", {{handler: async (_args, ctx) => {{
+    const root = {root:?};
+    let result;
+    try {{ result = {{value: await (async () => {{ {body} }})()}}; }}
+    catch (error) {{ result = {{error: String(error?.message ?? error)}}; }}
+    fs.writeFileSync({out:?}, JSON.stringify(result));
+  }}}});
+}}
+"#,
+                root = self.dir.to_str().unwrap(),
+                out = out.to_str().unwrap(),
+            ),
+        );
+        let run = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("{shell}\nexec \"$@\""))
+            .arg("sh")
+            .arg(env!("CARGO_BIN_EXE_typo"))
+            .args(["--offline", "--no-session", "-ne", "-e"])
+            .arg(&script)
+            .args(["-p", "/probe"])
+            .current_dir(self.path("work"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &self.dir)
+            .env("TYPO_AGENT_DIR", self.path("agent"))
+            .env("OPENROUTER_API_KEY", "dummy")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
+            .output()
+            .unwrap();
+        let text = fs::read_to_string(&out).unwrap_or_else(|_| {
+            panic!(
+                "probe did not finish: {}",
+                String::from_utf8_lossy(&run.stderr)
+            )
+        });
+        json::parse(&text).unwrap()
+    }
+    fn value(&self, body: &str) -> Value {
+        let result = self.probe("", body);
+        assert!(result["error"].is_null(), "{}", result.dump());
+        result["value"].clone()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn a_fuzzy_edit_leaves_untouched_lines_alone() {
+    let f = Fixture::new("fuzzy-edit");
+    let file = f.write(
+        "work/notes.md",
+        "keep  \nsay \u{201c}hi\u{201d} \u{fb01} \u{bd}\nfoo \u{2014} bar\ntarget   \nsay 'yes'\nend\t\n",
+    );
+    f.value(
+        r#"const edit = sdk.createEditTool(path.join(root, "work"));
+        await edit.execute("1", {path: "notes.md", edits: [
+            {oldText: "target\n", newText: "changed\n"},
+            {oldText: "say \u2018yes\u2019", newText: "say no"},
+        ]}, undefined, undefined);"#,
+    );
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "keep  \nsay \u{201c}hi\u{201d} \u{fb01} \u{bd}\nfoo \u{2014} bar\nchanged\nsay no\nend\t\n"
+    );
+}

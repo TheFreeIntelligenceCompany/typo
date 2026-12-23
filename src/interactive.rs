@@ -3854,7 +3854,16 @@ fn write_debug_log(
     let dir = crate::resources::agent_dir()?;
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("pi-debug.log");
-    let mut out = io::BufWriter::new(std::fs::File::create(&path)?);
+    // The log holds the whole conversation: only its owner may read it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path)?;
+    // An existing file keeps its old mode unless it is changed.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let mut out = io::BufWriter::new(file);
     writeln!(
         out,
         "Debug output at {}",

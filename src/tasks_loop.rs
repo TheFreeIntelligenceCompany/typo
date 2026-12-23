@@ -501,13 +501,18 @@ pub(crate) fn goal_label(prompt: &str) -> Option<String> {
     if let Some(label) = crate::skills::skill_label(prompt) {
         return Some(label);
     }
-    goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+    goal_objective(prompt)
+        .map(|objective| format!("◆ Goal: {objective}"))
+        .or_else(|| crate::builtin_files::typed_plan(prompt))
 }
 
 /// `goal_label` for text already flattened to one line (session lists).
 pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
     if let Some(label) = crate::skills::skill_label(flat) {
         return Some(label);
+    }
+    if let Some(plan) = crate::builtin_files::typed_plan(flat) {
+        return Some(plan);
     }
     let template = GoalState::new(String::new(), 1).initial_prompt();
     let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

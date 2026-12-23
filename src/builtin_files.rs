@@ -13,6 +13,16 @@ const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
 const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
 const PLAN: &str = include_str!("builtin_prompts/plan.md");
+
+/// What was typed for a prompt the built-in `/plan` expanded to, so the transcript and
+/// session lists show that instead of the instructions.
+pub(crate) fn typed_plan(prompt: &str) -> Option<String> {
+    let body = PLAN.splitn(3, "---").nth(2)?.trim();
+    let (head, tail) = body.split_once("$ARGUMENTS")?;
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let what = flat(prompt).strip_prefix(&flat(head))?.strip_suffix(&flat(tail))?.trim().to_owned();
+    Some(format!("/plan {what}").trim_end().to_owned())
+}
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
 const MODE: u32 = 0o644;
@@ -247,5 +257,18 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+    }
+}
+
+#[cfg(test)]
+mod typed_plan_tests {
+    use super::{PLAN, typed_plan};
+
+    #[test]
+    fn an_expanded_plan_prompt_reads_as_it_was_typed() {
+        let expanded = |args: &str| PLAN.splitn(3, "---").nth(2).unwrap().trim().replace("$ARGUMENTS", args);
+        assert_eq!(typed_plan(&expanded("add a divide function")).as_deref(), Some("/plan add a divide function"));
+        assert_eq!(typed_plan(&expanded("")).as_deref(), Some("/plan"));
+        assert_eq!(typed_plan("Plan this with the user before anything is built: x"), None);
     }
 }

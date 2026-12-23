@@ -111,6 +111,19 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Inputs are text, so a number or boolean default is its written form.
+fn scalar_default(name: &str, value: &Value) -> Result<Option<String>, Error> {
+    if value.is_null() {
+        Ok(None)
+    } else if let Some(text) = value.as_str() {
+        Ok(Some(text.to_owned()))
+    } else if value.is_number() || value.is_boolean() {
+        Ok(Some(value.dump()))
+    } else {
+        Err(format!("Workflow input \"{name}\" needs a text, number or boolean default").into())
+    }
+}
+
 impl WorkflowSpec {
     pub fn from_json(val: &Value) -> Result<Self, Error> {
         if !val.is_object() {
@@ -143,7 +156,7 @@ impl WorkflowSpec {
                     inputs.push(WorkflowInput {
                         name: k.to_owned(),
                         description: v["description"].as_str().unwrap_or("").to_owned(),
-                        default: v["default"].as_str().map(str::to_owned),
+                        default: scalar_default(k, &v["default"])?,
                         required: v["required"].as_bool().unwrap_or(v["default"].is_null()),
                     });
                 } else {
@@ -164,7 +177,7 @@ impl WorkflowSpec {
                 inputs.push(WorkflowInput {
                     name: k.to_owned(),
                     description: item["description"].as_str().unwrap_or("").to_owned(),
-                    default: item["default"].as_str().map(str::to_owned),
+                    default: scalar_default(k, &item["default"])?,
                     required: item["required"]
                         .as_bool()
                         .unwrap_or(item["default"].is_null()),
@@ -1502,6 +1515,20 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_input_defaults_are_kept_as_text() {
+        for inputs in [
+            object! { n: { default: 5 }, b: { default: true } },
+            json::parse(r#"[{"name":"n","default":5},{"name":"b","default":true}]"#).unwrap(),
+        ] {
+            let spec = WorkflowSpec::from_json(&object! { name: "d", inputs: inputs, steps: [{ id: "a", prompt: "x" }] }).unwrap();
+            let resolved = resolve_inputs(&spec, &BTreeMap::new()).unwrap();
+            assert_eq!((resolved["n"].as_str(), resolved["b"].as_str()), ("5", "true"));
+        }
+        let object_default = object! { name: "d", inputs: { n: { default: {} } }, steps: [{ id: "a", prompt: "x" }] };
+        assert!(WorkflowSpec::from_json(&object_default).is_err());
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("typo-wf-{name}-{}", std::process::id()));

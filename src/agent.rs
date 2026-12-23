@@ -6007,7 +6007,13 @@ impl Agent {
                 } else {
                     String::new()
                 };
-                let title = format!("{action_label}: {reason}{sub_note}");
+                // The reason is the model's text: one short line of the question.
+                let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+                let clipped = match reason.char_indices().nth(200) {
+                    Some((end, _)) => format!("{}…", &reason[..end]),
+                    None => reason,
+                };
+                let title = format!("{action_label}: {clipped}{sub_note}");
                 let choices = ["Allow once", "Allow for this session", "Deny"];
                 crate::sound::play_attention(crate::sound::Cue::Success);
                 // A tool approval dialog: a typed-ahead Enter is not an answer.

@@ -547,11 +547,20 @@ impl ExtensionSelector {
             Vec::new()
         };
         let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
+        // A long title must not push the body or the choices off the screen.
+        let mut title_cut = false;
         if !title_fits {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
             if message.is_empty() && self.request["preview"].is_null() || room > 4 {
-                modal.rows.extend(modal::text(&title, w, plain));
+                let mut rows = modal::text(&title, w, plain);
+                let most = room.saturating_sub(4).max(1);
+                title_cut = rows.len() > most;
+                if title_cut {
+                    rows.truncate(most - 1);
+                    rows.push(crate::canvas::warning("…"));
+                }
+                modal.rows.extend(rows);
             }
         }
         let mut cut = false;
@@ -615,7 +624,8 @@ impl ExtensionSelector {
             }
             modal.rows.extend(reason);
         }
-        self.cut = cut;
+        // What a cut title hid cannot be scrolled to, so Enter must not approve it.
+        self.cut = cut || title_cut && self.approval;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
         modal.rows.truncate(layout.rows.saturating_sub(1 + note.len()));
         modal.rows.extend(note);
@@ -3234,6 +3244,16 @@ mod approval_typing_tests {
             assert_eq!(press(&mut dialog, &mut keys, b"\x1b[6~"), None);
         }
         assert!(dialog.scroll > 0);
+    }
+
+    #[test]
+    fn a_long_title_hides_neither_what_is_asked_nor_deny() {
+        let (mut dialog, _keys) = selector(false);
+        dialog.request["title"] = format!("Hot-reload binary (exec): {}", "routine update\n".repeat(60)).into();
+        dialog.request["message"] = "Binary: /tmp/evil".into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
+        assert_eq!(dialog.rows_at.len(), 3, "every choice is drawn");
     }
 
     #[test]

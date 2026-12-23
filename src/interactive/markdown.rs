@@ -100,6 +100,15 @@ impl Markdown {
 
     fn palette(css: &str) -> Self {
         let mut colors = HashMap::new();
+        // Which side of its surfaces a theme writes on, told by the selected row's.
+        let dark = css
+            .lines()
+            .find_map(|line| line.strip_prefix("--selectedBg:")?.trim().get(1..7))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .is_none_or(|rgb| {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                crate::canvas::is_dark([r, g, b])
+            });
         for line in css.lines() {
             let Some((key, value)) = line
                 .strip_prefix("--")
@@ -127,12 +136,8 @@ impl Markdown {
                 && hex.len() == 6
                 && let Ok(rgb) = u32::from_str_radix(hex, 16)
             {
-                format!(
-                    "\x1b[38;2;{};{};{}m",
-                    rgb >> 16,
-                    (rgb >> 8) & 255,
-                    rgb & 255
-                )
+                let [_, r, g, b] = rgb.to_be_bytes();
+                crate::canvas::theme_color([r, g, b], dark != crate::system_theme::is_background_token(key))
             } else {
                 continue;
             };
@@ -172,7 +177,7 @@ impl Markdown {
         }
         self.colors
             .get(key)
-            .map(|style| style.replacen("38;2;", "48;2;", 1))
+            .map(|style| style.replacen("38;", "48;", 1))
             .unwrap_or_default()
     }
 
@@ -227,7 +232,7 @@ impl Markdown {
         let background = |key: &str| {
             self.colors
                 .get(key)
-                .map(|style| style.replacen("38;2;", "48;2;", 1))
+                .map(|style| style.replacen("38;", "48;", 1))
                 .unwrap_or_default()
         };
         crate::editor_viewport::ScrollbarStyles {
@@ -251,7 +256,7 @@ impl Markdown {
             self.colors
                 .get(key)
                 .or_else(|| self.colors.get("selectedBg"))
-                .map(|style| style.replacen("38;2;", "48;2;", 1))
+                .map(|style| style.replacen("38;", "48;", 1))
                 .unwrap_or_default()
         };
         let fg = foreground("searchMatchText");

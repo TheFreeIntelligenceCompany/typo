@@ -34,11 +34,9 @@ question open; `/undo`; `/plan`; `/goal`; two agents, watching and stopping one;
 | The agents panel dropped `X stop` at 60 columns | Kept |
 
 ## Still open (all minor)
-- Planning is not marked in the footer, and the planning notice scrolls away. Plan mode is an instruction to
-  the model, not an enforced state.
+- The planning notice scrolls away. Plan mode is an instruction to the model, not an enforced state.
 - The goal step line can appear under "Goal still active", and turns are counted three ways.
 - "Start N agents?" shows `harness`, `cwd` and tool lists before the task.
-- `/undo` rows show only a time.
 - At 60 columns command descriptions in the `/` menu are lost after long argument syntax, and `/panel`
   section names are bare numbers.
 - One thing has several names: agent (`scout-1`, `1`, `sa-1`), background command/shell, `/tasks` and `/panel`.
@@ -52,3 +50,28 @@ question open; `/undo`; `/plan`; `/goal`; two agents, watching and stopping one;
   goal to a passing test, so those two endings were not walked.
 - Workflows were only looked at: `/workflow` with none saved explains little.
 - macOS and Windows.
+
+## Final round (`claude/ux-final-control`, from `ux/clear-everywhere`)
+
+| Before | After |
+|---|---|
+| A leftover `Enter` could answer a yes/no question (guard added earlier) | Checked by a test: nothing is removed and the question says why |
+| A thinking level such as `off` came back as `medium` after a restart | Remembered for that model; `Ctrl+S` still sets the default for others |
+| `/undo` rows gave a time and the message | Also how many files each restore would change |
+| Nothing in the footer while planning | `planning`, beside the permission mode, until a go-ahead or a changed file |
+| `/resume` dropped count, age and sort at 60 columns | Keeps the age |
+| 24-bit colour with `COLORTERM` unset | 256-colour palette, no pair loses contrast |
+
+Walked at 80x24 and 60x18 with the real program: `/undo` (list, confirm, restore, the list afterwards),
+`/resume` and `/panel`, and the footer through `/plan` and a go-ahead, using a made-up key for a provider
+that could not be reached. **Approvals were not walked**: no model could be installed here (model downloads
+are blocked). They are covered by the `terminal` and unit tests only.
+
+Still open: at 60 columns `/resume` shows no sort and `/panel` section names are numbers; the full date in an
+`/undo` row leaves little of the message at 60 columns; `planning` can outlast a build done only by shell
+commands or subagents, until a message such as "build it".
+
+Tests: `cargo test --locked --no-fail-fast` gives 2547 passed, 2 failed, 24 ignored, including `terminal`
+(65) and `slash_commands` (3). The two failures (`a_failed_undo_changes_nothing`, `edit_cases_match_upstream`)
+expect a read-only file to refuse a write, which it does not for root; both pass as an ordinary user. Run with
+the machine's `AWS_*`, `ANTHROPIC_*` and proxy variables unset, stdin closed, and `fd` and `rg` installed.

@@ -275,7 +275,7 @@ Code Mode turns on by itself when an MCP server uses it or a saved tool exists. 
 
 ## Terminal media (`terminal.*`, `images.*`)
 
-The interactive transcript uses [terminal image settings](terminal-image.md#settings-and-precedence) for media cards. `terminal.showImages` controls pixel previews and `terminal.imageWidthCells` sets the preferred width. Both are available in `/settings`. `terminal.images` selects `"kitty"`, `"iterm2"` or `false` to disable native image protocols. `terminal.trueColor` controls the colored half-block fallback. Use [the preview guide](GETTING_STARTED.md#in-terminal-media-preview) to try a file.
+The interactive transcript uses [terminal image settings](terminal-image.md#settings-and-precedence) for media cards. `terminal.showImages` controls pixel previews and `terminal.imageWidthCells` sets the preferred width. Both are available in `/settings`. `terminal.images` selects `"kitty"`, `"iterm2"` or `false` to disable native image protocols. `terminal.trueColor` controls the colored half-block fallback, and whether themes use 24-bit colour. Typo uses it when the terminal says it can (`COLORTERM=truecolor` or `24bit`, or a terminal it knows) and the 256-colour palette otherwise, keeping text contrast; set `terminal.trueColor` to `true` or `false` to decide yourself. Use [the preview guide](GETTING_STARTED.md#in-terminal-media-preview) to try a file.
 
 | File type | Local decoder and limits |
 | --- | --- |

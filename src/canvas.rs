@@ -137,12 +137,76 @@ pub(crate) fn is_builtin_theme(name: &str) -> bool {
     )
 }
 
-fn fg_rgb([r, g, b]: [u8; 3]) -> String {
-    format!("\x1b[38;2;{r};{g};{b}m")
+/// The escape that sets the text colour, in the 256-colour palette when the terminal has
+/// not said it shows 24-bit colour (`COLORTERM`), which could otherwise paint anything.
+pub(crate) fn fg_color(rgb: [u8; 3]) -> String {
+    color_seq(38, rgb, None)
 }
 
-fn bg_rgb([r, g, b]: [u8; 3]) -> String {
-    format!("\x1b[48;2;{r};{g};{b}m")
+/// [`fg_color`] for the background.
+pub(crate) fn bg_color(rgb: [u8; 3]) -> String {
+    color_seq(48, rgb, None)
+}
+
+/// A theme's colour, written as a text colour. Without 24-bit colour it is rounded to the
+/// lighter or the darker side: text away from what is under it and a surface away from the
+/// text on it, so no pair loses contrast.
+pub(crate) fn theme_color(rgb: [u8; 3], lighter: bool) -> String {
+    color_seq(38, rgb, Some(lighter))
+}
+
+/// Whether a theme whose surface is `rgb` puts light text on it.
+pub(crate) fn is_dark(rgb: [u8; 3]) -> bool {
+    luminance(rgb) < 0.18
+}
+
+fn color_seq(layer: u8, rgb: [u8; 3], lighter: Option<bool>) -> String {
+    if crate::terminal_image::get_capabilities().true_color {
+        let [r, g, b] = rgb;
+        format!("\x1b[{layer};2;{r};{g};{b}m")
+    } else {
+        format!("\x1b[{layer};5;{}m", palette_index(rgb, lighter))
+    }
+}
+
+/// WCAG relative luminance.
+fn luminance(rgb: [u8; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|c| {
+        let c = f64::from(c) / 255.;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The levels of the 6×6×6 cube at palette entries 16 to 231.
+const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+
+/// The nearest of palette entries 16 to 255. The first 16 are the user's own colours,
+/// so they are never chosen.
+fn palette_index(rgb: [u8; 3], lighter: Option<bool>) -> u8 {
+    let wanted = luminance(rgb);
+    (16..=255u8)
+        .filter(|&index| match lighter {
+            Some(true) => luminance(palette_rgb(index)) >= wanted,
+            Some(false) => luminance(palette_rgb(index)) <= wanted,
+            None => true,
+        })
+        .min_by_key(|&index| distance(palette_rgb(index), rgb))
+        // Black and white are both in the palette, so there is always one.
+        .unwrap_or(16)
+}
+
+fn palette_rgb(index: u8) -> [u8; 3] {
+    if index >= 232 {
+        return [8 + 10 * (index - 232); 3];
+    }
+    let cube = index - 16;
+    [cube / 36, cube / 6 % 6, cube % 6].map(|level| CUBE[usize::from(level)])
+}
+
+/// Squared distance, weighted as the eye is: green most, blue least.
+fn distance(a: [u8; 3], b: [u8; 3]) -> u32 {
+    [3, 4, 2].iter().zip(a.iter().zip(b)).map(|(weight, (&a, b))| weight * u32::from(a.abs_diff(b)).pow(2)).sum()
 }
 
 /// Resolve the effective theme name for interactive rendering.
@@ -170,7 +234,10 @@ pub(crate) fn sync_from_markdown(
     let (bg, fg) = if styled && fullscreen {
         resolved_name
             .and_then(builtin_canvas_rgb)
-            .map(|(bg, fg)| (bg_rgb(bg), fg_rgb(fg)))
+            .map(|(bg, fg)| {
+                let dark = is_dark(bg);
+                (theme_color(bg, !dark).replacen("38;", "48;", 1), theme_color(fg, dark))
+            })
             .unwrap_or_default()
     } else {
         (String::new(), String::new())
@@ -421,6 +488,16 @@ mod tests {
             let canvas = builtin_canvas_rgb(name)
                 .map_or_else(|| "#000000".to_owned(), |([r, g, b], _)| format!("#{r:02x}{g:02x}{b:02x}"));
             let selected = token("selectedBg");
+            // And again as a terminal without 24-bit colour shows them.
+            let rgb = |hex: &str| {
+                let [_, r, g, b] = u32::from_str_radix(&hex[1..], 16).unwrap().to_be_bytes();
+                [r, g, b]
+            };
+            let dark = is_dark(rgb(&canvas));
+            let near = |hex: &str, lighter: bool| {
+                let [r, g, b] = palette_rgb(palette_index(rgb(hex), Some(lighter)));
+                format!("#{r:02x}{g:02x}{b:02x}")
+            };
             for (key, needed, on_selected) in [
                 ("border", 3.0, false),
                 ("borderAccent", 3.0, false),
@@ -434,9 +511,13 @@ mod tests {
                 ("bashMode", 4.5, false),
             ] {
                 for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {
-                    let ratio = contrast(&token(key), background);
-                    if ratio < needed {
-                        low.push(format!("{name} {key} on {background}: {ratio:.2}"));
+                    for (colors, ratio) in [
+                        ("24-bit", contrast(&token(key), background)),
+                        ("256", contrast(&near(&token(key), dark), &near(background, !dark))),
+                    ] {
+                        if ratio < needed {
+                            low.push(format!("{name} {key} on {background}, {colors}: {ratio:.2}"));
+                        }
                     }
                 }
             }

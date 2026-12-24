@@ -10826,6 +10826,7 @@ impl Agent {
             let mut stream = crate::stream::Stream::default();
             let spent_out = if route_error.is_none() { self.check_spend_limit(sink).err() } else { None };
             let at_limit = spent_out.is_some();
+            let mut asked_output = 0;
             let response = if let Some(said) = spent_out {
                 self.cache_warmer.cancel("spending limit reached");
                 self.pause_goal_for_deny();
@@ -10951,6 +10952,7 @@ impl Agent {
                 let response_started = std::time::Instant::now();
                 self.publish_freepi_history();
                 crate::freepi::refresh_account(false, self.args.offline);
+                asked_output = output_limit;
                 let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
@@ -10989,6 +10991,10 @@ impl Agent {
                     assistant["stopReason"] = match reason.as_str() {
                         "stop" | "end" => "stop",
                         "length" => "length",
+                        // A reply of exactly the size asked for ran into the limit, whatever the
+                        // provider calls it. Some even complete the JSON of the call they cut off.
+                        "function_call" | "tool_calls"
+                            if asked_output > 0 && assistant["usage"]["output"].as_u64() == Some(asked_output) => "length",
                         "function_call" | "tool_calls" => "toolUse",
                         _ => {
                             assistant["errorMessage"] =

@@ -5873,7 +5873,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter(&self.permission_call_id, "saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, &sink.cancel)?)
                 } else {
                     None
                 }
@@ -6236,6 +6236,7 @@ impl Agent {
                     &choices,
                     2,
                     &|| cancel.aborted(),
+                    Some(cancel),
                 )? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {
@@ -7235,7 +7236,7 @@ impl Agent {
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
             if !std::mem::replace(&mut self.refusal_told, true) {

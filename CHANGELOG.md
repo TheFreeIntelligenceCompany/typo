@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.
+- **`Ctrl+C` in an approval stops the whole reply.** Esc still denies only that one call.
+- After `/undo back` the model is told that the undo was taken back.
 - Closing Typo, or leaving a conversation with `/new` or `/resume`, keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
 - While planning, writing through a link named like a plan asks first.
 - An agent file's `tools:` list now also limits which tools the model is told about.

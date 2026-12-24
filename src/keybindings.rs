@@ -596,6 +596,7 @@ impl Bindings {
     pub(crate) fn action_keys(&self, action: &str) -> Vec<String> {
         let defaults = NON_RESERVED
             .iter()
+            .chain(RESERVED)
             .find(|(name, _)| *name == action)
             .map(|(_, defaults)| *defaults)
             .unwrap_or(&[]);
@@ -1277,6 +1278,8 @@ mod extension_shortcut_tests {
 
     #[test]
     fn extension_shortcuts_block_multi_key_reserved_action() {
+        // An approval asks for this one: Ctrl+C stops the reply there.
+        assert!(bindings(json::object! {}).matches_action(b"\x03", "app.clear"));
         let mut keys = bindings(json::object! {"app.clear": ["ctrl+x", "ctrl+y"]});
         keys.set_shortcuts(&[shortcut("ctrl+y")]);
         assert!(!registered(&keys, "ctrl+y"));

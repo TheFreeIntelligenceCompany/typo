@@ -697,6 +697,7 @@ impl ExtensionSelector {
                 &self.term.key_label(Key::Down, "↓"),
                 &self.term.key_label(Key::Enter, "Enter"),
                 &self.term.key_label(Key::Cancel, "Esc"),
+                (self.request["canStop"] == true).then(|| self.term.key_label(Key::Interrupt, "Ctrl+C")),
                 w,
             )
         } else {
@@ -709,6 +710,10 @@ impl ExtensionSelector {
     /// is kept for the message box, and nothing stays selected.
     fn approval_key(&mut self, timeout: std::time::Duration) -> Result<Option<Key>, Error> {
         let Some((key, raw)) = self.term.recorded_key(timeout)? else { return Ok(None) };
+        // In a list Ctrl+C means the same as Esc. Here it stops the reply.
+        if key == Key::Cancel && self.request["canStop"] == true && self.term.matches_binding(&raw, "app.clear") {
+            return Ok(Some(Key::Interrupt));
+        }
         if !is_draft_key(key) {
             return Ok(Some(key));
         }
@@ -822,7 +827,7 @@ impl ExtensionSelector {
             Key::Up | Key::Text('k') => self.step(-1),
             Key::Down | Key::Text('j') => self.step(1),
             Key::Cancel | Key::Interrupt | Key::Eof => {
-                return Ok(Some(json::object! {id:id,cancelled:true}));
+                return Ok(Some(json::object! {id:id,cancelled:true,interrupted:key==Key::Interrupt}));
             }
             Key::Enter => {
                 if let Some(option) = self.options.get(self.index).filter(|s| !s.is_empty()) {
@@ -848,10 +853,12 @@ pub fn select_dialog(title: &str, options: &[&str]) -> Result<Option<String>, Er
 
 /// The approval dialog's hint: says that Esc denies, and drops whole parts when
 /// narrow (navigation first) so the safe key is never the part cut off.
-pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, width: usize) -> String {
+pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, stop: Option<&str>, width: usize) -> String {
+    let stop = stop.map(|key| format!("{key} stop the reply   ")).unwrap_or_default();
     let nav = if up == "↑" && down == "↓" { "↑↓".to_owned() } else { format!("{up}/{down}") };
     [
-        format!("{nav} move   {enter} choose   {cancel} deny"),
+        format!("{nav} move   {enter} choose   {stop}{cancel} deny"),
+        format!("{enter} choose   {stop}{cancel} deny"),
         format!("{enter} choose   {cancel} deny"),
         format!("{cancel} deny"),
     ]
@@ -868,8 +875,9 @@ pub(crate) fn approval_dialog(
     options: &[&str],
     cut_default: usize,
     stopped: &dyn Fn() -> bool,
+    reply: Option<&crate::provider::Cancellation>,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(reason), options, Some(cut_default), false, preview, Some(stopped), true)
+    select_dialog_inner(title, Some(reason), options, Some(cut_default), false, preview, Some((stopped, reply)), true)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -900,8 +908,8 @@ pub(crate) fn select_dialog_inner(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
     preview: Option<Preview>,
-    // Set for an approval: says when the call it asks about is gone.
-    approval: Option<&dyn Fn() -> bool>,
+    // Set for an approval: says when the call it asks about is gone, and what Ctrl+C stops.
+    approval: Option<(&dyn Fn() -> bool, Option<&crate::provider::Cancellation>)>,
     over_chat: bool,
 ) -> Result<Option<String>, Error> {
     let mut request = json::object! {
@@ -924,11 +932,12 @@ pub(crate) fn select_dialog_inner(
         request["previewDiff"] = preview.diff.into();
     }
     request["approval"] = approval.is_some().into();
+    request["canStop"] = approval.is_some_and(|(_, reply)| reply.is_some()).into();
     request["overChat"] = over_chat.into();
     let mut selector = ExtensionSelector::open(request)?;
     loop {
         let key = match approval {
-            Some(stopped) => {
+            Some((stopped, _)) => {
                 if stopped() {
                     return Ok(None);
                 }
@@ -946,6 +955,11 @@ pub(crate) fn select_dialog_inner(
             None => selector.next_key()?,
         };
         if let Some(reply) = selector.handle_key(key)? {
+            if reply["interrupted"] == true
+                && let Some((_, Some(running))) = approval
+            {
+                running.abort();
+            }
             return Ok(reply["value"].as_str().map(str::to_owned));
         }
     }
@@ -3305,11 +3319,12 @@ mod trust_tests {
 
     #[test]
     fn approval_hint_keeps_the_deny_key_when_narrow() {
-        let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", w);
+        let hint = |w| approval_hint("↑", "↓", "Enter", "Esc", None, w);
         assert_eq!(hint(99), "↑↓ move   Enter choose   Esc deny");
         assert_eq!(hint(39), "↑↓ move   Enter choose   Esc deny");
         assert_eq!(hint(29), "Enter choose   Esc deny");
         assert_eq!(hint(10), "Esc deny");
+        assert_eq!(approval_hint("↑", "↓", "Enter", "Esc", Some("Ctrl+C"), 99), "↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny");
     }
 
     #[test]

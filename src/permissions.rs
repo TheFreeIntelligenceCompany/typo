@@ -2374,8 +2374,9 @@ pub(crate) fn prompt_user_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    cancel: &crate::provider::Cancellation,
 ) -> Result<PromptChoice, Error> {
-    approval(None, cwd, tool_name, arguments, reason, &|| false)
+    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(cancel))
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
@@ -2388,7 +2389,7 @@ pub(crate) fn prompt_child_approval(
     reason: &str,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), cwd, tool_name, arguments, reason, stopped)
+    approval(Some(agent), cwd, tool_name, arguments, reason, stopped, None)
 }
 
 /// Questions waiting for the panel to let them through, in the order they were asked.
@@ -2443,6 +2444,8 @@ fn approval(
     arguments: &Value,
     reason: &str,
     stopped: &dyn Fn() -> bool,
+    // Ctrl+C stops this reply, for a user who has changed their mind about all of it.
+    reply: Option<&crate::provider::Cancellation>,
 ) -> Result<PromptChoice, Error> {
     use std::sync::atomic::Ordering::SeqCst;
     let question = approval_question(cwd, tool_name, arguments);
@@ -2510,7 +2513,7 @@ fn approval(
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
     crate::sound::play_attention(crate::sound::Cue::Success);
     let _asking = crate::working_indicator::Asking::start();
-    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped)? {
+    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped, reply)? {
         Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
@@ -2545,6 +2548,7 @@ fn approval(
     _arguments: &Value,
     _reason: &str,
     _stopped: &dyn Fn() -> bool,
+    _reply: Option<&crate::provider::Cancellation>,
 ) -> Result<PromptChoice, Error> {
     Ok(PromptChoice::Deny)
 }

@@ -693,16 +693,17 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         }
     ) };
     // Without this the model goes on believing its changes are still on disk.
-    let note = object! {customType: "undo", display: false, content: undo_note(&result.written, &result.removed)};
+    let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed)};
     Ok(match agent.receive_custom_message(note, &object! {}, false) {
         Ok(_) => done,
         Err(error) => format!("{done} The model was not told: {error}"),
     })
 }
 
-fn undo_note(written: &[String], removed: &[String]) -> String {
+fn undo_note(back: bool, written: &[String], removed: &[String]) -> String {
     const SHOWN: usize = 20;
-    let mut note = "The user ran /undo, which changed files on disk. What you read or wrote in them earlier may no longer be there: read them again before relying on it.".to_owned();
+    let did = if back { "/undo back, which took back an earlier /undo: the files it names are again as they were before that undo" } else { "/undo, which changed files on disk" };
+    let mut note = format!("The user ran {did}. What you read or wrote in them earlier may no longer be there: read them again before relying on it.");
     for (what, paths) in [("Restored", written), ("Removed", removed)] {
         if paths.is_empty() {
             continue;
@@ -821,7 +822,8 @@ mod undo_needs_tests {
     #[test]
     fn the_note_for_the_model_is_capped() {
         let many: Vec<String> = (0..25).map(|n| format!("f{n}")).collect();
-        let note = super::undo_note(&many, &[]);
+        let note = super::undo_note(false, &many, &[]);
+        assert!(super::undo_note(true, &many, &[]).contains("/undo back") && !note.contains("/undo back"));
         assert!(note.ends_with("f19, and 5 more"), "{note}");
         assert!(!note.contains("Removed"));
     }

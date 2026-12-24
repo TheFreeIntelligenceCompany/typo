@@ -3782,7 +3782,14 @@ impl Agent {
         if let Some(session) = self.session.as_mut() {
             session.omit_last_attempt()?;
             let entry = session.transcript.last().unwrap().clone();
+            // The session does not have what the model changed in its transcript. Without that the
+            // repetition would be another request, and TIMP would charge for it again. A failed
+            // answer is in the session only.
+            let edited = self.freehand.enabled.then(|| self.messages.clone());
             self.rebuild_session_history()?;
+            if let Some(edited) = edited {
+                self.messages = edited;
+            }
             self.publish_projection(sink)?;
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }

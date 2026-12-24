@@ -57,14 +57,15 @@ class Handler(BaseHTTPRequestHandler):
         # A question can choose the mode, for a session with several cases.
         text = json.dumps(body["messages"][-1])
         mode = next((m for m in ("cut", "hang") if f"mode {m}" in text), MODE)
-        if mode == "freehand":
-            if again or not any(m["role"] == "tool" for m in body["messages"]):
+        if mode.startswith("freehand"):
+            edited = any(m["role"] == "tool" for m in body["messages"])
+            if not edited and not list(here.glob("paid-*")) or mode == "freehand" and again:
                 path = re.search(r"stored in (.*?freehand\S*\.json)\.", json.dumps(body["messages"])).group(1)
                 call = {"index": 0, "id": "c1", "type": "function", "function": {"name": "bash",
                         "arguments": json.dumps({"command": f"sed -i.bak s/question/inquiry/ '{path}'"})}}
                 return self.stream([{"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]},
                                     {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "timp": {"actual_charge": 412}}])
-            mode = "maybe"
+            mode = "maybe" if mode == "freehand" else mode.replace("freehand", "always")
         refusals = {
             "empty": (402, "insufficient_balance", {}), "nobody": (404, "model_not_found", {}),
             "maybe": (502, "upstream_error", {"x-should-retry": "false"})}
@@ -73,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(status, {"error": {"message": "0x1 needs 500000", "type": kind}}, headers)
         paid.write_text(json.dumps(body))
         if mode == "crash" and not again: os._exit(1)
-        if mode == "drop" and not again:
+        if mode == "always drop" or (mode == "drop" and not again):
             self.close_connection = True
             return self.connection.close()
         if mode == "slow": time.sleep(4)
@@ -420,6 +421,13 @@ def freehand_does_not_send_a_changed_request_after_a_final_error():
         home.ask("--freehand")
         assert "may already be paid" in home.output, home.output[-3000:]
         assert len(home.posts()) == 2, home.output[-3000:]
+    # The same holds if the proxy may have paid and then sent nothing, or only a part.
+    for mode in ("freehand drop", "freehand cut"):
+        with Home(FAKE_TIMP=mode) as home:
+            home.ask("--freehand")
+            keys = [entry["key"] for entry in home.posts()]
+            assert len(keys) == 5 and len(set(keys)) == 2, (mode, keys)
+            assert "may already be paid" in home.output, home.output[-3000:]
 
 
 FAKE_PYTHON = '''

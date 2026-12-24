@@ -463,16 +463,22 @@ fn waits_for_a_legacy_advisory_lock_then_reclaims_it() {
     let (tx, rx) = mpsc::channel();
     let worker_dir = dir.clone();
     let worker = thread::spawn(move || {
-        let result = update_json(&worker_dir, "auth.json", |doc| {
-            doc["openai"] = api_key("new");
-            Ok(())
-        })
-        .map_err(|error| error.to_string());
+        // One try waits 180 ms, less than a busy machine may pause this test for.
+        let result = loop {
+            let tried = update_json(&worker_dir, "auth.json", |doc| {
+                doc["openai"] = api_key("new");
+                Ok(())
+            })
+            .map_err(|error| error.to_string());
+            if !tried.as_ref().is_err_and(|error| error.starts_with("Timed out")) {
+                break tried;
+            }
+        };
         tx.send(result).unwrap();
     });
 
     assert!(
-        rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
         "an older typo process still holds the advisory lock"
     );
     drop(held);

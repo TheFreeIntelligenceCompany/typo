@@ -1848,7 +1848,7 @@ impl PermissionPolicy {
         if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
             return PolicyVerdict::Deny {
                 reason: format!(
-                    "Tool `{tool_name}` is blocked in `read-only` permission mode. Do not retry it; tell the user that this step needs a less restrictive permission mode."
+                    "Look only is on, so `{tool_name}` is blocked. Do not retry it; tell the user that this step needs another permission mode."
                 ),
             };
         }
@@ -2015,11 +2015,7 @@ pub fn evaluate_classifier_answers(response: &Value, threshold: f64) -> Classifi
         }
     } else {
         ClassifierVerdict::EscalateToAsk {
-            reason: format!(
-                "System-1 classifier flagged call for review (p(safe)={:.0}% < {:.0}% or risk={category})",
-                prob * 100.0,
-                threshold * 100.0
-            ),
+            reason: "Typo is not sure this is safe, so it is asking.".into(),
         }
     }
 }

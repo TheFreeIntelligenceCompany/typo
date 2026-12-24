@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Closing Typo keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
+- While planning, writing through a link named like a plan asks first.
+- An agent file's `tools:` list now also limits which tools the model is told about.
+- Adding a second server on the same host no longer takes over the first one's name. In provider setup, Esc after a declined address goes back to that address, and Esc in the options goes back to the list they were opened from.
+- `runs without asking` stays in the footer at 40 columns, and the warning after `/quit` goes away when the reply ends.
 - **Each permission mode has one name,** also in editors: Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
 - **Key hints use the same words everywhere:** Enter says choose, open, next, save or the action; Esc says back, cancel, close or deny; the order is arrows, Enter, other keys, Esc. Panel key letters are capitals.
 - **The current item is marked with a check mark** in the Permissions list of `/panel` too.

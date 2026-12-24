@@ -735,11 +735,11 @@ impl Footer {
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         let label_width = crate::width::visible_width(label);
         let mut model_width = label_width + crate::width::visible_width(&thinking);
-        if self.planning
-            && self.unprompted
-            && unprompted + "planning ".len() + 2 + model_width > width
+        let planning = if self.planning { "planning ".len() } else { 0 };
+        if self.unprompted
+            && unprompted + planning + 2 + model_width > width
         {
-            // Both words for what Typo may do outrank the level.
+            // What Typo may do outranks the level.
             thinking.clear();
             model_width = label_width;
         }
@@ -1479,6 +1479,12 @@ mod tests {
         footer.model.as_mut().unwrap().id = "anthropic/claude-sonnet-4.5".into();
         let line = &plain(&footer, 58)[1];
         assert!(line.contains("runs without asking") && line.contains("claude-sonnet-4.5"), "{line}");
+        // The thinking level goes before the warning does.
+        footer.model.as_mut().unwrap().id = "kimi-k2.6".into();
+        let model = footer.model.as_mut().unwrap();
+        (model.reasoning, model.thinking) = (true, Some("medium".into()));
+        let line = &plain(&footer, 40)[1];
+        assert!(line.contains("runs without asking") && line.contains("kimi-k2.6"), "{line}");
     }
 
     #[test]

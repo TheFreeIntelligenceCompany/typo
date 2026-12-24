@@ -867,6 +867,7 @@ pub(crate) fn run(
     sink.hide_thinking = agent.settings.hide_thinking;
     sink.hide_thinking_live = None;
     agent.finish_rpc_run();
+    crate::editor::unpin_exit_notice();
     editor.set_turn(None);
     hooks.finish();
     // A turn that failed before it started never reports `agent_end`.
@@ -1091,11 +1092,12 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
                         crate::background_shells::manager().running_count(),
                     );
-                    if let Some(work) = work.filter(|_| !asked) {
+                    if work.is_some() && !asked {
                         asked_to_leave = true;
-                        crate::editor::pin_notice(&format!(
-                            "Exiting now stops {work}. Enter /quit again to exit, or keep working."
-                        ));
+                        // No count: it would be wrong as soon as one of them finishes.
+                        crate::editor::pin_notice(
+                            "Exiting now stops the agents and commands still running. Enter /quit again to exit, or keep working.",
+                        );
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;

@@ -1680,6 +1680,8 @@ impl Session {
                 let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
                 let said = if agent["status"] == "completed" {
                     format!(" It had finished and answered: {}", short(&agent["finalOutput"], 2000))
+                } else if agent["status"] == "failed" {
+                    format!(" It had failed: {}", short(&agent["error"], 500))
                 } else {
                     " It was stopped and did not finish.".into()
                 };
@@ -1687,7 +1689,7 @@ impl Session {
             })
             .collect();
         (!lines.is_empty()).then(|| {
-            let content = format!("Note from Typo, not written by the user: Typo was closed while these agents were working:\n{}", lines.join("\n"));
+            let content = format!("Note from Typo, not written by the user: Typo was closed before you had the results of these agents:\n{}", lines.join("\n"));
             object! {customType:"agents-stopped-note",display:false,content:content}
         })
     }

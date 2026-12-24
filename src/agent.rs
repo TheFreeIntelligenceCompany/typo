@@ -1909,16 +1909,38 @@ impl Agent {
             }
         };
         self.active_agent = next.clone();
-        self.apply_active_agent_prompt();
+        // First, so the prompt lists the tools it adds.
         self.sync_read_only_tools()?;
+        self.apply_active_agent_prompt();
         Ok(next)
     }
 
+    /// The system prompt, listing only the tools the active agent may use: a model told about
+    /// others writes calls to them as text.
+    fn base_prompt(&self) -> std::borrow::Cow<'_, str> {
+        let system = self.prompt_resources.system.as_str();
+        let old = &self.prompt_resources.system_message["sections"];
+        let Some(allowed) = self.active_agent.as_ref().and_then(|m| m.tools.as_deref()).filter(|_| old.has_key("tools")) else {
+            return system.into();
+        };
+        let definitions = hosted_skills::scoped_tools(&self.definitions, Some(allowed));
+        let names: Vec<_> = definitions.members().filter_map(|d| d["function"]["name"].as_str()).collect();
+        let mut new = old.clone();
+        system_prompt::tool_sections(&mut new, &names, &self.extensions.prompt);
+        let mut prompt = system.to_owned();
+        for part in ["tools", "rules"] {
+            if let (Some(old), Some(new)) = (old[part].as_str(), new[part].as_str()) {
+                prompt = prompt.replacen(old, new, 1);
+            }
+        }
+        prompt.into()
+    }
+
     fn apply_active_agent_prompt(&mut self) {
-        let base = self.prompt_resources.system.as_str();
+        let base = self.base_prompt();
         let next_system = if let Some(mode) = &self.active_agent {
             if mode.instructions.trim().is_empty() {
-                base.to_owned()
+                base.into_owned()
             } else if mode.replace_system_prompt {
                 format!(
                     "{}\n\nCurrent working directory: {}",
@@ -1933,7 +1955,7 @@ impl Agent {
                 )
             }
         } else {
-            base.to_owned()
+            base.into_owned()
         };
         self.estimate.replace_system(
             self.messages[0]["content"].as_str().unwrap_or_default(),
@@ -7131,7 +7153,12 @@ impl Agent {
             return Ok(Some(error.to_string()));
         }
         // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
-        let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
+        // A link named like a plan can lead to any file.
+        let through_link = || matches!(tool_name, "edit" | "write")
+            && arguments["path"].as_str().is_some_and(|path| {
+                tools::resolve_path(&self.settings.shell.cwd, path).is_ok_and(|path| path.is_symlink())
+            });
+        let build_step = (self.interactive_prompt_available && (crate::builtin_files::starts_build(tool_name, arguments) || through_link()))
             .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
             .flatten()
             // One yes covers the rest of that build.
@@ -10786,7 +10813,7 @@ impl Agent {
                         )
                     } else {
                         // Build from the immutable base system prompt so `<active_agent>` is never duplicated.
-                        let base_sys = self.prompt_resources.system.as_str();
+                        let base_sys = self.base_prompt();
                         format!(
                             "{base_sys}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
                             mode.name,
@@ -11644,6 +11671,10 @@ mod tool_guard_tests {
         allow_only(&mut plain, &["read", "grep", "ls"]);
         plain.sync_read_only_tools().unwrap();
         assert_eq!(has(&plain), ["grep", "ls"]);
+        // The prompt names those tools only.
+        let prompt = plain.base_prompt().into_owned();
+        assert!(prompt.contains("\n- read: ") && prompt.contains("\n- grep: "), "{prompt}");
+        assert!(!prompt.contains("\n- bash: ") && !prompt.contains("\n- write: "), "{prompt}");
         plain.active_agent = None;
         plain.sync_read_only_tools().unwrap();
         assert!(has(&plain).is_empty());

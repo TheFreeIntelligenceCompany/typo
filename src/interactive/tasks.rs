@@ -251,7 +251,7 @@ fn activity(r: &SubagentRecord) -> String {
             let why = first_line(&failure(r));
             // The full sentence does not fit a row, and the advice is its end.
             if why.starts_with("This model is not available") {
-                "Model not available. Use /model.".to_owned()
+                "Model not available. Use another.".to_owned()
             } else {
                 why
             }

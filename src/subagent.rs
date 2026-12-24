@@ -873,6 +873,8 @@ pub struct SubagentManager {
     search_tools: Mutex<Vec<&'static str>>,
     /// What each agent spent that a saved tool result already counts.
     billed: Mutex<HashMap<String, SubagentUsage>>,
+    /// Finished agents whose result the conversation already has.
+    told: Mutex<std::collections::HashSet<String>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -952,6 +954,7 @@ impl SubagentManager {
             role_limits: Mutex::default(),
             search_tools: Mutex::default(),
             billed: Mutex::default(),
+            told: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -1044,6 +1047,7 @@ impl SubagentManager {
             role_limits: Mutex::default(),
             search_tools: Mutex::default(),
             billed: Mutex::default(),
+            told: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -2018,10 +2022,15 @@ impl SubagentManager {
         };
         // ponytail: "same group" is "ran beside a cut-off one"; give records a group id if that ever misleads.
         let group_start = records.iter().filter(|r| !r.background && cut(r)).map(|r| r.started_at).min();
+        // A background agent's result is lost too, unless the conversation already has it.
+        let told = self.told.lock().unwrap();
         let finished = |r: &SubagentRecord| {
-            !r.background
-                && r.status == SubagentStatus::Completed
-                && group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+            r.status.is_terminal()
+                && if r.background {
+                    !told.contains(&r.id)
+                } else {
+                    group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+                }
         };
         let mut stopped = Value::new_array();
         for record in records.iter().filter(|r| cut(r) || finished(r)) {
@@ -2051,6 +2060,7 @@ impl SubagentManager {
                     self.next_id.fetch_max(number + 1, Ordering::Relaxed);
                 }
                 self.billed.lock().unwrap().insert(record.id.clone(), record.usage.clone());
+                self.told.lock().unwrap().insert(record.id.clone());
                 let mut records = self.records.lock().unwrap();
                 records.retain(|r| r.id != record.id);
                 records.push(record);
@@ -2656,6 +2666,9 @@ impl SubagentManager {
                 && !rec.handle.eq_ignore_ascii_case(t)
             {
                 continue;
+            }
+            if rec.status.is_terminal() {
+                self.told.lock().unwrap().insert(rec.id.clone());
             }
             let mut item = rec.progress_details(None);
             if let Some(out) = &rec.final_output {
@@ -4987,19 +5000,24 @@ mod tests {
         use super::*;
         let open = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-stop".into(), None).unwrap();
         let before = open();
-        for (id, status) in [("sa-1", "completed"), ("sa-2", "running")] {
+        for (id, status) in [("sa-1", "completed"), ("sa-2", "running"), ("sa-3", "failed")] {
             let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
             before.records.lock().unwrap().push(record);
         }
+        // The conversation has the first one's answer; nobody has heard of the failed one.
+        before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::new()).unwrap();
         let entry = before.stopped_at_close(None).expect("one agent was running");
         before.records.lock().unwrap().clear();
         let after = open();
         after.restore_stopped([&entry].into_iter());
         let records = after.records.lock().unwrap();
-        assert_eq!(records.len(), 1);
+        assert_eq!(records.len(), 2);
+        assert_eq!((records[1].id.as_str(), records[1].status), ("sa-3", SubagentStatus::Failed));
         assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
         assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
-        assert_eq!(after.next_id.load(Ordering::Relaxed), 3);
+        assert_eq!(after.next_id.load(Ordering::Relaxed), 4);
+        drop(records);
+        assert!(after.stopped_at_close(None).is_none(), "saved a second time");
         assert!(before.stopped_at_close(None).is_none());
     }
 

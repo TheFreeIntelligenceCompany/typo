@@ -959,6 +959,11 @@ pub(crate) fn pin_notice(text: &str) {
     pinned.push(crate::width::normalize_terminal_text(text).into_owned());
 }
 
+/// The reply this warning was about is over.
+pub(crate) fn unpin_exit_notice() {
+    PINNED.lock().unwrap().retain(|line| !line.starts_with("Exiting"));
+}
+
 /// The screen now shows another conversation or another point in it.
 pub(crate) fn unpin_notices() {
     PINNED.lock().unwrap().clear();

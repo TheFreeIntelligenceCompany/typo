@@ -165,7 +165,7 @@ with tempfile.TemporaryDirectory() as temp:
         wait("Trust this folder?", "/undo")
         time.sleep(0.5)
         send("\r", "/help commands")
-        run("/undo", "Can't undo", "run /trust")
+        run("/undo", "Nothing to undo yet", "Run /trust")
         run("/trust", "Trust this folder")
         time.sleep(0.5)
         send("\r", "Undo is on from your next message.")

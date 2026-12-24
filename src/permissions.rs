@@ -1357,7 +1357,14 @@ impl<'a> ShellCheck<'a> {
         let dir_name = self.store.dirs[0].file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let risky = |text: &str| {
             let lower = text.to_ascii_lowercase();
-            ["auth", "secr", "..", "~", ".typo", ".pi/"].iter().any(|n| lower.contains(n))
+            // Two dots name the parent folder. Three or more (JavaScript's `...nodes`) do not,
+            // except to PowerShell and Windows, which this leaves as suspicious.
+            let parent = if powershell || cfg!(windows) {
+                lower.contains("..")
+            } else {
+                lower.split(|c| c != '.').any(|dots| dots.len() == 2)
+            };
+            parent || ["auth", "secr", "~", ".typo", ".pi/"].iter().any(|n| lower.contains(n))
                 || (!dir_name.is_empty() && lower.contains(dir_name.as_str()))
         };
         match self.scan(command, powershell, cwd) {
@@ -3128,6 +3135,40 @@ mod tests {
         assert!(matches!(check.scan("cat x*", false, &work), Scan::GaveUp));
         let mut check = ShellCheck::new(&store);
         assert!(matches!(check.scan("cat x*", false, &work), Scan::Clean));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A command the checker cannot finish is refused when it names `..`, but not for the three
+    /// dots of JavaScript's spread.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_too_complex_to_check_counts_two_dots_and_not_three() {
+        let (root, agent, work) = credential_sandbox("dots");
+        let store = CredentialStore::new(&agent);
+        let run = |command: &str| {
+            let mut check = ShellCheck::new(&store);
+            check.budget = 0;
+            check.run(command, false, &work)
+        };
+        for command in [
+            "cat x* ..",
+            "cat x* ../x",
+            "cat x* a/..",
+            "cat x* \"..\"",
+            "cat x* '..'/x",
+            "p=..; cat x* $p",
+            "cat x* --dir=..",
+            "cat x* $d..",
+            "cat x* ..$d",
+            "cat x* ${d}..",
+            "cat x* ..\"$d\"",
+            "cat x* .../..",
+        ] {
+            assert_eq!(run(command), Some(TOO_COMPLEX), "{command}");
+        }
+        for command in ["cat x*; node -e 'f(...nodes)'", "cat x*; echo wait..."] {
+            assert_eq!(run(command), None, "{command}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

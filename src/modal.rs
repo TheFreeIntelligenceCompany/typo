@@ -69,6 +69,8 @@ fn footer_follows_the_rule(hint: &str) -> bool {
 /// so the next one can clear what it leaves uncovered.
 static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
+/// How many times a dialog has been drawn, so the editor can tell that one covered it.
+pub(crate) static DRAWS: AtomicUsize = AtomicUsize::new(0);
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
@@ -248,6 +250,7 @@ impl Modal {
 
     /// Draw the box in one synchronized frame.
     pub(crate) fn draw(&self, term: &mut Terminal) -> std::io::Result<()> {
+        DRAWS.fetch_add(1, Ordering::Relaxed);
         let layout = Layout::of(term);
         // Very narrow boxes squeeze the gaps to keep both keys (`Terminal::selection_hint`).
         debug_assert!(layout.width < 30 || footer_follows_the_rule(&self.hint), "footer breaks rule 1: {:?}", self.hint);

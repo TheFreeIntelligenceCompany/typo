@@ -876,6 +876,11 @@ impl Terminal {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn make_fullscreen(&mut self) {
+        self.mode = Mode::FullscreenEditor;
+    }
+
     pub fn is_fullscreen(&self) -> bool {
         self.mode == Mode::FullscreenEditor
     }

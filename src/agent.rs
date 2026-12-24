@@ -1413,6 +1413,9 @@ impl Agent {
             active_model_label,
         )?;
         subagents.set_project_files_trusted(prompt_resources.project_files_trusted);
+        if let Some(session) = &session {
+            subagents.restore_stopped(session.branch_entries());
+        }
         Self::attach_runtime_tools(
             &subagent_cfg,
             args,
@@ -7540,6 +7543,16 @@ impl Agent {
         }
         entries
     }
+    /// Typo is closing: note in the session which agents it cuts off.
+    pub(crate) fn note_agents_stopped_by_close(&mut self) {
+        if let Some(entry) = self.subagents.stopped_at_close()
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_entry(entry)
+        {
+            eprintln!("Could not save which agents were stopped: {error}");
+        }
+    }
+
     /// Save spending that no message carries: cache warming and background agents.
     pub(crate) fn publish_cache_warms(&mut self, sink: &Events) -> Result<(), Error> {
         for entry in self.drain_cache_warms() {

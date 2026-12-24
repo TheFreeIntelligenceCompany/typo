@@ -749,18 +749,26 @@ impl Viewport {
     pub fn rewind_output(&mut self, mut count: usize) {
         self.clear_live_tail();
         let mut changed = self.messages.len();
+        // Notices written below the reply are not lines of it.
+        let mut notices = Vec::new();
         while count > 0 {
             let index = self.messages.len().saturating_sub(1);
             let Some((false, last)) = self.messages.last_mut() else {
                 break;
             };
             changed = index;
-            if let Some(at) = last.rfind('\n') {
-                last.truncate(at);
+            let line = if let Some(at) = last.rfind('\n') {
+                let line = last.split_off(at + 1);
+                last.pop();
+                line
             } else {
-                self.messages.pop();
+                self.messages.pop().map(|(_, text)| text).unwrap_or_default()
+            };
+            if line.contains(crate::turn_input::LIVE_NOTE) {
+                notices.push(line);
+            } else {
+                count -= 1;
             }
-            count -= 1;
         }
         self.rows
             .truncate(self.rows.partition_point(|row| row.message < changed));
@@ -773,6 +781,10 @@ impl Viewport {
                         content,
                     }),
             );
+        }
+        if !notices.is_empty() {
+            notices.reverse();
+            self.push(false, &notices.join("\n"));
         }
         self.dirty = true;
     }

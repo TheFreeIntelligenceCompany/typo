@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `/resume` search no longer lists sessions that do not contain the typed text.
+- A narrow footer keeps "runs without asking" and says "no model" when none is connected.
+- The `/quit` warning and the compaction notice stay above the prompt until your next message, at any window size.
+- `/hotkeys` no longer splits a key name across lines.
+- Reasoning keeps its bar when the window gets narrower during a reply or an approval.
+- Per-model thinking opens on the level in effect and marks it.
+- A failed agent says why in plain words, not raw JSON.
+- A cut approval preview counts the rest in rows.
+- Esc in provider setup goes back one screen.
+- `/tree` hides cost records and markdown marks in previews.
+- `/export` prints the full path on its own line, and wrapped reply timings keep the margin.
 - **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
 - **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**

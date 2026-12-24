@@ -947,6 +947,14 @@ fn agent_esc(
     }
 }
 
+/// Warnings and notices that stay above the prompt, at any window size, until the next
+/// message is sent. Global: the renderer of a running reply adds to it too.
+static PINNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn pin_notice(text: &str) {
+    PINNED.lock().unwrap().push(crate::width::normalize_terminal_text(text).into_owned());
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1716,6 +1724,20 @@ impl Editor {
     /// displays Kimi's graphical subagent panel if background subagents are
     /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
+        let mut rows = self.turn_work_rows(width, height);
+        // Below the reply and the working line, so it does not scroll away.
+        for notice in PINNED.lock().unwrap().iter() {
+            rows.push(String::new());
+            rows.extend(
+                crate::wrap::wrap_text_with_ansi(notice, width.saturating_sub(2).max(1))
+                    .into_iter()
+                    .map(|line| format!(" {}", crate::canvas::warning(&line))),
+            );
+        }
+        rows
+    }
+
+    fn turn_work_rows(&self, width: usize, height: usize) -> Vec<String> {
         let mut rows = Vec::new();
         if let Some(todos) = &self.todos {
             let todo_guard = todos.lock().unwrap();
@@ -3497,6 +3519,9 @@ impl Editor {
                         && self.widgets.editor.is_some()
                     {
                         host.editor_event("", None)?;
+                    }
+                    if !before.is_empty() {
+                        PINNED.lock().unwrap().clear();
                     }
                     self.finish_prompt(&frame, &before)?;
                     self.add_history(&before);

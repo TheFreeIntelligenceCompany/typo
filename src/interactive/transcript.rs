@@ -15,6 +15,8 @@ pub(crate) struct Display {
     pub endpoint: Option<(String, String)>,
     /// How often a failed request is tried again, so only the last failure is shown.
     pub attempts: u32,
+    /// An editor is drawing the reply, and holds its notices above the prompt.
+    pub pins_notices: bool,
 }
 
 impl Display {
@@ -273,6 +275,17 @@ pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
         .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
 }
 
+/// An agent's failure in the words the chat uses, never raw JSON.
+pub(crate) fn agent_failure(raw: &str, model: &str, provider: &str) -> String {
+    if let Some(text) = no_tools(raw, model) {
+        text
+    } else if raw.contains("{\"") {
+        error_summary(raw, provider)
+    } else {
+        raw.to_owned()
+    }
+}
+
 /// An unreachable server leaves the message unanswered: say how to send it once more.
 fn how_to_resend(text: String) -> String {
     if !text.starts_with("Could not reach ") {
@@ -375,7 +388,9 @@ fn response_stats_line_for_width(
     if parts.is_empty() {
         return None;
     }
-    Some(theme.add_margin(&theme.paint("dim", &parts.join(" · "))))
+    // Wrapped here, so a second row keeps the margin.
+    let line = crate::wrap::wrap_text_with_ansi(&parts.join(" · "), width.saturating_sub(2).max(1));
+    Some(theme.add_margin(&theme.paint("dim", &line.join("\n"))))
 }
 
 fn format_response_duration(ms: u64) -> String {
@@ -772,7 +787,12 @@ pub(crate) fn render_subagent_card(
         )));
     }
 
-    let clean_result = super::strip_ansi_and_controls(result_text, true);
+    let mut clean_result = super::strip_ansi_and_controls(result_text, true);
+    if status == "failed" && clean_result.contains("{\"") {
+        let raw = details["error"].as_str().unwrap_or(&clean_result);
+        let model = details["model"].as_str().unwrap_or("");
+        clean_result = agent_failure(raw, model, details["provider"].as_str().unwrap_or(""));
+    }
     let tool_count = details["toolCalls"].len();
 
     if expanded && details["runs"].is_array() {
@@ -2149,6 +2169,30 @@ fn tool_result(
     images.decorate(result, None, fullscreen, width, output)
 }
 
+/// Reasoning rows carry their bar in the text, so a window narrower than the one they
+/// were wrapped for wraps them again, bar and all.
+pub(super) fn rewrap_barred(text: &str, width: usize) -> Option<String> {
+    let too_wide = |line: &str| {
+        let shown = crate::transcript_search::strip_terminal_sequences(line);
+        shown.starts_with(" │ ") && shown.matches('│').count() == 1 && crate::width::visible_width(&shown) > width
+    };
+    if !text.split('\n').any(too_wide) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        match line.split_once('│').filter(|_| too_wide(line)) {
+            Some((head, rest)) => {
+                let rest = rest.replacen(' ', "", 1);
+                let wrapped = crate::wrap::wrap_text_with_ansi(&rest, width.saturating_sub(4).max(1));
+                rows.extend(wrapped.iter().map(|row| format!("{head}│\x1b[39m {row}\x1b[0m")));
+            }
+            None => rows.push(line.to_owned()),
+        }
+    }
+    Some(rows.join("\n"))
+}
+
 /// Reasoning, set apart from the answer in every theme: a heading and a bar down its side.
 fn thinking_text(
     markdown: &super::markdown::Markdown,
@@ -2873,6 +2917,11 @@ impl Live {
         }
         if kind == "compaction_end" {
             self.finish_stream(&mut out)?;
+            // Beside an editor, the notice is held above the prompt where it stays in view.
+            if display.pins_notices && event["aborted"] != true && event["result"].is_object() {
+                crate::editor::pin_notice(&compacted_notice(&event["result"]));
+                return Ok(());
+            }
             let (role, text) = if event["aborted"] == true {
                 ("warning", "Compaction cancelled.".to_owned())
             } else if let Some(error) = event["errorMessage"].as_str() {
@@ -3717,6 +3766,17 @@ mod tests {
                 assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
             }
         }
+    }
+
+    #[test]
+    fn a_narrower_window_wraps_reasoning_behind_its_bar() {
+        let text = " │ Thinking\n │ one two three four five six seven\n plain";
+        assert!(super::rewrap_barred(text, 80).is_none());
+        let narrow = crate::interactive::strip_ansi_and_controls(&super::rewrap_barred(text, 20).unwrap(), true);
+        let lines: Vec<_> = narrow.lines().collect();
+        assert!(lines.len() > 3 && lines[..lines.len() - 1].iter().all(|line| line.starts_with(" │ ") && line.len() <= 24), "{narrow}");
+        // A table row has more than one bar and is left alone.
+        assert!(super::rewrap_barred(" │ a long cell indeed │ another long cell │", 20).is_none());
     }
 
     #[test]

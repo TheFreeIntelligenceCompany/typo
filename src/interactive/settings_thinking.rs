@@ -59,6 +59,13 @@ fn save_override(key: &str, level: Option<&str>) -> Result<Value, Error> {
     })
 }
 
+/// The level a model runs at: its own, else the default, as far as the model supports it.
+fn level_in_effect<'a>(overrides: &'a Value, choice: &ModelChoice, global_default: &str) -> &'a str {
+    overrides[&choice.key]
+        .as_str()
+        .unwrap_or_else(|| crate::thinking::clamp(&choice.model, global_default))
+}
+
 fn apply_to_session(
     agent: &mut Agent,
     sink: &Events,
@@ -178,18 +185,13 @@ fn draw_levels(
     cursor: usize,
     global_default: &str,
 ) -> Result<(), Error> {
-    let active = overrides[&choice.key].as_str();
+    let active = level_in_effect(overrides, choice, global_default);
     let layout = Layout::of(term);
     let w = layout.width;
     let mut options: Vec<String> = crate::thinking::available(&choice.model)
         .iter()
         .map(|level| {
-            // No column for the mark when nothing is marked.
-            let check = match active {
-                Some(active) if active == *level => "✓ ",
-                Some(_) => "  ",
-                None => "",
-            };
+            let check = if active == *level { "✓ " } else { "  " };
             format!("{check}{:<8} {}", level, crate::thinking::description(level))
         })
         .collect();
@@ -314,13 +316,10 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                 Key::Enter => {
                     if let Some((index, choice)) = visible.get(cursor) {
                         selected = Some(*index);
-                        let active = overrides[&choice.key].as_str();
-                        level_cursor = active
-                            .and_then(|level| {
-                                crate::thinking::available(&choice.model)
-                                    .iter()
-                                    .position(|candidate| *candidate == level)
-                            })
+                        let active = level_in_effect(&overrides, choice, &global_default);
+                        level_cursor = crate::thinking::available(&choice.model)
+                            .iter()
+                            .position(|candidate| *candidate == active)
                             .unwrap_or(0);
                         step = 1;
                     }

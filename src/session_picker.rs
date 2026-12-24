@@ -1387,9 +1387,18 @@ fn model_picker_rows(
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
         // A match in the id, which every row shows, comes before one only in the name.
-        (!in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        (!asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
+}
+
+/// "claude" finds the models of the user's own subscription first, not below every paid one.
+fn asks_for_claude_code(query: &Query, item: &ModelPickerItem) -> bool {
+    let Query::Words(words) = query else { return false };
+    let name = format!("{} {}", item.provider_key, item.model_id);
+    item.provider_key == crate::claude_code::PROVIDER
+        && words.iter().any(|(_, word)| word.starts_with("claude"))
+        && words.iter().all(|(_, word)| name.contains(word.as_str()))
 }
 
 /// Whether every typed word stands in the model's id as typed.
@@ -3062,6 +3071,14 @@ mod tests {
             &Query::parse_filter("anthropic"),
         );
         assert!(other.is_empty());
+    }
+
+    #[test]
+    fn asking_for_claude_shows_the_subscription_before_paid_models() {
+        let items = [model("anthropic", "Anthropic", "claude-opus-5", "Opus 5"), model("claude-code", "Claude Code", "opus", "Claude Code Opus")];
+        let first = |query: &str| model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query(query))[0].0;
+        assert_eq!((first("claude"), first("claude opus")), (1, 1));
+        assert_eq!(first("opus-5"), 0);
     }
 
     #[test]

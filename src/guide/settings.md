@@ -10,7 +10,7 @@ Change a setting:
 The user can see and change every user-facing setting in `/settings`. Do not edit `auth.json` or `secrets.json`: they hold credentials (use `typo guide secrets`).
 
 Common keys:
-- `defaultProvider`, `defaultModel`, `defaultThinkingLevel`: the model to start with (`/model` changes it for the session).
+- `defaultProvider`, `defaultModel`, `defaultThinkingLevel`: the model to start with (`/model` changes it for the session). `claude-code/opus` and the other `claude-code` models use an installed Claude Code on the user's Claude subscription, with Typo's own prompt, tools and permissions; they need `claude auth login` once.
 - `defaultTools`: tools on at start. `["+grep", "-write"]` adds or removes from the defaults and keeps the subagent tools (removing one, such as `"-subagent"`, turns them all off). A plain list replaces the defaults, subagent tools included.
 - `permissionMode`: `unrestricted`, `ask`, `auto` or `read-only` (`typo guide permissions`).
 - `sessionSpendLimit`: a number of dollars, or absent for no limit (the default). Typo pauses and asks once a session has spent that much on models billed per token. `--spend-limit 5` or `--spend-limit off` sets it for one run.

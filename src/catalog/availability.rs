@@ -49,6 +49,9 @@ pub(super) fn provider_auth(
     registry: &ProviderRegistrations,
     cancel: &Cancellation,
 ) -> Result<bool, Error> {
+    if provider == crate::claude_code::PROVIDER {
+        return Ok(super::has_credentials(provider, cfg, record, false));
+    }
     let runtime = registry.api_key(provider).is_some();
     // A runtime API key replaces the whole stored credential for this provider.
     let record = if runtime { &Value::Null } else { record };

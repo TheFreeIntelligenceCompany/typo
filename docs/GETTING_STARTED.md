@@ -73,13 +73,33 @@ Typo tries every key with the provider before saving it, and a rejected key brin
 
 `/provider` lists your providers. Pick one to choose a model, reload its model list, replace its key, add more keys, open **Provider options** (name, address, API format), or remove it. A corrected address keeps the provider's API format unless the address names another one, such as `…/v1/messages`. If the new address is another server, or changes from `https` to `http`, Typo asks before it sends your saved key, or the custom `headers` set for it in `models.json`, there. `/provider key fireworks`, `/provider models fireworks` and `/provider remove fireworks` go straight there. In `/model`, type to search the selected provider and use the left and right arrows to switch providers.
 
-For Claude, `/login claude` asks whether to use an Anthropic API key, to chat with Claude, or your Claude subscription. A subscription cannot power Typo's own chat: it lets a model you have connected hand tasks to Claude Code.
+For Claude, `/login claude` asks whether to use an Anthropic API key or your [Claude subscription](#chat-with-claude-on-your-subscription).
 
 Pasting into a searchable list adds the text to its search with line breaks removed. A paste never selects or changes anything by itself.
 
 For account sign-in, use `/login codex` or `/login chatgpt`. **Tab** copies the full browser link. Leave Typo open while you finish in the browser. For ChatGPT, if the browser cannot return to Typo, paste the entire address from the browser's final redirect and press **Enter**. A blank or invalid entry keeps the prompt open. **Esc** cancels it.
 
 See [Provider setup and credential storage](CONFIGURATION.md#provider-setup-and-credential-storage) for API formats, offline setup and key storage.
+
+### Chat with Claude on your subscription
+
+Install [Claude Code](https://code.claude.com) and sign in once:
+
+```sh
+npm i -g @anthropic-ai/claude-code
+```
+
+```sh
+claude auth login
+```
+
+Then choose a Claude Code model in `/model`, or start with it:
+
+```sh
+typo --model claude-code/opus
+```
+
+Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
 
 ## 3. Configure a Model Provider via CLI / Environment
 
@@ -103,7 +123,7 @@ typo --list-models
 typo auth check --provider openai --json
 ```
 
-For interactive subscription/OAuth sign-in (OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`. Anthropic takes an API key (`/login anthropic`). Claude subscriptions work through [Claude Code](#7-use-external-official-harnesses--multi-model-reviews): run `claude auth login`, then ask Typo to spawn a claude subagent.
+For interactive subscription/OAuth sign-in (OpenAI ChatGPT/Codex, GitHub Copilot, Kimi, OpenRouter, Meta, xAI, Radius), start `typo` and run `/login`. Anthropic takes an API key (`/login anthropic`). Claude subscriptions work through [Claude Code](#chat-with-claude-on-your-subscription): run `claude auth login`, then choose a Claude Code model with `/model`.
 
 In Typo, `/login` → FreePi shows the sign-in link, the code to confirm and how long it has waited. **Tab** copies the link, which is also clickable, and you can select it with the mouse. Esc or Ctrl+C cancels the wait. After signing in, if the active model belongs to another provider and was picked automatically (a saved default or an env key such as a stale `ANTHROPIC_API_KEY`), Typo asks the same privacy question as `/model` (continue on FreePi, start fresh, or cancel) and then switches to FreePi's default model. A default you already have stays; FreePi becomes `defaultProvider`/`defaultModel` only when you had none. A model chosen with `--model`, `--provider` or `--models` is kept. Signing into a personal provider while FreePi is active selects its available default model unless the command line pinned a model.
 

@@ -1213,6 +1213,8 @@ fn complete_inner(
             params["betas"] = betas.into();
         }
         params
+    } else if model["api"] == crate::claude_code::PROVIDER {
+        crate::claude_code::request(connection, messages, definitions, options)?
     } else {
         if model["compat"]["supportsOpenAIGrammarTools"] == true {
             let history = messages[0]["_chatGrammarTools"].members();
@@ -1272,6 +1274,10 @@ fn complete_inner(
             || (request["contents"].is_array() && request["contents"].is_empty()))
     {
         return Err("contents are required".into());
+    }
+    if model["api"] == crate::claude_code::PROVIDER {
+        let host = stream.claude.clone();
+        return crate::claude_code::complete(connection, &request, host, options.message_start, stream, sink);
     }
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));

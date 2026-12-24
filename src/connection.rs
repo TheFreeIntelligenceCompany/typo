@@ -323,7 +323,7 @@ pub(crate) enum StoredKind {
 }
 
 /// Shown wherever a Claude subscription sign-in or token is asked for or found.
-pub(crate) const CLAUDE_SUBSCRIPTION_HELP: &str = "Claude subscriptions work through Claude Code. Run `claude auth login` in a terminal, then ask Typo to spawn a claude subagent. For an Anthropic API key, use /login anthropic.";
+pub(crate) const CLAUDE_SUBSCRIPTION_HELP: &str = "Claude subscriptions work through Claude Code. Install it, run `claude auth login` in a terminal, then choose a Claude Code model with /model. For an Anthropic API key, use /login anthropic.";
 
 /// A Claude subscription access token, which Typo never sends.
 pub(crate) fn is_claude_subscription_token(token: &str) -> bool {
@@ -844,6 +844,7 @@ impl Connection {
             && virtual_model.is_none()
         {
             return Err(match source {
+                _ if provider == crate::claude_code::PROVIDER => crate::claude_code::NOT_INSTALLED.to_owned(),
                 ModelSource::RegistryCall => format!("Unknown provider: {provider}"),
                 _ => format!("Unknown provider {provider}"),
             }
@@ -870,7 +871,7 @@ impl Connection {
                     })
             })
             .or_else(|| extensions.api_key(provider));
-        let (key_spec, key_source) = if api == "pi-virtual" {
+        let (key_spec, key_source) = if matches!(api, "pi-virtual" | crate::claude_code::PROVIDER) {
             (String::new(), KeySource::Literal)
         } else if key.is_none()
             && sdk_options.is_some_and(|options| sdk_auth_header(api, &options["headers"]))
@@ -903,7 +904,7 @@ impl Connection {
         let native = registrations[provider]["native"] == true;
         let scripted = registrations[provider]["streamSimple"] == true
             && registrations[provider]["api"] == api;
-        let url = if api == "pi-virtual" {
+        let url = if matches!(api, "pi-virtual" | crate::claude_code::PROVIDER) {
             String::new()
         } else if scripted {
             entry["baseUrl"]
@@ -1147,6 +1148,7 @@ impl Connection {
             && self.key.is_empty()
             && !matches!(self.key_source, KeySource::HeaderOnly)
             && self.descriptor["api"] != "pi-virtual"
+            && self.descriptor["api"] != crate::claude_code::PROVIDER
             && self.descriptor["api"] != "llama-cpp-classify"
             && self.oauth.is_none()
             && self.vertex_credentials.is_none()

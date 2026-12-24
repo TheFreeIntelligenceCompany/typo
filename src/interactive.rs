@@ -369,7 +369,9 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
 }
 
 fn has_models(agent: &Agent) -> bool {
-    crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
+    // An installed Claude Code is not a provider the user connected.
+    crate::catalog::available(&agent.prompt_resources.providers)
+        .is_ok_and(|models| models.iter().any(|m| m["provider"] != crate::claude_code::PROVIDER))
 }
 
 /// Give command output the transcript's one-column margin and wrap long plain lines
@@ -1326,7 +1328,7 @@ fn toggle_free_mode(
                     .iter()
                     .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
             })
-            .or_else(|| non_freepi.first())
+            .or_else(|| non_freepi.iter().find(|m| m["provider"] != crate::claude_code::PROVIDER))
             .ok_or("No non-FreePi model available")?;
         for event in agent.switch_model(chosen, None, "set")? {
             agent.session_event(event, sink)?;
@@ -1518,7 +1520,12 @@ fn select_model(
                 let default_tag = if is_default(m) { " · default" } else { "" };
                 let picker_id = crate::freepi::catalog::picker_id(provider, id);
                 let model_id = picker_id.to_lowercase();
-                let search_name = name.to_lowercase();
+                let search_name = if provider == crate::claude_code::PROVIDER {
+                    // Its ids are as short as "opus".
+                    format!("{provider_label} {name}").to_lowercase()
+                } else {
+                    name.to_lowercase()
+                };
                 let (display_id, display_name) = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
                     (format!("🔒 {id} · Private TEE{default_tag}"), String::new())
                 } else if is_free_provider {
@@ -1549,7 +1556,11 @@ fn select_model(
                     display_id,
                     display_name,
                     // FreePi says what a model costs in credits, in its badge.
-                    price: if is_free_provider { String::new() } else { crate::session_picker::price_label(id, &m["cost"]) },
+                    price: if is_free_provider {
+                        String::new()
+                    } else if provider == crate::claude_code::PROVIDER {
+                        "your subscription".to_owned()
+                    } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                 }
             })
@@ -6044,6 +6055,7 @@ pub fn run(
                             );
                             #[cfg(any(unix, windows))]
                             drop(editor);
+                            agent.close_claude();
                             crate::hot_reload::exec_replace(
                                 &target_bin,
                                 &reexec_args,
@@ -6611,6 +6623,7 @@ pub fn run(
                     );
                     #[cfg(any(unix, windows))]
                     drop(editor);
+                    agent.close_claude();
                     crate::hot_reload::exec_replace(&target_bin, &reexec_args, &handoff_path)?;
                     return Ok(());
                 }

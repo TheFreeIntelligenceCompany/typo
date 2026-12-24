@@ -172,6 +172,7 @@ impl ProviderRegistrations {
         crate::radius_catalog::restore(dir, &cache, &mut config)?;
         crate::freepi::catalog::restore(dir, &cache, &mut config)?;
         crate::timp::restore(dir, &cache, &mut config)?;
+        crate::claude_code::restore(dir, &mut config);
         let registrations = self.entries.read().unwrap().clone();
         if self.llama && !registrations.has_key(crate::llama::ID) {
             crate::llama::restore(dir, &cache, &mut config)?;
@@ -473,6 +474,8 @@ pub fn startup_default(
             .iter()
             .find(|m| m["provider"] == provider && m["id"] == id)
     };
+    // The user's Claude Code starts only when they chose it by name, never in place of another.
+    let automatic = || models.iter().find(|m| m["provider"] != crate::claude_code::PROVIDER);
     let selected = provider.zip(id)
         .and_then(|(p, id)| find((p, id)).or_else(|| {
             if p != crate::freepi::PROVIDER_ID { return None; }
@@ -489,7 +492,7 @@ pub fn startup_default(
                 })
             })
         })
-        .or_else(|| models.first())?;
+        .or_else(automatic)?;
     Some((selected["provider"].to_string(), selected["id"].to_string()))
 }
 /// Append a request path to a provider address. Addresses are often saved with the version
@@ -625,6 +628,10 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
     }
     if p == crate::timp::ID && crate::timp::is_configured() {
         return true;
+    }
+    // It is only configured while the program is installed; Claude Code signs itself in.
+    if p == crate::claude_code::PROVIDER {
+        return cfg["api"] == crate::claude_code::PROVIDER;
     }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)
@@ -1149,6 +1156,7 @@ fn supported_api(api: &str) -> bool {
             | "mistral-conversations"
             | "google-generative-ai"
             | "google-vertex"
+            | crate::claude_code::PROVIDER
     )
 }
 
@@ -1826,8 +1834,8 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         rows.push([
             p,
             id,
-            quantity(m["contextWindow"].as_u64().unwrap_or(0)),
-            quantity(m["maxTokens"].as_u64().unwrap_or(0)),
+            m["contextWindow"].as_u64().filter(|n| *n > 0).map_or("-".to_owned(), quantity),
+            m["maxTokens"].as_u64().filter(|n| *n > 0).map_or("-".to_owned(), quantity),
             if m["reasoning"] == true { "yes" } else { "no" }.into(),
             if m["input"].members().any(|v| v == "image") {
                 "yes"

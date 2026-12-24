@@ -652,7 +652,7 @@ pub fn resolve_summary_connection(
     }
 
     // Fall back only to the active provider's current model.
-    if let Some((prov, model)) = fallback_current.filter(|(p, _)| *p == preferred)
+    if let Some((prov, model)) = fallback_current.filter(|(p, _)| *p == preferred && *p != crate::claude_code::PROVIDER)
         && let Ok(conn) = Connection::load(prov, model, None, providers)
     {
         return Some((conn, format!("{prov}/{model}")));

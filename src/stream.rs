@@ -76,6 +76,8 @@ pub struct Stream {
     pub scripted: Option<Value>,
     pub(super) responses: crate::responses::Response,
     pub(crate) anthropic: crate::anthropic::Response,
+    /// The session's Claude Code, for the replies of the session itself.
+    pub(crate) claude: Option<crate::claude_code::Shared>,
     pub(super) bedrock: crate::bedrock::stream::Response,
     mistral: crate::mistral::Response,
     google: crate::google::Response,
@@ -667,7 +669,7 @@ impl Stream {
             restore_message(shield.as_ref(), message);
             return;
         }
-        if model["api"] == "anthropic-messages" {
+        if matches!(model["api"].as_str(), Some("anthropic-messages" | crate::claude_code::PROVIDER)) {
             self.anthropic.apply(message, model);
             restore_message(shield.as_ref(), message);
             return;
@@ -721,7 +723,7 @@ impl Stream {
         }
     }
 
-    fn publish_updates(
+    pub(crate) fn publish_updates(
         &self,
         model: &Value,
         events: &Events,
@@ -734,7 +736,7 @@ impl Stream {
                     .apply_partial(partial, model, failure);
                 return;
             }
-            if model["api"] == "anthropic-messages" {
+            if matches!(model["api"].as_str(), Some("anthropic-messages" | crate::claude_code::PROVIDER)) {
                 self.anthropic.apply_partial(partial, model);
                 return;
             }

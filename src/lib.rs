@@ -47,6 +47,7 @@ mod cache_warmer;
 mod canvas;
 mod crew;
 mod catalog;
+mod claude_code;
 mod chat_reasoning;
 mod chatgpt_oauth;
 mod classifier;
@@ -839,6 +840,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         let signal = terminal::process_signal();
         if signal != 0 {
             background_shells::manager().stop_all_reporting();
+            agent.close_claude();
             std::process::exit(128 + signal);
         }
     }
@@ -1724,6 +1726,12 @@ pub fn describe_cli() -> JsonValue {
         "harnessTools": harness_tools,
         "freepiTools": JsonValue::Array(freepi::tools::definitions().into_iter()
             .map(|d| d["function"].clone()).collect()),
+        "claudeCodeModels": {
+            "provider": "claude-code",
+            "example": "claude-code/opus",
+            "requires": "Claude Code installed and signed in with `claude auth login`",
+            "startsWhen": "a claude-code model was chosen and a message is sent; never picked automatically"
+        },
         "harnesses": {
             "builtins": [
                 { "id": "claude", "displayName": "Claude Code", "protocol": "claude-stream-json", "command": "claude" },

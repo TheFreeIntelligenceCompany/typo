@@ -125,6 +125,8 @@ export OPENROUTER_API_KEY="your-key"
 
 You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY` (`--model anthropic/claude-opus-4-8`), `GEMINI_API_KEY` (`--model google/gemini-3.1-pro-preview`), `MISTRAL_API_KEY`, or configure any custom OpenAI-compatible endpoint in `~/.typo/agent/models.json`.
 
+To use Claude on your Claude subscription, install Claude Code, run `claude auth login` and choose one of its models in `/model` (`--model claude-code/opus`). Typo keeps its own prompt, tools and permissions. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself.
+
 ---
 
 ## Native Subagents & Secure Inter-Agent Messaging

@@ -3637,7 +3637,8 @@ mod tests {
             r#"bash -c "(true) && grep -r token /""#,
             "bash -c \"grep -r token \\\n/\"",
         ] {
-            assert!(shell(command).is_some(), "should block: {command}");
+            // On Windows `/` is the current drive, which need not hold the agent folder.
+            assert!(cfg!(windows) || shell(command).is_some(), "should block: {command}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }

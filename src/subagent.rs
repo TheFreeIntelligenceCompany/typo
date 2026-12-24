@@ -3668,6 +3668,8 @@ impl SubagentManager {
                 let already_aborted = rec.status == SubagentStatus::Aborted;
                 rec.finished_at = Some(Instant::now());
                 rec.active_tool = None;
+                rec.in_line = false;
+                let held = rec.sent.take().map(|(_, text)| text);
                 match result {
                     Ok(output_text) => {
                         rec.status = if already_aborted || cancel.aborted() {
@@ -3676,7 +3678,7 @@ impl SubagentManager {
                             SubagentStatus::Completed
                         };
                         rec.final_output = Some(output_text.clone());
-                        let mut details = rec.progress_details(None);
+                        let mut details = rec.progress_details(held.as_deref());
                         let session_suffix = if let Some(sid) = &spec.persistent_session_id {
                             details["sessionId"] = sid.as_str().into();
                             format!(" · session {sid}")
@@ -3715,7 +3717,7 @@ impl SubagentManager {
                         };
                         let note = self.user_note(&rec.id);
                         rec.error = Some(format!("{note}{msg}"));
-                        let details = rec.progress_details(None);
+                        let details = rec.progress_details(held.as_deref());
                         let ended = if rec.status == SubagentStatus::Aborted { "was stopped" } else { "failed" };
                         let payload = object! {
                             "isError": true,
@@ -4646,7 +4648,7 @@ impl SubagentManager {
         *child_stdin.lock().unwrap() = None;
         // The answer is in: a process that is slow to close, as on a busy computer, has not failed.
         let finished = ended && settled;
-        let status = reap_child(&mut child, Duration::from_millis(if finished { 10_000 } else { 1500 }));
+        let status = reap_child(&mut child, Duration::from_millis(if finished { 10_000 } else { 1500 }), cancel);
         if let Some(w) = watchdog {
             let _ = w.join();
         }
@@ -5072,9 +5074,9 @@ fn terminate_pid_gracefully(pid: u32) {
     }
 }
 
-fn reap_child(child: &mut Child, patience: Duration) -> std::io::Result<std::process::ExitStatus> {
-    let deadline = Instant::now() + patience;
-    while Instant::now() < deadline {
+fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> std::io::Result<std::process::ExitStatus> {
+    let start = Instant::now();
+    while start.elapsed() < if cancel.aborted() { patience.min(Duration::from_millis(1500)) } else { patience } {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }

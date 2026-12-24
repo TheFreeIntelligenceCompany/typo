@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A `settings.json` that cannot be read no longer turns `read-only` or `ask` into `unrestricted`.** The same goes for a `permissionMode` that is not text. Typo asks before every change until the file is fixed, and says which file. `--permission-mode` still decides for a run.
+- **`/undo` puts files back byte for byte where Git converts them,** such as CRLF line endings. A file you may not read, or a folder that became a link, is left alone and named instead of stopping undo.
+- **The question before a write or edit shows where a link leads:** `notes.txt → /real/path`.
+- **`write` to a named pipe that nobody reads fails at once** instead of freezing Typo.
+- **`edit` refuses files larger than 100 MiB** instead of reading them into memory.
 - **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
 - **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
 - **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.

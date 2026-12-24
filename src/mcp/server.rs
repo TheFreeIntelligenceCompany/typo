@@ -298,6 +298,8 @@ impl McpServerState {
         );
         if let Some(m) = cfg.permission_override {
             policy.mode = m;
+        } else if let Some(said) = policy.ask_if_settings_unreadable(&agent_dir, &cfg.cwd, resources.trusted) {
+            eprintln!("{said}");
         }
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();

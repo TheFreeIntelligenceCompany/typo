@@ -26,7 +26,7 @@ Other tools appear when their feature is on:
 - `codemode` runs a JavaScript script that calls other tools. It is on when an MCP server uses it, when a saved tool exists, or with `"defaultTools": ["+codemode"]`. A script saves a reusable function with `saveTool({name, description, inputs, run, example, scope})`: `project` goes to `.pi/codemode/`, `global` to `~/.typo/agent/codemode/` after the user approves. Later scripts find it with `searchTools()` and call `tools.<name>(args)`. `/codemode [list|show|global|delete]` manages them.
 
 File tools:
-- `edit` works on UTF-8 text only; it refuses other files and leaves them untouched.
+- `edit` works on UTF-8 text up to 100 MiB; it refuses other files and leaves them untouched.
 - `read`, `edit` and `grep` refuse pipes and devices (`/dev/null` reads as empty).
 
 Modes and background shells:

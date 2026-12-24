@@ -266,12 +266,29 @@ pub(crate) fn execute_prepared(
             }
             // Readable when it can be, so a failed overwrite can put the old content back.
             // Not for a pipe: opening one for reading too would hide that nobody reads it.
+            #[cfg(unix)]
+            let pipe = fs::metadata(&path).is_ok_and(|m| {
+                use std::os::unix::fs::FileTypeExt as _;
+                m.file_type().is_fifo()
+            });
             let open = |read: bool| {
-                fs::OpenOptions::new().create(true).write(true).read(read).truncate(false).open(&path)
+                let mut options = fs::OpenOptions::new();
+                options.create(true).write(true).read(read).truncate(false);
+                // A pipe nobody reads would otherwise hold the open for ever, past Esc.
+                #[cfg(unix)]
+                if pipe {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+                }
+                options.open(&path)
             };
             let mut file = open(fs::metadata(&path).is_ok_and(|m| m.is_file()))
                 .or_else(|_| open(false))
                 .map_err(|error| {
+                    #[cfg(unix)]
+                    if pipe && error.raw_os_error() == Some(rustix::io::Errno::NXIO.raw_os_error()) {
+                        return format!("Could not write {name}: it is a named pipe and nothing is reading it. Start the reader first, or write to a regular file.").into();
+                    }
                     let error = if path.is_dir() && error.kind() == io::ErrorKind::PermissionDenied
                     {
                         io::ErrorKind::IsADirectory.into()
@@ -280,6 +297,12 @@ pub(crate) fn execute_prepared(
                     };
                     fs_error(error, "open", Some(&path))
                 })?;
+            // With a reader there, writing waits for it as before.
+            #[cfg(unix)]
+            if pipe {
+                let flags = rustix::fs::fcntl_getfl(&file)?;
+                rustix::fs::fcntl_setfl(&file, flags - rustix::fs::OFlags::NONBLOCK)?;
+            }
             #[cfg(windows)]
             let regular =
                 winapi_util::file::typ(winapi_util::HandleRef::from_file(&file))?.is_disk();
@@ -309,6 +332,47 @@ pub(crate) fn execute_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn write_to_a_named_pipe_nobody_reads_fails_at_once_and_a_slow_reader_gets_it_all() {
+        use std::io::Read;
+
+        let dir = std::env::temp_dir().join(format!("typo-write-pipe-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("stream");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let mut settings = crate::shell::Settings::default();
+        settings.cwd.clone_from(&dir);
+        let write = |content: &str| {
+            execute(
+                "write",
+                object! {path:"stream",content:content},
+                &crate::provider::Cancellation::default(),
+                &JsonValue::Null,
+                false,
+                &settings,
+            )
+        };
+        let error = write("x").unwrap_err().to_string();
+        assert!(error.contains("nothing is reading it"), "{error}");
+        // Far more than a pipe holds, so the write has to wait for the reader.
+        let reader = fs::File::from(
+            rustix::fs::open(&fifo, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, rustix::fs::Mode::empty()).unwrap(),
+        );
+        rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::empty()).unwrap();
+        let big = "a".repeat(1 << 20);
+        let read = std::thread::scope(|scope| {
+            let done = scope.spawn(|| write(&big).map(drop).map_err(|e| e.to_string()));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut received = Vec::new();
+            (&reader).read_to_end(&mut received).unwrap();
+            done.join().unwrap().unwrap();
+            received.len()
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read, big.len());
+    }
 
     #[cfg(unix)]
     #[test]

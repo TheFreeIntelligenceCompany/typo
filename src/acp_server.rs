@@ -643,7 +643,7 @@ fn turn_snapshot(session_id: &str, agent: &Agent) -> (Value, Option<String>) {
 }
 
 fn session_title(agent: &Agent) -> Option<String> {
-    agent.session.as_ref()?.name().map(str::to_owned)
+    agent.session.as_ref()?.title()
 }
 
 /// Read the next line into `line`, replacing invalid UTF-8 instead of failing:

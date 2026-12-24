@@ -388,6 +388,22 @@ pub(crate) fn swap_message(message: &str) -> String {
     let (lock, _) = &*INDICATOR;
     std::mem::replace(&mut lock.lock().unwrap().message, message.to_owned())
 }
+/// Says that a request waits for its turn, until dropped.
+pub(crate) struct WaitingInLine(String);
+impl WaitingInLine {
+    pub(crate) fn start() -> Self {
+        Self(swap_message("Waiting for a free request slot"))
+    }
+    pub(crate) fn ahead(&self, ahead: usize) {
+        let more = if ahead == 0 { String::new() } else { format!(" ({ahead} ahead)") };
+        swap_message(&format!("Waiting for a free request slot{more}"));
+    }
+}
+impl Drop for WaitingInLine {
+    fn drop(&mut self) {
+        swap_message(&self.0);
+    }
+}
 /// The label and whether the line showed, from before an automatic compaction.
 static BEFORE_COMPACTING: Mutex<Option<(String, bool)>> = Mutex::new(None);
 

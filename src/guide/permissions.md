@@ -10,7 +10,7 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 
 If `settings.json` cannot be read, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given.
 
-In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`).
+In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`). "Allow all file changes until you exit" also covers agents started after you choose it; agents already running keep asking.
 
 `permissions.json` can hold `allow`, `ask` and `deny` rules. A project's `.pi/permissions.json` can only tighten what the global file allows.
 

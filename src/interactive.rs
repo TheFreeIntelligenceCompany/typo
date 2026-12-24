@@ -541,14 +541,21 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     let report = info.report;
     let mut cost = String::new();
     if info.cost_first || info.cost > 0. || report.misses > 0 {
-        writeln!(cost, "\nCost\nTotal: {}", crate::usage::money(info.cost)).unwrap();
+        // Nothing recorded for a model with no known price is not the same as nothing spent.
+        let unpriced = |row: &crate::usage::ModelUsage| row.cost == 0. && row.tokens > 0 && crate::footer::price_unknown(&row.name);
+        let total = match report.models.iter().filter(|row| unpriced(row)).count() {
+            0 => crate::usage::money(info.cost),
+            _ if info.cost == 0. => "price not known".to_owned(),
+            _ => format!("{}, not counting models whose price is not known", crate::usage::money(info.cost)),
+        };
+        writeln!(cost, "\nCost\nTotal: {total}").unwrap();
         if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
             for row in &report.models {
                 writeln!(
                     cost,
                     "  {}: {} ({} tokens)",
                     printable(&row.name),
-                    crate::usage::money(row.cost),
+                    if unpriced(row) { "price not known".to_owned() } else { crate::usage::money(row.cost) },
                     crate::usage::format_tokens(row.tokens)
                 )
                 .unwrap();
@@ -2758,10 +2765,11 @@ fn command(
                 emit_notice(fullscreen, msg);
             } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {
                 let known = agent.permissions.forget_for_session(tool);
+                agent.sync_delegation_policy();
                 emit_notice(
                     fullscreen,
                     if known {
-                        format!("Typo asks again before it uses {tool}.")
+                        format!("Typo asks again before it uses {}.", crate::permissions::one_grant(tool).join(" and "))
                     } else {
                         format!("{tool} was not allowed for this session.")
                     },
@@ -2826,6 +2834,17 @@ fn command(
                 )?;
             }
             let result = compacted?;
+            // Full screen redraws the conversation, which has it; here it is printed now.
+            if !fullscreen
+                && let Some(entry) = agent.session.as_ref().and_then(|s| s.branch_entries().find(|e| e["type"] == "compaction"))
+                && let Some(summary) = transcript::summary_entry(
+                    entry,
+                    agent.settings.transcript_display.lock().unwrap().expanded,
+                    &markdown::Markdown::for_agent(agent),
+                )
+            {
+                println!("{summary}");
+            }
             crate::editor::pin_notice(&transcript::compacted_notice(&result));
             agent.show_compaction_cost(&result, sink)?;
         }
@@ -6267,6 +6286,7 @@ pub fn run(
             if let Err(error) = remember_mode(&mut agent) {
                 emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
             }
+            freepi::tell_checkpoint(&agent, fullscreen);
             freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
             // review. Do not open a selector over the resumed editor.
@@ -6616,6 +6636,20 @@ mod command_words_tests {
             })
         };
         assert!(!text(0).contains("Cache Warming") && text(1).contains("Cache Warming"));
+    }
+
+    #[test]
+    fn usage_says_an_unknown_price_is_not_known() {
+        let turn = json::object! {"type":"message",message:{role:"assistant",provider:"openrouter",model:"nobody/unlisted-model",
+            usage:{input:10,output:5,cacheRead:0,cacheWrite:0,totalTokens:15,cost:{total:0}}}};
+        let report = crate::usage::Report::from_entries(&[turn], |_, _| 0.0);
+        let status = json::object! {state:"inactive"};
+        let stats = json::object! {assistantMessages:1};
+        let text = super::session_info_text(&super::SessionInfo {
+            stats: &stats, name: None, cache_mode: "streaming", cache_status: &status,
+            report: &report, cost: 0.0, selected: None, cost_first: true,
+        });
+        assert!(text.contains("Total: price not known") && !text.contains("$0.000"), "{text}");
     }
 
     #[test]

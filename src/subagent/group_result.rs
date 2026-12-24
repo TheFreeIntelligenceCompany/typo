@@ -1,22 +1,29 @@
 use super::workflow::TEXT_LIMIT;
 use json::{JsonValue as Value, object};
 
-const TRUNCATION_MARKER: &str = "\n… [truncated]";
+pub(super) const TRUNCATION_MARKER: &str = "\n… [truncated]";
 
 pub(super) fn bounded(text: &str) -> String {
-    if text.len() <= TEXT_LIMIT {
+    bounded_to(text, TEXT_LIMIT)
+}
+
+pub(super) fn bounded_to(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
         return text.to_owned();
     }
 
-    let mut end = TEXT_LIMIT.saturating_sub(TRUNCATION_MARKER.len());
+    let mut end = limit.saturating_sub(TRUNCATION_MARKER.len());
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let mut bounded = String::with_capacity(TEXT_LIMIT);
+    let mut bounded = String::with_capacity(limit);
     bounded.push_str(&text[..end]);
     bounded.push_str(TRUNCATION_MARKER);
     bounded
 }
+
+/// The error of work that Esc or "stop all" ended.
+pub(super) const ABORTED: &str = "Operation aborted";
 
 pub(super) fn row(agent: &str, outcome: Result<Value, crate::Error>) -> Value {
     let (result, thrown_error) = match outcome {
@@ -42,7 +49,7 @@ pub(super) fn row(agent: &str, outcome: Result<Value, crate::Error>) -> Value {
             .filter(|name| !name.is_empty())
             .unwrap_or(&agent),
     );
-    let status = if native_status == Some("aborted") {
+    let status = if native_status == Some("aborted") || thrown_error.as_deref() == Some(ABORTED) {
         "aborted".to_owned()
     } else if is_error {
         "failed".to_owned()
@@ -124,6 +131,8 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
                 .as_str()
                 .or_else(|| run["error"].as_str())
                 .unwrap_or("");
+            // A large group shares the room of eight full reports.
+            let detail = bounded_to(detail, 8 * TEXT_LIMIT / runs.len().max(8));
             let model_suffix = if model.is_empty() {
                 String::new()
             } else {
@@ -167,6 +176,15 @@ mod tests {
     use super::super::workflow::TEXT_LIMIT;
     use super::{bounded, finish};
     use json::{JsonValue as Value, array, object};
+
+    #[test]
+    fn a_large_group_does_not_flood_the_conversation() {
+        let run = json::object! {name: "sa", subagentId: "sa-1", status: "completed", preview: "x".repeat(TEXT_LIMIT)};
+        let size = |runs: usize| super::finish("parallel", None, vec![run.clone(); runs], 1)["content"]
+            .members().map(|block| block["text"].as_str().unwrap().len()).sum::<usize>();
+        assert!(size(8) > 8 * TEXT_LIMIT);
+        assert!(size(100) < 9 * TEXT_LIMIT);
+    }
 
     #[test]
     fn a_small_context_window_shortens_every_agent_instead_of_dropping_one() {

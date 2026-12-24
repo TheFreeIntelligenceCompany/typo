@@ -128,6 +128,13 @@ impl Price {
     }
 }
 
+/// Whether nothing says what `model` (`provider/id`) costs, though its provider charges.
+pub(crate) fn price_unknown(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, id)| Price::of(&json::JsonValue::Null, provider, id) == Price::Unknown)
+}
+
 /// `Answer $0.000412 · Total $0.001 + 1 unknown · Balance $4.98 + $0.02 deposited USDC`
 fn timp_stats(answer: Option<u64>, total: f64, unknown: i64, balance: Option<crate::timp_proxy::Balance>, problem: bool) -> String {
     use crate::timp::format_usdc;

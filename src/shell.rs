@@ -607,6 +607,7 @@ pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
         .env_remove(crate::bus::ENV_BUS_TOKEN)
         .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
         .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
+        .env_remove(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS)
         .env_remove("TYPO_SUBAGENT_DETACHED")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
     // These spend the TIMP wallet or read its answers.
@@ -729,6 +730,8 @@ fn run_command(
         cmd
     };
     if tool {
+        // Nobody can type in an editor that git opens for the model: keep the prepared text instead.
+        cmd.env("GIT_EDITOR", "true");
         for (key, value) in &settings.session_env {
             if let Some(value) = value {
                 cmd.env(key, value);

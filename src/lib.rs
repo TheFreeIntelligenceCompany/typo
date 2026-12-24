@@ -132,6 +132,7 @@ mod provider_names;
 mod radius_catalog;
 mod radius_oauth;
 mod read_tool;
+mod request_line;
 #[cfg(test)]
 mod resource_loader_cases;
 mod resource_paths;
@@ -520,6 +521,16 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         )
         .into());
     }
+    // A missing `--skill` path is a warning, as in Pi; these two are refused.
+    for (flag, paths) in [("--prompt-template", &args.prompt_template), ("--theme", &args.theme)] {
+        for path in paths {
+            if startup_session::is_local_source(path)
+                && !path_input::resolve(&std::env::current_dir()?, &path_input::normalize(path)?)?.exists()
+            {
+                return Err(format!("Error: {flag} path does not exist: {path}").into());
+            }
+        }
+    }
     if let Some(query) = &args.list_models {
         resources::initialize_auth_storage();
         let mut resources = resources::Resources::for_session(&std::env::current_dir()?, &args)?;
@@ -577,6 +588,21 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         freepi::set_session_id(id);
     }
     agent.publish_freepi_history();
+    // Only an extension that adds resources can add a theme later.
+    if let Some(name) = &args.use_theme
+        && !agent.has_theme(name)
+    {
+        agent.shutdown_mcp();
+        return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as obsidian, dark or light, or load its file with --theme.").into());
+    }
+    // The terminal lists these at start; print mode has nowhere else to show them.
+    if !interactive && args.mode.as_deref() != Some("rpc") {
+        for diagnostic in agent.prompt_resources.skills.diagnostics() {
+            if diagnostic.message.starts_with("skill path ") {
+                eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
+            }
+        }
+    }
     let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
     freepi::set_active(freepi_active);
     freepi::set_interactive(interactive && args.mode.as_deref() != Some("rpc"));
@@ -748,6 +774,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         &sink,
     ));
     let result = result.and(agent.finish_print_followups(&mut sink, true));
+    // Agents end with this run: say which, and keep it for the next time the session is opened.
+    for name in agent.subagents.running_names() {
+        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("Stopped background agent {name} because typo is exiting.\n"));
+    }
+    agent.note_agents_stopped_by_close();
     // Upstream print mode disposes, then exits 129 (SIGHUP) / 130 (SIGINT) /
     // 143 (SIGTERM).
     #[cfg(unix)]
@@ -1279,6 +1310,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--timp" => {} // Read by `timp::enabled`.
             "--provider" if next.is_some() => out.provider = it.next().filter(|s| !s.is_empty()),
             "--model" if next.is_some() => out.model = it.next().filter(|s| !s.is_empty()),
+            "--api-key" if next == Some("") => {
+                it.next();
+                out.error("--api-key requires a value".to_owned());
+            }
             "--api-key" if next.is_some() => out.api_key = it.next(),
             "--system-prompt" if next.is_some() => out.system_prompt = it.next(),
             "--session" if next.is_some() => out.session = it.next(),

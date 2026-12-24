@@ -2796,6 +2796,10 @@ fn take_sequential_mode(function: &mut Value) -> bool {
 }
 
 impl Extensions {
+    pub(crate) fn has_host(&self) -> bool {
+        self.host.is_some()
+    }
+
     fn unknown_builtin_errors(resources: &Resources) -> Vec<String> {
         const BUILTINS: [&str; 4] = [
             "builtin:codemode",

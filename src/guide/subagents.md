@@ -3,10 +3,10 @@
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`.
 
 - `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. With `tasks`, `background: true` starts each task as its own background agent with its own handle, up to `maxSubagents`, and names any that did not start. `chain` and `workflow` always run in the foreground. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits.
-- `wait_subagent` waits for, inspects or aborts them
+- `wait_subagent` waits for, inspects or aborts them; without a name it returns the background results the model does not have yet
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
-Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running at once and 24 in total. For more parallel agents, start separate `typo` processes, for example with `--mode rpc`.
+Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
 
 ## Rights
 
@@ -30,7 +30,7 @@ At the second level, the question that starts the agent says what it will do wit
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call. Use `tasks` for up to 100 independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 
@@ -38,7 +38,7 @@ For example, this chain passes the scout's reply into the reviewer's instruction
 {"chain":[{"agent":"scout","task":"Find the parser."},{"agent":"reviewer","task":"Check this finding. {previous}"}]}
 ```
 
-For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
+For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, the workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
 
 ## Git in read-only children
 
@@ -48,7 +48,7 @@ A read-only native child has no shell. If it can `read`, it also gets `git_inspe
 
 `send_message` to a child of yours that completed continues it: it keeps its conversation, tools, working directory, model and permissions, and `wait_subagent` (or `expect_reply: true`) returns the answer. The permission mode the session is in now applies, stricter or looser. A follow-up counts as one run against the tree limit. This works for single and grouped children, as long as the parent session's process runs. Stopped or failed children, external harness children and children that finished before a hot reload cannot be continued; start a new one. Until the parent exits, the conversations are kept in a private `0700` folder, `/tmp/typo-<uid>/sa-conv-*` (under `XDG_RUNTIME_DIR` if it is set); a parent that is killed leaves the folder behind.
 
-A group result shows up to 16 KiB of each report, and a small context window shortens each agent's part further. `wait_subagent` with that agent's `subagent_id` returns its full report.
+A group result shows up to 16 KiB of each report, and a small context window shortens each agent's part further. `wait_subagent` with that agent's `subagent_id` returns its full report. If you stop a group, the result still holds the reports of those that had finished.
 
 ## Coordinator Mode & Persistent Worker Sessions
 

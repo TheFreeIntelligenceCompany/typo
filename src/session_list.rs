@@ -26,6 +26,16 @@ pub(crate) fn clean(s: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
+fn text_of(content: &json::JsonValue) -> String {
+    content.as_str().map(str::to_owned).unwrap_or_else(|| {
+        content.members().filter_map(|v| v["text"].as_str()).collect::<Vec<_>>().join(" ")
+    })
+}
+/// A first message as a session's title.
+pub(crate) fn first_words(content: &json::JsonValue) -> String {
+    let text = text_of(content);
+    clean(&crate::builtin_files::typed_plan(&text).unwrap_or(text))
+}
 fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
     let file = File::open(&path).ok()?;
     let modified = file
@@ -89,19 +99,13 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
                 .unwrap_or(0),
         );
         let content = &m["content"];
-        let text = content.as_str().map(str::to_owned).unwrap_or_else(|| {
-            content
-                .members()
-                .filter_map(|v| v["text"].as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+        let text = text_of(content);
         // What Typo put around a typed `/plan`, `/goal` or skill is not part of the
         // conversation: it would match words nobody wrote.
         let typed = (m["role"] == "user").then(|| crate::tasks_loop::goal_label(&text)).flatten();
         if item.first.is_empty() && m["role"] == "user" {
             // Raw text: MCP and ACP return it. The picker formats goal prompts.
-            item.first = clean(&crate::builtin_files::typed_plan(&text).unwrap_or_else(|| text.clone()))
+            item.first = first_words(content)
         }
         let text = typed.unwrap_or(text);
         item.search.push(' ');

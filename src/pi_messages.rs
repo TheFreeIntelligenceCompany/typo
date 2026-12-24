@@ -26,6 +26,8 @@ pub(crate) struct Response {
     content: Vec<Value>,
     arguments: HashMap<usize, String>,
     metadata: Value,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
 }
 impl Default for Response {
     fn default() -> Self {
@@ -33,6 +35,7 @@ impl Default for Response {
             content: Vec::new(),
             arguments: HashMap::new(),
             metadata: Value::Null,
+            cut_off_call: false,
         }
     }
 }
@@ -189,7 +192,9 @@ impl Response {
                     for (key, val) in packet["toolCall"].entries() {
                         block[key] = val.clone();
                     }
-                    self.arguments.remove(&index);
+                    if let Some(arguments) = self.arguments.remove(&index) {
+                        self.cut_off_call |= crate::stream_json::cut_off(&arguments);
+                    }
                 }
                 _ => return Err(format!("Unknown pi-messages event {kind}").into()),
             }

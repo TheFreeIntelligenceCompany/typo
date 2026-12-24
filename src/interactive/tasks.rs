@@ -241,6 +241,7 @@ fn failure(r: &SubagentRecord) -> String {
 /// What it is doing now, or how it ended.
 fn activity(r: &SubagentRecord) -> String {
     match r.status {
+        SubagentStatus::Running | SubagentStatus::Queued if r.in_line => "waiting for a free request slot".to_owned(),
         SubagentStatus::Running | SubagentStatus::Queued => {
             let now = r.active_tool.as_deref().map(first_line).unwrap_or_default();
             let now = if now.is_empty() { clean(&r.latest_snippet()) } else { now };
@@ -256,6 +257,7 @@ fn activity(r: &SubagentRecord) -> String {
                 why
             }
         }
+        SubagentStatus::Aborted if r.error.as_deref().is_some_and(|e| e.ends_with(crate::subagent::STOPPED_AT_LIMIT)) => "stopped at the spending limit".to_owned(),
         SubagentStatus::Aborted => match first_line(&r.transcript) {
             said if said.is_empty() => "no answer".to_owned(),
             said => said,
@@ -271,6 +273,8 @@ pub(crate) fn clock(ms: u64) -> String {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Counts {
     pub(crate) working: usize,
+    /// Of the working ones: those whose request waits for a free slot.
+    pub(crate) waiting: usize,
     pub(crate) done: usize,
     pub(crate) stopped: usize,
     pub(crate) failed: usize,
@@ -281,7 +285,10 @@ impl Counts {
         let mut c = Self::default();
         for r in records {
             match r.status {
-                SubagentStatus::Running | SubagentStatus::Queued => c.working += 1,
+                SubagentStatus::Running | SubagentStatus::Queued => {
+                    c.working += 1;
+                    c.waiting += usize::from(r.in_line);
+                }
                 SubagentStatus::Completed => c.done += 1,
                 SubagentStatus::Aborted => c.stopped += 1,
                 SubagentStatus::Failed => c.failed += 1,
@@ -296,7 +303,8 @@ impl Counts {
         type Style = fn(&str) -> String;
         let mut parts: Vec<(String, Style)> = Vec::new();
         for (n, word, style) in [
-            (self.working, "working", crate::canvas::warning as Style),
+            (self.working - self.waiting, "working", crate::canvas::warning as Style),
+            (self.waiting, "waiting", crate::canvas::muted),
             (self.done, "finished", crate::canvas::success),
             (self.stopped, "stopped", crate::canvas::muted),
             (self.failed, "failed", crate::canvas::error),
@@ -424,8 +432,13 @@ fn name_column(names: &std::collections::HashMap<String, String>, width: usize) 
         .map(|name| UnicodeWidthStr::width(name.as_str()))
         .max()
         .unwrap_or(0)
-        // In a narrow list the name says more than a few letters of the latest message.
-        .min(if width < 60 { width.saturating_sub(22) } else { width / 3 }.clamp(12, 30))
+        // In a narrow list the name says more than a few letters of the latest message,
+        // and a wide one has room for more of it.
+        .min(match width {
+            0..60 => width.saturating_sub(22).clamp(12, 30),
+            60..90 => (width / 3).clamp(12, 30),
+            _ => (width * 2 / 5).min(48),
+        })
 }
 
 /// What a click in the view lands on.
@@ -1124,8 +1137,10 @@ fn list_lines(
     lines
 }
 
-fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
-    let text = if enabled {
+fn empty_lines(enabled: bool, earlier: bool, width: usize) -> Vec<String> {
+    let text = if enabled && earlier {
+        "No agents since this session was opened again.\n\nWhat the earlier ones answered is in the conversation. New agents appear here while they work."
+    } else if enabled {
         "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
     } else {
         "Agents are turned off. Restart typo without --no-subagents to use them."
@@ -1220,7 +1235,7 @@ fn render(
             lines
         };
         if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
-            rows.extend(empty_lines(state.enabled, inner).into_iter().take(room));
+            rows.extend(empty_lines(state.enabled, snap.earlier, inner).into_iter().take(room));
         } else if selected.is_none() {
             rows.extend(list_lines(snap, &entries, state, inner, room, tick).into_iter().map(|(l, _)| l));
         } else if inner >= 98 {
@@ -1380,6 +1395,12 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn a_wide_panel_gives_names_more_room() {
+        let names = std::collections::HashMap::from([("sa-1".to_owned(), "n".repeat(60))]);
+        assert_eq!([50, 76, 96, 160].map(|width| name_column(&names, width)), [28, 25, 38, 48]);
+    }
+
+    #[test]
     fn a_failed_agent_says_why_without_raw_json() {
         let mut record = sample_snapshot().records.remove(0);
         record.error = Some("429: {\"message\":\"slow down\"}".into());
@@ -1392,8 +1413,11 @@ mod tests {
 
     fn sample_snapshot() -> SubagentSnapshot {
         SubagentSnapshot {
+            earlier: false,
             records: vec![
                 SubagentRecord {
+                    sent: None,
+                    in_line: false,
                     id: "sa-1".into(),
                     handle: "researcher-1".into(),
                     role: "Codebase Researcher".into(),
@@ -1430,6 +1454,8 @@ mod tests {
                     result_file: None,
                 },
                 SubagentRecord {
+                    sent: None,
+                    in_line: false,
                     id: "sa-1.1".into(),
                     handle: "leaf-grep".into(),
                     role: "Grep Leaf".into(),
@@ -1495,12 +1521,13 @@ mod tests {
     #[test]
     fn counts_and_wording_have_one_source() {
         let snap = sample_snapshot();
-        assert_eq!(Counts::of(&snap.records), Counts { working: 1, done: 1, stopped: 0, failed: 0 });
+        assert_eq!(Counts::of(&snap.records), Counts { working: 1, waiting: 0, done: 1, stopped: 0, failed: 0 });
         assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 finished");
-        let all = Counts { working: 0, done: 3, stopped: 1, failed: 0 };
+        let all = Counts { working: 0, waiting: 0, done: 3, stopped: 1, failed: 0 };
         assert_eq!(all.summary().0, "3 finished · 1 stopped");
         assert_eq!(Counts { failed: 1, ..all }.summary().0, "3 finished · 1 stopped · 1 failed");
         assert_eq!(Counts { done: 0, ..all }.summary().0, "1 stopped");
+        assert_eq!(Counts { working: 3, waiting: 2, ..Counts::default() }.summary().0, "1 working · 2 waiting");
     }
 
     #[test]

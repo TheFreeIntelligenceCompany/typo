@@ -211,9 +211,10 @@ pub(super) fn byo_connect(agent: &mut Agent) -> Result<(), Error> {
         );
         return Ok(());
     }
+    let extra = if auth[provider].has_key("moreKeys") { " Its extra keys are removed too." } else { "" };
     if auth[provider]["type"] == "api_key"
         && !crate::session_picker::confirm(&format!(
-            "Replace the existing {label} API key in auth.json? The old key cannot be restored by `/disconnect`."
+            "Replace the existing {label} API key in auth.json?{extra} The old key cannot be restored by `/disconnect`."
         ))?
     {
         return Ok(());
@@ -416,7 +417,7 @@ fn credential(
     } else {
         provider.key_name.clone()
     };
-    let Some((key, checked)) = super::provider_setup::read_checked_key(registry, &title, &provider.id, offline)?
+    let Some((key, checked)) = super::provider_setup::read_checked_key(registry, &title, &provider.id, offline, "")?
     else {
         return Ok(None);
     };
@@ -607,7 +608,9 @@ fn update_login_record(
     if doc[provider] != *previous {
         return Err("Credentials changed during sign-in. Sign in again to continue.".into());
     }
-    doc[provider] = stored.clone();
+    let mut next = stored.clone();
+    crate::connection::keep_extra_keys(previous, &mut next);
+    doc[provider] = next;
     Ok(())
 }
 
@@ -1326,8 +1329,11 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         return Ok(());
     };
     let (id, name, oauth) = stored[index];
+    let keys = crate::connection::key_count(&auth[id]);
     let question = if oauth || crate::freepi::is_freepi_provider(id) {
         format!("Sign out of {name}? You can sign in again at any time.")
+    } else if keys > 1 {
+        format!("Remove all {keys} {name} keys? Typo forgets them. You can paste them again at any time.")
     } else {
         format!("Remove the {name} key? Typo forgets it. You can paste it again at any time.")
     };
@@ -1354,8 +1360,11 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         super::emit_notice(
             agent.settings.fullscreen,
             format!(
-                "Removed the {} key.{}",
-                printable(name),
+                "Removed {}.{}",
+                match keys {
+                    2.. => format!("all {keys} {} keys", printable(name)),
+                    _ => format!("the {} key", printable(name)),
+                },
                 if catalog::env_name(id).is_some_and(|name| std::env::var(name).is_ok_and(|key| !key.is_empty())) {
                     " Your environment still has one, so it stays connected."
                 } else {

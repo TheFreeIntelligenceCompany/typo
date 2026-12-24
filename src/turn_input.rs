@@ -814,6 +814,9 @@ pub(crate) fn run(
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
     let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
+    if shell {
+        crate::freepi::checkpoints::settle();
+    }
     let message = shell.then(|| crate::working_indicator::swap_message("Running"));
     crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while

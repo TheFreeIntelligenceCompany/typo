@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). One `tasks` call takes 100 tasks (it was 8), and they all run at once instead of four at a time. `maxSubagents` and `maxSubagentsTotal` still change that.
+- **All sessions and agents share one line per provider.** When the provider says there are too many requests, Typo spaces them out, runs fewer at once and slowly tries more again. Sessions take turns and yours goes before its agents. `maxRequests` in `settings.json` sets a limit yourself.
+- **One provider can have several API keys.** In `/provider`, choose a provider, then **Add another key**; **See or remove extra keys** lists them masked. They share the work when each key has its own request limit. When one is refused, Typo says so and tries the next.
+- A missing `--prompt-template` or `--theme` path, an unknown `--use-theme` name and an empty `--api-key` are now errors. A missing `--skill` path is warned about in print mode.
+- "Allow all file changes until you exit" now also covers agents started after you choose it, and `/permissions forget` names both `edit` and `write`.
+- A skill whose front matter cannot be read says so, and where, instead of "description is required".
+- `/provider` takes an address typed into its search, as `/login` does.
+- Text that many agents write at once is sent in larger pieces, so `--mode json` and RPC output of a large group is much smaller.
+- An agent that gave its answer but was slow to close, as on a busy computer, is no longer reported as failed.
+- Agents of one group are numbered in the order of their tasks. An agent whose request waits for a free slot says so, and the count shows how many wait. One stopped by the spending limit counts as stopped, not failed.
+- In Ask me first mode, waiting for your own agent no longer asks for approval; stopping one still does.
+- A `git commit` without a message, run by the model, ends at once instead of opening an editor nobody can type in (`GIT_EDITOR=true` for the model's commands).
+- A `maxRequests` setting that cannot be used is an error instead of being ignored, and provider names in it may be written in any case.
+- `typo -p` with a provider hidden for a mistake in `models.json` names the mistake. `typo acp` lists open sessions with their first message as title.
+- In regular mode, the notice that agents or a background command finished no longer leaves the top border of the Agents box in the conversation.
+- Pasting the name of a variable such as `GROQ_API_KEY` as a key is refused, with the reason.
+- In Look only mode, a refused call tells you how to change the mode. After a session is opened again, `/panel` says where the answers of its earlier agents are.
+- When a `-p` or `--mode json` run ends while background agents still work, it says which ones it stopped, and the session remembers it.
+- A tool call whose arguments break off is no longer run. Some providers report such a reply as complete, and Typo then saved half a file or ran half a command and called it a success. The model is now told that nothing ran.
+- In `-p` runs and in agents, a model that starts a background command can read its output, wait for it and stop it.
+- Messages are sent sooner: Typo makes the checkpoint for `/undo` while the request is on its way, and finishes it before anything can change a file.
+- `/hotkeys` lists `Esc`.
+- In the regular (not full-screen) mode the `/compact` summary shows at once.
+- A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.
+- Agent rows show more of each name on wide terminals.
+- The session list says `Order: forks nested`, `newest first` or `best match`, and `Ctrl+S change order`.
+- `/usage` says when a price is not known instead of showing `$0.000`.
+- A message from one agent is no longer lost while the main agent waits for another one's reply.
+- When you stop a group of agents, the model keeps the reports of those that had finished.
+- `wait_subagent` without a name returns only the results the model does not have yet, long ones shortened. It repeated every report of the session, each time.
 - **TIMP starts by itself.** Choose the TIMP provider and Typo starts `timp up` with a free port and a new random token, and stops it when the last Typo that uses it ends. If `timp`, the wallet, money or a provider is missing, Typo says which.
 - **The footer shows real TIMP costs:** the last answer, the session total and the wallet balance. An answer that broke off or was cancelled counts as `+ 1 unknown`.
 - **TIMP requests are not paid twice.** A repeated request keeps its `Idempotency-Key`, and Typo does not repeat a request that the proxy marks as possibly paid. An answer that breaks off is repeated with its key; if it never completes, Typo says that it may already be paid.

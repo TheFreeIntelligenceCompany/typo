@@ -697,6 +697,7 @@ impl Bindings {
             (
                 "Other",
                 &[
+                    (Key::Cancel, "Esc", "Stop the reply or close a dialog"),
                     (
                         Key::Interrupt,
                         "Ctrl+C",

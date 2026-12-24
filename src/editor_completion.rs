@@ -650,8 +650,10 @@ impl Catalog {
     }
 }
 /// What people type for a command that has another name.
-const OTHER_WORDS: [(&str, &str); 4] =
-    [("signout", "logout"), ("sign-out", "logout"), ("ask", "permissions"), ("approvals", "permissions")];
+const OTHER_WORDS: [(&str, &str); 7] = [
+    ("signout", "logout"), ("sign-out", "logout"), ("ask", "permissions"), ("approvals", "permissions"),
+    ("key", "provider"), ("api-key", "provider"), ("add", "provider"),
+];
 
 fn job_suggestions(prefix: &str) -> Vec<Value> {
     let Some((verb, query)) = prefix.split_once(' ') else {

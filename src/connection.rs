@@ -369,6 +369,51 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     }
 }
 
+/// The extra keys an `api_key` record holds in `moreKeys`, resolved like `key` and with the
+/// same `env`. Left out: empty, unresolvable and repeated ones, the main key, and Claude
+/// subscription tokens. Records that must use exactly one credential have none. A TIMP
+/// record carries no mark of its own, so a caller must not ask for one.
+pub(crate) fn extra_keys(stored: &Value) -> Vec<String> {
+    if stored_kind(stored) != StoredKind::ApiKey
+        || stored["freepiByo"] == true
+        || stored.has_key("freepiIssuer")
+        || stored["env"].has_key("LLAMA_BASE_URL")
+    {
+        return Vec::new();
+    }
+    let resolve = |spec: &str| {
+        resolve_value(spec, &stored["env"], true)
+            .ok()
+            .filter(|key| !key.is_empty() && !key.contains(['\r', '\n', '\0']) && !is_claude_subscription_token(key))
+    };
+    let main = stored["key"].as_str().and_then(resolve);
+    let mut keys: Vec<String> = Vec::new();
+    for spec in stored["moreKeys"].members().filter_map(Value::as_str).filter(|spec| !spec.is_empty()) {
+        if let Some(key) = resolve(spec)
+            && main.as_ref() != Some(&key)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// How many keys are saved for this provider, whether or not each one resolves right now.
+pub(crate) fn key_count(stored: &Value) -> usize {
+    if stored["type"] != "api_key" || !stored["key"].is_string() {
+        return 0;
+    }
+    1 + stored["moreKeys"].members().count()
+}
+
+/// A replaced main key keeps the extra ones.
+pub(crate) fn keep_extra_keys(previous: &Value, next: &mut Value) {
+    if previous.has_key("moreKeys") && key_count(previous) > 0 && key_count(next) > 0 && next["freepiByo"] != true {
+        next["moreKeys"] = previous["moreKeys"].clone();
+    }
+}
+
 /// Ambient API keys come from the process environment. A credential's `env`
 /// map is only used while resolving that credential's own `key` template.
 fn ambient_key(provider: &str, descriptor: &Value) -> String {
@@ -661,6 +706,8 @@ pub struct Connection {
     #[cfg(test)]
     pub(crate) websocket_cache_idle: Option<std::time::Duration>,
     pub(crate) provider_retries: crate::provider::RetrySettings,
+    /// `maxRequests` of the provider: requests one key may have running at once.
+    pub(crate) request_cap: Option<usize>,
     pub model_default_thinking: Option<String>,
     /// The level in use before switching to a model without thinking.
     pub(crate) kept_thinking: Option<&'static str>,
@@ -685,6 +732,22 @@ enum ModelSource<'a> {
     Catalog,
     RegistryCall,
     Sdk(&'a Value),
+}
+
+/// `maxRequests` of one provider. A value that cannot be used is an error: ignored, it would
+/// leave the provider without the limit its user asked for.
+fn request_cap(setting: &Value, provider: &str) -> Result<Option<usize>, Error> {
+    let wrong = || format!("Invalid maxRequests in settings.json: {setting}. Write it per provider, such as {{\"{provider}\": 20}}.");
+    if setting.is_null() {
+        return Ok(None);
+    }
+    if !setting.is_object() {
+        return Err(wrong().into());
+    }
+    match setting.entries().find(|(name, _)| name.eq_ignore_ascii_case(provider)) {
+        None => Ok(None),
+        Some((_, most)) => Ok(Some(most.as_usize().filter(|most| *most > 0).ok_or_else(wrong)?)),
+    }
 }
 
 impl Connection {
@@ -957,6 +1020,7 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&settings),
+            request_cap: request_cap(&settings["maxRequests"], provider)?,
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
             sdk_thinking: None,
@@ -1120,6 +1184,32 @@ impl Connection {
         self.copilot_oauth
             .then(|| crate::copilot_oauth::base_url(key, self.copilot_enterprise.as_deref()))
     }
+    /// What tells the keys of a provider apart; accounts are one key, as their tokens change.
+    pub(crate) fn line_key(&self) -> &str {
+        if self.oauth.is_some() || self.vertex_credentials.is_some() { "account" } else { &self.key }
+    }
+
+    /// The provider's other saved keys, when this connection uses the first one.
+    pub(crate) fn more_keys(&self) -> Vec<String> {
+        if self.oauth.is_some() || self.stream_host.is_some() || !matches!(self.key_source, KeySource::Literal) {
+            return Vec::new();
+        }
+        let Ok(auth) = crate::resources::agent_dir().and_then(|dir| crate::resources::auth_config(&dir)) else {
+            return Vec::new();
+        };
+        let stored = &auth[self.provider.as_str()];
+        if stored["moreKeys"].is_empty()
+            || !stored["key"].as_str().is_some_and(|key| resolve_value(key, &stored["env"], true).is_ok_and(|key| key == self.key))
+        {
+            return Vec::new();
+        }
+        extra_keys(stored)
+    }
+
+    pub(crate) fn with_key(&self, key: String) -> Self {
+        Self { key, ..self.clone() }
+    }
+
     pub fn request_headers(
         &self,
         request: &Value,
@@ -1511,6 +1601,7 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&Value::Null),
+            request_cap: None,
             model_default_thinking: None,
             kept_thinking: None,
             global_thinking: None,
@@ -1613,6 +1704,35 @@ mod tests {
     }
 
     #[test]
+    fn extra_keys_resolve_like_the_main_key_and_leave_out_what_cannot_be_used() {
+        let record = object! {
+            type: "api_key", key: "$MAIN", env: {MAIN: "made-up-main", OTHER: "made-up-two"},
+            moreKeys: ["$OTHER", "made-up-main", "made-up-two", "", "$TYPO_TEST_UNSET_KEY", "sk-ant-oat01-made-up", 7, "made-up-three"]
+        };
+        assert_eq!(extra_keys(&record), ["made-up-two", "made-up-three"]);
+        for change in [("freepiByo", Value::from(true)), ("freepiIssuer", crate::freepi::DEFAULT_BASE_URL.into()), ("type", "oauth".into())] {
+            let mut other = record.clone();
+            other[change.0] = change.1;
+            assert!(extra_keys(&other).is_empty(), "{}", change.0);
+        }
+        let llama = object! {type: "api_key", env: {LLAMA_BASE_URL: "localhost:8080"}, moreKeys: ["made-up"]};
+        assert!(extra_keys(&llama).is_empty());
+        assert!(extra_keys(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_main_key_keeps_the_extra_keys() {
+        let previous = object! {type: "api_key", key: "made-up-old", moreKeys: ["made-up-two"]};
+        let mut next = object! {type: "api_key", key: "made-up-new"};
+        keep_extra_keys(&previous, &mut next);
+        assert_eq!(next["moreKeys"], previous["moreKeys"]);
+        for mut other in [object! {type: "oauth", access: "a"}, object! {type: "api_key", key: "k", freepiByo: true}, object! {type: "api_key"}] {
+            keep_extra_keys(&previous, &mut other);
+            assert!(!other.has_key("moreKeys"));
+        }
+    }
+
+    #[test]
     fn claude_subscription_sign_in_and_tokens_are_never_used() {
         let login = object! {"type":"oauth",access:"sk-ant-oat01-x",refresh:"sk-ant-ort01-x",expires:0};
         assert_eq!(stored_kind(&login), StoredKind::Absent);
@@ -1644,5 +1764,17 @@ mod tests {
         .unwrap();
         assert!(crate::resources::auth_config(&dir).unwrap().has_key("anthropic"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod request_cap_tests {
+    #[test]
+    fn a_request_limit_that_cannot_be_used_is_an_error() {
+        let cap = |text: &str| super::request_cap(&json::parse(text).unwrap(), "openrouter").map_err(|e| e.to_string());
+        assert_eq!((cap("null"), cap(r#"{"groq":2}"#), cap(r#"{"OpenRouter":2}"#)), (Ok(None), Ok(None), Ok(Some(2))));
+        for wrong in ["1", r#"{"openrouter":"1"}"#, r#"{"openrouter":0}"#] {
+            assert!(cap(wrong).unwrap_err().contains(r#"{"openrouter": 20}"#), "{wrong}");
+        }
     }
 }

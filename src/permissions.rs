@@ -667,6 +667,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "poll_messages"
             | "wait_for_message"
             | "list_subagents"
+            | "wait_subagent"
             | "tool_search"
             | "search_skills"
             | "load_tools"
@@ -1914,8 +1915,11 @@ impl PermissionPolicy {
             return PolicyVerdict::Deny { reason };
         }
 
+        // Waiting for an agent changes nothing; stopping one does.
+        let only_reads = is_read_only_tool(tool_name)
+            && !(tool_name == "wait_subagent" && arguments["action"] == "abort");
         // 4. ReadOnly mode blocks all non-read-only tools immediately.
-        if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
+        if self.mode == PermissionMode::ReadOnly && !only_reads {
             return PolicyVerdict::Deny {
                 reason: format!(
                     "Look only is on, so `{tool_name}` is blocked. Do not retry it; tell the user that this step needs another permission mode."
@@ -1938,7 +1942,7 @@ impl PermissionPolicy {
                 source: "mode:read-only".into(),
             };
         }
-        if is_read_only_tool(tool_name) {
+        if only_reads {
             return PolicyVerdict::Allow {
                 source: "read-only-tool".into(),
             };
@@ -3344,6 +3348,8 @@ mod tests {
             }
             other => panic!("expected Deny, got {other:?}"),
         }
+        assert!(matches!(ro.evaluate_static("wait_subagent", &object! { action: "wait" }), PolicyVerdict::Allow { .. }));
+        assert!(matches!(ro.evaluate_static("wait_subagent", &object! { action: "abort" }), PolicyVerdict::Deny { .. }));
 
         let auto = PermissionPolicy {
             mode: PermissionMode::Auto,

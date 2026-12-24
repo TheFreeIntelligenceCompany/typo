@@ -965,8 +965,8 @@ pub(crate) fn select_dialog_inner(
     }
 }
 
-/// The `/resume` filters: Pi's `◉`/`○` scope, `Name:` and `Sort:`. When narrow, whole
-/// parts drop in this order: Sort, Name, the inactive scope.
+/// The `/resume` filters: Pi's `◉`/`○` scope, `Name:` and `Order:`. When narrow, whole
+/// parts drop in this order: Order, Name, the inactive scope.
 fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
     use crate::canvas::{accent, muted};
     let (folder, every) = if all {
@@ -975,10 +975,10 @@ fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
         (accent("◉ Current folder"), muted(" | ○ All"))
     };
     let name = format!("   {}{}", muted("Names: "), accent(if named { "only named" } else { "all" }));
-    let sort = format!("   {}{}", muted("Sort: "), accent(sort));
+    let sort = format!("   {}{}", muted("Order: "), accent(sort));
     [
         format!("{folder}{every}{name}{sort}"),
-        // `Ctrl+S sort` is offered below, so the order stays; all names is the usual state.
+        // `Ctrl+S change order` is offered below, so the order stays; all names is the usual state.
         if named { format!("{folder}{every}{name}") } else { format!("{folder}{every}{sort}") },
         format!("{folder}{every}"),
     ]
@@ -2662,7 +2662,7 @@ pub fn select(
         let layout = Layout::of(&term);
         let mut keys = vec![
             ("Tab".to_owned(), "folders"),
-            (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
+            (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "change order"),
             (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
             (term.key_label(Key::Named, "Ctrl+N").to_owned(), "only named"),
             (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
@@ -2675,7 +2675,7 @@ pub fn select(
         let hint_rows = 1 + keys.len();
         let count = layout.rows.saturating_sub(2 + layout.gap + hint_rows).max(1);
         let offset = selected.saturating_sub(count - 1);
-        let order = ["Threaded", "Recent", "Fuzzy"][filter.sort];
+        let order = ["forks nested", "newest first", "best match"][filter.sort];
         let w = layout.width;
         let current = active
             .as_deref()

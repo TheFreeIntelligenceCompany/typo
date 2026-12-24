@@ -118,12 +118,7 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
         .chain(&mut args.prompt_template)
         .chain(&mut args.theme)
     {
-        let nonlocal = [
-            "npm:", "git:", "github:", "http:", "https:", "ssh:", "builtin:",
-        ]
-        .iter()
-        .any(|prefix| source.trim().starts_with(prefix));
-        if !nonlocal {
+        if is_local_source(source) {
             *source = path_input::resolve(launch_cwd, &path_input::normalize(source)?)?
                 .to_string_lossy()
                 .into_owned();
@@ -135,6 +130,12 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
             .into_owned();
     }
     Ok(())
+}
+/// A resource flag's value that names a file or folder here, not a package.
+pub(crate) fn is_local_source(source: &str) -> bool {
+    !["npm:", "git:", "github:", "http:", "https:", "ssh:", "builtin:"]
+        .iter()
+        .any(|prefix| source.trim().starts_with(prefix))
 }
 fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
     Session::validate(args)?;

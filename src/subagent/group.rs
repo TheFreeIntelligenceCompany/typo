@@ -3,7 +3,7 @@
 use super::workflow;
 use super::{
     Cancellation, InheritedProvider, SubagentManager,
-    group_result::{bounded, finish, row},
+    group_result::{ABORTED, bounded, finish, row},
     workflow::{Request, TEXT_LIMIT, Task},
 };
 use crate::{
@@ -181,7 +181,6 @@ type Update = Arc<dyn Fn(Value) + Send + Sync>;
 
 // One parent may receive several grouped tool calls in the same turn.
 // The native tree budget still applies independently on every launch.
-const MAX_PARALLEL: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Slots {
@@ -247,18 +246,20 @@ pub(super) fn execute(
             (group.mode, Some(goal), runs)
         }
     };
-    if cancel.aborted()
-        || manager.shutdown_flag.load(Ordering::Acquire)
-        || manager.abort_generation.load(Ordering::Acquire) != generation
+    let stopped = cancel.aborted() || manager.abort_generation.load(Ordering::Acquire) != generation;
+    if manager.shutdown_flag.load(Ordering::Acquire)
+        || stopped && !rows.iter().any(|row| row["status"] == "completed")
     {
-        return Err("Operation aborted".into());
+        return Err(ABORTED.into());
     }
-    Ok(finish(
-        mode,
-        goal.as_deref(),
-        rows,
-        start.elapsed().as_millis() as u64,
-    ))
+    let mut result = finish(mode, goal.as_deref(), rows, start.elapsed().as_millis() as u64);
+    if stopped {
+        // The reports of those that had finished are not lost.
+        result["isError"] = true.into();
+        let title = result["content"][0]["text"].as_str().unwrap_or_default().to_owned();
+        result["content"][0]["text"] = format!("{title}. The user stopped the group before it was done.").into();
+    }
+    Ok(result)
 }
 
 /// What one member of a group is started with: its role's limits and the group's.
@@ -346,8 +347,10 @@ pub(super) fn start_background(
 }
 
 impl Group<'_> {
-    fn width(&self) -> usize {
-        self.manager.config.max_concurrent.clamp(1, MAX_PARALLEL)
+    /// Slots for groups: all but those that single agents hold.
+    fn width(&self, busy: usize) -> usize {
+        let single = self.manager.active_count.load(Ordering::SeqCst).saturating_sub(busy);
+        self.manager.config.max_concurrent.saturating_sub(single).max(1)
     }
 
     fn acquire(&self) -> Result<Permit<'_>, Error> {
@@ -355,7 +358,7 @@ impl Group<'_> {
         let mut count = slots.busy.lock().unwrap();
         loop {
             self.check_cancel()?;
-            if *count < self.width() {
+            if *count < self.width(*count) {
                 *count += 1;
                 return Ok(Permit(slots));
             }
@@ -368,12 +371,13 @@ impl Group<'_> {
         }
     }
 
-    fn run(&self, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
+    fn run(&self, number: Option<u64>, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
         let _permit = match self.acquire() {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
-        let args = member_args(self.manager, self.parent_tools, &self.limits, role, title, task, read_only);
+        let mut args = member_args(self.manager, self.parent_tools, &self.limits, role, title, task, read_only);
+        args["number"] = number.into();
         let update = self.update.clone();
         let mode = self.mode;
         let outcome = self.manager.execute_one(
@@ -399,39 +403,26 @@ impl Group<'_> {
             || self.manager.shutdown_flag.load(Ordering::Acquire)
             || self.manager.abort_generation.load(Ordering::Acquire) != self.generation
         {
-            return Err("Operation aborted".into());
+            return Err(ABORTED.into());
         }
         Ok(())
     }
 
     fn parallel(&self, tasks: &[Task]) -> Result<Vec<Value>, Error> {
-        // The hosted parent allows four concurrent children. Smaller native
-        // limits take precedence, and each launch still reserves a tree slot.
-        let width = self.width();
-        let mut rows = Vec::with_capacity(tasks.len());
-        for wave in tasks.chunks(width) {
-            self.check_cancel()?;
-            std::thread::scope(|scope| -> Result<(), Error> {
-                let mut jobs = Vec::new();
-                for task in wave {
-                    self.check_cancel()?;
-                    jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
-                        if self.cancel.aborted() {
-                            return Err("Operation aborted");
-                        }
-                        Ok(self.run(&task.agent, task.title.as_deref(), &task.task, task.read_only, None))
-                    })?);
-                }
-                for job in jobs {
-                    rows.push(
-                        job.join()
-                            .map_err(|_| "Subagent worker stopped unexpectedly")??,
-                    );
-                }
-                Ok(())
-            })?;
-            self.check_cancel()?;
-        }
+        // `run` waits for a free slot, and each launch still reserves a tree slot.
+        self.check_cancel()?;
+        let rows = std::thread::scope(|scope| -> Result<Vec<Value>, Error> {
+            let mut jobs = Vec::with_capacity(tasks.len());
+            let first = self.manager.next_id.fetch_add(tasks.len() as _, Ordering::Relaxed);
+            for (task, number) in tasks.iter().zip(first..) {
+                jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                    self.run(Some(number as u64), &task.agent, task.title.as_deref(), &task.task, task.read_only, None)
+                })?);
+            }
+            jobs.into_iter()
+                .map(|job| job.join().map_err(|_| "Subagent worker stopped unexpectedly".into()))
+                .collect()
+        })?;
         Ok(rows)
     }
 
@@ -439,7 +430,9 @@ impl Group<'_> {
         let mut rows = Vec::with_capacity(tasks.len());
         let mut previous = String::new();
         for task in tasks {
-            self.check_cancel()?;
+            if self.check_cancel().is_err() {
+                break;
+            }
             // Bound the expanded prompt before allocating it: one short task
             // can include the same placeholder thousands of times.
             let text = match expand_previous(&task.task, &previous) {
@@ -449,7 +442,7 @@ impl Group<'_> {
                     break;
                 }
             };
-            let result = self.run(&task.agent, task.title.as_deref(), &text, task.read_only, None);
+            let result = self.run(None, &task.agent, task.title.as_deref(), &text, task.read_only, None);
             let completed = result["status"] == "completed";
             previous = result["preview"].as_str().unwrap_or_default().to_owned();
             rows.push(result);
@@ -462,11 +455,10 @@ impl Group<'_> {
 
     fn workflow(&self, goal: &str, read_only: bool) -> Result<Vec<Value>, Error> {
         let capture = PlanCapture::default();
-        let mut planner = self.run("planner", None, &format!(
+        let mut planner = self.run(None, "planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
         ), true, Some(capture.clone()));
-        self.check_cancel()?;
-        if planner["status"] != "completed" {
+        if planner["status"] != "completed" || self.check_cancel().is_err() {
             return Ok(vec![planner]);
         }
         let submitted = capture.lock().unwrap().take();
@@ -496,7 +488,9 @@ impl Group<'_> {
             })
             .collect();
         let workers = self.parallel(&work)?;
-        self.check_cancel()?;
+        if self.check_cancel().is_err() {
+            return Ok(std::iter::once(planner).chain(workers).collect());
+        }
         let report = tasks
             .iter()
             .zip(&workers)
@@ -509,7 +503,7 @@ impl Group<'_> {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let review = self.run("reviewer", None, &format!(
+        let review = self.run(None, "reviewer", None, &format!(
             "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
         ), read_only, None);
         let mut runs = vec![planner];

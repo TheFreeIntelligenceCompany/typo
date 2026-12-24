@@ -184,9 +184,9 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
         return Some(text);
     }
     let text = match status {
-        Some(401) => format!("{name} refused your key. Replace it in /provider."),
+        Some(401) => format!("{name} refused your key. Change it in /provider."),
         Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
-            format!("{name} refused your key. Replace it in /provider.")
+            format!("{name} refused your key. Change it in /provider.")
         }
         Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
         Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
@@ -1989,6 +1989,9 @@ fn marked_header(mark: &str, name: &str, arguments: &Value, width: usize) -> Str
 
 /// What the user sees after denying a call; the stored result is worded for the model.
 pub(super) fn denial(text: &str) -> Option<&'static str> {
+    if text.starts_with("Look only is on, so ") {
+        return Some("Look only is on, so it did not run. Change that in /permissions.");
+    }
     text.starts_with("The user denied this ").then_some("You denied this, so it did not run.")
 }
 
@@ -4404,7 +4407,7 @@ mod renderer_text_tests {
     #[test]
     fn a_failed_reply_in_a_list_is_a_sentence() {
         let raw = r#"401 {"type":"error","error":{"type":"authentication_error"}}"#;
-        assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Replace it in /provider.");
+        assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Change it in /provider.");
         assert_eq!(super::error_summary("curl: (7) Failed to connect", "groq"), "Could not reach Groq.");
         assert_eq!(super::error_summary("boom", ""), "Error: boom");
     }
@@ -4482,11 +4485,11 @@ mod saved_blocks_tests {
         );
         assert_eq!(
             plain_error("401: {\"error\":\"bad key\"}", Some(&groq)).unwrap(),
-            "Groq refused your key. Replace it in /provider."
+            "Groq refused your key. Change it in /provider."
         );
         assert_eq!(
             plain_error("401: {}\nThe API key looks like a variable name. Did you mean $GROQ_API_KEY?", Some(&groq)).unwrap(),
-            "Groq refused your key. Replace it in /provider. The API key looks like a variable name. Did you mean $GROQ_API_KEY?"
+            "Groq refused your key. Change it in /provider. The API key looks like a variable name. Did you mean $GROQ_API_KEY?"
         );
         assert_eq!(
             plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),

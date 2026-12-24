@@ -1193,7 +1193,12 @@ impl Agent {
                 normalized_provider,
                 model,
                 args.thinking.as_deref(),
-            ).map_err(|error| format!("Error: {error}"))?;
+            ).map_err(|error| {
+                // A provider hidden for a mistake in models.json is not simply unknown.
+                let config = crate::resources::agent_dir().and_then(|dir| crate::resources::config(&dir, "models.json"));
+                let notes = config.map(|config| resources.providers().unknown_apis(&config)).unwrap_or_default();
+                format!("Error: {error}{}", notes.iter().map(|note| format!("\n{note}")).collect::<String>())
+            })?;
             if selected.fallback_template.is_some() && selected.provider != crate::timp::ID {
                 eprintln!(
                     "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",
@@ -1552,6 +1557,9 @@ impl Agent {
                 {
                     policy.inherit_mode(mode);
                 }
+                if child && std::env::var_os(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS).is_some() {
+                    policy.allow_for_session("edit");
+                }
                 // A child is given its parent's mode as the flag, so this is the parent's job.
                 use std::io::IsTerminal as _;
                 if args.permission_mode.is_none()
@@ -1741,6 +1749,14 @@ impl Agent {
 
     /// Says on stderr which `--tools` and `--exclude-tools` names match no tool: a script
     /// would otherwise believe it had switched a tool off.
+    /// Whether `--use-theme name` (or `day/night`) names a theme this session can show.
+    pub(crate) fn has_theme(&self, name: &str) -> bool {
+        self.listens("resources_discover")
+            || name.split('/').map(str::trim).all(|name| {
+                crate::canvas::is_builtin_theme(name) || self.settings.theme_files.contains_key(name)
+            })
+    }
+
     pub(crate) fn warn_unknown_tools(&self, args: &Args) {
         use std::io::Write as _;
         // Tools that may not be declared in this run, but exist.
@@ -2120,6 +2136,7 @@ impl Agent {
                 || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
                 || self.extensions.listens("tool_call"),
             self.spend_left_for_agents(),
+            self.permissions.session_allowed_tools.contains("edit"),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
@@ -6189,6 +6206,22 @@ impl Agent {
         self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
     }
 
+    pub(crate) fn has_extensions(&self) -> bool {
+        self.extensions.has_host()
+    }
+
+    /// Add tools to the list the model gets from its next request.
+    fn declare_tools(&mut self, added: &[Value]) -> Result<(), Error> {
+        let mut next = self.definitions.clone();
+        for def in added {
+            next.push(def.clone())?;
+        }
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
+        self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
+        self.definitions = next;
+        self.extensions.update_tools(&self.definitions)
+    }
+
     /// Write down a cancelled goal the model has not heard of, so that quitting or going
     /// back in the conversation does not bring its tasks back.
     pub(crate) fn save_cancelled_goal(&mut self) -> Result<(), Error> {
@@ -6319,14 +6352,7 @@ impl Agent {
                 )
             }
         } else {
-            let mut next = self.definitions.clone();
-            for def in &chosen {
-                next.push(def.clone())?;
-            }
-            let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
-            self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
-            self.definitions = next;
-            self.extensions.update_tools(&self.definitions)?;
+            self.declare_tools(&chosen)?;
             format!(
                 "Loaded {} tool{}; call {} from your next message:\n{}",
                 chosen.len(),
@@ -7190,11 +7216,15 @@ impl Agent {
             }
         }
         // Refused before anyone is asked to allow it.
-        if tool_name == "subagent"
-            && let Some(folder) = arguments["cwd"].as_str().filter(|s| !s.trim().is_empty())
-            && let Err(error) = self.subagents.child_cwd(folder)
-        {
-            return Ok(Some(error.to_string()));
+        if tool_name == "subagent" {
+            let group = arguments["tasks"].members().chain(arguments["chain"].members());
+            for folder in std::iter::once(arguments).chain(group).filter_map(|task| task["cwd"].as_str()) {
+                if !folder.trim().is_empty()
+                    && let Err(error) = self.subagents.child_cwd(folder)
+                {
+                    return Ok(Some(error.to_string()));
+                }
+            }
         }
         // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
         // A link named like a plan can lead to any file.
@@ -7291,6 +7321,8 @@ impl Agent {
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions.allow_for_session(tool_name);
+                // Agents started from now on get it too.
+                self.sync_delegation_policy();
                 Ok(None)
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal
@@ -7993,18 +8025,18 @@ impl Agent {
                 {
                     goal.user_stopped = false;
                 }
-                // The terminal only: RPC and print transcripts stay as Pi writes them.
-                if sink.mode() == "tui" {
-                    let notes = self.session.iter()
-                        .flat_map(|session| [
-                            session.cut_off_note().or_else(|| crate::tool_history::unrun_note(session.branch_entries())),
-                            session.closed_agents_note(),
-                        ])
-                        .flatten()
-                        .collect::<Vec<_>>();
-                    for note in notes {
-                        self.append_prompt_message(&note, sink, new_messages)?;
-                    }
+                // Only the terminal tells of a reply that was cut off: RPC and print transcripts
+                // stay as Pi writes them. Agents that closing Typo stopped are told of in every mode.
+                let tui = sink.mode() == "tui";
+                let notes = self.session.iter()
+                    .flat_map(|session| [
+                        tui.then(|| session.cut_off_note().or_else(|| crate::tool_history::unrun_note(session.branch_entries()))).flatten(),
+                        session.closed_agents_note(),
+                    ])
+                    .flatten()
+                    .collect::<Vec<_>>();
+                for note in notes {
+                    self.append_prompt_message(&note, sink, new_messages)?;
                 }
                 self.user(text, images, sink, new_messages)
             }
@@ -10694,6 +10726,7 @@ impl Agent {
             self.append_turn_input(input, sink, &mut new_messages)?;
         }
         let mut attempts = 0;
+        let mut refused_keys = 0;
         let mut overflow_attempted = false;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
@@ -10804,6 +10837,7 @@ impl Agent {
             let mut stream = crate::stream::Stream::default();
             let spent_out = if route_error.is_none() { self.check_spend_limit(sink).err() } else { None };
             let at_limit = spent_out.is_some();
+            let mut asked_output = 0;
             let response = if let Some(said) = spent_out {
                 self.cache_warmer.cancel("spending limit reached");
                 self.pause_goal_for_deny();
@@ -10929,6 +10963,7 @@ impl Agent {
                 let response_started = std::time::Instant::now();
                 self.publish_freepi_history();
                 crate::freepi::refresh_account(false, self.args.offline);
+                asked_output = output_limit;
                 let res = sink.run_with_message_updates(|| {
                     provider::complete(
                         &conn,
@@ -10942,6 +10977,8 @@ impl Agent {
                 (res, response_started.elapsed().as_millis() as u64)
             };
             let (response, response_duration_ms) = response;
+            // Before a tool runs, and before the user sees that the reply ended and edits a file.
+            crate::freepi::checkpoints::settle();
             crate::freepi::refresh_account(true, self.args.offline);
             if sink.print_run.rejected() {
                 // Print mode disposes the run when its awaited prompt rejects;
@@ -10967,6 +11004,10 @@ impl Agent {
                     assistant["stopReason"] = match reason.as_str() {
                         "stop" | "end" => "stop",
                         "length" => "length",
+                        // A reply of exactly the size asked for ran into the limit, whatever the
+                        // provider calls it. Some even complete the JSON of the call they cut off.
+                        "function_call" | "tool_calls"
+                            if asked_output > 0 && assistant["usage"]["output"].as_u64() == Some(asked_output) => "length",
                         "function_call" | "tool_calls" => "toolUse",
                         _ => {
                             assistant["errorMessage"] =
@@ -11131,9 +11172,19 @@ impl Agent {
                     return Err(AssistantFailure(shown).into());
                 }
                 self.settings.retry.agents_running = self.subagents.running_agents() > 0;
+                self.settings.retry.in_line = crate::request_line::applies(&conn);
+                // A TIMP request that may be paid is only ever repeated as it was.
+                let another_key = !crate::timp::keep_request(&error)
+                    && crate::request_line::another_key(&conn, &error, refused_keys + 1);
+                refused_keys += usize::from(another_key);
+                if another_key && sink.mode() == "tui" {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    sink.notice(&crate::interactive::notice_text(&markdown, "Trying your next key for this provider."))?;
+                }
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
+                    && !another_key
                     && !crate::timp::keep_request(&error)
                     && self.settings.retry.delay(attempts, &error).is_none()
                     && let Some(rollback_note) =
@@ -11153,7 +11204,7 @@ impl Agent {
                     continue;
                 }
                 if !sink.cancel.aborted()
-                    && let Some(delay) = self.settings.retry.delay(attempts, &error)
+                    && let Some(delay) = if another_key { Some(0) } else { self.settings.retry.delay(attempts, &error) }
                 {
                     let rpc = sink.mode() == "rpc";
                     if rpc {
@@ -11164,7 +11215,7 @@ impl Agent {
                     }
                     attempts += 1;
                     sink.cancel.begin_retry();
-                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.tries(&error),delayMs:delay,errorMessage:shown.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.tries(&error).max(attempts),delayMs:delay,errorMessage:shown.as_str()})?;
                     self.omit_last_attempt(sink)?;
                     if sink.cancel.wait_for_retry(delay) {
                         if rpc {
@@ -11200,6 +11251,7 @@ impl Agent {
                 }
                 sink.emit(event)?;
                 attempts = 0;
+                refused_keys = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
@@ -11435,7 +11487,7 @@ impl Agent {
                         nested: None,
                     };
                     let result = if stop == "length" {
-                        Err(format!("Tool call \"{name}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.").into())
+                        Err(format!("Tool call \"{name}\" was not executed: its arguments were cut off by the output token limit or were not valid JSON. Nothing in this reply was run. Send the call again with complete, correctly escaped arguments; write a large file in several smaller steps.").into())
                     } else {
                         self.with_tool_hooks(
                             invocation,
@@ -11483,9 +11535,20 @@ impl Agent {
                 self.estimate
                     .observe(&result, result["timestamp"].as_u64().unwrap_or(0));
                 self.record(&result, sink)?;
+                // A run without `background_shell` gets it with its first background command:
+                // the model could not read or stop that command otherwise.
+                let control = crate::background_shells::TOOL_NAME;
+                let started = matches!(name, "bash" | "powershell") && result["details"]["background"] == true;
                 results.push(result.clone())?;
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
+                if started
+                    && !crate::freepi::is_freepi_provider(&conn.provider)
+                    && !self.args.exclude_tools.iter().any(|tool| tool == control)
+                    && !self.definitions.members().any(|tool| tool["function"]["name"] == control)
+                {
+                    self.declare_tools(&[crate::background_shells::tool_definition()])?;
+                }
             }
             if self.freehand.enabled {
                 if let Some(meter) = freehand_meter.as_deref() {

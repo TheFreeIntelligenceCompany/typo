@@ -27,6 +27,10 @@ impl StreamingArguments {
             .unwrap_or_else(|| parse(&self.source))
     }
 
+    pub fn cut_off(&self) -> bool {
+        cut_off(&self.source)
+    }
+
     pub fn release_source(&mut self) {
         self.parsed();
         self.source = String::new();
@@ -79,6 +83,7 @@ pub fn parse(input: &str) -> Value {
             input: rest,
             rest,
             malformed_string: false,
+            unclosed: false,
         };
         let value = parser.value(0);
         if parser.malformed_string
@@ -92,6 +97,18 @@ pub fn parse(input: &str) -> Value {
     });
     normalize_numbers(&mut value);
     value
+}
+
+/// Whether the finished arguments of a tool call stop early or break off at a quote that
+/// was not escaped. `parse` still makes a value of them, for the preview; to run it would
+/// write half a file or run half a command.
+pub(crate) fn cut_off(input: &str) -> bool {
+    if input.trim().is_empty() || parse_repaired(input).is_ok() {
+        return false;
+    }
+    let rest = input.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    let mut parser = Parser { input: rest, rest, malformed_string: false, unclosed: false };
+    parser.value(0).is_none() || parser.unclosed
 }
 
 fn normalize_numbers(value: &mut Value) {
@@ -134,6 +151,8 @@ struct Parser<'a> {
     input: &'a str,
     rest: &'a str,
     malformed_string: bool,
+    /// An object or list did not come to its closing bracket.
+    unclosed: bool,
 }
 impl Parser<'_> {
     fn skip_space(&mut self) {
@@ -163,9 +182,11 @@ impl Parser<'_> {
                 } else {
                     Value::new_array()
                 };
+                let mut closed = false;
                 loop {
                     self.skip_space();
                     if self.eat(if object { '}' } else { ']' }) {
+                        closed = true;
                         break;
                     }
                     if object {
@@ -189,6 +210,7 @@ impl Parser<'_> {
                     self.skip_space();
                     self.eat(',');
                 }
+                self.unclosed |= !closed;
                 Some(value)
             }
             b'"' => self.string().map(Value::from),
@@ -324,6 +346,15 @@ mod tests {
         );
         assert!(parse_repaired("{\"text\":\"raw\tline\\H\"").is_err());
         assert!(parse_repaired("{\"text\":\"invalid\\u12GH\"}").is_err());
+    }
+    #[test]
+    fn arguments_that_break_off_are_told_from_whole_ones() {
+        for whole in ["", " ", "{}", r#"{"a":"x"}"#, r#"{"a":"x",}"#, r#"{"a":"x"}}"#, "{\"a\":\"x\ty\\H\"}"] {
+            assert!(!cut_off(whole), "{whole}");
+        }
+        for cut in ["{", r#"{"path":"a","content":"1\n2"#, r#"{"path":"a""#, r#"{"a":["x"}"#, r#"{"command":"rm -rf build/"old cache" dist"}"#, r#"{"content":"import os\nprint("hello")"}"#, "ls"] {
+            assert!(cut_off(cut), "{cut}");
+        }
     }
     #[test]
     fn streamed_numbers_follow_javascript_recovery_and_rounding() {

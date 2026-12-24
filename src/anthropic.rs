@@ -699,6 +699,8 @@ pub struct Response {
     stop: &'static str,
     saw_start: bool,
     saw_stop: bool,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
 }
 
 impl Default for Response {
@@ -716,6 +718,7 @@ impl Default for Response {
             stop: "pending",
             saw_start: false,
             saw_stop: false,
+            cut_off_call: false,
         }
     }
 }
@@ -887,6 +890,7 @@ impl Response {
                 let kind = b["type"].as_str().unwrap_or("").to_owned();
                 if event["type"] == "content_block_stop" {
                     let end = if kind == "toolCall" {
+                        self.cut_off_call |= args.as_ref().is_some_and(StreamingArguments::cut_off);
                         b["arguments"] = args
                             .take()
                             .map_or_else(Value::new_object, StreamingArguments::into_parsed);
@@ -968,6 +972,7 @@ impl Response {
     fn retain_open_arguments(&mut self) {
         for (_, (i, args)) in self.open.drain() {
             if let Some(args) = args {
+                self.cut_off_call |= args.cut_off();
                 self.blocks[i]["arguments"] = args.into_parsed();
             }
         }

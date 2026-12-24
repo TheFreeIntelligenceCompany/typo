@@ -3,7 +3,7 @@
 use super::workflow;
 use super::{
     Cancellation, InheritedProvider, SubagentManager,
-    group_result::{bounded, finish, row},
+    group_result::{ABORTED, bounded, finish, row},
     workflow::{Request, TEXT_LIMIT, Task},
 };
 use crate::{
@@ -246,18 +246,20 @@ pub(super) fn execute(
             (group.mode, Some(goal), runs)
         }
     };
-    if cancel.aborted()
-        || manager.shutdown_flag.load(Ordering::Acquire)
-        || manager.abort_generation.load(Ordering::Acquire) != generation
+    let stopped = cancel.aborted() || manager.abort_generation.load(Ordering::Acquire) != generation;
+    if manager.shutdown_flag.load(Ordering::Acquire)
+        || stopped && !rows.iter().any(|row| row["status"] == "completed")
     {
-        return Err("Operation aborted".into());
+        return Err(ABORTED.into());
     }
-    Ok(finish(
-        mode,
-        goal.as_deref(),
-        rows,
-        start.elapsed().as_millis() as u64,
-    ))
+    let mut result = finish(mode, goal.as_deref(), rows, start.elapsed().as_millis() as u64);
+    if stopped {
+        // The reports of those that had finished are not lost.
+        result["isError"] = true.into();
+        let title = result["content"][0]["text"].as_str().unwrap_or_default().to_owned();
+        result["content"][0]["text"] = format!("{title}. The user stopped the group before it was done.").into();
+    }
+    Ok(result)
 }
 
 /// What one member of a group is started with: its role's limits and the group's.
@@ -401,7 +403,7 @@ impl Group<'_> {
             || self.manager.shutdown_flag.load(Ordering::Acquire)
             || self.manager.abort_generation.load(Ordering::Acquire) != self.generation
         {
-            return Err("Operation aborted".into());
+            return Err(ABORTED.into());
         }
         Ok(())
     }
@@ -413,7 +415,6 @@ impl Group<'_> {
             let mut jobs = Vec::with_capacity(tasks.len());
             let first = self.manager.next_id.fetch_add(tasks.len() as _, Ordering::Relaxed);
             for (task, number) in tasks.iter().zip(first..) {
-                self.check_cancel()?;
                 jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
                     self.run(Some(number as u64), &task.agent, task.title.as_deref(), &task.task, task.read_only, None)
                 })?);
@@ -422,7 +423,6 @@ impl Group<'_> {
                 .map(|job| job.join().map_err(|_| "Subagent worker stopped unexpectedly".into()))
                 .collect()
         })?;
-        self.check_cancel()?;
         Ok(rows)
     }
 
@@ -430,7 +430,9 @@ impl Group<'_> {
         let mut rows = Vec::with_capacity(tasks.len());
         let mut previous = String::new();
         for task in tasks {
-            self.check_cancel()?;
+            if self.check_cancel().is_err() {
+                break;
+            }
             // Bound the expanded prompt before allocating it: one short task
             // can include the same placeholder thousands of times.
             let text = match expand_previous(&task.task, &previous) {
@@ -456,8 +458,7 @@ impl Group<'_> {
         let mut planner = self.run(None, "planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
         ), true, Some(capture.clone()));
-        self.check_cancel()?;
-        if planner["status"] != "completed" {
+        if planner["status"] != "completed" || self.check_cancel().is_err() {
             return Ok(vec![planner]);
         }
         let submitted = capture.lock().unwrap().take();
@@ -487,7 +488,9 @@ impl Group<'_> {
             })
             .collect();
         let workers = self.parallel(&work)?;
-        self.check_cancel()?;
+        if self.check_cancel().is_err() {
+            return Ok(std::iter::once(planner).chain(workers).collect());
+        }
         let report = tasks
             .iter()
             .zip(&workers)

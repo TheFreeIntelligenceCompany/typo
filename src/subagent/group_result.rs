@@ -1,13 +1,13 @@
 use super::workflow::TEXT_LIMIT;
 use json::{JsonValue as Value, object};
 
-const TRUNCATION_MARKER: &str = "\n… [truncated]";
+pub(super) const TRUNCATION_MARKER: &str = "\n… [truncated]";
 
 pub(super) fn bounded(text: &str) -> String {
     bounded_to(text, TEXT_LIMIT)
 }
 
-fn bounded_to(text: &str, limit: usize) -> String {
+pub(super) fn bounded_to(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
     }
@@ -21,6 +21,9 @@ fn bounded_to(text: &str, limit: usize) -> String {
     bounded.push_str(TRUNCATION_MARKER);
     bounded
 }
+
+/// The error of work that Esc or "stop all" ended.
+pub(super) const ABORTED: &str = "Operation aborted";
 
 pub(super) fn row(agent: &str, outcome: Result<Value, crate::Error>) -> Value {
     let (result, thrown_error) = match outcome {
@@ -46,7 +49,7 @@ pub(super) fn row(agent: &str, outcome: Result<Value, crate::Error>) -> Value {
             .filter(|name| !name.is_empty())
             .unwrap_or(&agent),
     );
-    let status = if native_status == Some("aborted") {
+    let status = if native_status == Some("aborted") || thrown_error.as_deref() == Some(ABORTED) {
         "aborted".to_owned()
     } else if is_error {
         "failed".to_owned()

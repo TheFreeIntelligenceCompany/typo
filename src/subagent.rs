@@ -437,7 +437,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns the results you do not have yet, long ones shortened. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -907,6 +907,8 @@ pub struct SubagentManager {
     billed: Mutex<HashMap<String, SubagentUsage>>,
     /// Finished agents whose result the conversation already has.
     told: Mutex<std::collections::HashSet<String>>,
+    /// Messages that arrived while `send_message` waited for another one's reply.
+    held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -989,6 +991,7 @@ impl SubagentManager {
             search_tools: Mutex::default(),
             billed: Mutex::default(),
             told: Mutex::default(),
+            held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -1083,6 +1086,7 @@ impl SubagentManager {
             search_tools: Mutex::default(),
             billed: Mutex::default(),
             told: Mutex::default(),
+            held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -1598,7 +1602,7 @@ impl SubagentManager {
     /// Drain all queued inbound bus messages across every attached transport
     /// (Tree Bus server, Tree Bus client, InProcess bus, Workspace Peer Bus).
     pub fn drain_inbox(self: &Arc<Self>) -> Vec<MessageEnvelope> {
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut *self.held.lock().unwrap());
         #[cfg(unix)]
         if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
             out.extend(server.poll_coordinator_inbox());
@@ -2499,14 +2503,22 @@ impl SubagentManager {
         if expect_reply {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             while Instant::now() < deadline && !cancel.aborted() {
-                let incoming = self.drain_inbox();
-                for env in incoming {
-                    let matches_reply = env.reply_to.as_deref() == Some(sent_id.as_str())
-                        || env.from.agent_id == to_raw
-                        || env.from.handle.eq_ignore_ascii_case(to_raw)
-                        || (recipient == Recipient::Coordinator
-                            && env.from.agent_id == "coordinator");
-                    if matches_reply {
+                let reply = {
+                    let mut incoming = self.drain_inbox();
+                    let found = incoming.iter().position(|env| {
+                        env.reply_to.as_deref() == Some(sent_id.as_str())
+                            || env.from.agent_id == to_raw
+                            || env.from.handle.eq_ignore_ascii_case(to_raw)
+                            || (recipient == Recipient::Coordinator
+                                && env.from.agent_id == "coordinator")
+                    });
+                    let reply = found.map(|at| incoming.remove(at));
+                    // The others are for the conversation, or for another call that waits.
+                    self.held.lock().unwrap().splice(0..0, incoming);
+                    reply
+                };
+                if let Some(env) = reply {
+                    {
                         let summary = object! {
                             "delivered": true,
                             "messageId": sent_id.as_str(),
@@ -2725,27 +2737,42 @@ impl SubagentManager {
         let records = self.records.lock().unwrap();
         let mut results = Value::new_array();
         let mut summary_sections = Vec::new();
-        for rec in records.iter() {
-            if let Some(t) = target
-                && rec.id != t
-                && !rec.handle.eq_ignore_ascii_case(t)
-            {
-                continue;
-            }
+        // Without a name: the background agents whose result the conversation does not have yet.
+        let wanted: Vec<_> = records
+            .iter()
+            .filter(|rec| match target {
+                Some(t) => rec.id == t || rec.handle.eq_ignore_ascii_case(t),
+                None => rec.background && !(rec.status.is_terminal() && self.told.lock().unwrap().contains(&rec.id)),
+            })
+            .collect();
+        // Many reports share the room of eight, as in a group's result.
+        let room = target.is_none().then(|| 8 * workflow::TEXT_LIMIT / wanted.len().max(8));
+        let short = |text: &str| room.map_or_else(|| text.to_owned(), |room| group_result::bounded_to(text, room));
+        for rec in wanted {
             if rec.status.is_terminal() {
                 self.told.lock().unwrap().insert(rec.id.clone());
             }
             let mut item = rec.progress_details(None);
             if let Some(out) = &rec.final_output {
-                item["output"] = out.as_str().into();
+                item["output"] = short(out).into();
+                item.remove("finalOutput");
             }
-            let body_text = rec
+            if target.is_none() || rec.final_output.is_some() {
+                item.remove("transcript");
+            }
+            let working = target.is_none() && !rec.status.is_terminal();
+            let body_text = if working { "Still working.".to_owned() } else { short(rec
                 .final_output
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| (!rec.transcript.trim().is_empty()).then_some(rec.transcript.as_str()))
                 .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
-                .unwrap_or("(no text output)");
+                .unwrap_or("(no text output)")) };
+            let body_text = if body_text.ends_with(group_result::TRUNCATION_MARKER) {
+                format!("{body_text} [full report: wait_subagent {{\"subagent_id\":\"{}\"}}]", rec.id)
+            } else {
+                body_text
+            };
             summary_sections.push(format!(
                 "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}{}",
                 rec.handle,
@@ -2765,6 +2792,8 @@ impl SubagentManager {
         if summary_sections.is_empty() {
             summary_sections.push(if let Some(t) = target {
                 format!("No subagent matching '{t}'.")
+            } else if !records.is_empty() {
+                "No background subagent is running, and you have all their results. With subagent_id you get one again.".to_owned()
             } else {
                 "No subagents have been launched in this session.".to_owned()
             });
@@ -5145,6 +5174,32 @@ mod tests {
         drop(records);
         assert!(after.stopped_at_close(None).is_none(), "saved a second time");
         assert!(before.stopped_at_close(None).is_none());
+    }
+
+    /// `wait_subagent` without a name gives each background result once, and none of a group's.
+    #[test]
+    fn waiting_for_all_agents_repeats_no_result() {
+        use super::*;
+        let manager = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        let long = "x".repeat(20 * 1024);
+        for (id, status, background, output) in
+            [("sa-1", "completed", true, long.as_str()), ("sa-2", "running", true, ""), ("sa-3", "completed", false, "of a group")]
+        {
+            let record = manager.record_from_json(&object! {id: id, handle: id, status: status, background: background, finalOutput: output});
+            manager.records.lock().unwrap().push(record);
+        }
+        let ask = |args: Value| {
+            let result = manager.execute_wait_subagent(&args, &Cancellation::default()).unwrap();
+            result["content"].members().map(|c| c["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let first = ask(object! {action: "status"});
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert!(first[0].len() < 17 * 1024 && first[0].contains("[full report: wait_subagent"));
+        assert!(first[1].contains("Still working."));
+        let second = ask(object! {action: "status"});
+        assert_eq!(second.len(), 1, "a result came twice");
+        assert!(second[0].contains("sa-2"));
+        assert!(ask(object! {action: "status", subagent_id: "sa-1"})[0].contains(&long));
     }
 
     /// Closing the terminal ends a reply's own agents first. They still count as cut off, and

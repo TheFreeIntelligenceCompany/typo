@@ -2660,7 +2660,7 @@ fn command(
                     .iter()
                     .map(|mode| {
                         let mark = if *mode == agent.permissions.mode { "✓" } else { " " };
-                        format!("{mark} {}", mode.named())
+                        format!("{mark} {:<26} {}", mode.named(), mode.about())
                     })
                     .collect();
                 let current = modes.iter().position(|mode| *mode == agent.permissions.mode);

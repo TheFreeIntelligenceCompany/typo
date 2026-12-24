@@ -43,7 +43,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             group: "What may Typo do without asking?",
             mark: if on { (Tone::Good, "✓") } else { (Tone::Dim, " ") },
             title: mode.named(),
-            note: if on { (Tone::Good, "on".into()) } else { (Tone::Dim, String::new()) },
+            note: (if on { Tone::Good } else { Tone::Dim }, mode.about().into()),
             actions,
         }
     }));

@@ -136,6 +136,16 @@ impl PermissionMode {
         format!("{} ({})", self.name(), self.as_str())
     }
 
+    /// What it means, beside the name wherever a person chooses one.
+    pub(crate) fn about(self) -> &'static str {
+        match self {
+            Self::Unrestricted => "never asks",
+            Self::Auto => "asks if in doubt",
+            Self::Ask => "asks before changes",
+            Self::ReadOnly => "changes nothing",
+        }
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "unrestricted" | "off" | "bypass" => Some(Self::Unrestricted),

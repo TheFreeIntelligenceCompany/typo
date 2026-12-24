@@ -966,7 +966,7 @@ fn login_with_method(
             &choices[0]
         } else {
             // Text that matches no provider goes to the last row, which can be an address.
-                        let Some(index) = crate::session_picker::select_provider_or_new(
+            let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,
                 &mut typed,

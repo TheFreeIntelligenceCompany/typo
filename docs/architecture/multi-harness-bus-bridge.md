@@ -12,6 +12,19 @@ Typo can orchestrate official first-party coding-agent CLIs—**Claude Code (`cl
 
 ---
 
+## Claude Code as the Model of a Session
+
+A `claude-code/<model>` model does not use the bridge or the harness driver. Claude Code is then a transport (`src/claude_code.rs`), called from `provider.rs` like the HTTP ones, and the normal agent loop runs the session:
+
+- One `claude -p` process per session, started with the first message and ended on exit, `/new`, a session switch or a change of provider. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself.
+- `loadout` is the one function that decides Claude's system prompt, built-in tools, settings and MCP servers. All of Claude Code's own are off. Typo's prompt goes over stdin in `initialize`, and Typo's tools are an in-process MCP server on the same stdin and stdout (`control_request` / `mcp_message`): no socket, no second Typo.
+- A reply that calls tools ends for the loop at its `message_stop`. Claude Code waits while Typo checks permissions and runs the tools, in parallel where Typo allows it, and gets the results with the loop's next request.
+- `Known` records how far Claude's conversation has come in Typo's, as a count and a digest of the messages. When they still match, only the new messages are sent. When they do not (compaction, another branch, a turn with another model), a new Claude conversation starts and the history is handed over as text. The record is also a `claude-code-session` entry in the session file, for `--resume`.
+- A changed prompt, model or thinking level restarts the process with `--resume`. A changed tool list is announced to the running one.
+- An agent started from such a session is a normal Typo agent with its own `claude` process.
+
+---
+
 ## Why Official Harnesses + Tree Bus Bridge?
 
 - **Cross-harness collaboration**: Different official CLIs normally live in isolated silos. By injecting **`typo mcp bus-bridge`** (a lightweight, pure-Rust stdio MCP server backed by `crate::bus::LocalUdsTransport`), a Claude Code subagent, an OpenAI Codex subagent, an OpenCode/ACP subagent, and a native Typo subagent can discover each other (`list_peers`) and exchange authenticated critiques (`send_message`, `poll_messages`, `wait_for_message`) mid-run.

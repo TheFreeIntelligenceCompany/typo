@@ -95,6 +95,8 @@ Output & automation
 Models & speed
       --provider NAME         Choose the model provider (e.g. openrouter, openai-codex, anthropic)
       --model ID              Choose a model by ID or provider/model
+                              (claude-code/opus: your Claude subscription, through
+                              an installed Claude Code)
       --models PATTERNS       Comma-separated model patterns for selection and cycling
       --list-models [QUERY]   List available models; a query lists the ones that contain it
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max

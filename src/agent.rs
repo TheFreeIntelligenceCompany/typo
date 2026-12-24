@@ -1304,12 +1304,14 @@ impl Agent {
                     .as_ref()
                     .map(|(p, id)| format!(". Using {p}/{id}"))
                     .unwrap_or_default();
-                let install = if p == crate::claude_code::PROVIDER && !crate::claude_code::installed() {
-                    format!("{} ", crate::claude_code::NOT_INSTALLED)
+                model_fallback_message = Some(if p == crate::claude_code::PROVIDER && !crate::claude_code::installed() {
+                    if args.print {
+                        return Err(crate::claude_code::NOT_INSTALLED.into());
+                    }
+                    format!("{}{fallback}", crate::claude_code::NOT_INSTALLED.trim_end_matches('.'))
                 } else {
-                    String::new()
-                };
-                model_fallback_message = Some(format!("{install}Could not restore model {p}/{id}{fallback}"));
+                    format!("Could not restore model {p}/{id}{fallback}")
+                });
             }
             chosen
         };

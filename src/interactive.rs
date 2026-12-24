@@ -1520,7 +1520,12 @@ fn select_model(
                 let default_tag = if is_default(m) { " · default" } else { "" };
                 let picker_id = crate::freepi::catalog::picker_id(provider, id);
                 let model_id = picker_id.to_lowercase();
-                let search_name = name.to_lowercase();
+                let search_name = if provider == crate::claude_code::PROVIDER {
+                    // Its ids are as short as "opus".
+                    format!("{provider_label} {name}").to_lowercase()
+                } else {
+                    name.to_lowercase()
+                };
                 let (display_id, display_name) = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
                     (format!("🔒 {id} · Private TEE{default_tag}"), String::new())
                 } else if is_free_provider {

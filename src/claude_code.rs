@@ -323,7 +323,7 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
         left = left.saturating_sub(size);
         fits
     }).count();
-    let mut text = "This is the conversation so far. You took part in it as the assistant.\n\n<conversation>\n".to_owned();
+    let mut text = "Typo, the program you run in, passes on the part of this session that you do not have yet: what the user said, and what the assistant answered and did, perhaps as another model. It really happened. Go on from it.\n\n<conversation>\n".to_owned();
     if kept < earlier.len() {
         text.push_str("[The beginning is left out because of its length.]\n\n");
     }

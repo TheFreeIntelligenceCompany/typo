@@ -15,7 +15,8 @@ const HELP: &str = "Usage:
   typo timp setup                     Create/show wallet, QR code, and Base Sepolia balances
   typo timp fund                      Alias for `typo timp setup`
   typo timp status                    Show wallet address, balances, and local TIMP proxy health
-  typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>
+  typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>.
+                                      Asks for a confirmation in the terminal
   typo timp withdraw <0xDestination> --dry-run
 
 Environment:
@@ -721,6 +722,38 @@ fn run_status() -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The terminal of the user, for a question that no pipe and no tool of the agent may answer.
+fn confirmation_terminal() -> Result<(fs::File, fs::File), Error> {
+    const REFUSED: &str = "`typo timp withdraw` moves money and needs your confirmation. Run it yourself in a terminal, outside Typo.";
+    // Typo sets this for everything it starts.
+    if std::env::var_os("PI_CODING_AGENT").is_some() {
+        return Err(REFUSED.into());
+    }
+    let (input, output) = if cfg!(windows) { ("CONIN$", "CONOUT$") } else { ("/dev/tty", "/dev/tty") };
+    let open = |path: &str| fs::OpenOptions::new().read(true).write(true).open(path).map_err(|_| REFUSED);
+    let terminal = (open(input)?, open(output)?);
+    // A background process shares the terminal but does not get what the user types.
+    #[cfg(unix)]
+    if rustix::termios::tcgetpgrp(&terminal.0).ok() != Some(rustix::process::getpgrp()) {
+        return Err(REFUSED.into());
+    }
+    Ok(terminal)
+}
+
+fn confirm_withdraw((input, output): &mut (fs::File, fs::File), amount: &str, destination: &str) -> Result<(), Error> {
+    // Only keys pressed after the question count.
+    #[cfg(unix)]
+    rustix::termios::tcflush(&*input, rustix::termios::QueueSelector::IFlush)?;
+    write!(output, "\nSend {amount} USDC to {destination}?\nThis cannot be undone. Type \"withdraw\" to send it: ")?;
+    output.flush()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(input), &mut line)?;
+    if line.trim() != "withdraw" {
+        return Err("Cancelled. Nothing was sent.".into());
+    }
+    Ok(())
+}
+
 fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
     let mut destination: Option<String> = None;
     let mut dry_run = false;
@@ -751,6 +784,9 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
         )
         .into());
     }
+
+    // Before anything else, so that nothing changes when nobody can confirm.
+    let mut terminal = if dry_run { None } else { Some(confirmation_terminal()?) };
 
     let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
         return Err("No TIMP wallet found at ~/.typo/timp/wallet.key. Run `typo timp setup` first.".into());
@@ -873,6 +909,9 @@ else:
             "Cannot send USDC transfer: wallet {source} has 0 Base Sepolia ETH for gas."
         )
         .into());
+    }
+    if let Some(terminal) = &mut terminal {
+        confirm_withdraw(terminal, &format_units(balances.usdc_units, 6, 6), &destination)?;
     }
 
     let transfer_script = r#"

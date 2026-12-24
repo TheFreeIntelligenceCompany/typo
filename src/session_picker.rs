@@ -237,17 +237,17 @@ impl Query {
     }
 }
 impl Query {
-    /// Over a whole conversation only text that is really there counts: scattered letters
-    /// match almost any long one, so those are tried on the name and first message.
-    fn session_score(&self, whole: &str, name: &str, first: &str) -> Option<i64> {
+    /// Over a conversation only text that is really there counts; scattered letters, which
+    /// match almost any long text, are tried on the session's own name alone.
+    /// The flag says the words are really in it.
+    fn session_score(&self, whole: &str, name: &str) -> Option<(i64, bool)> {
         let there = match self {
             Self::Words(words) => words.iter().all(|(phrase, w)| *phrase || whole.contains(w.as_str())),
             Self::Regex(_) => true,
         };
-        if there {
-            self.score(whole)
-        } else {
-            self.score(&format!("{name} {first}").to_lowercase())
+        match there.then(|| self.score(whole)).flatten() {
+            Some(score) => Some((score, true)),
+            None => self.score(&name.to_lowercase()).map(|score| (score, false)),
         }
     }
     /// Whether `text` contains every word as typed.
@@ -269,8 +269,12 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
         .iter()
         .enumerate()
         .filter(|(_, i)| !filter.named || !i.name.is_empty())
-        .filter_map(|(n, i)| Some((n, query.session_score(&i.search, &i.name, &i.first)?)))
+        .filter_map(|(n, i)| Some((n, query.session_score(&i.search, &i.name)?)))
         .collect();
+    // A name matched on scattered letters counts only when nothing contains the words.
+    let contained = indices.iter().any(|(_, (_, there))| *there);
+    indices.retain(|(_, (_, there))| *there || !contained);
+    let mut indices: Vec<_> = indices.into_iter().map(|(n, (score, _))| (n, score)).collect();
     if !filter.query.trim().is_empty() || filter.sort != 0 {
         if filter.sort != 1 {
             indices.sort_by_key(|p| p.1);
@@ -3221,10 +3225,10 @@ mod tests {
     fn a_session_search_never_matches_scattered_letters_in_the_conversation() {
         let query = Query::parse("pyn");
         let talk = "say hi. happy now.";
-        assert!(query.session_score(talk, "", "say hi").is_none());
-        assert!(query.session_score("about pyn", "", "").is_some());
-        // The name and first message still match with letters skipped.
-        assert!(query.session_score(talk, "python notes", "say hi").is_some());
+        assert!(query.session_score(talk, "").is_none());
+        assert!(query.session_score("about pyn", "").is_some());
+        // Only the session's own name still matches with letters skipped.
+        assert!(query.session_score(talk, "python notes").is_some());
     }
 
     #[test]

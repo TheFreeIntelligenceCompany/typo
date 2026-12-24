@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/resume` search counts only text that is really there (a session's own name may skip letters), and a `/plan` session is listed by what you typed.
 - The trust question leaves out skills when `--no-skills` switches them off.
 - After a resume the model is told which background commands closing Typo stopped.
 - The "How should Typo work?" question says what Esc does in one place.

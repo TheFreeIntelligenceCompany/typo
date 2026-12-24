@@ -7246,9 +7246,7 @@ impl Agent {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
-                self.permissions
-                    .session_allowed_tools
-                    .insert(tool_name.to_owned());
+                self.permissions.allow_for_session(tool_name);
                 Ok(None)
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal
@@ -7689,6 +7687,18 @@ impl Agent {
             && let Err(error) = session.append_entry(entry)
         {
             eprintln!("Could not save which agents were stopped: {error}");
+        }
+        let running: Vec<Value> = crate::background_shells::manager()
+            .list()
+            .into_iter()
+            .filter(|shell| shell.status.is_running())
+            .map(|shell| shell.command.into())
+            .collect();
+        if !running.is_empty()
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_custom(crate::session::STOPPED_COMMANDS_ENTRY, Value::Array(running))
+        {
+            eprintln!("Could not save which commands were stopped: {error}");
         }
     }
 

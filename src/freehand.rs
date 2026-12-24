@@ -316,7 +316,11 @@ After each turn the framework appends one `[harness]` line with the turn number,
             .map(|w| format!(" / {}", format_commas(w)))
             .unwrap_or_default();
         let cost_part = if self.total_cost_usd > 0.0 {
-            format!(" | ${:.2}", self.total_cost_usd)
+            if self.total_cost_usd < 0.001 {
+                format!(" | {}", crate::usage::money(self.total_cost_usd))
+            } else {
+                format!(" | ${:.2}", self.total_cost_usd)
+            }
         } else {
             String::new()
         };

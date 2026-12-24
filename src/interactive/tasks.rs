@@ -208,7 +208,7 @@ pub(crate) fn state_word(status: SubagentStatus) -> &'static str {
     match status {
         SubagentStatus::Running => "working",
         SubagentStatus::Queued => "queued",
-        SubagentStatus::Completed => "done",
+        SubagentStatus::Completed => "finished",
         SubagentStatus::Failed => "failed",
         SubagentStatus::Aborted => "stopped",
     }
@@ -290,24 +290,14 @@ impl Counts {
         c
     }
 
-    /// `2 working · 1 done`, or `All done · 3 done` once nothing is working.
+    /// `2 working · 1 finished · 1 stopped`.
     /// Returns the plain text and the styled text.
     fn summary(&self) -> (String, String) {
         type Style = fn(&str) -> String;
         let mut parts: Vec<(String, Style)> = Vec::new();
-        if self.working == 0 && self.done + self.stopped + self.failed > 0 {
-            let lead = if self.failed > 0 {
-                ("Finished", crate::canvas::error as Style)
-            } else if self.done > 0 {
-                ("All done", crate::canvas::success as Style)
-            } else {
-                ("All stopped", crate::canvas::muted as Style)
-            };
-            parts.push((lead.0.to_owned(), lead.1));
-        }
         for (n, word, style) in [
             (self.working, "working", crate::canvas::warning as Style),
-            (self.done, "done", crate::canvas::success),
+            (self.done, "finished", crate::canvas::success),
             (self.stopped, "stopped", crate::canvas::muted),
             (self.failed, "failed", crate::canvas::error),
         ] {
@@ -321,7 +311,7 @@ impl Counts {
     }
 }
 
-/// `Agents   2 working · 1 done   0:54`.
+/// `Agents   2 working · 1 finished   0:54`.
 fn heading(records: &[SubagentRecord]) -> (String, String) {
     if records.is_empty() {
         return ("Agents".to_owned(), crate::canvas::bold_accent("Agents"));
@@ -533,7 +523,7 @@ pub(crate) fn visible_entries(snap: &SubagentSnapshot, filter: TaskFilter) -> Ve
         .filter(|r| match filter {
             TaskFilter::All => true,
             TaskFilter::Running => is_working(r.status),
-            TaskFilter::Done => !is_working(r.status),
+            TaskFilter::Done => r.status == SubagentStatus::Completed,
             TaskFilter::Peers => false,
         })
         .collect();
@@ -1505,11 +1495,11 @@ mod tests {
     fn counts_and_wording_have_one_source() {
         let snap = sample_snapshot();
         assert_eq!(Counts::of(&snap.records), Counts { working: 1, done: 1, stopped: 0, failed: 0 });
-        assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 done");
+        assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 finished");
         let all = Counts { working: 0, done: 3, stopped: 1, failed: 0 };
-        assert_eq!(all.summary().0, "All done · 3 done · 1 stopped");
-        assert_eq!(Counts { failed: 1, ..all }.summary().0, "Finished · 3 done · 1 stopped · 1 failed");
-        assert_eq!(Counts { done: 0, ..all }.summary().0, "All stopped · 1 stopped");
+        assert_eq!(all.summary().0, "3 finished · 1 stopped");
+        assert_eq!(Counts { failed: 1, ..all }.summary().0, "3 finished · 1 stopped · 1 failed");
+        assert_eq!(Counts { done: 0, ..all }.summary().0, "1 stopped");
     }
 
     #[test]
@@ -1607,7 +1597,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
+            for wanted in ["1 working · 1 finished", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1772,7 +1762,7 @@ mod tests {
         }
         assert!(render_live_panel(&late, 80, true)[5].contains(" 8 "), "a working agent is never hidden behind finished ones");
         snap.records[0].status = SubagentStatus::Completed;
-        assert!(render_live_panel(&snap.records, 80, true)[0].contains("All done · 2 done"));
+        assert!(render_live_panel(&snap.records, 80, true)[0].contains("2 finished"));
     }
 
     #[test]

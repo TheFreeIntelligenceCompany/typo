@@ -237,17 +237,17 @@ impl Query {
     }
 }
 impl Query {
-    /// Over a whole conversation only text that is really there counts: scattered letters
-    /// match almost any long one, so those are tried on the name and first message.
-    fn session_score(&self, whole: &str, name: &str, first: &str) -> Option<i64> {
+    /// Over a conversation only text that is really there counts; scattered letters, which
+    /// match almost any long text, are tried on the session's own name alone.
+    /// The flag says the words are really in it.
+    fn session_score(&self, whole: &str, name: &str) -> Option<(i64, bool)> {
         let there = match self {
             Self::Words(words) => words.iter().all(|(phrase, w)| *phrase || whole.contains(w.as_str())),
             Self::Regex(_) => true,
         };
-        if there {
-            self.score(whole)
-        } else {
-            self.score(&format!("{name} {first}").to_lowercase())
+        match there.then(|| self.score(whole)).flatten() {
+            Some(score) => Some((score, true)),
+            None => self.score(&name.to_lowercase()).map(|score| (score, false)),
         }
     }
     /// Whether `text` contains every word as typed.
@@ -269,8 +269,12 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
         .iter()
         .enumerate()
         .filter(|(_, i)| !filter.named || !i.name.is_empty())
-        .filter_map(|(n, i)| Some((n, query.session_score(&i.search, &i.name, &i.first)?)))
+        .filter_map(|(n, i)| Some((n, query.session_score(&i.search, &i.name)?)))
         .collect();
+    // A name matched on scattered letters counts only when nothing contains the words.
+    let contained = indices.iter().any(|(_, (_, there))| *there);
+    indices.retain(|(_, (_, there))| *there || !contained);
+    let mut indices: Vec<_> = indices.into_iter().map(|(n, (score, _))| (n, score)).collect();
     if !filter.query.trim().is_empty() || filter.sort != 0 {
         if filter.sort != 1 {
             indices.sort_by_key(|p| p.1);
@@ -1670,7 +1674,7 @@ pub fn select_model(
             let hint = if elsewhere > 0 {
                 format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
             } else {
-                "No models match. Ctrl+U clears the search.\n← connects a provider.".to_owned()
+                "No models match. Ctrl+U clears the search.\n← connects a provider; /provider adds a model ID.".to_owned()
             };
             modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
         } else {
@@ -1687,14 +1691,14 @@ pub fn select_model(
             } else {
                 0
             };
-            let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
-            let widest = |id: fn(&str) -> &str| {
-                shown().map(|item| width_of(id(&item.display_id))).max().unwrap_or(0).min(id_room)
-            };
             // Amounts are right-aligned, so `in` and `out` stand in one column each.
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
             });
+            let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
+            let widest = |id: fn(&str) -> &str| {
+                shown().map(|item| width_of(id(&item.display_id))).max().unwrap_or(0).min(id_room)
+            };
             // Asked of the whole list: a search that finds unpriced models keeps the column.
             let priced = items.iter().any(|item| !item.price.is_empty());
             let full = |item: &ModelPickerItem| match item.price.as_str() {
@@ -1738,7 +1742,8 @@ pub fn select_model(
             if price_w > 0 {
                 name_w = name_w.saturating_sub(price_w + 2);
                 // Said once, above the list, not on every row.
-                modal.title = "Select model · prices per million tokens".into();
+                // The short form drops `in` and `out` from the rows, so the title says them.
+                modal.title = if is_brief { "Select model · in/out per million tokens" } else { "Select model · prices per million tokens" }.into();
             }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);
@@ -3221,10 +3226,10 @@ mod tests {
     fn a_session_search_never_matches_scattered_letters_in_the_conversation() {
         let query = Query::parse("pyn");
         let talk = "say hi. happy now.";
-        assert!(query.session_score(talk, "", "say hi").is_none());
-        assert!(query.session_score("about pyn", "", "").is_some());
-        // The name and first message still match with letters skipped.
-        assert!(query.session_score(talk, "python notes", "say hi").is_some());
+        assert!(query.session_score(talk, "").is_none());
+        assert!(query.session_score("about pyn", "").is_some());
+        // Only the session's own name still matches with letters skipped.
+        assert!(query.session_score(talk, "python notes").is_some());
     }
 
     #[test]

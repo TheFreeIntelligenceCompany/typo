@@ -560,7 +560,7 @@ impl LiveTurn {
     /// `Agent`, so they can answer at the moment they are submitted.
     fn local(&self, text: &str) -> bool {
         if text == "/session" || text == "/status" || text == "/usage" {
-            self.write_session_info();
+            self.write_session_info(text == "/usage");
             true
         } else if text == "/name" || text.starts_with("/name ") {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
@@ -587,7 +587,7 @@ impl LiveTurn {
             false
         }
     }
-    fn write_session_info(&self) {
+    fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
         let session = active.journal.writer.lock().unwrap();
         let file = session.path.to_string_lossy();
@@ -609,6 +609,7 @@ impl LiveTurn {
             report: &report,
             cost: stats["cost"].as_f64().unwrap_or(0.),
             selected: selected.as_deref(),
+            cost_first,
         });
         drop(session);
         drop(active);

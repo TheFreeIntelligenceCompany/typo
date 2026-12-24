@@ -133,10 +133,10 @@ impl Agent {
         if let Some(said) = self.spend_stopped() {
             return Err(said);
         }
+        let spent_shown = if spent < 0.001 { crate::usage::money(spent) } else { dollars(spent) };
         let child = self.subagents.config.depth > 0;
         let amounts = format!(
-            "this session has spent {} and the limit is {}",
-            dollars(spent),
+            "this session has spent {spent_shown} and the limit is {}",
             dollars(limit)
         );
         #[cfg(any(unix, windows))]
@@ -145,7 +145,7 @@ impl Agent {
             // "Stop here" is preselected: an Enter typed too early spends nothing.
             let answer = crate::session_picker::select_dialog_inner(
                 "Spending limit reached",
-                Some(&format!("This session has spent {} and the limit is {}.", dollars(spent), dollars(limit))),
+                Some(&format!("This session has spent {spent_shown} and the limit is {}.", dollars(limit))),
                 &[&more, STOP],
                 Some(1),
                 true,

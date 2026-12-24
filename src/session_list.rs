@@ -96,10 +96,14 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
+        // What Typo put around a typed `/plan`, `/goal` or skill is not part of the
+        // conversation: it would match words nobody wrote.
+        let typed = (m["role"] == "user").then(|| crate::tasks_loop::goal_label(&text)).flatten();
         if item.first.is_empty() && m["role"] == "user" {
             // Raw text: MCP and ACP return it. The picker formats goal prompts.
-            item.first = clean(&text)
+            item.first = clean(&crate::builtin_files::typed_plan(&text).unwrap_or_else(|| text.clone()))
         }
+        let text = typed.unwrap_or(text);
         item.search.push(' ');
         item.search.push_str(&text);
     }
@@ -199,6 +203,20 @@ fn scan_in(args: &Args, cwd: &Path, all: bool, prefix: Option<&str>) -> Result<V
 
 #[cfg(test)]
 mod count_tests {
+    #[test]
+    fn a_plan_is_listed_and_searched_as_it_was_typed() {
+        let dir = std::env::temp_dir().join(format!("typo-plan-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let body = include_str!("builtin_prompts/plan.md").splitn(3, "---").nth(2).unwrap().trim();
+        let message = json::object! {"type":"message",id:"1",message:{role:"user",content:body.replace("$ARGUMENTS", "a todo app")}};
+        std::fs::write(&path, format!("{}\n{message}\n", r#"{"type":"session","version":3,"id":"abc","cwd":"/w"}"#)).unwrap();
+        let item = super::inspect(path, None).unwrap();
+        assert_eq!(item.first, "/plan a todo app");
+        assert_eq!(item.search, "abc   /plan a todo app /w");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn message_count_includes_tool_results_like_pi() {
         let dir = std::env::temp_dir().join(format!("typo-count-{}", std::process::id()));

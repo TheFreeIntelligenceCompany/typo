@@ -326,7 +326,7 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     const FREE: &str = "Run freely";
     let choice = crate::session_picker::select_dialog_with_message(
         "How should Typo work?",
-        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nEsc: ask first for now, and show this again next start."),
+        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nUntil you choose, Typo asks first and shows this again next start."),
         &[ASK, FREE],
         None,
         false,
@@ -497,6 +497,8 @@ pub(crate) struct SessionInfo<'a> {
     pub report: &'a crate::usage::Report,
     pub cost: f64,
     pub selected: Option<&'a str>,
+    /// `/usage` and `/cost` were asked: the cost comes first, also when it is nothing.
+    pub cost_first: bool,
 }
 
 /// `/session` as Pi shows it: bold section headings, dim labels, plain values.
@@ -527,7 +529,40 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     use std::fmt::Write as _;
     let stats = info.stats;
     let mut out = String::new();
+    let report = info.report;
+    let mut cost = String::new();
+    if info.cost_first || info.cost > 0. || report.misses > 0 {
+        writeln!(cost, "\nCost\nTotal: {}", crate::usage::money(info.cost)).unwrap();
+        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
+            for row in &report.models {
+                writeln!(
+                    cost,
+                    "  {}: {} ({} tokens)",
+                    printable(&row.name),
+                    crate::usage::money(row.cost),
+                    crate::usage::format_tokens(row.tokens)
+                )
+                .unwrap();
+            }
+        }
+        if report.misses > 0 {
+            let label = if report.misses == 1 { "miss" } else { "misses" };
+            let detail = format!(
+                "{} tokens, {} {label}",
+                format_count(report.missed_tokens),
+                report.misses
+            );
+            if report.missed_cost >= 0.0001 {
+                writeln!(cost, "Cache Re-billed: {} ({detail})", crate::usage::money(report.missed_cost)).unwrap();
+            } else {
+                writeln!(cost, "Cache Re-billed: {detail}").unwrap();
+            }
+        }
+    }
     writeln!(out, "Session Info\n").unwrap();
+    if info.cost_first {
+        writeln!(out, "{}", cost.trim_start_matches('\n')).unwrap();
+    }
     if let Some(name) = info.name {
         writeln!(out, "Name: {}", printable(name)).unwrap();
     }
@@ -545,10 +580,11 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     .unwrap();
     writeln!(
         out,
-        "Messages\nTotal: {}\nUser: {}\nAssistant: {}\nTools: {} calls, {} results",
-        stats["totalMessages"],
+        "Messages\nUser: {}\nAssistant: {}{}\nTools: {} calls, {} results",
         stats["userMessages"],
         stats["assistantMessages"],
+        // More than the replies on screen, once a reply runs a tool.
+        if stats["toolCalls"].as_u64().unwrap_or(0) > 0 { " (each tool step counts)" } else { "" },
         stats["toolCalls"],
         stats["toolResults"]
     )
@@ -592,34 +628,8 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
         )
         .unwrap();
     }
-    let report = info.report;
-    if info.cost > 0. || report.misses > 0 {
-        writeln!(out, "\nCost\nTotal: ${:.3}", info.cost).unwrap();
-        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
-            for row in &report.models {
-                writeln!(
-                    out,
-                    "  {}: ${:.3} ({} tokens)",
-                    printable(&row.name),
-                    row.cost,
-                    crate::usage::format_tokens(row.tokens)
-                )
-                .unwrap();
-            }
-        }
-        if report.misses > 0 {
-            let label = if report.misses == 1 { "miss" } else { "misses" };
-            let detail = format!(
-                "{} tokens, {} {label}",
-                format_count(report.missed_tokens),
-                report.misses
-            );
-            if report.missed_cost >= 0.0001 {
-                writeln!(out, "Cache Re-billed: ${:.3} ({detail})", report.missed_cost).unwrap();
-            } else {
-                writeln!(out, "Cache Re-billed: {detail}").unwrap();
-            }
-        }
+    if !info.cost_first {
+        out.push_str(&cost);
     }
     out
 }
@@ -2735,7 +2745,7 @@ fn command(
                 }
                 emit_notice(fullscreen, msg);
             } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {
-                let known = agent.permissions.session_allowed_tools.remove(tool);
+                let known = agent.permissions.forget_for_session(tool);
                 emit_notice(
                     fullscreen,
                     if known {
@@ -2964,6 +2974,7 @@ fn command(
                     report: &report,
                     cost,
                     selected: selected.as_deref(),
+                    cost_first: name == "/usage",
                 })
             );
         }
@@ -4254,9 +4265,9 @@ fn slash_help_text() -> String {
     row(&mut out, "/skill:<name> [task]", "Use a skill for your task");
     row(&mut out, "/skills", "Browse your skills");
     row(&mut out, "/undo", "Restore project files");
-    row(&mut out, "/agents", "List configured external agents");
-    row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
-    row(&mut out, "/tasks", "Watch and control agents");
+    row(&mut out, "/agents", "List external agents set up here");
+    row(&mut out, "/panel [section]", "One screen for agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
+    row(&mut out, "/tasks", "Agents at work now: watch, message, stop");
     row(&mut out, "/workflow", "Manage and run saved workflows");
     row(&mut out, "/shells", "Inspect or stop background commands");
     row(&mut out, "/jobs", "Inspect or stop background jobs");
@@ -4289,7 +4300,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/bug", "Report a bug");
     row(&mut out, "/help", "Show this list");
     row(&mut out, "/permissions [mode]", "Run freely (unrestricted), Ask when risky (auto), Ask me first (ask), Look only (read-only), reload");
-    row(&mut out, "/agent", "Switch the agent persona");
+    row(&mut out, "/agent", "Choose the role the model plays with you");
     row(&mut out, "/goal", "Run until an objective is verified");
     row(&mut out, "/loop", "Schedule prompts in this session");
     row(&mut out, "/todo", "The task checklist");
@@ -4321,6 +4332,11 @@ fn slash_help_text() -> String {
     row(&mut out, "/close-other-session", "Release another active FreePi session");
     row(&mut out, "/tos", "Terms of Service");
     row(&mut out, "/privacy-policy", "Privacy Policy");
+    // Last, because a full screen opens at the end of this.
+    let scroll = "More above: scroll up with the mouse wheel, or PgUp in full screen.";
+    for line in crate::session_picker::wrap_with_hang(scroll, "", "", max_w) {
+        let _ = writeln!(out, "{}", crate::canvas::muted(&line));
+    }
     out.trim_end().to_owned()
 }
 
@@ -5053,6 +5069,7 @@ pub fn run(
     let mut unsent_path: Option<String> = None;
     // The message kept in the box while a provider was being connected.
     let mut kept_message: Option<String> = None;
+    let mut asked_to_connect = false;
     // A line held because it looked like a mistyped command; Enter again sends it.
     let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
@@ -5238,6 +5255,11 @@ pub fn run(
                 {
                     pending_commands.pop_front();
                     editor.queue_line(&notice_block(&slash_help_text()));
+                }
+                #[cfg(any(unix, windows))]
+                if asked_to_connect && agent.connection.is_some() {
+                    asked_to_connect = false;
+                    editor.drop_status("Connect a provider to send");
                 }
                 #[cfg(any(unix, windows))]
                 let edited = if let Some(command) = pending_commands.pop_front() {
@@ -6104,7 +6126,10 @@ pub fn run(
                     // Saving a server without a model leaves nothing to send to yet.
                     Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
-                    Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
+                    Ok(false) => {
+                        asked_to_connect = true;
+                        emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again.");
+                    }
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
                 if fullscreen {
@@ -6562,7 +6587,7 @@ mod command_words_tests {
             let stats = json::object! {assistantMessages:replies};
             super::session_info_block(&super::SessionInfo {
                 stats: &stats, name: None, cache_mode: "streaming", cache_status: &status,
-                report: &report, cost: 0.0, selected: None,
+                report: &report, cost: 0.0, selected: None, cost_first: false,
             })
         };
         assert!(!text(0).contains("Cache Warming") && text(1).contains("Cache Warming"));

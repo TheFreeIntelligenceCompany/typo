@@ -1612,6 +1612,14 @@ impl Editor {
     /// Append a status line to the transcript, like upstream `showStatus`, so a
     /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
     /// already keeps it above the next prompt.
+    /// Take back a notice that no longer holds. Inline output is already in the scrollback.
+    pub(crate) fn drop_status(&mut self, marker: &str) {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.drop_status(marker);
+            self.viewport_pending = true;
+        }
+    }
+
     pub(crate) fn show_status(&mut self, text: &str) {
         crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {

@@ -227,17 +227,27 @@ fn fit_parent_scope(child: &str, allowed: &mut Vec<String>, parent: &str, tools:
     !crate::freepi::subagent_would_leak(parent, child, None, None)
 }
 
-fn finished_notice(done: usize, failed: usize) -> Option<String> {
-    let failed = if failed > 0 {
-        format!(" ({failed} failed)")
-    } else {
-        String::new()
+/// `done` finished their task; a stopped or failed agent is counted on its own.
+fn finished_notice(done: usize, stopped: usize, failed: usize) -> Option<String> {
+    let total = done + stopped + failed;
+    let counts = match (done, stopped, failed) {
+        // The user stopped them all; there is nothing to announce.
+        (0, _, 0) => return None,
+        (1, 0, 0) => "Agent finished".to_owned(),
+        (_, 0, 0) => format!("All {done} agents finished"),
+        _ => [(done, "finished"), (stopped, "stopped"), (failed, "failed")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .enumerate()
+            .map(|(i, (n, word))| match i {
+                0 => format!("{n} agent{} {word}", if n == 1 { "" } else { "s" }),
+                _ => format!("{n} {word}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
     };
-    match done {
-        0 => None,
-        1 => Some(format!("Agent finished{failed} · /panel to read its work")),
-        _ => Some(format!("All {done} agents finished{failed} · /panel to read their work")),
-    }
+    let their = if total == 1 { "its" } else { "their" };
+    Some(format!("{counts} · /panel to read {their} work"))
 }
 
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
@@ -1694,15 +1704,17 @@ impl SubagentManager {
             return None;
         }
         let mut reported = self.reported_finished.lock().unwrap();
-        let (mut done, mut failed) = (0, 0);
+        let (mut done, mut stopped, mut failed) = (0, 0, 0);
         for record in background() {
-            // The user stopped an aborted agent; there is nothing to announce.
-            if reported.insert(record.id.clone()) && record.status != SubagentStatus::Aborted {
-                done += 1;
-                failed += usize::from(record.status == SubagentStatus::Failed);
+            if reported.insert(record.id.clone()) {
+                match record.status {
+                    SubagentStatus::Aborted => stopped += 1,
+                    SubagentStatus::Failed => failed += 1,
+                    _ => done += 1,
+                }
             }
         }
-        finished_notice(done, failed)
+        finished_notice(done, stopped, failed)
     }
 
     pub fn note_stopped_for_session_reset(&self) {
@@ -3885,7 +3897,7 @@ impl SubagentManager {
             asking.store(false, Ordering::Relaxed);
             self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
             if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
-                always.lock().unwrap().insert(tool.to_owned());
+                always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
             choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
         };
@@ -5216,14 +5228,19 @@ mod tests {
 
     #[test]
     fn finished_background_agents_are_announced_in_plain_words() {
-        assert_eq!(super::finished_notice(0, 0), None);
+        assert_eq!(super::finished_notice(0, 0, 0), None);
+        assert_eq!(super::finished_notice(0, 2, 0), None);
         assert_eq!(
-            super::finished_notice(4, 0).unwrap(),
+            super::finished_notice(2, 1, 0).unwrap(),
+            "2 agents finished, 1 stopped · /panel to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(4, 0, 0).unwrap(),
             "All 4 agents finished · /panel to read their work"
         );
         assert_eq!(
-            super::finished_notice(1, 1).unwrap(),
-            "Agent finished (1 failed) · /panel to read its work"
+            super::finished_notice(0, 0, 1).unwrap(),
+            "1 agent failed · /panel to read its work"
         );
     }
 

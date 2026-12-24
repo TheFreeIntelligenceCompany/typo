@@ -42,6 +42,8 @@ fn transcript_uses_freepi(transcript: &[Value], leaf: &Value) -> bool {
 
 /// Saved when closing the terminal, not the user, ended a reply.
 pub(crate) const CLOSED_ENTRY: &str = "typo.closed";
+/// The background commands that closing Typo stopped.
+pub(crate) const STOPPED_COMMANDS_ENTRY: &str = "typo.commands-stopped";
 
 pub fn timestamp(ms: u64) -> String {
     // Gregorian civil date from Unix days, using 400-year eras.
@@ -1668,16 +1670,19 @@ impl Session {
         };
         Some(object! {customType:"cut-off-reply",display:false,content:note})
     }
-    /// The hidden note that tells the model which agents closing Typo stopped, until a
-    /// message has carried it once.
+    /// The hidden note that tells the model what closing Typo stopped, until a message
+    /// has carried it once.
     pub(crate) fn closed_agents_note(&self) -> Option<Value> {
-        let lines: Vec<String> = self
+        let since: Vec<_> = self
             .branch_entries()
             .take_while(|entry| entry["customType"] != "agents-stopped-note")
+            .collect();
+        let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
+        let agents: Vec<String> = since
+            .iter()
             .filter(|entry| entry["customType"] == crate::subagent::STOPPED_ENTRY)
             .flat_map(|entry| entry["data"]["records"].members())
             .map(|agent| {
-                let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
                 let said = if agent["status"] == "completed" {
                     format!(" It had finished and answered: {}", short(&agent["finalOutput"], 2000))
                 } else if agent["status"] == "failed" {
@@ -1688,8 +1693,22 @@ impl Session {
                 format!("- {}: {}\n {said}", agent["id"].as_str().unwrap_or_default(), short(&agent["task"], 200))
             })
             .collect();
-        (!lines.is_empty()).then(|| {
-            let content = format!("Note from Typo, not written by the user: Typo was closed before you had the results of these agents:\n{}", lines.join("\n"));
+        let commands: Vec<String> = since
+            .iter()
+            .filter(|entry| entry["customType"] == STOPPED_COMMANDS_ENTRY)
+            .flat_map(|entry| entry["data"].members())
+            .map(|command| format!("- {}", short(command, 200)))
+            .collect();
+        let parts: Vec<String> = [
+            ("Typo was closed before you had the results of these agents", agents),
+            ("Closing Typo stopped these background commands, so they are no longer running", commands),
+        ]
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(title, lines)| format!("{title}:\n{}", lines.join("\n")))
+        .collect();
+        (!parts.is_empty()).then(|| {
+            let content = format!("Note from Typo, not written by the user: {}", parts.join("\n"));
             object! {customType:"agents-stopped-note",display:false,content:content}
         })
     }
@@ -2573,6 +2592,21 @@ mod discovery_tests {
         assert_eq!(loaded.transcript.len(), 1);
         assert_eq!(loaded.header["id"], "large");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn commands_stopped_by_closing_are_told_once() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.record(&object! {role:"user",content:"start the server"}).unwrap();
+        session.append_custom(STOPPED_COMMANDS_ENTRY, json::array!["npm run dev"]).unwrap();
+        let note = session.closed_agents_note().unwrap();
+        let said = note["content"].as_str().unwrap();
+        assert!(said.contains("background commands") && said.contains("- npm run dev"), "{said}");
+        session.append_custom_message(&note).unwrap();
+        assert!(session.closed_agents_note().is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

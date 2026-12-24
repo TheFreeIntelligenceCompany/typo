@@ -3444,7 +3444,7 @@ impl SubagentManager {
             return refuse("too many subagents are running. Wait for one to finish first.");
         }
 
-        // Budgets and permissions may only have shrunk since the child started.
+        // Budgets may only have shrunk since the child started; its own restrictions stay.
         spec.remaining_tree_budget = spec.remaining_tree_budget.min(
             self.config
                 .max_total_in_tree

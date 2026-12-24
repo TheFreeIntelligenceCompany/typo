@@ -89,9 +89,12 @@ fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
-fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
-    if !value.is_array() || value.is_empty() || value.len() > MAX_PLAN_TASKS {
-        return Err(invalid("Subagent task list must contain 1 to 8 tasks."));
+/// Independent tasks in one call. Steps of a chain and tasks of a plan stay few.
+const MAX_TASKS: usize = 100;
+
+fn parse_tasks(value: &Value, most: usize, read_only: bool) -> Result<Vec<Task>, Error> {
+    if !value.is_array() || value.is_empty() || value.len() > most {
+        return Err(invalid(format!("Subagent task list must contain 1 to {most} tasks.")));
     }
 
     value
@@ -162,8 +165,8 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
             )));
         }
         return match modes[0] {
-            "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"], restricted(args))?)),
-            "chain" => Ok(Request::Chain(parse_tasks(&args["chain"], restricted(args))?)),
+            "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"], MAX_TASKS, restricted(args))?)),
+            "chain" => Ok(Request::Chain(parse_tasks(&args["chain"], MAX_PLAN_TASKS, restricted(args))?)),
             "workflow" => {
                 let workflow = &args["workflow"];
                 if !workflow.is_object()
@@ -205,9 +208,10 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
 /// group modes. The caller passes `function.parameters`, not the outer schema.
 pub(super) fn extend_schema(parameters: &mut Value) {
     let props = &mut parameters["properties"];
-    props["tasks"] = task_list_schema("Parallel mode: independent tasks run concurrently.");
+    props["tasks"] = task_list_schema("Parallel mode: independent tasks run concurrently.", MAX_TASKS);
     props["chain"] = task_list_schema(
         "Chain mode: each task receives the previous step's final text as {previous}.",
+        MAX_PLAN_TASKS,
     );
     props["workflow"] = object! {
         "type": "object",
@@ -235,12 +239,12 @@ pub(super) fn extend_schema(parameters: &mut Value) {
     parameters["required"] = required;
 }
 
-fn task_list_schema(description: &str) -> Value {
+fn task_list_schema(description: &str, most: usize) -> Value {
     object! {
         "type": "array",
         "description": description,
         "minItems": 1,
-        "maxItems": MAX_PLAN_TASKS,
+        "maxItems": most,
         "items": {
             "type": "object",
             "properties": {
@@ -432,7 +436,7 @@ mod tests {
             Some("boolean")
         );
         assert!(schema["properties"]["tasks"]["minItems"].as_u32() == Some(1));
-        assert!(schema["properties"]["tasks"]["maxItems"].as_u32() == Some(8));
+        assert!(schema["properties"]["tasks"]["maxItems"].as_u32() == Some(100));
         assert_eq!(
             schema["properties"]["tasks"]["items"]["properties"]["agent"]["enum"][0].as_str(),
             Some("scout")

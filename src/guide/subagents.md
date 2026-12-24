@@ -30,7 +30,7 @@ At the second level, the question that starts the agent says what it will do wit
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to eight independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call. Use `tasks` for up to 100 independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
 
 For example, this chain passes the scout's reply into the reviewer's instructions.
 
@@ -38,7 +38,7 @@ For example, this chain passes the scout's reply into the reviewer's instruction
 {"chain":[{"agent":"scout","task":"Find the parser."},{"agent":"reviewer","task":"Check this finding. {previous}"}]}
 ```
 
-For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, up to four workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
+For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, the workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
 
 ## Git in read-only children
 

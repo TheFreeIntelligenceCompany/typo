@@ -181,7 +181,6 @@ type Update = Arc<dyn Fn(Value) + Send + Sync>;
 
 // One parent may receive several grouped tool calls in the same turn.
 // The native tree budget still applies independently on every launch.
-const MAX_PARALLEL: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Slots {
@@ -346,8 +345,10 @@ pub(super) fn start_background(
 }
 
 impl Group<'_> {
-    fn width(&self) -> usize {
-        self.manager.config.max_concurrent.clamp(1, MAX_PARALLEL)
+    /// Slots for groups: all but those that single agents hold.
+    fn width(&self, busy: usize) -> usize {
+        let single = self.manager.active_count.load(Ordering::SeqCst).saturating_sub(busy);
+        self.manager.config.max_concurrent.saturating_sub(single).max(1)
     }
 
     fn acquire(&self) -> Result<Permit<'_>, Error> {
@@ -355,7 +356,7 @@ impl Group<'_> {
         let mut count = slots.busy.lock().unwrap();
         loop {
             self.check_cancel()?;
-            if *count < self.width() {
+            if *count < self.width(*count) {
                 *count += 1;
                 return Ok(Permit(slots));
             }
@@ -405,33 +406,21 @@ impl Group<'_> {
     }
 
     fn parallel(&self, tasks: &[Task]) -> Result<Vec<Value>, Error> {
-        // The hosted parent allows four concurrent children. Smaller native
-        // limits take precedence, and each launch still reserves a tree slot.
-        let width = self.width();
-        let mut rows = Vec::with_capacity(tasks.len());
-        for wave in tasks.chunks(width) {
-            self.check_cancel()?;
-            std::thread::scope(|scope| -> Result<(), Error> {
-                let mut jobs = Vec::new();
-                for task in wave {
-                    self.check_cancel()?;
-                    jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
-                        if self.cancel.aborted() {
-                            return Err("Operation aborted");
-                        }
-                        Ok(self.run(&task.agent, task.title.as_deref(), &task.task, task.read_only, None))
-                    })?);
-                }
-                for job in jobs {
-                    rows.push(
-                        job.join()
-                            .map_err(|_| "Subagent worker stopped unexpectedly")??,
-                    );
-                }
-                Ok(())
-            })?;
-            self.check_cancel()?;
-        }
+        // `run` waits for a free slot, and each launch still reserves a tree slot.
+        self.check_cancel()?;
+        let rows = std::thread::scope(|scope| -> Result<Vec<Value>, Error> {
+            let mut jobs = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                self.check_cancel()?;
+                jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                    self.run(&task.agent, task.title.as_deref(), &task.task, task.read_only, None)
+                })?);
+            }
+            jobs.into_iter()
+                .map(|job| job.join().map_err(|_| "Subagent worker stopped unexpectedly".into()))
+                .collect()
+        })?;
+        self.check_cancel()?;
         Ok(rows)
     }
 

@@ -416,8 +416,8 @@ fn real_local_groups_share_the_parent_concurrency_limit() {
     assert_eq!(manager.running_count(), 0);
     assert_eq!(manager.snapshot().records.len(), 6);
     assert!(
-        (2..=4).contains(&peak.load(Ordering::Relaxed)),
-        "concurrent groups must share four slots"
+        (2..=6).contains(&peak.load(Ordering::Relaxed)),
+        "both groups run within the parent's limit"
     );
 }
 

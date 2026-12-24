@@ -511,6 +511,8 @@ pub struct Response {
     reasoning_by_id: BTreeMap<String, usize>,
     blocks: Vec<Value>,
     buffers: Vec<String>,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
     final_answer: bool,
     saw_terminal: bool,
     status: Option<Value>,
@@ -720,6 +722,7 @@ impl Response {
                     .as_str()
                     .filter(|arguments| !arguments.is_empty())
                     .unwrap_or(&self.buffers[i]);
+                self.cut_off_call |= crate::stream_json::cut_off(arguments);
                 self.blocks[i]["arguments"] = crate::stream_json::parse(arguments);
                 events.record_tool_arguments_replaced(i);
                 if item.has_key("namespace") {

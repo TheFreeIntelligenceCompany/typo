@@ -434,6 +434,9 @@ impl Response {
             stop.into(),
         ))
     }
+    pub(super) fn cut_off_call(&self) -> bool {
+        self.arguments.values().any(|arguments| crate::stream_json::cut_off(arguments))
+    }
     pub(super) fn stop_reason(&self) -> &'static str {
         match self.reason.as_str() {
             "" if self.error_message.is_none() => "pending",

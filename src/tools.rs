@@ -298,8 +298,8 @@ pub(crate) fn execute_prepared(
                     });
                 }
                 let msg = format!(
-                    "Started background command {} ({}) — status: running. Inspect or stop anytime with /shells.",
-                    snap.id, snap.label
+                    "Started background command {} ({}) — status: running. Read its output, wait for it or stop it with background_shell and id {}.",
+                    snap.id, snap.label, snap.id
                 );
                 return Ok(object! {
                     content: [object! { "type": "text", text: msg.as_str() }],

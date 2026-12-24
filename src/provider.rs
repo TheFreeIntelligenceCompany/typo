@@ -974,7 +974,11 @@ pub fn complete(
         complete_inner(connection, messages, definitions, options, stream, sink, false)
     });
     sink.print_run.end_request();
-    result
+    // Some providers say `tool_calls` for a reply that ran into its limit.
+    result.map(|(reply, reason)| {
+        let reason = if stream.cut_off_call() { "length".to_owned() } else { reason };
+        (reply, reason)
+    })
 }
 pub(crate) fn complete_warm(
     connection: &crate::connection::Connection,

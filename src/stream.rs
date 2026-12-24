@@ -564,6 +564,16 @@ impl Stream {
 
     /// Pi's pi-messages adapter reports transport failures as a fresh error
     /// message. Only a terminal `done`/`error` event keeps streamed blocks.
+    /// Whether the arguments of a tool call in this reply break off, so none of its calls may run.
+    pub(crate) fn cut_off_call(&self) -> bool {
+        self.tools.iter().any(|tool| tool.input_property.is_none() && crate::stream_json::cut_off(&tool.arguments))
+            || self.mistral.cut_off_call()
+            || self.responses.cut_off_call
+            || self.anthropic.cut_off_call
+            || self.bedrock.cut_off_call
+            || self.pi_messages.cut_off_call
+    }
+
     pub fn discards_partial_on_failure(&self, model: &Value) -> bool {
         model["api"] == "pi-messages" && !self.pi_messages.terminal()
     }

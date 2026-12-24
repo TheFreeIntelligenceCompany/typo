@@ -20,6 +20,8 @@
 - Pasting the name of a variable such as `GROQ_API_KEY` as a key is refused, with the reason.
 - In Look only mode, a refused call tells you how to change the mode. After a session is opened again, `/panel` says where the answers of its earlier agents are.
 - When a `-p` or `--mode json` run ends while background agents still work, it says which ones it stopped, and the session remembers it.
+- A tool call whose arguments break off is no longer run. Some providers report such a reply as complete, and Typo then saved half a file or ran half a command and called it a success. The model is now told that nothing ran.
+- In `-p` runs and in agents, a model that starts a background command can read its output, wait for it and stop it.
 - `/hotkeys` lists `Esc`.
 - In the regular (not full-screen) mode the `/compact` summary shows at once.
 - A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.

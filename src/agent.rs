@@ -6199,6 +6199,18 @@ impl Agent {
         self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
     }
 
+    /// Add tools to the list the model gets from its next request.
+    fn declare_tools(&mut self, added: &[Value]) -> Result<(), Error> {
+        let mut next = self.definitions.clone();
+        for def in added {
+            next.push(def.clone())?;
+        }
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
+        self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
+        self.definitions = next;
+        self.extensions.update_tools(&self.definitions)
+    }
+
     /// Write down a cancelled goal the model has not heard of, so that quitting or going
     /// back in the conversation does not bring its tasks back.
     pub(crate) fn save_cancelled_goal(&mut self) -> Result<(), Error> {
@@ -6329,14 +6341,7 @@ impl Agent {
                 )
             }
         } else {
-            let mut next = self.definitions.clone();
-            for def in &chosen {
-                next.push(def.clone())?;
-            }
-            let prompt = self.messages[0]["content"].as_str().unwrap_or_default().to_owned();
-            self.estimate.replace_system(&prompt, &self.definitions, &prompt, &next);
-            self.definitions = next;
-            self.extensions.update_tools(&self.definitions)?;
+            self.declare_tools(&chosen)?;
             format!(
                 "Loaded {} tool{}; call {} from your next message:\n{}",
                 chosen.len(),
@@ -11459,7 +11464,7 @@ impl Agent {
                         nested: None,
                     };
                     let result = if stop == "length" {
-                        Err(format!("Tool call \"{name}\" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.").into())
+                        Err(format!("Tool call \"{name}\" was not executed: its arguments were cut off by the output token limit or were not valid JSON. Nothing in this reply was run. Send the call again with complete, correctly escaped arguments; write a large file in several smaller steps.").into())
                     } else {
                         self.with_tool_hooks(
                             invocation,
@@ -11507,9 +11512,20 @@ impl Agent {
                 self.estimate
                     .observe(&result, result["timestamp"].as_u64().unwrap_or(0));
                 self.record(&result, sink)?;
+                // A run without `background_shell` gets it with its first background command:
+                // the model could not read or stop that command otherwise.
+                let control = crate::background_shells::TOOL_NAME;
+                let started = matches!(name, "bash" | "powershell") && result["details"]["background"] == true;
                 results.push(result.clone())?;
                 new_messages.push(result)?;
                 self.messages.push(tool)?;
+                if started
+                    && !crate::freepi::is_freepi_provider(&conn.provider)
+                    && !self.args.exclude_tools.iter().any(|tool| tool == control)
+                    && !self.definitions.members().any(|tool| tool["function"]["name"] == control)
+                {
+                    self.declare_tools(&[crate::background_shells::tool_definition()])?;
+                }
             }
             if self.freehand.enabled {
                 if let Some(meter) = freehand_meter.as_deref() {

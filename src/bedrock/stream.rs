@@ -172,6 +172,8 @@ impl Block {
 pub(crate) struct Response {
     blocks: Vec<Block>,
     open: HashMap<u64, usize>,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
     reason: Option<String>,
     saw_stop: bool,
     usage: Option<Value>,
@@ -312,6 +314,7 @@ impl Response {
                             crate::events::content_end("thinking", i, &block.value())
                         }
                         Block::Tool { arguments, .. } => {
+                            self.cut_off_call |= arguments.cut_off();
                             arguments.release_source();
                             object! {"type":"toolcall_end",contentIndex:i,toolCall:block.value()}
                         }

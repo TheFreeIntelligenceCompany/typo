@@ -230,6 +230,7 @@ pub(super) fn execute(
         mode,
         limits,
     };
+    let mut planned = 0;
     let (mode, goal, rows) = match request {
         Request::Single => unreachable!("the parent dispatches single requests"),
         Request::Parallel(tasks) => {
@@ -238,6 +239,7 @@ pub(super) fn execute(
         }
         Request::Chain(tasks) => {
             let group = group("chain");
+            planned = tasks.len();
             (group.mode, None, group.chain(tasks)?)
         }
         Request::Workflow { goal, read_only } => {
@@ -252,7 +254,7 @@ pub(super) fn execute(
     {
         return Err(ABORTED.into());
     }
-    let mut result = finish(mode, goal.as_deref(), rows, start.elapsed().as_millis() as u64);
+    let mut result = finish(mode, goal.as_deref(), rows, planned, start.elapsed().as_millis() as u64);
     if stopped {
         // The reports of those that had finished are not lost.
         result["isError"] = true.into();

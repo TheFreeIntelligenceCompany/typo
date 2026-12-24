@@ -101,26 +101,29 @@ type InputMode = rustix::termios::Termios;
 #[cfg(windows)]
 type InputMode = u32;
 pub(crate) fn publish_working_frame(active: bool, frame: &str, message: &str, verbatim: bool) {
-    if let Some(host) = INPUT_HOST.lock().unwrap().upgrade() {
+    // Upgrade first: a host that stops reading blocks the write, and the key
+    // loop needs this lock to read Ctrl+C.
+    let host = INPUT_HOST.lock().unwrap().upgrade();
+    if let Some(host) = host {
         host.working_frame(active, frame, message, verbatim);
     }
 }
 pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host>>) {
-    let mut input_host = INPUT_HOST.lock().unwrap();
-    if let Some(host) = &host {
-        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
-    }
-    *input_host = host
+    *INPUT_HOST.lock().unwrap() = host
         .as_ref()
         .map(std::sync::Arc::downgrade)
         .unwrap_or_default();
+    if let Some(host) = &host {
+        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
+    }
 }
 
 fn update_keyboard_protocol(active: bool) {
-    if crate::keyboard_protocol::set_kitty_protocol_active(active)
-        && let Some(host) = INPUT_HOST.lock().unwrap().upgrade()
-    {
-        host.keyboard_protocol(active);
+    if crate::keyboard_protocol::set_kitty_protocol_active(active) {
+        let host = INPUT_HOST.lock().unwrap().upgrade();
+        if let Some(host) = host {
+            host.keyboard_protocol(active);
+        }
     }
 }
 
@@ -623,29 +626,54 @@ impl Terminal {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?),
                 File::from(io::stdout().as_fd().try_clone_to_owned()?),
             )
-        } else if io::stdin().is_terminal() && io::stderr().is_terminal() {
-            (
-                File::from(io::stdin().as_fd().try_clone_to_owned()?),
-                File::from(io::stderr().as_fd().try_clone_to_owned()?),
-            )
         } else {
-            let tty = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map_err(|_| {
-                    if mode == Mode::ConfigSelector {
-                        "config requires a terminal"
-                    } else {
-                        "--resume requires a terminal"
-                    }
-                })?;
-            (tty.try_clone()?, tty)
+            let unavailable = |_: io::Error| {
+                if mode == Mode::ConfigSelector {
+                    "config requires a terminal"
+                } else {
+                    "--resume requires a terminal"
+                }
+            };
+            let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
+            let input = Self::selector_input(stdin.as_fd(), [stderr.as_fd(), stdout.as_fd()])
+                .map_err(unavailable)?;
+            let output = if stderr.is_terminal() {
+                File::from(stderr.as_fd().try_clone_to_owned()?)
+            } else {
+                OpenOptions::new()
+                    .write(true)
+                    .open("/dev/tty")
+                    .map_err(unavailable)?
+            };
+            (input, output)
         };
         let restore = rustix::termios::tcgetattr(&file)?;
         let mut term = Self::reader(file, output, mode, restore);
         term.enter()?;
         Ok(term)
+    }
+    /// Where a selector reads keys. macOS cannot poll() `/dev/tty` (the read that follows
+    /// blocks, so a lone Esc or a resize goes unseen), so the terminal is taken from stdin,
+    /// or else opened by the device name of one of `screens`.
+    #[cfg(unix)]
+    fn selector_input(
+        stdin: std::os::fd::BorrowedFd,
+        screens: [std::os::fd::BorrowedFd; 2],
+    ) -> io::Result<File> {
+        use std::os::unix::ffi::OsStrExt;
+        if stdin.is_terminal() {
+            return Ok(File::from(stdin.try_clone_to_owned()?));
+        }
+        let open = |path: &std::ffi::OsStr| OpenOptions::new().read(true).write(true).open(path);
+        // ponytail: `/dev/tty` is what is left with all three streams redirected, or when the
+        // device belongs to another user (after `su`). macOS cannot poll it; reading it from a
+        // thread would be the way out.
+        screens
+            .into_iter()
+            .find(|screen| screen.is_terminal())
+            .and_then(|screen| rustix::termios::ttyname(screen, Vec::new()).ok())
+            .and_then(|name| open(std::ffi::OsStr::from_bytes(name.to_bytes())).ok())
+            .map_or_else(|| open("/dev/tty".as_ref()), Ok)
     }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
@@ -2033,7 +2061,8 @@ impl Terminal {
                 _ => "\x1b[?2004h",
             };
             if self.mode == Mode::FullscreenEditor {
-                write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+                // A failed write must not skip restoring the input modes below.
+                let _ = write!(self.output, "{MOUSE_DISABLE}\x1b[?7h");
             } else if self.mode == Mode::TreeSelector {
                 // `wheel` may still be on when a panic unwinds through a list.
                 let _ = self.wheel(false);
@@ -2059,7 +2088,7 @@ impl Terminal {
             #[cfg(windows)]
             {
                 self.raw.take();
-                self.output.flush()?;
+                let _ = self.output.flush();
             }
             #[cfg(unix)]
             if let Some(restore) = &self.restore {
@@ -2230,6 +2259,66 @@ mod tests {
         board.foreground = true;
         assert!(board.covers(approval), "an external editor has the keyboard");
     }
+
+    #[test]
+    fn a_failed_terminal_write_still_restores_the_input_modes() {
+        let (mut term, _master) = pty_terminal_output(Mode::FullscreenEditor, "/dev/null");
+        term.output = File::open("/dev/null").expect("read-only output");
+        let _ = term.leave();
+        let modes = rustix::termios::tcgetattr(&term.file).expect("modes");
+        assert!(modes.local_modes.contains(rustix::termios::LocalModes::ICANON));
+    }
+
+    #[test]
+    fn a_stalled_extension_host_does_not_hold_the_input_host_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-input-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("busy");
+        let _ = std::fs::remove_file(&busy);
+        let extension = dir.join("ext.js");
+        std::fs::write(
+            &extension,
+            format!(
+                "import fs from \"node:fs\";\n\
+                 export default function () {{\n\
+                 setTimeout(() => {{ fs.writeFileSync({busy:?}, \"\"); const end = Date.now() + 3000; while (Date.now() < end); }}, 100);\n}}\n"
+            ),
+        )
+        .unwrap();
+        let args = typo::Args {
+            extension: vec![extension.to_str().unwrap().to_owned()],
+            no_extensions: true,
+            project_trust_override: Some(true),
+            ..Default::default()
+        };
+        let resources = crate::resources::Resources::for_session(&dir, &args).unwrap();
+        let (host, _) = crate::extensions::Extensions::initialize(
+            &resources,
+            &args,
+            std::iter::empty(),
+            &[],
+        )
+        .unwrap();
+        let host = host.expect("extension host");
+        set_input_host(Some(host.clone()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !busy.exists() {
+            assert!(std::time::Instant::now() < deadline, "the extension never got busy");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Larger than the pipe, so the write blocks until the host reads again.
+        let writer = std::thread::spawn(|| {
+            publish_working_frame(true, "", &"x".repeat(4 << 20), false);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let blocked = !writer.is_finished();
+        let free = INPUT_HOST.try_lock().is_ok();
+        writer.join().unwrap();
+        set_input_host(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(blocked, "the frame write did not block");
+        assert!(free, "INPUT_HOST is held during the write");
+    }
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
 
@@ -2296,6 +2385,24 @@ mod tests {
             ..TerminalInput::new()
         }));
         (term, File::from(master))
+    }
+
+    #[test]
+    fn selector_keys_can_be_polled_when_a_stream_is_redirected() {
+        let (term, _master) = pty_terminal();
+        let null = File::open("/dev/null").expect("open /dev/null");
+        let tty = term.file.as_fd();
+        let name = rustix::termios::ttyname(tty, Vec::new()).expect("tty name");
+        // `typo 2>file`, then `echo text | typo`.
+        for (stdin, stderr) in [(tty, null.as_fd()), (null.as_fd(), tty)] {
+            let input = Terminal::selector_input(stdin, [stderr, null.as_fd()]).expect("input");
+            assert_eq!(rustix::termios::ttyname(&input, Vec::new()).expect("name"), name);
+            let mut sources = popol::Sources::new();
+            sources.register((), &input, popol::interest::READ);
+            let mut events = Vec::<popol::Event<()>>::new();
+            let idle = sources.wait_timeout(&mut events, Duration::from_millis(20));
+            assert_eq!(idle.expect_err("nothing was typed").kind(), io::ErrorKind::TimedOut);
+        }
     }
 
     fn send(master: &mut File, bytes: &[u8]) {

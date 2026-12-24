@@ -431,7 +431,10 @@ fn read_until_id(
 
         // Bidirectional server-to-client request: `session/request_permission`
         if msg["method"] == "session/request_permission" && !msg["id"].is_null() {
-            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, ctx.unrestricted(spec), ctx.approve);
+            // A read-only child has no full access of its own: only the parent's mode says
+            // whether it would have asked about a fetch.
+            let unrestricted = ctx.unrestricted(spec) || ctx.spec.read_only && ctx.spec.parent_unrestricted();
+            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, unrestricted, ctx.approve);
             let _ = send_acp(stdin, &reply);
             continue;
         }
@@ -484,7 +487,11 @@ pub(crate) fn decide_acp_permission(
     let allow = if is_typo_bus {
         true
     } else if read_only {
-        matches!(kind.as_str(), "read" | "search" | "think" | "fetch")
+        match kind.as_str() {
+            "read" | "search" | "think" => true,
+            "fetch" => unrestricted || approve(if title.is_empty() { "fetch" } else { &title }, &tool_call["rawInput"]),
+            _ => false,
+        }
     } else if unrestricted {
         true
     } else {
@@ -635,6 +642,11 @@ mod tests {
         assert_eq!(decide(shell(), true, false, true), "no");
         let disguised = object! { kind: "execute", title: "rm -rf x # typo_bus" };
         assert_eq!(decide(disguised, true, false, true), "no");
+        let fetch = || object! { kind: "fetch", title: "example.com" };
+        assert_eq!(decide(fetch(), true, false, false), "no");
+        assert_eq!(decide(fetch(), true, false, true), "yes");
+        assert_eq!(asked.take().len(), 2);
+        assert_eq!(decide(fetch(), true, true, false), "yes");
         assert_eq!(decide(object! { kind: "edit", title: "a.rs" }, false, false, false), "yes");
         assert!(asked.take().is_empty());
     }

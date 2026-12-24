@@ -266,7 +266,11 @@ impl Layout {
         pastes: &Pastes,
     ) -> usize {
         let state = position.get_or_insert_with(VerticalPosition::default);
-        let (byte, within) = state.snapped_from.unwrap_or((cursor, 0));
+        // The text may have been replaced since the snap was saved.
+        let (byte, within) = state
+            .snapped_from
+            .filter(|&(byte, _)| text.is_char_boundary(byte))
+            .unwrap_or((cursor, 0));
         let source = self
             .rows
             .partition_point(|row| row.start <= byte)
@@ -684,6 +688,21 @@ mod tests {
             18,
             &[(9, false, 27), (79, true, 8), (79, false, 27)],
         );
+    }
+
+    #[test]
+    fn vertical_ignores_a_snap_saved_for_replaced_text() {
+        let pastes = Pastes::default();
+        // Up from column 1 lands inside the emoji and saves that emoji's start byte, 6.
+        let long = "hello \u{1f408}\nabcdefg";
+        let cursor = long.len();
+        // Byte 6 is past the end of the first and inside a character of the second.
+        for replaced in ["a\nb", "abcde\u{754c}\nx"] {
+            let mut position = None;
+            Layout::new(long, cursor, 40, &pastes).vertical(long, cursor, -1, &mut position, &pastes);
+            assert!(position.as_ref().unwrap().snapped_from.is_some());
+            Layout::new(replaced, 0, 40, &pastes).vertical(replaced, 0, 1, &mut position, &pastes);
+        }
     }
 
     // Pi 1.0's editor.test.ts exercises repeated Up across a wrapped second line.

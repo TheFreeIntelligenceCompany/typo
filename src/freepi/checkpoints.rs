@@ -397,7 +397,7 @@ pub(crate) fn preview(
     // The user asked and is waiting: a large turn must not time out here.
     let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
     let plan = plan(&root, &checkpoint, &current)?;
-    if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() {
+    if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() {
         return Ok(None);
     }
     let named = |names: Vec<&String>| {
@@ -421,6 +421,7 @@ pub(crate) fn preview(
     let summary = [
         ("Restore", plan.writes.keys().collect::<Vec<_>>()),
         ("Remove", plan.removals.iter().collect()),
+        ("Not restored, something else is in the way (move it, then /undo again)", plan.blocked.iter().collect()),
         ("Not covered by undo, left as they are", not_covered.iter().collect()),
     ]
     .into_iter()
@@ -496,6 +497,10 @@ struct Plan {
     writes: BTreeMap<String, TreeFile>,
     removals: Vec<String>,
     not_covered: BTreeSet<String>,
+    /// Saved files that something else now stands in the way of.
+    blocked: BTreeSet<String>,
+    /// Permissions of the saved files that not everyone could read.
+    modes: BTreeMap<String, u32>,
 }
 
 /// Decide every change before making any. A file is left alone when either
@@ -556,12 +561,63 @@ fn plan(root: &Path, checkpoint: &Checkpoint, current: &Snapshot) -> Result<Plan
         not_covered.retain(|path| *path != folder && !path.starts_with(&inside));
         not_covered.insert(inside);
     }
+    let gone: BTreeSet<&str> = removals.iter().map(String::as_str).collect();
+    let blocked: BTreeSet<String> = writes.keys().filter(|path| in_the_way(root, path, &gone)).cloned().collect();
+    writes.retain(|path, _| !blocked.contains(path));
     Ok(Plan {
         expected,
         writes,
         removals,
         not_covered,
+        blocked,
+        modes: record.map(|record| record.modes).unwrap_or_default(),
     })
+}
+
+/// Whether writing `path` would meet something the removals do not clear away: a file where
+/// a folder must be, a link, or a folder that holds something.
+fn in_the_way(root: &Path, path: &str, gone: &BTreeSet<&str>) -> bool {
+    let file_above = Path::new(path).ancestors().skip(1).any(|dir| {
+        !dir.as_os_str().is_empty()
+            && !dir.to_str().is_some_and(|dir| gone.contains(dir))
+            && fs::symlink_metadata(root.join(dir)).is_ok_and(|meta| !meta.is_dir())
+    });
+    file_above
+        || match fs::symlink_metadata(root.join(path)) {
+            Ok(meta) if meta.is_dir() => !only_removed(root, path, gone),
+            Ok(meta) => !meta.is_file(),
+            Err(_) => false,
+        }
+}
+
+/// Whether the folder holds nothing but empty folders and files the undo removes.
+fn only_removed(root: &Path, folder: &str, gone: &BTreeSet<&str>) -> bool {
+    let Ok(mut entries) = fs::read_dir(root.join(folder)) else {
+        return false;
+    };
+    entries.all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let Some(path) = entry.file_name().to_str().map(|name| format!("{folder}/{name}")) else {
+            return false;
+        };
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            only_removed(root, &path, gone)
+        } else {
+            gone.contains(path.as_str())
+        }
+    })
+}
+
+/// Remove `folder` and the folders in it that are empty. `remove_dir` refuses one that holds
+/// anything, and links are not followed.
+fn remove_empty_folders(folder: &Path) {
+    if !fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        remove_empty_folders(&entry.path());
+    }
+    let _ = fs::remove_dir(folder);
 }
 
 /// Whether `set` names this path or a directory (`dir/`) above it.
@@ -652,7 +708,12 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<Vec<Stri
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
         verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
-        restore_blob(root, path, entry, None)?;
+        let target = root.join(path);
+        // A folder left empty where the file was, such as after a module became a package.
+        remove_empty_folders(&target);
+        // A file that is there keeps its own permissions; one that is gone gets the saved ones.
+        let mode = file_mode(&target).map_or_else(|| plan.modes.get(path).copied(), |_| None);
+        restore_blob(root, path, entry, mode)?;
         touched.push(path.clone());
         verify_unchanged_since_preview(root, path, Some(entry))?;
     }
@@ -715,6 +776,8 @@ struct Record {
     skipped: BTreeSet<String>,
     /// Ignored files and tracked links. They existed, so undo never removes them.
     kept: BTreeSet<String>,
+    /// Permissions of saved files that not everyone may read. Git keeps only the executable bit.
+    modes: BTreeMap<String, u32>,
 }
 #[derive(Clone)]
 struct TreeFile {
@@ -1021,11 +1084,9 @@ fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> 
                 return Err("Checkpoint operation exceeded its time limit.".into());
             }
             let relative: &str = relative;
-            if !safe_relative(relative) {
-                return Err("A changed project path cannot be safely checkpointed.".into());
-            }
             let previous = index_entries.get(relative);
-            if protected_path(relative) {
+            // A name with a backslash cannot be restored safely: that file alone is left out.
+            if protected_path(relative) || !safe_relative(relative) {
                 record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
                     append_index_remove(&mut updates, relative, &entry.oid);
@@ -1033,13 +1094,16 @@ fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> 
                 continue;
             }
             let path = root.join(relative);
-            let reservation = crate::file_mutation::reserve(&path)?;
-            reservation.wait();
+            // Fails for a link that points at itself, or below one.
+            let reservation = crate::file_mutation::reserve(&path);
+            if let Ok(reservation) = &reservation {
+                reservation.wait();
+            }
             // One file or folder nobody may read is left out, not the whole project.
             let locked = fs::symlink_metadata(&path)
                 .and_then(|meta| if meta.is_file() { fs::File::open(&path).map(drop) } else { Ok(()) })
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
-            if locked {
+            if locked || reservation.is_err() {
                 record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
                     append_index_remove(&mut updates, relative, &entry.oid);
@@ -1217,6 +1281,13 @@ fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> 
             total = total.saturating_add(size);
             if total > MAX_TOTAL_BYTES {
                 return Err("Working tree exceeds the 512 MiB checkpoint size limit.".into());
+            }
+        }
+        for path in index_entries.keys() {
+            if let Some(mode) = file_mode(&root.join(path))
+                && mode & 0o044 != 0o044
+            {
+                record.modes.insert(path.clone(), mode);
             }
         }
         let tree = run_git_before(root, &["write-tree".into()], &env, None, deadline)?;
@@ -1418,6 +1489,10 @@ fn read_record(root: &Path, commit: &str) -> Result<Option<Record>, Error> {
     Ok(Some(Record {
         skipped: set("skipped"),
         kept: set("kept"),
+        modes: value["modes"]
+            .entries()
+            .filter_map(|(path, mode)| Some((path.to_owned(), mode.as_u32()?)))
+            .collect(),
     }))
 }
 
@@ -1448,9 +1523,14 @@ fn make_commit(root: &Path, snapshot: &Snapshot, title: &str, at: i64) -> Result
         ("GIT_COMMITTER_DATE".into(), format!("@{at} +0000").into()),
     ];
     let paths = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
+    let mut modes = json::JsonValue::new_object();
+    for (path, mode) in &snapshot.record.modes {
+        modes[path.as_str()] = (*mode).into();
+    }
     let record = json::object! {
         skipped: paths(&snapshot.record.skipped),
         kept: paths(&snapshot.record.kept),
+        modes: modes,
     };
     let message = format!("{title}\n\n{RECORD}{}\n", record.dump()).into_bytes();
     let output = run_git(root, &args, &env, Some(message), Duration::from_secs(5))?;
@@ -1757,7 +1837,7 @@ fn write_project_file(
     if fs::symlink_metadata(&target)
         .is_ok_and(|meta| !meta.is_file() || meta.file_type().is_symlink())
     {
-        return Err("Restore refused to replace a linked or non-file path.".into());
+        return Err(format!("Restore refused to replace a linked or non-file path: {}. Move it, then /undo again.", relative.display()).into());
     }
     // Git keeps only the executable bit: keep the rest of the file's own mode.
     #[cfg(unix)]
@@ -2229,6 +2309,64 @@ mod tests {
             fs::read_to_string(root.join(".typo/agent/credentials.json")).unwrap(),
             "private\n"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_in_a_files_place_goes_only_when_it_is_empty_and_never_stops_the_rest() {
+        let root = temp_repo();
+        fs::write(root.join("mod.py"), "module\n").unwrap();
+        fs::write(root.join("data"), "data\n").unwrap();
+        capture(&root, "package", 1).unwrap().unwrap();
+        for name in ["mod.py", "data"] {
+            fs::remove_file(root.join(name)).unwrap();
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        fs::create_dir(root.join("mod.py/__pycache__")).unwrap();
+        fs::write(root.join("mod.py/__init__.py"), "package\n").unwrap();
+        fs::write(root.join("data/ignored.txt"), "kept\n").unwrap();
+        fs::write(root.join("tracked.txt"), "later\n").unwrap();
+        let preview = preview(&root, "package", 1).unwrap().unwrap();
+        assert!(preview.summary.contains("in the way (move it, then /undo again): data"), "{}", preview.summary);
+        restore(&root, "package", 1, &preview.current_tree_sha, None).unwrap();
+        assert_eq!(fs::read_to_string(root.join("mod.py")).unwrap(), "module\n");
+        assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
+        assert_eq!(fs::read_to_string(root.join("data/ignored.txt")).unwrap(), "kept\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_name_or_a_looping_link_is_left_out_and_the_rest_is_saved() {
+        let root = temp_repo();
+        fs::write(root.join("odd\\name.txt"), "odd\n").unwrap();
+        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+        capture(&root, "odd", 1).unwrap().unwrap();
+        std::os::unix::fs::symlink("later", root.join("later")).unwrap();
+        fs::write(root.join("tracked.txt"), "later\n").unwrap();
+        let preview = preview(&root, "odd", 1).unwrap().unwrap();
+        for name in ["odd\\name.txt", "loop", "later"] {
+            assert!(preview.summary.contains(name), "{}", preview.summary);
+        }
+        restore(&root, "odd", 1, &preview.current_tree_sha, None).unwrap();
+        assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
+        assert!(root.join("later").is_symlink() && root.join("odd\\name.txt").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_removed_private_file_comes_back_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        let private = root.join("private.txt");
+        fs::write(&private, "mine\n").unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
+        capture(&root, "private", 1).unwrap().unwrap();
+        fs::remove_file(&private).unwrap();
+        let preview = preview(&root, "private", 1).unwrap().unwrap();
+        restore(&root, "private", 1, &preview.current_tree_sha, None).unwrap();
+        assert_eq!(fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o600);
         fs::remove_dir_all(root).unwrap();
     }
 

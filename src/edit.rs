@@ -1,4 +1,4 @@
-//! Match all edits against one snapshot and preserve untouched lines on fuzzy matches.
+//! Match all edits against one snapshot and replace only the text they name.
 use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
 use similar::{ChangeTag, DiffTag, group_diff_ops};
@@ -33,18 +33,59 @@ fn fuzzy(s: &str) -> String {
             out.push('\n');
         }
         out.extend(
-            line.trim_end_matches(ignored_at_line_end)
-            .chars()
-            .map(|c| match c {
-                '\u{2018}'..='\u{201b}' => '\'',
-                '\u{201c}'..='\u{201f}' => '"',
-                '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
-                c => c,
-            }),
+            line.trim_end_matches(ignored_at_line_end).chars().map(plain),
         );
     }
     out
 }
+
+/// What fuzzy matching reads an NFKC character as.
+fn plain(c: char) -> char {
+    match c {
+        '\u{2018}'..='\u{201b}' => '\'',
+        '\u{201c}'..='\u{201f}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        c => c,
+    }
+}
+
+/// The length of the first character of `s`, with what NFKC would join to it.
+fn first_segment(s: &str) -> usize {
+    s.char_indices()
+        .skip(1)
+        .find(|&(at, c)| {
+            !unicode_normalization::char::is_combining_mark(c)
+                && s[..at + c.len_utf8()].nfkc().eq(s[..at].nfkc().chain(std::iter::once(c).nfkc()))
+        })
+        .map_or(s.len(), |(at, _)| at)
+}
+
+/// The byte of `original` that byte `at` of `fuzzy(original)` stands for. At a line end,
+/// `after_blanks` picks the side of the whitespace normalizing dropped. None inside a character
+/// that normalizes to several (a ligature, `\u{bd}`), which cannot be split.
+fn original_offset(original: &str, at: usize, after_blanks: bool) -> Option<usize> {
+    let (mut start, mut seen) = (0, 0);
+    for line in original.split('\n') {
+        let length = fuzzy(line).len();
+        if at <= seen + length {
+            let want = at - seen;
+            if want == length && after_blanks {
+                return Some(start + line.len());
+            }
+            let (mut offset, mut passed) = (0, 0);
+            while passed < want && offset < line.len() {
+                let next = offset + first_segment(&line[offset..]);
+                passed += line[offset..next].nfkc().map(|c| plain(c).len_utf8()).sum::<usize>();
+                offset = next;
+            }
+            return (passed == want).then_some(start + offset);
+        }
+        start += line.len() + 1;
+        seen += length + 1;
+    }
+    None
+}
+
 /// Whether byte `at` of `text` lies between a letter and a combining mark that belongs to it.
 fn splits_character(text: &str, at: usize) -> bool {
     text[at..].chars().next().is_some_and(unicode_normalization::char::is_combining_mark)
@@ -183,35 +224,46 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
     let fuzzy_needed = edits.iter().zip(&written).any(|(e, found)| {
         found.is_empty() && fuzzy_matches(&normalized, &e.old).next().is_some()
     });
-    let base = if fuzzy_needed {
-        normalized.as_str()
-    } else {
-        original
-    };
     let mut matches = Vec::new();
     for (i, e) in edits.iter().enumerate() {
         let needle = fuzzy(&e.old);
         let found = &written[i];
-        let exact = if fuzzy_needed { exact_matches(base, &e.old).next() } else { found.first().copied() };
-        let location = exact.map(|a|(a,e.old.len())).or_else(||fuzzy_matches(base,&e.old).next().map(|a|(a,needle.len())));
+        // Where the edit applies in the normalized text, when it is not there as written.
+        let near = if found.is_empty() && fuzzy_needed {
+            exact_matches(&normalized, &e.old).next().map(|a| (a, e.old.len()))
+                .or_else(|| fuzzy_matches(&normalized, &e.old).next().map(|a| (a, needle.len())))
+        } else {
+            None
+        };
         let count = if found.len() > 1 {
             found.len()
         } else if found.len() == 1 && !fuzzy_needed {
             1
-        } else if needle.is_empty() && location.is_some() {
+        } else if needle.is_empty() {
             normalized.encode_utf16().count().saturating_sub(1)
         } else {
             let normalized_count = fuzzy_matches(&normalized, &e.old).count();
-            if exact.is_some() { normalized_count.max(exact_matches(&normalized, &e.old).count()) } else { normalized_count }
+            if fuzzy_needed { normalized_count.max(exact_matches(&normalized, &e.old).count()) } else { normalized_count }
         };
         // Several places as written is ambiguous even where the normalized text has none.
-        let (at,len)=location.or((count > 1).then_some((0,0)))
-            .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
         if count > 1 {
             return Err(if single{format!("Found {count} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.")}else{format!("Found {count} occurrences of edits[{i}] in {path}. Each oldText must be unique. Please provide more context to make it unique.")}.into());
         }
+        let span = match found[..] {
+            [at] => Some(at..at + e.old.len()),
+            _ => near.and_then(|(at, length)| {
+                // Whitespace at a line end goes with the match only when `oldText` names it.
+                let start = original_offset(original, at, e.old.starts_with('\n'))?;
+                if length == 0 {
+                    return Some(start..start);
+                }
+                let named = !e.old.ends_with('\n') && e.old.nfkc().last().is_some_and(ignored_at_line_end);
+                Some(start..original_offset(original, at + length, named)?)
+            }),
+        }
+        .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
         matches.push(Match {
-            span: at..at + len,
+            span,
             index: i,
             new: &e.new,
         });
@@ -223,70 +275,16 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
             return Err(format!("edits[{}] and edits[{}] overlap in {path}. Merge them into one edit or target disjoint regions.",a.index,b.index).into());
         }
     }
-    let result = if fuzzy_needed {
-        apply_fuzzy_replacements(original, base, &matches)?
-    } else {
-        let mut result = String::with_capacity(original.len());
-        let mut cursor = 0;
-        for edit in matches {
-            result.push_str(&original[cursor..edit.span.start]);
-            result.push_str(edit.new);
-            cursor = edit.span.end;
-        }
-        result.push_str(&original[cursor..]);
-        result
-    };
+    let mut result = String::with_capacity(original.len());
+    let mut cursor = 0;
+    for edit in matches {
+        result.push_str(&original[cursor..edit.span.start]);
+        result.push_str(edit.new);
+        cursor = edit.span.end;
+    }
+    result.push_str(&original[cursor..]);
     if result == original {
         return Err(if single{format!("No changes made to {path}. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.")}else{format!("No changes made to {path}. The replacements produced identical content.")}.into());
-    }
-    Ok(result)
-}
-
-fn apply_fuzzy_replacements(
-    original: &str,
-    base: &str,
-    matches: &[Match<'_>],
-) -> Result<String, Error> {
-    let original_lines: Vec<_> = original.split_inclusive('\n').collect();
-    let mut base_lines: Vec<_> = base.split_inclusive('\n').collect();
-    // A last line of only whitespace with no newline normalizes to nothing.
-    if original_lines.len() == base_lines.len() + 1 {
-        base_lines.push("");
-    }
-    if original_lines.len() != base_lines.len() {
-        return Err(
-            "Cannot preserve unchanged lines because the base content has a different line count."
-                .into(),
-        );
-    }
-    let mut lines = base_lines.into_iter().enumerate();
-    let mut at = 0;
-    let mut matches = matches.iter().peekable();
-    let mut result = String::with_capacity(original.len());
-    while let Some((n, line)) = lines.next() {
-        let mut end = at + line.len();
-        if matches.peek().is_none_or(|m| m.span.start >= end) {
-            result.push_str(original_lines[n]);
-        } else {
-            let mut cursor = at;
-            while let Some(m) = matches.next_if(|m| m.span.start < end) {
-                result.push_str(&base[cursor..m.span.start]);
-                result.push_str(m.new);
-                cursor = m.span.end;
-                while end < cursor {
-                    end += lines
-                        .next()
-                        .ok_or("Replacement range is outside the base content.")?
-                        .1
-                        .len();
-                }
-            }
-            result.push_str(&base[cursor..end]);
-        }
-        at = end;
-    }
-    if matches.next().is_some() {
-        return Err("Replacement range is outside the base content.".into());
     }
     Ok(result)
 }
@@ -435,6 +433,11 @@ pub fn execute(
     .ok_or_else(|| {
         format!("Could not edit file: {path}. It is not a regular file (a pipe or device).")
     })?;
+    // The permission check approved a path; it may have been swapped for a link to a credential
+    // file since. Check what was actually opened.
+    if crate::permissions::is_credential_handle(&file, crate::resources::agent_dir().ok().as_deref()) {
+        return Err("Blocked by hard safety floor: direct access to a credential file".into());
+    }
     if file.metadata()?.len() > MAX_BYTES {
         return Err(format!("Could not edit file: {path}. It is larger than 100 MiB. Use bash (sed or a short script) to change it.").into());
     }
@@ -556,7 +559,7 @@ mod tests {
                 &[("file \"x\"", "A"), ("- α", "B")]
             )
             .unwrap(),
-            "  A B\nnext\u{a0}row\n"
+            "  A B  \nnext\u{a0}row\n"
         );
         // The one match as written wins over a look-alike.
         assert_eq!(replace("alpha\nａｌｐｈａ\n", &[("alpha", "b")]).unwrap(), "b\nａｌｐｈａ\n");
@@ -567,6 +570,28 @@ mod tests {
                 .contains("Found 2 occurrences")
         );
     }
+    #[test]
+    fn fuzzy_edits_leave_every_unnamed_byte_alone() {
+        // One exact and one fuzzy edit: nothing else is folded, trimmed or ASCII-fied.
+        let (result, after) = edit_file(
+            "x\u{b2} = a \u{2122} \u{201c}q\u{201d}  \r\nsay \u{201c}hi\u{201d} \u{2014} e\u{301} \u{fb01}  \r\n".as_bytes(),
+            "say \"hi\"",
+            "say no",
+        );
+        result.unwrap();
+        assert_eq!(after, "x\u{b2} = a \u{2122} \u{201c}q\u{201d}  \r\nsay no \u{2014} e\u{301} \u{fb01}  \r\n".as_bytes());
+        assert_eq!(
+            replace("x\u{b2} = a  \nsay \u{201c}hi\u{201d}\t\n", &[("= a", "= b"), ("say \"hi\"", "bye")]).unwrap(),
+            "x\u{b2} = b  \nbye\t\n"
+        );
+        assert_eq!(
+            replace("\u{fb01}\u{bd} \u{ff76}\u{ff9e} \u{1112}\u{1161}\u{11ab} cafe\u{301} \u{2019}z\u{2019} \u{b2}  \n", &[("'z'", "w")]).unwrap(),
+            "\u{fb01}\u{bd} \u{ff76}\u{ff9e} \u{1112}\u{1161}\u{11ab} cafe\u{301} w \u{b2}  \n"
+        );
+        // Half of a ligature cannot be replaced without rewriting the other half.
+        assert!(replace("\u{fb01}x\n", &[("ix", "y")]).unwrap_err().to_string().contains("Could not find"));
+    }
+
     #[test]
     fn fuzzy_edits_preserve_nel_and_validate_all_empty_old_texts_first() {
         let nel = replace("before\u{85}\nafter\n", &[("before\nafter", "new")]).unwrap_err();

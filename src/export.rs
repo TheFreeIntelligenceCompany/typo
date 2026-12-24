@@ -90,12 +90,16 @@ fn publish(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = BufWriter::new(options.open(&tmp)?);
+    let failed = |error: std::io::Error| {
+        format!("Could not save {}: {error}. Check that the folder exists and you can write to it.", path.display())
+    };
+    let mut out = BufWriter::new(options.open(&tmp).map_err(failed)?);
     let result = (|| {
         write(&mut out)?;
         out.flush()?;
-        drop(out);
-        fs::rename(&tmp, path)?;
+        // On disk before it replaces an earlier export.
+        out.into_inner()?.sync_all()?;
+        fs::rename(&tmp, path).map_err(failed)?;
         Ok(())
     })();
     if result.is_err() {
@@ -764,6 +768,15 @@ mod system_css_tests {
 
 #[cfg(test)]
 mod may_replace_tests {
+    #[test]
+    fn a_missing_output_folder_is_named() {
+        let path = std::env::temp_dir().join(format!("typo-no-folder-{}/out.html", std::process::id()));
+        let error = super::publish(&path, std::path::Path::new("none"), &json::JsonValue::from("s1"), |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+
     #[test]
     fn only_an_earlier_export_is_replaced() {
         let dir = std::env::temp_dir().join(format!("typo-may-replace-{}", std::process::id()));

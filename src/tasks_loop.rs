@@ -1312,6 +1312,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn interval_units_have_exact_values() {
+        for (raw, expected) in [
+            ("1500ms", Some(1_500)),
+            ("30s", Some(30_000)),
+            ("5m", Some(300_000)),
+            ("2h", Some(7_200_000)),
+            ("1d", Some(86_400_000)),
+            ("0s", None),
+            ("5", None),
+            ("m", None),
+            ("-1s", None),
+            ("18446744073709551615d", None),
+        ] {
+            assert_eq!(parse_interval_ms(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
     fn panel_names_each_todo_once() {
         let mut list = TodoList::default();
         list.execute(&object! { action: "set", items: [{ title: "Reproduce the bug", status: "pending" }] })

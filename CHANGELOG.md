@@ -2,6 +2,78 @@
 
 ## Unreleased
 
+## 0.1.30
+
+- The agent can no longer read the old oauth.json or oauth.json.migrated sign-in files.
+- The agent can no longer run the typo commands that print a saved key or token.
+- Allowing all file changes no longer lets the agent change Typo's own settings and permission files without asking.
+- A project's settings can no longer loosen your hot reload limits.
+- Text-direction characters can no longer reorder tool approval prompts or tool call lines.
+- Auto mode now judges tool calls against what you typed, not against reports from agents or extension-added messages.
+- Read-only OpenCode, Gemini and other ACP agents now ask before fetching a web page when your session asks for approval.
+- The spending limit now also stops image and classifier calls made inside a codemode script.
+- Your relative deny and ask path rules now also hold in an agent started in another folder.
+- An agent that could not be started no longer stays listed as running or keeps a slot.
+- `edit` and `write` now refuse a path that was swapped for a link to a credential file after it was approved.
+- `read` now refuses files larger than 100 MiB instead of loading them whole into memory.
+- `edit` now changes only the text you name: a fuzzy match no longer rewrites quotes, dashes, symbols or trailing spaces elsewhere on the touched lines.
+- `grep` with large context or matches in huge files no longer grows memory without limit, and Esc stops it while it formats results.
+- A provider base URL that contains a password or key no longer shows up in the process list, and braces or brackets in it are no longer expanded into several requests.
+- MCP servers started by a subagent no longer receive Typo's internal bus token or provider key.
+- Streaming a very large tool call, such as writing a big file, no longer stalls the reply.
+- Sending a message to a subagent that cannot receive it now reports an error instead of claiming it was sent.
+- A subagent that stops responding can no longer freeze the session when a message or cancel is sent to it.
+- On Windows, a hook or status-line command that times out or is cancelled now stops the programs it started too.
+- On Windows, a pwsh.exe, powershell.exe or bash.exe inside the project folder is no longer picked up as your shell.
+- Replies with a very large number of formulas no longer slow down the screen while they stream.
+- Pressing Up or Down after a draft was replaced no longer crashes Typo.
+- An export is now written to disk before it replaces an earlier export file.
+- Extensions that reuse Typo's built-in bash, read and search tools no longer pass terminal escape codes from commands or files to your screen.
+- Your terminal is restored to normal even if Typo cannot write to it while closing.
+- A stuck extension no longer stops Typo from reading Ctrl+C while the working indicator is animating.
+- Server notices shown by /whats-new and /update can no longer send control codes to your terminal.
+- `typo --describe` now lists every RPC command.
+- `typo --help` now lists /shells.
+- `typo --help` and `--describe` now name TYPO_OFFLINE.
+- The usage lists in `--help` and `--describe` now include every subcommand.
+- An empty TYPO_AUTO_UPDATE no longer overrides your autoUpdate setting.
+- `/plan off` (or `cancel`, `stop`, or a bare `/plan` while planning) now leaves plan mode without sending anything to the model.
+- The `list_peers` result now shows each agent's handle instead of 'peer'.
+- A `!command` with a lot of output no longer freezes the screen or uses gigabytes of memory: the live view keeps the last 2,000 lines or 50 KB, and Esc stops it promptly.
+- The truncation notice now gives the right line size when a very long last line ends with a newline.
+- `typo mcp serve` no longer starts background commands whose output could not be read or stopped.
+- Quitting Typo now removes the temporary folder that holds your agents' conversations, also after a reload.
+- A chain that stops part way now counts all its steps and says how many did not run.
+- The message shown when agents are off now names what can turn them off and how to turn them back on.
+- The subagents guide now says which agents can start agents of their own.
+- Attaching a device such as /dev/zero or a file over 64 MiB with @ is now refused instead of using up memory.
+- Ctrl+C, SIGTERM and SIGHUP now end -p and --mode json while an attached pipe is still waiting for data.
+- A permissions.json that cannot be read is now reported at start, and the footer says tools are blocked.
+- A broken mcp.json is now reported at start in print, JSON and terminal modes.
+- A settings.json that is a list is now reported, and Typo asks before changes until it is fixed.
+- Errors about trust.json, non-UTF-8 config files and a session folder that is a file now name the file and say what is wrong.
+- /undo now restores a file that was replaced by an empty folder tree, and names any path it cannot restore while still restoring the others.
+- A file with a backslash in its name no longer turns /undo off for the whole project.
+- A symlink that points at itself no longer disables checkpoints and /undo.
+- After Typo is killed or crashes before a reply is saved, your next message in the terminal no longer carries out the old request.
+- /undo now restores a removed private file with its original permissions.
+- RPC mode no longer loses a prompt when the next one arrives before the first has started; the second is refused or queued.
+- When an RPC client closes Typo's output, running commands are now stopped instead of being left behind.
+- `typo mcp serve` and `typo acp` now answer a request with no method with an error instead of staying silent.
+- `typo --describe` no longer says the RPC clone command needs an entryId.
+- `typo acp` and `typo mcp serve` now exit when the client stops reading their output.
+- Dialogs such as /theme, /model and /settings now close on Esc and redraw on resize when stderr is redirected to a file.
+- Typo no longer warns about an unknown theme at start after you choose the automatic light and dark themes.
+- A custom theme file that cannot be read is now named in a warning at start.
+- The welcome card now fits the screen instead of breaking apart when you narrow the terminal while Typo is working.
+- A models.json that cannot be used is now named in -p, JSON and RPC runs, with the field that is wrong.
+- Before Typo rewrites a models.json that has comments, it keeps the old file as models.json.bak and tells you.
+- Loading an extension no longer prints a Node warning asking you to edit your package.json.
+- A failed /import now names the file you chose, not a temporary copy.
+- Exporting to a folder that does not exist now names the output file in the error.
+- An ordinary `sed` or script text that ends in `/` no longer makes Typo refuse a command as reading the credential store.
+- A tip that is cut on a narrow screen no longer ends in a stray quote mark.
+
 ## 0.1.29
 
 - **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). One `tasks` call takes 100 tasks (it was 8), and they all run at once instead of four at a time. `maxSubagents` and `maxSubagentsTotal` still change that.

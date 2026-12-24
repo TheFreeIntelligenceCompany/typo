@@ -954,6 +954,8 @@ impl Host {
         // The source itself can exceed the platform's command line limits.
         let mut child = crate::process_env::command("node")
             .args([
+                // Node blames the user's package.json for every extension it loads.
+                "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
                 "-e",
                 // An extension stuck in a loop never sees its input close, so a second
                 // thread ends the process once Typo is gone.

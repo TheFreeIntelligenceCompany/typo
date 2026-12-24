@@ -110,6 +110,10 @@ Send one JSON command per line on `stdin`; read JSON responses (`{"type":"respon
 
 **Terminal commands.** A `prompt`, `steer` or `follow_up` that starts with a built-in terminal command (`/undo`, `/new`, ...) is answered with `success: false`; the error names the RPC command for the job where there is one. ACP `session/prompt` and MCP `typo_prompt` refuse them too. Extension commands, prompt templates and skills work, and `input` hooks see the text first.
 
+**Prompts sent back to back.** An accepted prompt counts as running while it is still being prepared: the next `prompt` is refused (`Agent is already processing...`) or queued by its `streamingBehavior`. Only while an extension dialog holds the first one does a second prompt start instead, as in Pi.
+
+**Closed output.** When the client closes `stdout`, RPC mode stops the running commands and exits with 1, even with `stdin` still open. `typo acp` and `typo mcp serve` cancel their running calls and exit too. Both servers answer a request whose `method` is missing or not a string with error `-32600`.
+
 **Failures after acknowledgement.** When an acknowledged prompt cannot run or be saved, `stdout` carries `message_start` and `message_end` for an assistant message with `stopReason: "error"` and `errorMessage`, then `agent_settled`. That message is not stored in the session.
 
 ### Minimal Python RPC Client
@@ -181,7 +185,7 @@ typo mcp serve --read-only
 
 - **Protocol coverage:** MCP `2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`, including `ping`, `logging/setLevel`, `resources/templates/list`, `completion/complete`, and `notifications/*`.
 - **Cancellation:** `ping` is answered while a tool call runs, and `notifications/cancelled` stops the matching `typo_prompt` or tool call (no response is sent for it). Closing stdin gives queued calls two seconds to finish, then cancels them.
-- **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`); `session_id` (or `sessionId`, as results spell it) continues a saved conversation; an unknown `session_id`, `model` or `thinking` value is an error and no turn runs, `typo_classify` (System-1 batch/single classifier), `typo_todo` (with `session_id`, the list of that conversation, which its agent reads and writes with its `todo` tool; without, a list of the server's own), `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`).
+- **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`); `session_id` (or `sessionId`, as results spell it) continues a saved conversation; an unknown `session_id`, `model` or `thinking` value is an error and no turn runs, `typo_classify` (System-1 batch/single classifier), `typo_todo` (with `session_id`, the list of that conversation, which its agent reads and writes with its `todo` tool; without, a list of the server's own), `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`). `bash` runs in the foreground only here: it takes no `background` argument, because this server has no tool to read or stop a background command.
 - **Resources & Templates:** `typo://sessions`, `typo://models`, `typo://permissions`, `typo://session/<id>` (and template `typo://session/{session_id}`).
 - **Prompts:** `typo_goal` plus discovered prompt templates from `~/.typo/agent/prompts` and trusted `.pi/prompts`.
 

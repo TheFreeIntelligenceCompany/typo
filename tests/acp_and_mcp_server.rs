@@ -1333,3 +1333,51 @@ fn mcp_list_says_a_codemode_server_needs_node() {
     let without = list(&env.dir.to_string_lossy());
     assert!(without.contains("Node.js"), "{without}");
 }
+
+#[test]
+fn a_request_without_a_method_gets_an_invalid_request_error() {
+    let env = TempEnv::new("no-method");
+    env.write_mock_models();
+    let replies = mcp_exchange(
+        &env,
+        &[],
+        &[
+            object! {jsonrpc: "2.0", id: 5},
+            object! {jsonrpc: "2.0", id: 6, method: 7},
+            object! {jsonrpc: "2.0", id: 8, result: {}},
+            object! {jsonrpc: "2.0", id: 9, method: "nope"},
+        ],
+    );
+    let codes: Vec<_> = replies
+        .iter()
+        .map(|reply| (reply["id"].as_u64(), reply["error"]["code"].as_i64()))
+        .collect();
+    assert_eq!(
+        codes,
+        [(Some(5), Some(-32600)), (Some(6), Some(-32600)), (Some(9), Some(-32601))]
+    );
+}
+
+#[test]
+fn acp_and_mcp_serve_exit_when_stdout_is_closed() {
+    let env = TempEnv::new("gone");
+    env.write_mock_models();
+    for args in [&["acp"][..], &["mcp", "serve", "--offline"][..]] {
+        let mut child = env
+            .typo_cmd()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let mut stdin = child.stdin.take().unwrap();
+        send_json(&mut stdin, &object! {jsonrpc: "2.0", id: 1, method: "ping"});
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "{args:?} kept running");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}

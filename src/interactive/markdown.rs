@@ -534,12 +534,31 @@ fn placeholder(index: usize) -> String {
 }
 
 fn substitute_math(text: &str, math: &[(String, String)]) -> String {
-    let mut out = text.to_owned();
-    if out.contains('\u{e100}') {
-        for (placeholder, rendered) in math {
-            out = out.replace(placeholder, rendered);
+    // One pass: replacing each span over the whole text is quadratic in a
+    // reply with many formulas, on every streamed repaint.
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('\u{e100}') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let body = &rest['\u{e100}'.len_utf8()..];
+        let digits = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let found = body[digits..].strip_prefix('\u{e101}').and_then(|after| {
+            let (placeholder, rendered) = math.get(body[..digits].parse::<usize>().ok()?)?;
+            rest.starts_with(placeholder.as_str()).then_some((rendered, after))
+        });
+        match found {
+            Some((rendered, after)) => {
+                out.push_str(rendered);
+                rest = after;
+            }
+            None => {
+                out.push('\u{e100}');
+                rest = body;
+            }
         }
     }
+    out.push_str(rest);
     out
 }
 
@@ -1435,6 +1454,28 @@ fn list_marker(source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn math_placeholders_are_substituted_in_one_pass() {
+        let math: Vec<(String, String)> = (0..50_000)
+            .map(|i| (placeholder(i), format!("m{i};")))
+            .collect();
+        let text = format!(
+            "{0}{1}{0} | {1} |\u{e100}x\u{e100}{2}\u{e100}",
+            placeholder(0),
+            placeholder(1),
+            placeholder(50_000),
+        );
+        assert_eq!(
+            substitute_math(&text, &math),
+            format!("m0;m1;m0; | m1; |\u{e100}x\u{e100}{}\u{e100}", placeholder(50_000))
+        );
+        let many: String = math.iter().map(|(placeholder, _)| placeholder.as_str()).collect();
+        let started = std::time::Instant::now();
+        let out = substitute_math(&many, &math);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(out.starts_with("m0;m1;") && out.ends_with("m49999;"));
+    }
 
     #[test]
     fn user_and_thinking_messages_apply_their_component_options() {

@@ -16,6 +16,9 @@ struct Tool {
     content_index: usize,
     input_property: Option<String>,
     input_started: bool,
+    /// The last parsed preview of `arguments`, and the bytes behind it.
+    preview: Option<Value>,
+    previewed: usize,
 }
 
 impl Tool {
@@ -23,10 +26,23 @@ impl Tool {
         object! {"type":"toolCall",id:self.id.as_str(),name:self.name.as_str(),arguments:arguments}
     }
 
-    fn publish_delta(&self, delta: &str, events: &Events) -> Result<(), Error> {
+    fn publish_delta(&mut self, delta: &str, events: &Events) -> Result<(), Error> {
         events.native_tool_delta(self.content_index, delta, || {
-            self.block(self.parsed_arguments())
+            let arguments = self.preview_arguments();
+            self.block(arguments)
         })
+    }
+
+    fn preview_arguments(&mut self) -> Value {
+        if self.input_property.is_some() {
+            return self.parsed_arguments();
+        }
+        if crate::stream_json::preview_due(&mut self.previewed, self.arguments.len()) {
+            self.preview = None;
+        }
+        self.preview
+            .get_or_insert_with(|| crate::stream_json::parse(&self.arguments))
+            .clone()
     }
 
     fn parsed_arguments(&self) -> Value {
@@ -596,7 +612,14 @@ impl Stream {
     }
 
     /// Build the transcript in the same block order clients saw while streaming.
-    pub fn finish_message(self, message: &mut Value, model: &Value) {
+    pub fn finish_message(mut self, message: &mut Value, model: &Value) {
+        self.responses.complete_arguments();
+        self.mistral.complete_arguments();
+        self.snapshot_message(message, model);
+    }
+
+    /// `finish_message` for a reply still streaming: previews of arguments may lag.
+    fn snapshot_message(self, message: &mut Value, model: &Value) {
         let shield = self.secret_shield.as_ref().map(Arc::clone);
         if let Some(scripted) = self.scripted {
             for (key, value) in scripted.entries() {
@@ -697,7 +720,7 @@ impl Stream {
                 self.anthropic.apply_partial(partial, model);
                 return;
             }
-            self.clone().finish_message(partial, model);
+            self.clone().snapshot_message(partial, model);
             if crate::google::uses_api(model) {
                 partial["stopReason"] = self.google.stop_reason().into();
                 return;
@@ -798,7 +821,7 @@ impl Stream {
                 } else {
                     args.clone()
                 };
-                (tool, delta)
+                (tool.clone(), delta)
             });
             ends.push((
                 i,
@@ -810,7 +833,7 @@ impl Stream {
         ends.sort_unstable_by_key(|(i, _, _)| *i);
         events.begin_chat_content_sweep();
         for (_, event, close) in ends {
-            if let Some((tool, delta)) = close {
+            if let Some((mut tool, delta)) = close {
                 tool.publish_delta(&delta, events)?;
             }
             events.update(event)?;

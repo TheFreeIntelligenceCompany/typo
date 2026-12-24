@@ -84,6 +84,8 @@ impl StdioTransport {
             |cwd| workspace.join(expand_home(cwd)),
         );
         cmd.current_dir(&dir);
+        // Typo's bus token and subagent key are not for MCP servers; `env` below still wins.
+        crate::shell::scrub_internal_env(&mut cmd);
         for (key, v) in config["env"].entries() {
             cmd.env(
                 key,
@@ -255,6 +257,35 @@ mod tests {
             "MCP connection closed: server \"files\" stopped: last words"
         );
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_server_does_not_inherit_the_bus_token_or_the_subagent_key() {
+        // The variables are set on a copy of this test, not on this process.
+        if std::env::var_os("TYPO_TEST_MCP_ENV").is_some() {
+            let config = json::object! {
+                command:"sh",
+                args:["-c","echo \"${TYPO_BUS_TOKEN-none} ${TYPO_SUBAGENT_API_KEY-none} $KEPT\""],
+                env:{KEPT:"configured"}
+            };
+            let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+            let line = transport.messages.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(line.unwrap().1, "none none configured");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mcp::stdio::tests::a_server_does_not_inherit_the_bus_token_or_the_subagent_key",
+            ])
+            .env("TYPO_TEST_MCP_ENV", "1")
+            .env("TYPO_BUS_TOKEN", "synthetic-bus-token")
+            .env("TYPO_SUBAGENT_API_KEY", "synthetic-provider-key")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     #[test]
     fn stdio_framing_enforces_limit_before_allocating_whole_line() {
         let mut input = io::Cursor::new(b"\r\n    \nABCD\nXYZ\r\n");

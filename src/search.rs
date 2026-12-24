@@ -408,6 +408,7 @@ fn grep_filtered(
         .ok_or("Expected string field pattern")?;
     let limit = args["limit"].as_f64().unwrap_or(100.0).max(1.0);
     let context = args["context"].as_f64().unwrap_or(0.0).max(0.0);
+    let context = context.min(1000.0);
     let mut cmd = crate::process_env::command(rg);
     cmd.args(["--json", "--line-number", "--color=never", "--hidden"]);
     if args["ignoreCase"] == true {
@@ -491,8 +492,17 @@ fn grep_filtered(
     }
     let mut lines = Vec::new();
     let mut clipped = false;
-    let mut cache = HashMap::new();
+    // Only the last file: ripgrep reports the matches of one file together.
+    let mut cache: Option<(PathBuf, Option<Option<Vec<String>>>)> = None;
+    // Bytes formatted so far; `output` shows no more than MAX_BYTES of them.
+    let size = std::cell::Cell::new(0);
     for (file, n, line) in matches {
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        if size.get() > MAX_BYTES {
+            break;
+        }
         if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file)) {
             continue;
         }
@@ -514,54 +524,69 @@ fn grep_filtered(
                 text.push_str("... [truncated]");
                 clipped = true
             }
-            lines.push(if n as f64 == i {
+            let line = if n as f64 == i {
                 format!("{name}:{i}: {text}")
             } else {
                 format!("{name}-{i}- {text}")
-            });
+            };
+            size.set(size.get() + line.len());
+            lines.push(line);
         };
         if context == 0.0
-            && let Some(line) = line
+            && let Some(line) = &line
         {
             let sanitized = line.replace('\r', "");
             add(n as f64, sanitized.strip_suffix('\n').unwrap_or(&sanitized));
             continue;
         }
-        let content = cache.entry(file.clone()).or_insert_with(|| {
-            // Re-check the opened file's identity: the path may have been swapped for a link to
-            // a credential file since ripgrep read it.
-            let mut handle =
-                crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &file)
-                    .ok()??;
-            if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file))
-                || crate::permissions::is_credential_handle(&handle, agent_dir)
-            {
-                return None;
+        if cache.as_ref().is_none_or(|(cached, _)| *cached != file) {
+            // None: unreadable or protected. Some(None): too large to hold for context.
+            let load = || -> Option<Option<Vec<String>>> {
+                // Re-check the opened file's identity: the path may have been swapped for a link
+                // to a credential file since ripgrep read it.
+                let handle =
+                    crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &file)
+                        .ok()??;
+                if policy.is_some_and(|policy| !room_candidate_allowed(policy, &path, &file))
+                    || crate::permissions::is_credential_handle(&handle, agent_dir)
+                {
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                handle.take(crate::edit::MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 > crate::edit::MAX_BYTES {
+                    return Some(None);
+                }
+                // Count lines as ripgrep does: only `\n` ends one.
+                Some(Some(
+                    String::from_utf8_lossy(&bytes)
+                        .split('\n')
+                        .map(|line| line.replace('\r', ""))
+                        .collect::<Vec<_>>(),
+                ))
+            };
+            let content = load();
+            cache = Some((file.clone(), content));
+        }
+        match cache.as_ref().and_then(|(_, content)| content.as_ref()) {
+            Some(Some(content)) => {
+                let mut i = (n as f64 - context).max(1.0);
+                let end = (n as f64 + context).min(content.len() as f64);
+                while i <= end && size.get() <= MAX_BYTES {
+                    let text = if i.fract() == 0.0 {
+                        &content[i as usize - 1]
+                    } else {
+                        ""
+                    };
+                    add(i, text);
+                    i += 1.0;
+                }
             }
-            let mut bytes = Vec::new();
-            handle.read_to_end(&mut bytes).ok()?;
-            // Count lines as ripgrep does: only `\n` ends one.
-            Some(
-                String::from_utf8_lossy(&bytes)
-                    .split('\n')
-                    .map(|line| line.replace('\r', ""))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        if let Some(content) = content {
-            let mut i = (n as f64 - context).max(1.0);
-            let end = (n as f64 + context).min(content.len() as f64);
-            while i <= end {
-                let text = if i.fract() == 0.0 {
-                    &content[i as usize - 1]
-                } else {
-                    ""
-                };
-                add(i, text);
-                i += 1.0;
+            Some(None) if line.is_some() => {
+                let line = line.unwrap_or_default().replace('\r', "");
+                add(n as f64, line.strip_suffix('\n').unwrap_or(&line));
             }
-        } else {
-            add(n as f64, "(unable to read file)")
+            _ => add(n as f64, "(unable to read file)"),
         }
     }
     let mut details = Value::new_object();
@@ -782,6 +807,17 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         let result = grep(&root, &object! {pattern:"needle",context:1}, &Cancellation::default(), &[]).unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(result["content"][0]["text"], "log.txt-2- before\nlog.txt:3: needle\nlog.txt-4- after");
+    }
+
+    #[test]
+    fn grep_stops_formatting_context_it_cannot_show() {
+        let root = std::env::temp_dir().join(format!("typo-grep-context-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("log.txt"), "needle\n".repeat(5000)).unwrap();
+        let result = grep(&root, &object! {pattern:"needle",context:1e9}, &Cancellation::default(), &[]).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        let total = result["details"]["truncation"]["totalLines"].as_usize().unwrap();
+        assert!(total < 5000, "{total}");
     }
 
     #[cfg(target_os = "linux")]

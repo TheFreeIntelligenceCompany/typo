@@ -534,10 +534,16 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
-            permission_mode: Some(agent.permissions.mode)
-                .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
-                .map(crate::permissions::PermissionMode::name),
-            unprompted: agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
+            // Broken rules refuse every tool, whatever the mode says.
+            permission_mode: if agent.permissions.broken.is_some() {
+                Some("tools blocked")
+            } else {
+                Some(agent.permissions.mode)
+                    .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
+                    .map(crate::permissions::PermissionMode::name)
+            },
+            unprompted: agent.permissions.broken.is_none()
+                && agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
             planning: session.is_some_and(|session| crate::builtin_files::planning(session.branch_entries())),
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),

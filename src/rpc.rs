@@ -243,6 +243,8 @@ impl Queues {
 }
 
 static DETACHED_SUBAGENT: AtomicBool = AtomicBool::new(false);
+/// The client closed stdout: the server loop ends as on EOF, which stops running commands.
+static CLIENT_GONE: AtomicBool = AtomicBool::new(false);
 
 fn is_subagent() -> bool {
     std::env::var_os("TYPO_SUBAGENT_ID").is_some()
@@ -275,7 +277,10 @@ pub(crate) fn write(value: Value) -> Result<(), Error> {
         .and_then(|()| out.write_all(b"\n"))
         .and_then(|()| out.flush())
     {
-        if err.kind() == io::ErrorKind::BrokenPipe && DETACHED_SUBAGENT.load(Ordering::Relaxed) {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            if !DETACHED_SUBAGENT.load(Ordering::Relaxed) {
+                CLIENT_GONE.store(true, Ordering::Relaxed);
+            }
             return Ok(());
         }
         return Err(err.into());
@@ -410,6 +415,9 @@ struct Server {
     idle_history_recorded: bool,
     pending_compact: Option<Value>,
     pending_prompt: Option<Value>,
+    /// The turn being prepared waits on the user, in an extension's dialog. Only then may
+    /// a second prompt compete with it; otherwise one of the two would be dropped.
+    preflight_dialog: bool,
     user_bash_hook: bool,
     before_switch_hook: bool,
     before_fork_hook: bool,
@@ -801,6 +809,7 @@ impl Server {
         active.preflight_turns = Some(turns.clone());
         self.active = Some(active);
         self.pending_prompt = request;
+        self.preflight_dialog = false;
         self.cancel = Cancellation::default();
         let mut sink = Events::new(true);
         sink.cancel = self.cancel.clone();
@@ -1912,15 +1921,19 @@ impl Server {
                 .active
                 .as_ref()
                 .is_some_and(|run| run.preflight_turns.is_some());
+        // An accepted prompt still being prepared counts as running: a second one is
+        // refused or queued by `command`, like one that arrives once it streams.
+        let may_compete = self.pending_prompt.is_none() || self.preflight_dialog;
         if cmd["type"] == "prompt"
             && (self.agent.is_some()
-                || navigation_prompt
-                || (self.state["isStreaming"] != true
-                    && self.state["isCompacting"] != true
-                    && self
-                        .active
-                        .as_ref()
-                        .is_some_and(|run| run.preflight_turns.is_some())))
+                || (may_compete
+                    && (navigation_prompt
+                        || (self.state["isStreaming"] != true
+                            && self.state["isCompacting"] != true
+                            && self
+                                .active
+                                .as_ref()
+                                .is_some_and(|run| run.preflight_turns.is_some())))))
         {
             if navigation_prompt && self.pending_prompt.is_none() {
                 // Inference acknowledges this when PromptStarted arrives;
@@ -2250,6 +2263,7 @@ impl Server {
             return write(response(&cmd, Ok(None)));
         }
         if cmd["type"] == "extension_ui_response" {
+            self.preflight_dialog = false;
             return self.extension_commands.ui_response(&cmd);
         }
         if matches!(cmd["type"].as_str(), Some("prompt" | "steer" | "follow_up")) {
@@ -2336,6 +2350,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
         idle_history_recorded: false,
         pending_compact: None,
         pending_prompt: None,
+        preflight_dialog: false,
         user_bash_hook: false,
         before_switch_hook: false,
         before_fork_hook: false,
@@ -2462,6 +2477,10 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                 break;
             }
         }
+        if !eof && CLIENT_GONE.load(Ordering::Relaxed) {
+            crate::subagent::ask::parent_gone();
+            s.deferred.push_front(Input::Eof);
+        }
         let input = match s.deferred.pop_front() {
             Some(input) => input,
             None => s.receiver.recv()?,
@@ -2495,6 +2514,11 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     s.state["isCompacting"] = true.into();
                 } else if e["type"] == "compaction_end" {
                     s.state["isCompacting"] = false.into();
+                }
+                if e["type"] == "extension_ui_request"
+                    && matches!(e["method"].as_str(), Some("select" | "confirm" | "input" | "editor"))
+                {
+                    s.preflight_dialog = true;
                 }
                 if e["type"] == "message_end" {
                     if result_file.is_some() && e["message"]["role"] == "assistant" {
@@ -3149,6 +3173,9 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
             std::process::exit(128 + signal);
         }
         signals.close();
+    }
+    if CLIENT_GONE.load(Ordering::Relaxed) {
+        return Err("Broken pipe: the RPC client closed stdout".into());
     }
     result
 }

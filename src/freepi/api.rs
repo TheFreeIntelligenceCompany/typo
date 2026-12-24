@@ -251,15 +251,21 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             healthy: m["healthy"].as_bool(),
         });
     }
+    // These are printed to the terminal, so server escapes are removed here.
+    let shown = |value: &Value, keep_newlines| {
+        value
+            .as_str()
+            .map(|text| crate::interactive::strip_ansi_and_controls(text, keep_newlines))
+    };
     ClientVersionResponse {
-        min: val["min"].as_str().map(str::to_owned),
-        latest: val["latest"].as_str().map(str::to_owned),
-        typo_min: val["typo"]["min"].as_str().map(str::to_owned),
-        typo_latest: val["typo"]["latest"].as_str().map(str::to_owned),
-        typo_notice: val["typo"]["notice"].as_str().map(str::to_owned),
+        min: shown(&val["min"], false),
+        latest: shown(&val["latest"], false),
+        typo_min: shown(&val["typo"]["min"], false),
+        typo_latest: shown(&val["typo"]["latest"], false),
+        typo_notice: shown(&val["typo"]["notice"], true),
         model: val["model"].as_str().map(str::to_owned),
         default_model: val["default_model"].as_str().map(str::to_owned),
-        notice: val["notice"].as_str().map(str::to_owned),
+        notice: shown(&val["notice"], true),
         models,
         fusion_planner: val["fusion"]["planner"].as_str().map(str::to_owned),
         fusion_executor: val["fusion"]["executor"].as_str().map(str::to_owned),
@@ -922,6 +928,20 @@ mod tests {
         assert!(parsed.models[1].vision);
         assert_eq!(parsed.models[2].section.as_deref(), Some("defense"));
         assert_eq!(parsed.fusion_planner.as_deref(), Some("claude-opus-4-6"));
+    }
+
+    #[test]
+    fn parse_client_version_removes_terminal_escapes_from_shown_text() {
+        let esc = "a\u{1b}]52;c;QQ==\u{7}b\nc";
+        let parsed = parse_client_version(object! {
+            latest: esc,
+            notice: esc,
+            typo: { latest: esc, notice: esc },
+        });
+        assert_eq!(parsed.notice.as_deref(), Some("ab\nc"));
+        assert_eq!(parsed.typo_notice.as_deref(), Some("ab\nc"));
+        assert_eq!(parsed.latest.as_deref(), Some("ab c"));
+        assert_eq!(parsed.typo_latest.as_deref(), Some("ab c"));
     }
 
     #[test]

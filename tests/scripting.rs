@@ -86,21 +86,21 @@ fn code_after(mut child: Child) -> Option<i32> {
     child.wait().unwrap().code()
 }
 
-fn mcp_bash(child: &mut Child, command: &str, background: bool) {
+fn mcp_bash(child: &mut Child, command: &str) {
     let request = json::object! {jsonrpc:"2.0",id:1,method:"tools/call",
-        params:{name:"bash",arguments:{command:command,background:background}}};
+        params:{name:"bash",arguments:{command:command}}};
     writeln!(child.stdin.as_mut().unwrap(), "{}", request.dump()).unwrap();
 }
 
 #[test]
-fn mcp_serve_stops_background_commands_when_stdin_closes() {
+fn mcp_serve_stops_the_running_command_when_stdin_closes() {
     let home = Home::new("mcp-eof");
     let mut child = home.typo(&["mcp", "serve"]).stdin(Stdio::piped()).spawn().unwrap();
-    mcp_bash(&mut child, "echo $$ > bg.pid; exec sleep 60", true);
-    let background = pid(&home.work().join("bg.pid"));
+    mcp_bash(&mut child, "echo $$ > fg.pid; exec sleep 60");
+    let foreground = pid(&home.work().join("fg.pid"));
     drop(child.stdin.take());
     assert_eq!(code_after(child), Some(0));
-    assert_gone(&background);
+    assert_gone(&foreground);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_signalled_mcp_serve_stops_the_running_command() {
     for (name, expected) in [("-TERM", 143), ("-INT", 130), ("-HUP", 129)] {
         let home = Home::new(&format!("mcp{name}"));
         let mut child = home.typo(&["mcp", "serve"]).stdin(Stdio::piped()).spawn().unwrap();
-        mcp_bash(&mut child, "echo $$ > fg.pid; exec sleep 60", false);
+        mcp_bash(&mut child, "echo $$ > fg.pid; exec sleep 60");
         let foreground = pid(&home.work().join("fg.pid"));
         signal(&child, name);
         assert_eq!(code_after(child), Some(expected));
@@ -255,6 +255,49 @@ fn a_signal_while_stdin_is_still_open_stops_the_mcp_servers() {
         signal(&child, name);
         assert_eq!(code_after(child), Some(expected));
         assert_gone(&server);
+    }
+}
+
+#[test]
+fn a_signal_while_an_attached_pipe_is_silent_ends_the_run() {
+    let home = Home::new("silent-attachment");
+    assert!(Command::new("mkfifo").arg(home.work().join("pipe")).status().unwrap().success());
+    let child = home.typo(&["-p", "@pipe", "hi"]).spawn().unwrap();
+    // Opening the pipe waits until Typo reads it; nothing is ever written.
+    let _pipe = std::fs::OpenOptions::new().write(true).open(home.work().join("pipe")).unwrap();
+    signal(&child, "-TERM");
+    assert_eq!(code_after(child), Some(143));
+}
+
+#[test]
+fn broken_rules_and_mcp_config_are_said_at_start() {
+    let home = Home::new("start-problems");
+    let agent = home.0.join(".typo/agent");
+    std::fs::write(agent.join("permissions.json"), r#"{"deny":["#).unwrap();
+    std::fs::write(agent.join("mcp.json"), r#"{"mcpServers":{},}"#).unwrap();
+    let noop = home.0.join("noop.mjs");
+    for mode in [&["-p"][..], &["--mode", "json"][..]] {
+        let output = home.run(&[&["-e", noop.to_str().unwrap()][..], mode, &["/noop"][..]].concat());
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("permissions.json could not be read") && stderr.contains("every tool is refused"), "{stderr}");
+        assert!(stderr.contains("config error: ") && stderr.contains("mcp.json"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_bad_session_folder_or_trust_list_is_named() {
+    let home = Home::new("bad-places");
+    let output = home.run(&["-p", "hi", "--session-dir", "/dev/null"]);
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("--session-dir: /dev/null is not a folder"), "{stderr}");
+    let trust = home.0.join(".typo/agent/trust.json");
+    std::fs::create_dir_all(home.work().join(".pi")).unwrap();
+    std::fs::write(home.work().join(".pi/settings.json"), "{}").unwrap();
+    for bytes in [&b"[]"[..], &b"{\"a\":\"\xff\"}"[..]] {
+        std::fs::write(&trust, bytes).unwrap();
+        let output = home.run(&["-p", "hi"]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(trust.to_str().unwrap()), "{stderr}");
     }
 }
 

@@ -98,6 +98,16 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     writer: Box<dyn Write + Send>,
     handle_signals: bool,
 ) -> Result<(), Error> {
+    // Stdin is read on its own thread, so that a signal or a closed stdout can end
+    // the loop below.
+    let (queue, requests) = mpsc::channel::<Option<io::Result<String>>>();
+    let gone = queue.clone();
+    let writer: Box<dyn Write + Send> = Box::new(ClientOutput(
+        writer,
+        Box::new(move || {
+            let _ = gone.send(None);
+        }),
+    ));
     let out = Arc::new(Mutex::new(writer));
     let pending_client_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -110,8 +120,6 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     // Whether the client shows ACP session notices; it says so in `initialize`.
     let mut notices = false;
 
-    // Stdin is read on its own thread, so that a signal can end the loop below.
-    let (queue, requests) = mpsc::channel::<Option<io::Result<String>>>();
     #[cfg(unix)]
     if handle_signals {
         stop_on_signals(queue.clone())?;
@@ -157,7 +165,10 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
         }
 
         // 1) Incoming response to a server->client request (e.g. `session/request_permission`)
-        if !msg.has_key("method") && !msg["id"].is_null() {
+        if !msg.has_key("method")
+            && (msg.has_key("result") || msg.has_key("error"))
+            && !msg["id"].is_null()
+        {
             let key = id_key(&msg["id"]);
             if let Some(tx) = pending_client_replies.lock().unwrap().remove(&key) {
                 let _ = tx.send(msg);
@@ -1392,6 +1403,32 @@ fn emit_settings_updates(
         session_id,
         object! { sessionUpdate: "config_option_update", configOptions: options },
     );
+}
+
+/// A protocol server's stdout, calling the second field once the client has closed it.
+pub(crate) struct ClientOutput(
+    pub(crate) Box<dyn Write + Send>,
+    pub(crate) Box<dyn FnMut() + Send>,
+);
+
+impl ClientOutput {
+    fn watch<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+        if matches!(&result, Err(error) if error.kind() == io::ErrorKind::BrokenPipe) {
+            (self.1)();
+        }
+        result
+    }
+}
+
+impl Write for ClientOutput {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let result = self.0.write(data);
+        self.watch(result)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.0.flush();
+        self.watch(result)
+    }
 }
 
 fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Result<()> {

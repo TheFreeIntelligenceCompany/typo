@@ -1144,7 +1144,7 @@ fn empty_lines(enabled: bool, earlier: bool, width: usize) -> Vec<String> {
     } else if enabled {
         "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
     } else {
-        "Agents are turned off. Restart typo without --no-subagents to use them."
+        "Agents are turned off. --tools, --no-tools, --no-builtin-tools, --no-subagents and the subagents or defaultTools settings do that.\n\nTo use them, restart typo with --subagents, and without --no-tools or --no-subagents."
     };
     wrap(text, "", width)
 }
@@ -1394,6 +1394,12 @@ mod tests {
     use crate::subagent::SubagentUsage;
 
     use std::time::Instant;
+
+    #[test]
+    fn agents_turned_off_names_every_cause_and_the_way_out() {
+        let text = empty_lines(false, false, 200).join("\n");
+        assert!(text.contains("--tools,") && text.contains("with --subagents"), "{text}");
+    }
 
     #[test]
     fn a_wide_panel_gives_names_more_room() {

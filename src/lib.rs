@@ -427,6 +427,57 @@ mod session_picker {
 }
 
 pub type Error = Box<dyn std::error::Error>;
+
+/// What stops part of Typo from working, said once at start: rules that refuse every tool,
+/// and `mcp.json` files that could not be used.
+pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
+    let mcp = agent.mcp_view().1.into_iter();
+    // The others come from extensions, which have already been reported.
+    let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
+    agent.permissions.broken.iter().cloned().chain(mcp).collect()
+}
+
+/// Run a read that may block on a thread: a signal does not interrupt a blocked read.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn unless_signalled<T: Send + 'static>(
+    agent: &mut agent::Agent,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Error> {
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(read());
+    });
+    loop {
+        match received.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(value) => return Ok(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(error.into()),
+        }
+        #[cfg(unix)]
+        if terminal::process_signal() != 0 {
+            agent.shutdown_mcp();
+            background_shells::manager().stop_all_reporting();
+            std::process::exit(128 + terminal::process_signal());
+        }
+    }
+}
+
+/// Said by name here; creating a session in a file only reports "File exists".
+fn session_folder_is_a_folder(flag: Option<&str>) -> Result<(), Error> {
+    let named = flag
+        .map(|dir| ("--session-dir", dir.to_owned()))
+        .into_iter()
+        .chain(["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"].into_iter().filter_map(|name| {
+            std::env::var(name).ok().map(|dir| (name, dir))
+        }))
+        .find(|(_, dir)| !dir.is_empty());
+    if let Some((name, dir)) = named
+        && std::fs::metadata(path_input::normalize(&dir)?).is_ok_and(|found| !found.is_dir())
+    {
+        return Err(format!("Error: {name}: {dir} is not a folder. Name a folder.").into());
+    }
+    Ok(())
+}
 pub use json::{JsonValue, object};
 pub use sdk::{AgentBuilder, AgentSession, CustomTool, PromptResponse, StreamEvent};
 
@@ -579,6 +630,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::shield::set_enabled(settings["freepiSecretShield"] == true);
     }
+    if !args.no_session && !args.help {
+        session_folder_is_a_folder(args.session_dir.as_deref())?;
+    }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
@@ -601,6 +655,14 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             if diagnostic.message.starts_with("skill path ") {
                 eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
             }
+        }
+    }
+    // The terminal shows these in its transcript.
+    if !interactive {
+        let models = resources::agent_dir().and_then(|dir| resources::config(&dir, "models.json"));
+        let models = models.err().map(|error| format!("models.json error: {error}"));
+        for problem in start_problems(&agent).into_iter().chain(models) {
+            eprintln!("Warning: {problem}");
         }
     }
     let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
@@ -630,27 +692,16 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        // Read on a thread: a signal does not interrupt a blocked read.
-        let (sent, received) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        stdin = unless_signalled(&mut agent, || {
             let mut bytes = Vec::new();
-            let _ = sent.send(io::stdin().read_to_end(&mut bytes).map(|_| bytes));
-        });
-        stdin = loop {
-            match received.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(bytes) => break bytes?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(error) => return Err(error.into()),
-            }
-            #[cfg(unix)]
-            if terminal::process_signal() != 0 {
-                agent.shutdown_mcp();
-                background_shells::manager().stop_all_reporting();
-                std::process::exit(128 + terminal::process_signal());
-            }
-        };
+            io::stdin().read_to_end(&mut bytes).map(|_| bytes)
+        })??;
     }
-    let (file_text, mut images) = input::attachments(&args.file_args)?;
+    // An @file may be a pipe that nothing has written to yet.
+    let files = args.file_args.clone();
+    let (file_text, mut images) = unless_signalled(&mut agent, move || {
+        input::attachments(&files).map_err(|error| error.to_string())
+    })??;
     let prompts = input::prompts(
         String::from_utf8_lossy(&stdin).trim_matches(ecmascript_whitespace),
         &file_text,
@@ -1582,6 +1633,17 @@ pub fn describe_cli() -> JsonValue {
             "typo auth --help",
             "typo mcp --help",
             "typo harnesses [list|check] [--json]",
+            "typo acp [options]",
+            "typo logout",
+            "typo secret --help",
+            "typo guide [topic]",
+            "typo panel [now|agents|changes|schedule|mcp|skills|permissions]",
+            "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]",
+            "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]",
+            "typo cron --help",
+            "typo trigger --help",
+            "typo workflow --help",
+            "typo classify --help",
             "typo install|remove|uninstall|list|update --help",
             "typo config [-l] [--approve|--no-approve]"
         ],
@@ -1689,10 +1751,25 @@ pub fn describe_cli() -> JsonValue {
                 { "type": "new_session", "fields": { "id": "string (optional)" } },
                 { "type": "switch_session", "fields": { "sessionPath": "string (required)", "id": "string (optional)" } },
                 { "type": "fork", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
-                { "type": "clone", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
+                { "type": "clone", "fields": { "id": "string (optional)" } },
                 { "type": "export_html", "fields": { "outputPath": "string (optional)", "id": "string (optional)" } },
                 { "type": "bash", "fields": { "command": "string (required)", "id": "string (optional)" } },
-                { "type": "abort_bash", "fields": { "id": "string (optional)" } }
+                { "type": "abort_bash", "fields": { "id": "string (optional)" } },
+                { "type": "get_entries", "fields": { "since": "string (optional entry id)", "id": "string (optional)" } },
+                { "type": "get_tree", "fields": { "id": "string (optional)" } },
+                { "type": "get_commands", "fields": { "id": "string (optional)" } },
+                { "type": "get_fork_messages", "fields": { "id": "string (optional)" } },
+                { "type": "get_available_thinking_levels", "fields": { "id": "string (optional)" } },
+                { "type": "cycle_thinking_level", "fields": { "id": "string (optional)" } },
+                { "type": "cycle_model", "fields": { "id": "string (optional)" } },
+                { "type": "set_session_name", "fields": { "name": "string (required)", "id": "string (optional)" } },
+                { "type": "set_steering_mode", "fields": { "mode": "all|one-at-a-time (required)", "id": "string (optional)" } },
+                { "type": "set_follow_up_mode", "fields": { "mode": "all|one-at-a-time (required)", "id": "string (optional)" } },
+                { "type": "clear_queue", "fields": { "id": "string (optional)" } },
+                { "type": "set_auto_compaction", "fields": { "enabled": "boolean (required)", "id": "string (optional)" } },
+                { "type": "set_auto_retry", "fields": { "enabled": "boolean (required)", "id": "string (optional)" } },
+                { "type": "abort_retry", "fields": { "id": "string (optional)" } },
+                { "type": "extension_ui_response", "fields": { "id": "string (required, the dialog request id)", "value": "string (answer to input, select or editor)", "confirmed": "boolean (answer to confirm)", "cancelled": "boolean (dismiss)" }, "description": "Answer a dialog raised by an extension." }
             ],
             "stdoutEvents": [
                 "response",
@@ -1740,7 +1817,7 @@ pub fn describe_cli() -> JsonValue {
             "GEMINI_API_KEY": "Google Gemini API key",
             "TYPO_AGENT_DIR": "Config & auth directory (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR)",
             "TYPO_SESSION_DIR": "Session storage directory (fallback: PI_CODING_AGENT_SESSION_DIR)",
-            "PI_OFFLINE": "Set to 1 to skip startup network checks"
+            "TYPO_OFFLINE": "Set to 1 to skip startup network checks (fallback: PI_OFFLINE)"
         },
         "exitCodes": {
             "0": "Success",
@@ -1761,5 +1838,109 @@ mod argument_tests {
         let error = super::utf8_arguments(["-p".into(), bad]).unwrap_err();
         assert_eq!(error, "Error: argument 2 is not valid UTF-8");
         assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
+    }
+}
+
+#[cfg(test)]
+mod documentation_tests {
+    use super::describe_cli;
+
+    const HELP: &str = include_str!("help.txt");
+
+    #[test]
+    fn describe_lists_every_rpc_command() {
+        let described = describe_cli();
+        let listed: Vec<&str> = described["rpc"]["stdinCommands"]
+            .members()
+            .filter_map(|command| command["type"].as_str())
+            .collect();
+        let mut handled = Vec::new();
+        for line in include_str!("rpc.rs").lines() {
+            let trimmed = line.trim_start();
+            let arm = line.len() - trimmed.len() == 12
+                && trimmed.starts_with('"')
+                && trimmed.contains("=>");
+            if arm || (trimmed.starts_with("Some(\"") && trimmed.contains("\" | \"")) {
+                let patterns = trimmed.split("=>").next().unwrap_or("");
+                // Dialog methods, not commands.
+                if !patterns.contains("\"input\"") {
+                    handled.extend(patterns.split('"').skip(1).step_by(2));
+                }
+            } else if let Some((_, rest)) = line.split_once("cmd[\"type\"] == \"") {
+                handled.extend(rest.split('"').next());
+            }
+        }
+        assert!(handled.len() > 30, "{handled:?}");
+        for command in handled {
+            assert!(listed.contains(&command), "--describe lacks RPC command {command}");
+        }
+    }
+
+    #[test]
+    fn help_and_describe_name_every_subcommand() {
+        let described = describe_cli();
+        let names = |line: &str| -> Vec<String> {
+            let words = line.trim().strip_prefix("typo ").unwrap_or("");
+            let first = words.split(' ').next().unwrap_or("");
+            first.split('|').map(str::to_owned).collect()
+        };
+        let help: Vec<String> = HELP.lines().flat_map(names).collect();
+        let usage: Vec<String> = described["usage"]
+            .members()
+            .filter_map(|line| line.as_str())
+            .flat_map(names)
+            .collect();
+        for command in described["subcommands"].members() {
+            let name = command["name"].as_str().unwrap().to_owned();
+            assert!(help.contains(&name), "--help lacks typo {name}");
+            assert!(usage.contains(&name), "--describe usage lacks typo {name}");
+        }
+    }
+
+    #[test]
+    fn describe_gives_clone_no_entry_id() {
+        let described = describe_cli();
+        let clone = described["rpc"]["stdinCommands"]
+            .members()
+            .find(|command| command["type"] == "clone")
+            .unwrap();
+        assert!(!clone["fields"].has_key("entryId"));
+    }
+
+    #[test]
+    fn help_names_shells_and_the_offline_variable() {
+        assert!(HELP.contains("  /shells "));
+        assert!(HELP.contains("TYPO_OFFLINE"));
+        assert!(describe_cli()["environment"].has_key("TYPO_OFFLINE"));
+    }
+
+    #[test]
+    fn getting_started_names_every_builtin_theme() {
+        let guide = include_str!("../docs/GETTING_STARTED.md");
+        let accepted = include_str!("canvas.rs")
+            .split_once("fn is_builtin_theme")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .unwrap()
+            .0;
+        for theme in accepted.split('"').skip(1).step_by(2) {
+            assert!(guide.contains(&format!("`/theme {theme}`")), "{theme}");
+        }
+    }
+
+    #[test]
+    fn install_instructions_name_the_shipping_package() {
+        for page in [
+            include_str!("../site/docs/index.md"),
+            include_str!("../site/pages/index.md"),
+        ] {
+            for line in page.lines().filter(|line| {
+                ["brew install", "npm i", "cargo install"]
+                    .iter()
+                    .any(|command| line.contains(command))
+            }) {
+                assert!(line.contains("free-typo-code") || line.contains("--path ."), "{line}");
+            }
+        }
+        assert!(!include_str!("../docs/distribution.md").contains("pi-port"));
     }
 }

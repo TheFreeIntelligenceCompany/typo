@@ -555,7 +555,7 @@ fn fuzz_permissions_monotonicity_glob_dos_and_safety_floor() {
         command: Some("[invalid-glob-bracket".into()),
         reason: None,
     };
-    let _ = rule.matches(&long_input, &object! { path: long_input.as_str(), command: "[invalid-glob-bracket" });
+    assert!(!rule.matches(&long_input, &object! { path: long_input.as_str(), command: "[invalid-glob-bracket" }));
     assert!(glob_start.elapsed().as_millis() < 500);
 
     // D. Classifier fail-closed fuzzing (NaN, Inf, negative, >1.0, missing fields, errors)

@@ -1,7 +1,63 @@
 //! Pi's models.json accepts line comments and trailing commas outside strings.
 use crate::Error;
 use json::JsonValue as Value;
-use std::path::Path;
+use std::{
+    cell::Cell,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+thread_local! {
+    static KEPT: Cell<Option<PathBuf>> = const { Cell::new(None) };
+}
+
+/// Typo writes plain JSON, so a file that holds comments is copied aside before it is rewritten.
+pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
+    let old = match fs::read(path) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let text = String::from_utf8_lossy(&old);
+    // Stripping shortens the text only when there is a comment to remove.
+    if strip_comments(&text).len() == text.len() {
+        return Ok(());
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut number = 1u32;
+    loop {
+        let backup = path.with_file_name(match number {
+            1 => format!("{name}.bak"),
+            _ => format!("{name}.bak.{number}"),
+        });
+        match options.open(&backup) {
+            Ok(mut file) => {
+                file.write_all(&old)?;
+                file.set_permissions(fs::metadata(path)?.permissions())?;
+                file.sync_all()?;
+                KEPT.set(Some(backup));
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// What to add to the message after a save that made such a copy; empty otherwise.
+pub(crate) fn kept_note() -> String {
+    KEPT.take()
+        .map(|path| format!(" The old file, with your comments, is kept in {}.", path.display()))
+        .unwrap_or_default()
+}
 
 pub(crate) fn load(path: &Path) -> Result<Value, Error> {
     match std::fs::read(path) {
@@ -234,6 +290,32 @@ mod tests {
                 "{report}"
             );
         }
+    }
+
+    #[test]
+    fn rewriting_a_commented_file_keeps_the_old_text_in_a_free_name() {
+        let dir = std::env::temp_dir().join(format!("typo-models-bak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "{\n  // my work servers\n  \"providers\": {}\n}\n";
+        std::fs::write(dir.join("models.json"), text).unwrap();
+        std::fs::write(dir.join("models.json.bak"), "earlier").unwrap();
+        let save = || {
+            crate::resources::update_json(&dir, "models.json", |doc| {
+                doc["providers"]["team"] = json::object! {};
+                Ok(())
+            })
+            .unwrap();
+        };
+        save();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(read("models.json.bak"), "earlier");
+        assert_eq!(read("models.json.bak.2"), text);
+        assert!(kept_note().contains("models.json.bak.2"));
+        // The rewritten file has no comments, so there is nothing more to keep.
+        save();
+        assert!(!dir.join("models.json.bak.3").exists());
+        assert_eq!(kept_note(), "");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

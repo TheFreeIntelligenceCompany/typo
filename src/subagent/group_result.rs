@@ -101,7 +101,9 @@ fn first_text(result: Option<&Value>) -> Option<&str> {
     result["content"].members().next()?["text"].as_str()
 }
 
-pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_ms: u64) -> Value {
+/// `planned` is how many steps a chain was given; a step that never started has no run.
+pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, planned: usize, elapsed_ms: u64) -> Value {
+    let total = planned.max(runs.len());
     let completed = runs
         .iter()
         .filter(|run| run["status"] == "completed")
@@ -112,8 +114,7 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
         _ => "Workflow",
     };
     let mut lines = vec![format!(
-        "{title} · {completed} of {} completed ({elapsed_ms} ms)",
-        runs.len()
+        "{title} · {completed} of {total} completed ({elapsed_ms} ms)"
     )];
     if let Some(goal) = goal.filter(|goal| !goal.is_empty()) {
         lines.push(format!("Goal: {}", bounded(goal)));
@@ -147,6 +148,11 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
             ));
         }
     }
+    match total - runs.len() {
+        0 => {}
+        1 => lines.push("The remaining step did not run.".to_owned()),
+        left => lines.push(format!("The remaining {left} steps did not run.")),
+    }
     // Each child has an independent output cap and its own block, so a long first
     // reply cannot crowd later workers or the final review out of the response.
     let content: Vec<Value> = lines
@@ -156,7 +162,7 @@ pub(super) fn finish(mode: &str, goal: Option<&str>, runs: Vec<Value>, elapsed_m
     let mut details = object! {
         "kind": "freepi_subagent",
         "handle": title,
-        "role": format!("{completed}/{} completed", runs.len()),
+        "role": format!("{completed}/{total} completed"),
         "mode": bounded(mode),
         "elapsedMs": elapsed_ms,
         "runs": runs,
@@ -180,7 +186,7 @@ mod tests {
     #[test]
     fn a_large_group_does_not_flood_the_conversation() {
         let run = json::object! {name: "sa", subagentId: "sa-1", status: "completed", preview: "x".repeat(TEXT_LIMIT)};
-        let size = |runs: usize| super::finish("parallel", None, vec![run.clone(); runs], 1)["content"]
+        let size = |runs: usize| super::finish("parallel", None, vec![run.clone(); runs], 0, 1)["content"]
             .members().map(|block| block["text"].as_str().unwrap().len()).sum::<usize>();
         assert!(size(8) > 8 * TEXT_LIMIT);
         assert!(size(100) < 9 * TEXT_LIMIT);
@@ -195,7 +201,7 @@ mod tests {
                 "subagentId": format!("sa-{n}"), "preview": report.as_str(),
             })
             .collect();
-        let content = finish("parallel", None, runs, 1)["content"].clone();
+        let content = finish("parallel", None, runs, 0, 1)["content"].clone();
         let messages = array![object! {role: "tool", tool_call_id: "c", content: content.clone()}];
         let model = object! {contextWindow: 16_384, maxTokens: 2_048};
         let policy = crate::context_budget::resolve(&Value::Null, &Value::Null, "local/small", &model)
@@ -207,6 +213,14 @@ mod tests {
         for n in 1..=3 {
             assert!(shortened.contains(&format!("[full report: wait_subagent {{\\\"subagent_id\\\":\\\"sa-{n}")), "{shortened}");
         }
+    }
+
+    #[test]
+    fn a_chain_that_stops_early_counts_the_steps_that_did_not_run() {
+        let runs = vec![object! {status: "completed"}, object! {status: "failed"}];
+        let result = finish("chain", None, runs, 3, 1);
+        let text = result["content"].members().map(|block| block["text"].as_str().unwrap()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("1 of 3 completed") && text.contains("The remaining step did not run."), "{text}");
     }
 
     #[test]

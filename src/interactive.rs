@@ -172,7 +172,7 @@ pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String
                 continue;
             }
             // Strip Unicode BiDi overrides/isolates/marks so RLO (U+202E) cannot reverse card borders
-            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
                 continue;
             }
             '\n' => {
@@ -399,11 +399,21 @@ pub(crate) fn notice_block_at(text: &str, columns: usize) -> String {
 pub(crate) const NOTE_MARK: &str = "\x1b]typo-note\x07";
 /// Marks a one-line tip that is cut at the current width instead of wrapped.
 pub(crate) const TIP_MARK: &str = "\x1b]typo-tip\x07";
+/// Marks the welcome card, which is drawn again when the screen gets narrower than it.
+const CARD_MARK: &str = "\x1b]typo-card\x07";
+
+/// A tip cut to `width`; an example in quotes keeps its closing one.
+fn cut_tip(line: &str, width: usize) -> String {
+    crate::footer::truncate(line, width, if line.contains('"') { "…\"" } else { "…" })
+}
 
 /// A marked transcript entry laid out for `width` columns; `None` for any other text.
 pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
     if text.contains(HELP_MARK) {
         return Some(help_notice());
+    }
+    if text.contains(CARD_MARK) {
+        return Some(format!("\x1b[0m{}", refit_card(&text.replace(CARD_MARK, ""), width)));
     }
     // Styled rows own their text, so the result must hold an escape.
     if text.contains(NOTE_MARK) {
@@ -413,7 +423,7 @@ pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
         let lines: Vec<String> = text
             .replace(TIP_MARK, "")
             .split('\n')
-            .map(|line| crate::footer::truncate(line, width.saturating_sub(1).max(1), "…\""))
+            .map(|line| cut_tip(line, width.saturating_sub(1).max(1)))
             .collect();
         return Some(format!("\x1b[0m{}", lines.join("\n")));
     }
@@ -3345,7 +3355,39 @@ pub(crate) fn notice_text(markdown: &markdown::Markdown, text: &str) -> String {
         .join("\n")
 }
 
-fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &crate::catalog::ProviderRegistrations) -> Result<(), Error> {
+/// Whether `theme` in settings.json names themes that exist: one, or a `light/dark` pair.
+fn theme_known(theme: &str, custom: impl Fn(&str) -> bool) -> bool {
+    let known = |name: &str| {
+        matches!(name, "automatic")
+            || crate::canvas::is_builtin_theme(name)
+            || crate::canvas::CURATED_THEMES.iter().any(|(id, _, _)| *id == name)
+            || custom(name)
+    };
+    match theme.split_once('/') {
+        Some((light, dark)) => [light.trim(), dark.trim()]
+            .iter()
+            .all(|name| !name.is_empty() && !name.contains('/') && known(name)),
+        None => known(theme),
+    }
+}
+
+/// One warning for each custom theme file that does not load.
+fn theme_problems(files: &crate::export::ThemeFiles) -> Vec<String> {
+    files
+        .iter()
+        .filter(|(name, _)| !crate::canvas::is_builtin_theme(name) && !name.contains('/'))
+        .filter_map(|(name, path)| {
+            let mut error = crate::export::theme_vars(Some(name), None, files).err()?.to_string();
+            let path = path.display().to_string();
+            if !error.contains(&path) {
+                error = format!("Cannot read theme {path}: {error}");
+            }
+            Some(format!("{error}; fix or delete it"))
+        })
+        .collect()
+}
+
+fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &crate::catalog::ProviderRegistrations, theme_files: &crate::export::ThemeFiles) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
     if let Ok(models) = crate::resources::config(&dir, "models.json") {
         for note in providers.unknown_apis(&models) {
@@ -3379,15 +3421,11 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
                         eprintln!("{msg}");
                     }
                 } else if let Some(theme) = doc["theme"].as_str() {
-                    let known = matches!(theme, "dark" | "light" | "system" | "automatic")
-                        || crate::canvas::CURATED_THEMES
-                            .iter()
-                            .any(|(id, _, _)| *id == theme);
-                    let custom_theme_exists = dir
-                        .join("themes")
-                        .join(format!("{theme}.json"))
-                        .is_file();
-                    if !known && !custom_theme_exists {
+                    let custom = |name: &str| {
+                        theme_files.contains_key(name)
+                            || dir.join("themes").join(format!("{name}.json")).is_file()
+                    };
+                    if !theme_known(theme, custom) {
                         let msg = format!(
                             "settings.json warning: unknown theme \"{theme}\" (falling back to default)"
                         );
@@ -3400,6 +3438,10 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
                 }
             }
         }
+    }
+    for problem in theme_problems(theme_files) {
+        let problem = crate::canvas::warning(&printable(&problem));
+        if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
     }
     if let Err(error) = crate::resources::config(&dir, "models.json") {
         let msg = format!("models.json error: {error}");
@@ -4422,6 +4464,39 @@ fn crew_header(agent: &Agent) -> String {
     format!("\n{}\n", rows.iter().map(|row| format!("  {row}")).collect::<Vec<_>>().join("\n"))
 }
 
+/// The welcome card, redrawn to fit `width` columns: borders are drawn again and rows are
+/// cut, never wrapped.
+fn refit_card(card: &str, width: usize) -> String {
+    let inner = width.saturating_sub(5);
+    let border = |left: char, right: char| {
+        let line = format!("{left}{}{right}", "─".repeat(width.saturating_sub(3)));
+        format!(" {}", crate::canvas::border_accent(&line))
+    };
+    card.split('\n')
+        .map(|line| {
+            if crate::width::visible_width(line) <= width {
+                return line.to_owned();
+            }
+            if line.contains('╭') {
+                return border('╭', '╮');
+            }
+            if line.contains('╰') {
+                return border('╰', '╯');
+            }
+            match line.split_once('│').and_then(|(_, rest)| rest.rsplit_once('│')) {
+                Some((body, _)) => {
+                    // Drop the gap before the right border and the padding around the text.
+                    let body = body.rfind(' ').map_or(body, |at| &body[..at]);
+                    let content = body.replacen(' ', "", 1);
+                    format!(" {}", card_row(inner, content.trim_end_matches(' ')))
+                }
+                None => crate::footer::truncate(line, width, "…"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn builtin_header(agent: &Agent) -> String {
     if crate::crew::enabled() {
         return crew_header(agent);
@@ -4551,7 +4626,17 @@ fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
         .extension_commands()
         .terminal_header()
         .unwrap_or_else(|| {
-            agent.settings.show_startup_header.then(|| builtin_header(agent)).into_iter().collect()
+            let header = agent.settings.show_startup_header.then(|| builtin_header(agent));
+            header
+                .map(|header| {
+                    if fullscreen && !crate::crew::enabled() {
+                        format!("{CARD_MARK}{header}")
+                    } else {
+                        header
+                    }
+                })
+                .into_iter()
+                .collect()
         })
         .into_iter()
         .map(|line| (false, line))
@@ -4884,7 +4969,11 @@ pub fn run(
             migrated_credentials.join(", ")
         );
     }
-    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers)?;
+    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers, &agent.settings.theme_files)?;
+    for problem in crate::start_problems(&agent) {
+        let problem = crate::canvas::warning(&printable(&problem));
+        if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
+    }
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope
@@ -5093,7 +5182,7 @@ pub fn run(
                 if fullscreen {
                     editor.show_status(&format!("{TIP_MARK}{tip}"));
                 } else {
-                    println!("{}", crate::footer::truncate(&format!(" {tip}"), terminal_width().saturating_sub(1), "…\""));
+                    println!("{}", cut_tip(&format!(" {tip}"), terminal_width().saturating_sub(1)));
                 }
                 #[cfg(not(any(unix, windows)))]
                 println!(" {tip}");
@@ -5673,14 +5762,28 @@ pub fn run(
                     flush_notices(&mut editor);
                     continue;
                 }
-                // A bare /plan has nothing to plan yet: ask here, not through the model.
-                if line.trim() == "/plan" {
-                    emit_notice(fullscreen, "What should Typo plan? Type /plan and then what to build.");
+                // Leaving plan mode, or a bare /plan, is answered here, not by the model.
+                let planning = agent.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
+                // An extension that registers /plan keeps it.
+                if (crate::builtin_files::plan_off(line) || line.trim() == "/plan")
+                    && agent.extension_commands().resolve(line).is_none()
+                {
+                    let notice = if planning {
+                        match agent.receive_custom_message(crate::builtin_files::plan_off_note(), &json::JsonValue::Null, false) {
+                            Ok(_) => "Plan mode is off. Nothing is built from that plan unless you ask.".to_owned(),
+                            Err(error) => printable(&error.to_string()),
+                        }
+                    } else if line.trim() == "/plan" {
+                        "What should Typo plan? Type /plan and then what to build.".to_owned()
+                    } else {
+                        "Typo is not planning.".to_owned()
+                    };
+                    emit_notice(fullscreen, &notice);
                     flush_notices(&mut editor);
                     continue;
                 }
                 if line.trim().starts_with("/plan ") {
-                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change.");
+                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change. /plan off stops planning.");
                     flush_notices(&mut editor);
                 }
                 if exit_word(line) {
@@ -6468,6 +6571,8 @@ pub fn run(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,
     )?;
+    // The editor holds the manager too, so its Drop cannot be relied on to clean up.
+    agent.subagents.shutdown();
     #[cfg(any(unix, windows))]
     drop(editor);
     let stopped: Vec<String> = crate::background_shells::manager()
@@ -6728,6 +6833,58 @@ mod continuation_tests {
             assert!(super::shell_script(&sent).is_none() && !sent.trim_start().starts_with('/') && !super::exit_word(&sent), "{sent}");
         }
         assert_eq!(super::continuation_as_prompt("Carry on".into()), "Carry on");
+    }
+}
+
+#[cfg(test)]
+mod start_theme_and_card_tests {
+    use super::*;
+
+    #[test]
+    fn a_light_dark_pair_of_known_themes_is_known() {
+        let custom = |name: &str| name == "mine";
+        assert!(theme_known("paper/obsidian", custom));
+        assert!(theme_known("mine/dark", custom));
+        assert!(!theme_known("paper/nope", custom));
+        assert!(!theme_known("paper/", custom));
+        assert!(!theme_known("paper/dark/light", custom));
+    }
+
+    #[test]
+    fn a_theme_file_that_does_not_load_is_named() {
+        let path = std::env::temp_dir().join(format!("typo-broken-theme-{}.json", std::process::id()));
+        std::fs::write(&path, "{").unwrap();
+        let files = crate::export::ThemeFiles::from([("z".to_owned(), path.clone())]);
+        let problems = theme_problems(&files);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains(&path.display().to_string()), "{problems:?}");
+        assert!(problems[0].ends_with("; fix or delete it"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_cut_tip_ends_in_a_quote_only_when_it_has_one() {
+        let cut = |tip: &str| {
+            crate::transcript_search::strip_terminal_sequences(&laid_out(&format!("{TIP_MARK}{tip}"), 20).unwrap())
+        };
+        assert!(cut("First time in Typo? Type /tutorial").ends_with('…'));
+        assert!(cut("Try \"fix the failing test\"").ends_with("…\""));
+    }
+
+    #[test]
+    fn a_narrower_screen_redraws_the_card_instead_of_wrapping_it() {
+        let card = format!(
+            "{CARD_MARK} ╭{}╮\n {}\n ╰{}╯",
+            "─".repeat(96),
+            card_row(94, "Welcome to Typo!"),
+            "─".repeat(96),
+        );
+        let drawn = laid_out(&card, 39).unwrap();
+        let rows: Vec<String> = drawn.lines().map(crate::transcript_search::strip_terminal_sequences).collect();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|row| crate::width::visible_width(row) == 39), "{rows:?}");
+        assert!(rows[1].starts_with(" │ Welcome to Typo! "), "{rows:?}");
+        assert!(rows[1].ends_with(" │"), "{rows:?}");
     }
 }
 

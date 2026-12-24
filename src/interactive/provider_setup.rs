@@ -836,11 +836,12 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         super::auth::login(agent, args, provider_id, sink)?;
         switched = activate_model(agent, provider_id, &model_id, keep, sink)?;
     }
+    let kept = crate::model_config::kept_note();
     if switched {
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::success(&format!(
-                "Added {model_id} to {provider_name} and selected it.{}",
+                "Added {model_id} to {provider_name} and selected it.{}{kept}",
                 default_note(agent)?
             )),
         );
@@ -848,7 +849,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
         super::emit_notice(
             agent.settings.fullscreen,
             crate::canvas::warning(&format!(
-                "Added {model_id} to {provider_name}. Connect {provider_name} with /login to use it."
+                "Added {model_id} to {provider_name}. Connect {provider_name} with /login to use it.{kept}"
             )),
         );
     }
@@ -1514,6 +1515,7 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
     if was_default && agent.connection.is_some() {
         message.push_str(" It was your default: choose a new one with Ctrl+S in /model.");
     }
+    message.push_str(&crate::model_config::kept_note());
     agent.update_footer_providers()?;
     super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&message));
     Ok(true)

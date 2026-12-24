@@ -179,10 +179,21 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     writer: Box<dyn Write + Send>,
     handle_signals: bool,
 ) -> Result<(), Error> {
-    let out = Arc::new(Mutex::new(writer));
-    let mut state = McpServerState::new(cfg)?;
     let in_flight = InFlight::default();
     let (queue, requests) = mpsc::channel();
+    // Replies that cannot be delivered end the server, as a signal does.
+    let (gone_in_flight, gone_queue) = (in_flight.clone(), queue.clone());
+    let writer: Box<dyn Write + Send> = Box::new(crate::acp_server::ClientOutput(
+        writer,
+        Box::new(move || {
+            for cancel in gone_in_flight.lock().unwrap().values() {
+                cancel.abort();
+            }
+            let _ = gone_queue.send(None);
+        }),
+    ));
+    let out = Arc::new(Mutex::new(writer));
+    let mut state = McpServerState::new(cfg)?;
     let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
     #[cfg(unix)]
     if handle_signals {
@@ -394,11 +405,16 @@ impl McpServerState {
         req: &Value,
         out: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> Option<Value> {
-        if !req.has_key("method") && !req["id"].is_null() {
+        if !req.has_key("method")
+            && (req.has_key("result") || req.has_key("error"))
+            && !req["id"].is_null()
+        {
             // Incoming response to a server notification/request; ignore cleanly.
             return None;
         }
-        let method = req["method"].as_str()?;
+        let Some(method) = req["method"].as_str() else {
+            return Some(jsonrpc_error(req["id"].clone(), -32600, "Invalid Request: missing method"));
+        };
         let id = req["id"].clone();
         let is_notification = id.is_null();
 
@@ -624,10 +640,16 @@ impl McpServerState {
         for def in tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members() {
             let func = &def["function"];
             if let Some(name) = func["name"].as_str() {
+                let mut schema = func["parameters"].clone();
+                // No tool here reads or stops a background job, so none can be started.
+                if name == "bash" {
+                    schema["properties"].remove("background");
+                    schema["properties"].remove("label");
+                }
                 all.push(object! {
                     name: name,
                     description: func["description"].as_str().unwrap_or(""),
-                    inputSchema: func["parameters"].clone(),
+                    inputSchema: schema,
                 });
             }
         }
@@ -690,6 +712,9 @@ impl McpServerState {
             "read" | "grep" | "find" | "ls" | "write" | "edit" | "bash" => {
                 if let Err(reason) = self.check_direct_tool_permission(name, args) {
                     return tool_err(&reason);
+                }
+                if name == "bash" && args["background"] == true {
+                    return tool_err("`typo mcp serve` cannot run background commands: nothing here can read or stop them. Run the command without `background`.");
                 }
                 let model = Value::new_object();
                 match tools::execute(name, args.clone(), &self.cancel, &model, false, &self.shell) {
@@ -1326,6 +1351,28 @@ mod tests {
         );
         state.sessions.insert(sid, agent);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_bash_neither_offers_nor_starts_background_commands() {
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: std::env::temp_dir(),
+            base_args,
+            permission_override: Some(PermissionMode::Unrestricted),
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let tools = state.tool_definitions();
+        let bash = tools.members().find(|t| t["name"] == "bash").unwrap();
+        assert!(!bash["inputSchema"]["properties"].has_key("background"), "{bash}");
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(io::sink())));
+        let call = object! { command: "true", background: true };
+        let result = state.call_tool("bash", &call, &Value::Null, &out);
+        assert_eq!(result["isError"], true, "{result}");
     }
 
     #[test]

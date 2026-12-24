@@ -181,6 +181,23 @@ fn settings_and_credentials_come_from_the_typo_agent_directory() {
 }
 
 #[test]
+fn built_in_tool_renderers_remove_terminal_escapes() {
+    let f = Fixture::new("renderer-escapes");
+    let value = f.value(
+        r#"const bash = sdk.createBashToolDefinition(root);
+        const bad = "a\u001b]52;c;QQ==\u0007\u001b[2J\u009b2J\rb";
+        const theme = {fg: (_token, text) => text, bold: (text) => text};
+        const lines = [
+            bash.renderCall({command: bad}, theme, {}),
+            bash.renderResult({content: [{type: "text", text: bad}]}, {}, theme, {}),
+        ].flatMap((component) => component.render(80)).join("\n");
+        return {controls: /[\u001b\u0007\u009b\r]/.test(lines), text: lines.includes("ab")};"#,
+    );
+    assert_eq!(value["controls"], false, "{}", value.dump());
+    assert_eq!(value["text"], true, "{}", value.dump());
+}
+
+#[test]
 fn an_unwritable_temp_directory_does_not_crash_the_bash_tool() {
     let f = Fixture::new("tmpdir");
     let value = f.value(

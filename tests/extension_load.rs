@@ -57,6 +57,16 @@ fn gone(pid: &str) {
 }
 
 #[test]
+fn a_typeless_package_json_above_an_extension_is_not_warned_about() {
+    let root = folder("typeless");
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    let output = typo(&root, "export default () => {};\n").output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!said.contains("MODULE_TYPELESS_PACKAGE_JSON"), "{said}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn an_extension_that_never_loads_is_named_and_killed() {
     let root = folder("loop");
     let output = typo(&root, LOOP).output().unwrap();

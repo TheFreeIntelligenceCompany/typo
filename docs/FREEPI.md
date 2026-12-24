@@ -72,7 +72,7 @@ FreePi errors are shown as plain text with a next step. A model that no route ca
 - `/import` opens the session importer for Claude Code, Codex, OpenCode or Pi JSONL. `/copy-code N` selects a recent fenced block, newest first. `/copy-code pick` opens the chooser.
 
  `/tools compact` shortens tool output and counts repeated calls of one tool in a single row. Choose `full` for details or `hidden` to suppress routine output. Media cards and tool failures remain visible.
-- `/jobs` lists background shells. `/jobs output ID` reads output, `/jobs stop ID` stops a running command and `/jobs clear` removes finished entries. `/agents` lists supported external agents. Delegating to an external harness requires the Unix subagent runtime and local confirmation.
+- `/jobs` lists background commands. `/jobs output ID` reads output, `/jobs stop ID` stops a running command and `/jobs clear` removes finished entries. `/agents` lists supported external agents. Delegating to an external harness requires the Unix subagent runtime and local confirmation.
 - `/hive` hosts a shared session. Manage it with `/hive take`, `/hive kick USER` and `/hive end`. `/remote` links Telegram and `/remote off` ends the link. Shared sessions keep a trust marker across resumes. You can read long incoming prompts page by page before choosing Send. Shared searches filter protected paths from each result. Decisions about local privileges stay in the terminal.
 
 ### Reviewing past sessions

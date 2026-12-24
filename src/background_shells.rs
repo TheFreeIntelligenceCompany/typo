@@ -147,6 +147,11 @@ pub fn format_runtime(d: Duration) -> String {
     }
 }
 
+/// `sh-1` is the id; people read `background command 1`.
+pub(crate) fn number(id: &str) -> &str {
+    id.strip_prefix("sh-").unwrap_or(id)
+}
+
 fn default_label(command: &str) -> String {
     let first_line = command.lines().next().unwrap_or(command).trim();
     let mut out = String::new();
@@ -157,7 +162,7 @@ fn default_label(command: &str) -> String {
         out.push('…');
     }
     if out.is_empty() {
-        "Background shell".to_owned()
+        "Background command".to_owned()
     } else {
         out
     }
@@ -648,7 +653,8 @@ impl BackgroundShellManager {
             let last = shell.lines.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty());
             let last = last.map_or_else(|| " · no output".to_owned(), |l| format!(" · {l}"));
             return Some(format!(
-                "Background shell {} finished: {}{last}",
+                "Background command {} ({}) finished: {}{last}",
+                number(&shell.id),
                 shell.label,
                 shell.status.label()
             ));
@@ -771,7 +777,7 @@ pub(crate) fn execute_tool(
             let use_powershell = cfg!(windows);
             let snap = mgr.spawn(use_powershell, shell, command, args["label"].as_str())?;
             let msg = format!(
-                "Started background shell {} ({}) — status: running. The user can inspect it with /shells.\n(Note for the assistant only, do not repeat it: carry on with other work; this tool's status, wait and stop actions take id {}.)",
+                "Started background command {} ({}) — status: running. The user can inspect it with /shells.\n(Note for the assistant only, do not repeat it: carry on with other work; this tool's status, wait and stop actions take id {}.)",
                 snap.id, snap.label, snap.id
             );
             Ok(json::object! {
@@ -783,9 +789,9 @@ pub(crate) fn execute_tool(
         "list" => {
             let items = mgr.list();
             let text = if items.is_empty() {
-                "No background shells have been started in this session.".to_owned()
+                "No background commands have been started in this session.".to_owned()
             } else {
-                let mut out = format!("Background shells ({}):\n", items.len());
+                let mut out = format!("Background commands ({}):\n", items.len());
                 for s in &items {
                     out.push_str(&format!(
                         "- {} [{}] {} ({}) · {} lines — {}\n",
@@ -814,7 +820,7 @@ pub(crate) fn execute_tool(
             let tail_lines = args["tail_lines"].as_usize().unwrap_or(40);
             let snap = mgr
                 .get(id)
-                .ok_or_else(|| format!("Background shell `{id}` not found."))?;
+                .ok_or_else(|| format!("Background command `{id}` not found."))?;
             let text = format_snapshot_detail(&snap, tail_lines);
             Ok(json::object! {
                 isError: false,
@@ -834,7 +840,7 @@ pub(crate) fn execute_tool(
             loop {
                 let snap = mgr
                     .get(id)
-                    .ok_or_else(|| format!("Background shell `{id}` not found."))?;
+                    .ok_or_else(|| format!("Background command `{id}` not found."))?;
                 if !snap.status.is_running() || Instant::now() >= deadline || cancel.aborted() {
                     let note = if snap.status.is_running() && cancel.aborted() {
                         "\n(Wait cancelled — shell is still running in the background.)"
@@ -861,9 +867,9 @@ pub(crate) fn execute_tool(
                 .ok_or("background_shell(action: \"stop\") requires `id`")?;
             let stopped = mgr.stop(id)?;
             let text = if stopped {
-                format!("Stopped background shell {id}.")
+                format!("Stopped background command {id}.")
             } else {
-                format!("Background shell {id} was not running.")
+                format!("Background command {id} was not running.")
             };
             Ok(json::object! {
                 isError: false,
@@ -980,7 +986,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        assert_eq!(notice, "Background shell job finished: exited (3) · two");
+        assert_eq!(notice, "Background command 1 (job) finished: exited (3) · two");
         assert_eq!(mgr.take_finished_notice(), None);
     }
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Every denied call says `· denied` on its header,** a denied write included, live and after `/resume`.
+- **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 lines, now 40)`.**
+- **The footer says `tools run without asking` where it fits.**
+- **`/undo` in a folder without Git answers once,** and the first file change you are asked about there says `Undo is off here`.
+- **An agent has one name everywhere:** the one given, as it was written, otherwise `Agent N`. A stopped agent's row ends `no answer`.
+- **A background shell is called `background command 1`** in the text you read; `/shells stop 1` works.
+- **`/resume` says `Names: all` and `Ctrl+N only named`.**
 - **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
 - **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
 - **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.

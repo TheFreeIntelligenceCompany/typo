@@ -4121,7 +4121,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
     row(&mut out, "/tasks", "Watch and control agents");
     row(&mut out, "/workflow", "Manage and run saved workflows");
-    row(&mut out, "/shells", "Inspect or stop background shells");
+    row(&mut out, "/shells", "Inspect or stop background commands");
     row(&mut out, "/jobs", "Inspect or stop background jobs");
     row(&mut out, "/peers [on|off|ui]", "Message other Typo sessions in this folder");
     row(&mut out, "/fast", "Change the speed tier");

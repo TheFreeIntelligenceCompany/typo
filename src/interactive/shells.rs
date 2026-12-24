@@ -17,8 +17,8 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
         super::emit_notice(
             fullscreen,
             format!(
-                "Started background shell {} ({}) — run /shells to inspect or stop.",
-                snap.id,
+                "Started background command {}: {}. /shells shows or stops it.",
+                background_shells::number(&snap.id),
                 super::strip_ansi_and_controls(&snap.label, false)
             ),
         );
@@ -33,13 +33,17 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
     {
         if id.eq_ignore_ascii_case("all") {
             mgr.stop_all();
-            super::emit_notice(fullscreen, "Stopped all running background shells.");
-        } else if mgr.stop(id)? {
-            super::emit_notice(fullscreen, format!("Stopped background shell {id}."));
+            super::emit_notice(fullscreen, "Stopped all background commands.");
+            return Ok(());
+        }
+        // `1` as the lines say it, or the `sh-1` the model knows.
+        let n = background_shells::number(id);
+        if mgr.stop(&format!("sh-{n}"))? {
+            super::emit_notice(fullscreen, format!("Stopped background command {n}."));
         } else {
             super::emit_notice(
                 fullscreen,
-                format!("No running background shell with id \"{id}\"."),
+                format!("No background command {n} is running."),
             );
         }
         return Ok(());
@@ -49,7 +53,7 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
     if initial.is_empty() {
         super::emit_notice(
             fullscreen,
-            "No background shells yet. Start one with /shells start <command>.",
+            "No background commands yet. Start one with /shells start <command>.",
         );
         return Ok(());
     }
@@ -59,7 +63,7 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
         .map(|s| {
             format!(
                 "{}  [{}]  {}  {}  ({} lines)",
-                s.id,
+                background_shells::number(&s.id),
                 s.status.label(),
                 background_shells::format_runtime(s.elapsed()),
                 super::strip_ansi_and_controls(&s.label, false),

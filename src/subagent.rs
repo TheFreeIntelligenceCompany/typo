@@ -4425,7 +4425,7 @@ impl SubagentManager {
         }
         if !shells_ended.is_empty() {
             final_text.push_str(&format!(
-                "\n\nBackground shells ended with this agent, which cannot leave one running: {}",
+                "\n\nBackground commands ended with this agent, which cannot leave one running: {}",
                 shells_ended.join(", ")
             ));
         }

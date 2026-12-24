@@ -325,7 +325,7 @@ fn response_stats_line_for_width(
     }
     let running_shells = crate::background_shells::manager().running_count();
     if running_shells > 0 {
-        let noun = if running_shells == 1 { "shell" } else { "shells" };
+        let noun = if running_shells == 1 { "background command" } else { "background commands" };
         parts.push(format!("{running_shells} {noun} still running"));
     }
     if parts.is_empty() {
@@ -1731,7 +1731,10 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
         detail = ["action", "command", "id"]
             .iter()
             .filter(|key| **key != "action" || arguments["action"] != "start")
-            .filter_map(|key| arguments[*key].as_str())
+            .filter_map(|key| arguments[*key].as_str().map(|text| match text.strip_prefix("sh-") {
+                Some(number) if *key == "id" => format!("command {number}"),
+                _ => text.to_owned(),
+            }))
             .map(|text| {
                 // Say that more runs than the one line shown.
                 let more = match text.lines().count().saturating_sub(1) {

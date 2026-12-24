@@ -877,7 +877,7 @@ mod tests {
     fn claude_is_listed_only_when_its_program_exists() {
         let dir = std::env::temp_dir().join(format!("typo-claude-path-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("claude");
+        let file = dir.join(if cfg!(windows) { "claude.cmd" } else { "claude" });
         std::fs::write(&file, "").unwrap();
         #[cfg(unix)]
         {

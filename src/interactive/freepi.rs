@@ -407,9 +407,11 @@ fn missing_for_undo(agent: &Agent) -> Option<String> {
     )
 }
 
+static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// After a turn that wrote files where /undo cannot work: say so once, before it is needed.
 pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
-    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use crate::permissions::UNDO_TOLD;
     let wrote = || {
         agent.session.as_ref().is_some_and(|s| {
             s.branch_entries().any(|e| {
@@ -419,8 +421,11 @@ pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
             })
         })
     };
+    // The approval's line covers only the missing Git project; trust and access are said here.
+    let only_git = agent.prompt_resources.trusted && agent.permissions.mode != PermissionMode::ReadOnly;
     if let Some(needs) = missing_for_undo(agent)
         && wrote()
+        && !(UNDO_TOLD.swap(true, std::sync::atomic::Ordering::SeqCst) && only_git)
         && !SAID.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
         emit_notice(fullscreen, format!("/undo can't take these changes back. {needs} Only later changes are saved."));

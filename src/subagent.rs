@@ -3711,6 +3711,7 @@ impl SubagentManager {
             asking.store(true, Ordering::Relaxed);
             let choice = crate::permissions::prompt_child_approval(
                 &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+                &spec.cwd,
                 tool,
                 args,
                 "",
@@ -4189,6 +4190,7 @@ impl SubagentManager {
                     let choice = if spec.policy.can_ask && !cancel.aborted() {
                         crate::permissions::prompt_child_approval(
                             &crate::interactive::strip_ansi_and_controls(&who, false),
+                            &spec.cwd,
                             tool,
                             &event["args"],
                             event["reason"].as_str().unwrap_or(""),

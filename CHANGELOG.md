@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.29
+
 - **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). One `tasks` call takes 100 tasks (it was 8), and they all run at once instead of four at a time. `maxSubagents` and `maxSubagentsTotal` still change that.
 - **All sessions and agents share one line per provider.** When the provider says there are too many requests, Typo spaces them out, runs fewer at once and slowly tries more again. Sessions take turns and yours goes before its agents. `maxRequests` in `settings.json` sets a limit yourself.
 - **One provider can have several API keys.** In `/provider`, choose a provider, then **Add another key**; **See or remove extra keys** lists them masked. They share the work when each key has its own request limit. When one is refused, Typo says so and tries the next.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.30
+
 - The agent can no longer read the old oauth.json or oauth.json.migrated sign-in files.
 - The agent can no longer run the typo commands that print a saved key or token.
 - Allowing all file changes no longer lets the agent change Typo's own settings and permission files without asking.

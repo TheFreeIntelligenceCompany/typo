@@ -1749,7 +1749,7 @@ pub fn describe_cli() -> JsonValue {
                 { "type": "new_session", "fields": { "id": "string (optional)" } },
                 { "type": "switch_session", "fields": { "sessionPath": "string (required)", "id": "string (optional)" } },
                 { "type": "fork", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
-                { "type": "clone", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
+                { "type": "clone", "fields": { "id": "string (optional)" } },
                 { "type": "export_html", "fields": { "outputPath": "string (optional)", "id": "string (optional)" } },
                 { "type": "bash", "fields": { "command": "string (required)", "id": "string (optional)" } },
                 { "type": "abort_bash", "fields": { "id": "string (optional)" } },
@@ -1893,6 +1893,16 @@ mod documentation_tests {
             assert!(help.contains(&name), "--help lacks typo {name}");
             assert!(usage.contains(&name), "--describe usage lacks typo {name}");
         }
+    }
+
+    #[test]
+    fn describe_gives_clone_no_entry_id() {
+        let described = describe_cli();
+        let clone = described["rpc"]["stdinCommands"]
+            .members()
+            .find(|command| command["type"] == "clone")
+            .unwrap();
+        assert!(!clone["fields"].has_key("entryId"));
     }
 
     #[test]

@@ -110,6 +110,10 @@ Send one JSON command per line on `stdin`; read JSON responses (`{"type":"respon
 
 **Terminal commands.** A `prompt`, `steer` or `follow_up` that starts with a built-in terminal command (`/undo`, `/new`, ...) is answered with `success: false`; the error names the RPC command for the job where there is one. ACP `session/prompt` and MCP `typo_prompt` refuse them too. Extension commands, prompt templates and skills work, and `input` hooks see the text first.
 
+**Prompts sent back to back.** An accepted prompt counts as running while it is still being prepared: the next `prompt` is refused (`Agent is already processing...`) or queued by its `streamingBehavior`. Only while an extension dialog holds the first one does a second prompt start instead, as in Pi.
+
+**Closed output.** When the client closes `stdout`, RPC mode stops the running commands and exits with 1, even with `stdin` still open. `typo acp` and `typo mcp serve` cancel their running calls and exit too. Both servers answer a request whose `method` is missing or not a string with error `-32600`.
+
 **Failures after acknowledgement.** When an acknowledged prompt cannot run or be saved, `stdout` carries `message_start` and `message_end` for an assistant message with `stopReason: "error"` and `errorMessage`, then `agent_settled`. That message is not stored in the session.
 
 ### Minimal Python RPC Client

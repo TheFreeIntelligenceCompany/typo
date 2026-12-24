@@ -179,10 +179,21 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     writer: Box<dyn Write + Send>,
     handle_signals: bool,
 ) -> Result<(), Error> {
-    let out = Arc::new(Mutex::new(writer));
-    let mut state = McpServerState::new(cfg)?;
     let in_flight = InFlight::default();
     let (queue, requests) = mpsc::channel();
+    // Replies that cannot be delivered end the server, as a signal does.
+    let (gone_in_flight, gone_queue) = (in_flight.clone(), queue.clone());
+    let writer: Box<dyn Write + Send> = Box::new(crate::acp_server::ClientOutput(
+        writer,
+        Box::new(move || {
+            for cancel in gone_in_flight.lock().unwrap().values() {
+                cancel.abort();
+            }
+            let _ = gone_queue.send(None);
+        }),
+    ));
+    let out = Arc::new(Mutex::new(writer));
+    let mut state = McpServerState::new(cfg)?;
     let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
     #[cfg(unix)]
     if handle_signals {
@@ -394,11 +405,16 @@ impl McpServerState {
         req: &Value,
         out: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> Option<Value> {
-        if !req.has_key("method") && !req["id"].is_null() {
+        if !req.has_key("method")
+            && (req.has_key("result") || req.has_key("error"))
+            && !req["id"].is_null()
+        {
             // Incoming response to a server notification/request; ignore cleanly.
             return None;
         }
-        let method = req["method"].as_str()?;
+        let Some(method) = req["method"].as_str() else {
+            return Some(jsonrpc_error(req["id"].clone(), -32600, "Invalid Request: missing method"));
+        };
         let id = req["id"].clone();
         let is_notification = id.is_null();
 

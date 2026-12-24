@@ -626,29 +626,54 @@ impl Terminal {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?),
                 File::from(io::stdout().as_fd().try_clone_to_owned()?),
             )
-        } else if io::stdin().is_terminal() && io::stderr().is_terminal() {
-            (
-                File::from(io::stdin().as_fd().try_clone_to_owned()?),
-                File::from(io::stderr().as_fd().try_clone_to_owned()?),
-            )
         } else {
-            let tty = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map_err(|_| {
-                    if mode == Mode::ConfigSelector {
-                        "config requires a terminal"
-                    } else {
-                        "--resume requires a terminal"
-                    }
-                })?;
-            (tty.try_clone()?, tty)
+            let unavailable = |_: io::Error| {
+                if mode == Mode::ConfigSelector {
+                    "config requires a terminal"
+                } else {
+                    "--resume requires a terminal"
+                }
+            };
+            let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
+            let input = Self::selector_input(stdin.as_fd(), [stderr.as_fd(), stdout.as_fd()])
+                .map_err(unavailable)?;
+            let output = if stderr.is_terminal() {
+                File::from(stderr.as_fd().try_clone_to_owned()?)
+            } else {
+                OpenOptions::new()
+                    .write(true)
+                    .open("/dev/tty")
+                    .map_err(unavailable)?
+            };
+            (input, output)
         };
         let restore = rustix::termios::tcgetattr(&file)?;
         let mut term = Self::reader(file, output, mode, restore);
         term.enter()?;
         Ok(term)
+    }
+    /// Where a selector reads keys. macOS cannot poll() `/dev/tty` (the read that follows
+    /// blocks, so a lone Esc or a resize goes unseen), so the terminal is taken from stdin,
+    /// or else opened by the device name of one of `screens`.
+    #[cfg(unix)]
+    fn selector_input(
+        stdin: std::os::fd::BorrowedFd,
+        screens: [std::os::fd::BorrowedFd; 2],
+    ) -> io::Result<File> {
+        use std::os::unix::ffi::OsStrExt;
+        if stdin.is_terminal() {
+            return Ok(File::from(stdin.try_clone_to_owned()?));
+        }
+        // ponytail: with all three streams redirected only `/dev/tty` is left, which macOS
+        // cannot poll; reading it from a thread would be the way out.
+        let name = match screens.into_iter().find(|screen| screen.is_terminal()) {
+            Some(screen) => rustix::termios::ttyname(screen, Vec::new())?,
+            None => c"/dev/tty".into(),
+        };
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(std::ffi::OsStr::from_bytes(name.to_bytes()))
     }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
@@ -2360,6 +2385,24 @@ mod tests {
             ..TerminalInput::new()
         }));
         (term, File::from(master))
+    }
+
+    #[test]
+    fn selector_keys_can_be_polled_when_a_stream_is_redirected() {
+        let (term, _master) = pty_terminal();
+        let null = File::open("/dev/null").expect("open /dev/null");
+        let tty = term.file.as_fd();
+        let name = rustix::termios::ttyname(tty, Vec::new()).expect("tty name");
+        // `typo 2>file`, then `echo text | typo`.
+        for (stdin, stderr) in [(tty, null.as_fd()), (null.as_fd(), tty)] {
+            let input = Terminal::selector_input(stdin, [stderr, null.as_fd()]).expect("input");
+            assert_eq!(rustix::termios::ttyname(&input, Vec::new()).expect("name"), name);
+            let mut sources = popol::Sources::new();
+            sources.register((), &input, popol::interest::READ);
+            let mut events = Vec::<popol::Event<()>>::new();
+            let idle = sources.wait_timeout(&mut events, Duration::from_millis(20));
+            assert_eq!(idle.expect_err("nothing was typed").kind(), io::ErrorKind::TimedOut);
+        }
     }
 
     fn send(master: &mut File, bytes: &[u8]) {

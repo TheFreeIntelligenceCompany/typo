@@ -528,6 +528,16 @@ pub fn branch_entries<'a>(
     branch_entries_value(entries, leaf.map(Value::from))
 }
 
+/// Whether an entry is a request, a reply, a tool result or the note about a cut-off one:
+/// `!cmd`, /undo, a model change or an extension's message is not a new request.
+fn asks_or_answers(entry: &Value) -> bool {
+    match entry["type"].as_str() {
+        Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+        Some("custom_message") => entry["customType"] == "cut-off-reply",
+        _ => false,
+    }
+}
+
 pub(crate) fn branch_entries_value(
     entries: &[Value],
     leaf: Option<Value>,
@@ -689,6 +699,8 @@ pub struct Session {
     pub history: Vec<Value>,
     /// What to say when lines of the loaded file could not be read.
     pub damage: Option<String>,
+    /// The request the loaded file ends with, when no reply to it was saved.
+    unanswered: Value,
 }
 /// What a second Typo says that would write into a session another one works in.
 pub(crate) const BUSY: &str = "Another Typo is still working in this session. When it is done, open it again with /resume. To go on now, use /new, or start Typo with --fork to work in a copy.";
@@ -770,6 +782,7 @@ impl Session {
             size: self.size,
             history: Vec::new(),
             damage: None,
+            unanswered: Value::Null,
         };
         let journal = RunJournal {
             start: self.transcript.len(),
@@ -869,6 +882,7 @@ impl Session {
             size: 0,
             history: Vec::new(),
             damage: None,
+            unanswered: Value::Null,
         }
     }
     pub fn memory(id: Option<&str>) -> Result<Self, Error> {
@@ -938,6 +952,7 @@ impl Session {
             transcript: vec![],
             history: vec![],
             damage: None,
+            unanswered: Value::Null,
         })
     }
     pub fn successor(
@@ -1567,6 +1582,12 @@ impl Session {
                 }
             }
         }
+        // Typo was killed or crashed before the reply was saved.
+        let unanswered = ancestry
+            .iter()
+            .find(|entry| asks_or_answers(entry))
+            .filter(|entry| entry["message"]["role"] == "user")
+            .map_or(Value::Null, |entry| entry["id"].clone());
         ancestry.reverse();
         let history = session_message::project(ancestry)?;
         let damage = (skipped_corrupt > 0).then(|| {
@@ -1590,6 +1611,7 @@ impl Session {
             leaf,
             history,
             damage,
+            unanswered,
         })
     }
     fn stage(&mut self, mut entry: Value, identity: Option<(String, String)>) -> Result<(), Error> {
@@ -1712,15 +1734,16 @@ impl Session {
     /// would otherwise take the request up again or know nothing of what was said.
     /// Only text is carried, so a half-made tool call is never run or replayed.
     pub(crate) fn cut_off_note(&self) -> Option<Value> {
+        const CLOSED: &str = "Note from Typo, not written by the user: Typo was closed before the previous request finished. The user did not stop it. Do not continue it unless asked.";
+        let note = |content: String| object! {customType:"cut-off-reply",display:false,content:content};
+        if !self.unanswered.is_null()
+            && self.branch_entries().find(|entry| asks_or_answers(entry)).is_some_and(|entry| entry["id"] == self.unanswered)
+        {
+            return Some(note(CLOSED.to_owned()));
+        }
         let mut attempts = self
             .branch_entries()
-            // Only a request, a tool result or a note already given ends the search: `!cmd`,
-            // /undo, a model change or an extension's message is not a new request.
-            .filter(|entry| match entry["type"].as_str() {
-                Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
-                Some("custom_message") => entry["customType"] == "cut-off-reply",
-                _ => false,
-            })
+            .filter(|entry| asks_or_answers(entry))
             .map(|entry| &entry["message"])
             .take_while(|message| message["role"] == "assistant")
             .peekable();
@@ -1728,8 +1751,8 @@ impl Session {
             .branch_entries()
             .take_while(|entry| entry["message"]["role"] != "assistant")
             .any(|entry| entry["customType"] == CLOSED_ENTRY);
-        let note = match attempts.peek()?["stopReason"].as_str()? {
-            "aborted" if closed => "Note from Typo, not written by the user: Typo was closed before the previous request finished. The user did not stop it. Do not continue it unless asked.".to_owned(),
+        let content = match attempts.peek()?["stopReason"].as_str()? {
+            "aborted" if closed => CLOSED.to_owned(),
             "aborted" => "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked.".to_owned(),
             "error" => {
                 let text = attempts
@@ -1740,7 +1763,7 @@ impl Session {
             }
             _ => return None,
         };
-        Some(object! {customType:"cut-off-reply",display:false,content:note})
+        Some(note(content))
     }
     /// The hidden note that tells the model what closing Typo stopped, until a message
     /// has carried it once.
@@ -2755,6 +2778,26 @@ mod discovery_tests {
         session.record(&object! {role:"user",content:"two"}).unwrap();
         session.record(&reply("stop")).unwrap();
         session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_request_without_a_reply_is_not_carried_on_after_a_reopen() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.record(&object! {role:"user",content:"one"}).unwrap();
+        session.record(&object! {role:"assistant",stopReason:"stop",content:[]}).unwrap();
+        session.record(&object! {role:"user",content:"write zed.txt"}).unwrap();
+        // Messages delivered together in a running Typo are one request.
+        assert!(session.cut_off_note().is_none());
+        let mut session = Session::load(session.path.clone()).unwrap();
+        let note = session.cut_off_note().expect("killed before the reply");
+        assert!(note["content"].as_str().unwrap().contains("Do not continue it unless asked"));
+        session.append_custom_message(&note).unwrap();
+        assert!(session.cut_off_note().is_none(), "told once");
+        session.record(&object! {role:"user",content:"what is 3+3?"}).unwrap();
         assert!(session.cut_off_note().is_none());
         fs::remove_dir_all(&root).unwrap();
     }

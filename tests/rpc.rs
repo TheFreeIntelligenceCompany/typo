@@ -9326,3 +9326,92 @@ export default pi => pi.registerCommand("break-reload", {handler: async (_, ctx)
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// The real binary and curl against a closed local port: no model is needed.
+fn closed_port_rpc(label: &str) -> (Child, BufReader<std::process::ChildStdout>, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("typo-rpc-{label}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","apiKey":"none","baseUrl":"http://127.0.0.1:9/v1","models":[{"id":"one"}]}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("settings.json"), r#"{"retry":{"enabled":false}}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--mode", "rpc", "--offline", "--no-session", "--model", "local/one"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    (child, stdout, dir)
+}
+
+#[test]
+fn prompts_sent_back_to_back_are_never_dropped() {
+    let (mut child, stdout, dir) = closed_port_rpc("burst");
+    let burst = concat!(
+        r#"{"type":"prompt","id":"1","message":"AAA"}"#, "\n",
+        r#"{"type":"prompt","id":"2","message":"BBB"}"#, "\n",
+        r#"{"type":"prompt","id":"3","message":"CCC","streamingBehavior":"followUp"}"#, "\n",
+    );
+    let stdin = child.stdin.as_mut().unwrap();
+    stdin.write_all(burst.as_bytes()).unwrap();
+    let mut lines = stdout.lines();
+    let mut next = || json::parse(&lines.next().unwrap().unwrap()).unwrap();
+    let mut replies = std::collections::HashMap::new();
+    let mut settled = false;
+    while replies.len() < 3 || !settled {
+        let frame = next();
+        settled |= frame["type"] == "agent_settled";
+        if frame["type"] == "response" {
+            replies.insert(frame["id"].to_string(), frame);
+        }
+    }
+    assert_eq!(replies["1"]["data"]["disposition"], "started");
+    assert!(replies["2"]["error"].as_str().unwrap().contains("already processing"));
+    assert_eq!(replies["3"]["data"]["disposition"], "queued");
+    writeln!(child.stdin.as_mut().unwrap(), r#"{{"type":"get_messages","id":"m"}}"#).unwrap();
+    let history = loop {
+        let frame = next();
+        if frame["id"] == "m" {
+            break frame.dump();
+        }
+    };
+    assert!(history.contains("AAA") && !history.contains("BBB"), "{history}");
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_closed_stdout_stops_the_running_command() {
+    let (mut child, stdout, dir) = closed_port_rpc("gone");
+    writeln!(
+        child.stdin.as_mut().unwrap(),
+        r#"{{"type":"bash","command":"echo $$ > pid.part && mv pid.part pid && exec sleep 30"}}"#
+    )
+    .unwrap();
+    wait_for_file(&dir, "pid");
+    drop(stdout);
+    writeln!(child.stdin.as_mut().unwrap(), r#"{{"type":"get_state"}}"#).unwrap();
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "typo kept running");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let pid = fs::read_to_string(dir.join("pid")).unwrap();
+    let alive = Command::new("/bin/kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "the command outlived typo");
+    fs::remove_dir_all(dir).unwrap();
+}

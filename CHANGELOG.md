@@ -50,6 +50,17 @@
 - A broken mcp.json is now reported at start in print, JSON and terminal modes.
 - A settings.json that is a list is now reported, and Typo asks before changes until it is fixed.
 - Errors about trust.json, non-UTF-8 config files and a session folder that is a file now name the file and say what is wrong.
+- /undo now restores a file that was replaced by an empty folder tree, and names any path it cannot restore while still restoring the others.
+- A file with a backslash in its name no longer turns /undo off for the whole project.
+- A symlink that points at itself no longer disables checkpoints and /undo.
+- After Typo is killed or crashes before a reply is saved, your next message in the terminal no longer carries out the old request.
+- /undo now restores a removed private file with its original permissions.
+- RPC mode no longer loses a prompt when the next one arrives before the first has started; the second is refused or queued.
+- When an RPC client closes Typo's output, running commands are now stopped instead of being left behind.
+- `typo mcp serve` and `typo acp` now answer a request with no method with an error instead of staying silent.
+- `typo --describe` no longer says the RPC clone command needs an entryId.
+- `typo acp` and `typo mcp serve` now exit when the client stops reading their output.
+- Dialogs such as /theme, /model and /settings now close on Esc and redraw on resize when stderr is redirected to a file.
 
 ## 0.1.29
 

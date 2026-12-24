@@ -659,7 +659,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     // The terminal shows these in its transcript.
     if !interactive {
-        for problem in start_problems(&agent) {
+        let models = resources::agent_dir().and_then(|dir| resources::config(&dir, "models.json"));
+        let models = models.err().map(|error| format!("models.json error: {error}"));
+        for problem in start_problems(&agent).into_iter().chain(models) {
             eprintln!("Warning: {problem}");
         }
     }

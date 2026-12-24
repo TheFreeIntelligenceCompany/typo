@@ -1414,7 +1414,10 @@ impl Session {
             std::io::copy(&mut File::open(source)?, &mut output)?;
             output.sync_all()?;
             drop(output);
-            let mut imported = Self::load(temporary.clone())?;
+            // The user chose `source`; the copy being read is gone by the time they look.
+            let mut imported = Self::load(temporary.clone()).map_err(|error| {
+                error.to_string().replace(&temporary.display().to_string(), &source.display().to_string())
+            })?;
             match fs::hard_link(&temporary, destination) {
                 Ok(()) => {
                     imported.path = destination.to_owned();
@@ -2173,6 +2176,20 @@ mod discovery_tests {
         assert_eq!(restored.transcript, session.transcript);
         assert_eq!(restored.transcript.len(), 4);
         assert_eq!(restored.history.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_import_names_the_chosen_file() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("bad.jsonl");
+        fs::write(&source, "garbage\n").unwrap();
+        let error = Session::import(&source, &root.join("stored"), |_| Ok(true))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("bad.jsonl") && !error.contains(".import-"), "{error}");
         fs::remove_dir_all(root).unwrap();
     }
 

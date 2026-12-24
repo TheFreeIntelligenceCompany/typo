@@ -371,11 +371,13 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
     super::refresh_current_provider(agent, id)?;
     agent.update_footer_providers()?;
     if after.base == before.base && after.api == before.api {
-        super::super::emit_notice(agent.settings.fullscreen, canvas::success(&format!("Renamed {name} to {new_name}.")));
+        let kept = crate::model_config::kept_note();
+        super::super::emit_notice(agent.settings.fullscreen, canvas::success(&format!("Renamed {name} to {new_name}.{kept}")));
         return Ok(true);
     }
     // A new address is worth trying at once.
-    run(agent, args, sink, Some(id), Action::Models, "The new address is saved.")
+    let note = format!("The new address is saved.{}", crate::model_config::kept_note());
+    run(agent, args, sink, Some(id), Action::Models, &note)
 }
 
 pub(super) fn fetch(
@@ -1072,6 +1074,7 @@ fn attempt(
             }
         }
         message.push_str(&super::default_note(agent)?);
+        message.push_str(&crate::model_config::kept_note());
         if new_key.is_some() && !checked {
             // With no models there is nothing to send a first message to.
             if models.is_empty() && selected.is_none() {

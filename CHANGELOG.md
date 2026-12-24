@@ -61,6 +61,16 @@
 - `typo --describe` no longer says the RPC clone command needs an entryId.
 - `typo acp` and `typo mcp serve` now exit when the client stops reading their output.
 - Dialogs such as /theme, /model and /settings now close on Esc and redraw on resize when stderr is redirected to a file.
+- Typo no longer warns about an unknown theme at start after you choose the automatic light and dark themes.
+- A custom theme file that cannot be read is now named in a warning at start.
+- The welcome card now fits the screen instead of breaking apart when you narrow the terminal while Typo is working.
+- A models.json that cannot be used is now named in -p, JSON and RPC runs, with the field that is wrong.
+- Before Typo rewrites a models.json that has comments, it keeps the old file as models.json.bak and tells you.
+- Loading an extension no longer prints a Node warning asking you to edit your package.json.
+- A failed /import now names the file you chose, not a temporary copy.
+- Exporting to a folder that does not exist now names the output file in the error.
+- An ordinary `sed` or script text that ends in `/` no longer makes Typo refuse a command as reading the credential store.
+- A tip that is cut on a narrow screen no longer ends in a stray quote mark.
 
 ## 0.1.29
 

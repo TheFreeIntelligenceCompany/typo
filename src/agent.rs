@@ -1200,7 +1200,10 @@ impl Agent {
             ).map_err(|error| {
                 // A provider hidden for a mistake in models.json is not simply unknown.
                 let config = crate::resources::agent_dir().and_then(|dir| crate::resources::config(&dir, "models.json"));
-                let notes = config.map(|config| resources.providers().unknown_apis(&config)).unwrap_or_default();
+                let notes = match config {
+                    Ok(config) => resources.providers().unknown_apis(&config),
+                    Err(problem) => vec![format!("models.json error: {problem}")],
+                };
                 format!("Error: {error}{}", notes.iter().map(|note| format!("\n{note}")).collect::<String>())
             })?;
             if selected.fallback_template.is_some() && selected.provider != crate::timp::ID {

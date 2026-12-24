@@ -1267,6 +1267,12 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
     let mut segments = vec![Vec::new()];
     let mut word = String::new();
     let mut quote: Option<char> = None;
+    // Without `quotes`, a lone `/` where a shell can only run it is a piece of quoted text (the end
+    // of `sed "s/f(x)/g(x);/"`) and not the root folder: right after `;`, or touching the `)` of a
+    // plain bracket. `$(cmd)/` can be the root folder, so inside or after `$(` it is kept.
+    let mut runs = false;
+    let mut brackets = Vec::new();
+    let mut last = ' ';
     let flush = |word: &mut String, segments: &mut Vec<Vec<String>>| {
         if !word.is_empty() {
             segments.last_mut().expect("one segment").push(std::mem::take(word));
@@ -1290,6 +1296,22 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
             }
             continue;
         }
+        if !quotes && !powershell {
+            let ends_word = c.is_whitespace() || matches!(c, '<' | '>' | ';' | '&' | '|' | '(' | ')' | '`');
+            if ends_word && runs && !word.is_empty() && word.chars().all(|c| c == '/') {
+                word.clear();
+            }
+            if c == '(' {
+                brackets.push(!word.ends_with('$') && !matches!(last, '<' | '>'));
+            }
+            runs = match c {
+                ';' => true,
+                ')' => brackets.pop() == Some(true) && !brackets.contains(&false),
+                '\'' | '"' | '/' => runs,
+                _ => false,
+            };
+            last = c;
+        }
         match c {
             '\'' | '"' if quotes => quote = Some(c),
             '\'' | '"' => {}
@@ -1312,6 +1334,9 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
             c if c.is_whitespace() => flush(&mut word, &mut segments),
             c => word.push(c),
         }
+    }
+    if runs && word.chars().all(|c| c == '/') {
+        word.clear();
     }
     flush(&mut word, &mut segments);
     segments.retain(|s| !s.is_empty());
@@ -3596,6 +3621,23 @@ mod tests {
         }
         for command in ["grep -r token .", "rg token src", "ls ..", "cp -r src ../copy"] {
             assert!(shell(command).is_none(), "should allow: {command}");
+        }
+        // The `/` that ends a quoted script is not the root folder; one that a shell can read is.
+        for command in [
+            r#"sed -e "s/{ a } = require('.\/util');/{ b } = require('.\/money');/" a.js && grep -r x src"#,
+            r#"sed -i '' 's/foo(x)/bar(y)/' a.js; grep -rn foo src"#,
+        ] {
+            assert!(shell(command).is_none(), "should allow: {command}");
+        }
+        for command in [
+            "grep -r token /",
+            r#"bash -c "grep -r token /""#,
+            r#"bash -c "true; grep -r token $(true)/""#,
+            r#"bash -c 'grep -r token $(echo "(")/'"#,
+            r#"bash -c "(true) && grep -r token /""#,
+            "bash -c \"grep -r token \\\n/\"",
+        ] {
+            assert!(shell(command).is_some(), "should block: {command}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -65,6 +65,30 @@ fn a_broken_project_settings_file_does_not_loosen_the_mode() {
 }
 
 #[test]
+fn a_broken_models_file_is_named_in_print_mode() {
+    let root = std::env::temp_dir().join(format!("typo-broken-models-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let models = r#"{"providers":{"acme":{"baseUrl":"http://127.0.0.1:9/v1","api":"openai-completions","apiKey":"k","models":[{"id":"m1","contextWindow":"200000"}]}}}"#;
+    std::fs::write(root.join("models.json"), models).unwrap();
+    for flags in [&["--provider", "acme", "--model", "m1"][..], &[]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(["--offline", "--no-session", "-p", "hi"])
+            .args(flags)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("TYPO_AGENT_DIR", &root)
+            .env("HOME", &root)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("models.json error") && stderr.contains("contextWindow"), "{stderr}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_flag_or_a_good_file_is_unchanged() {
     let (ran, stderr) = write_runs("{broken", "{}", &["--permission-mode", "unrestricted"], "flag");
     assert!(ran && !stderr.contains(SAID), "{stderr}");

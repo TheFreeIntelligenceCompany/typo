@@ -58,7 +58,7 @@ On your first interactive fullscreen launch, Typo displays a live-preview theme 
 - **System** — Inherit your terminal's native background and color palette
 - **Freepi** and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
 
-Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme dark`, `/theme light`, `/theme system`).
+Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme dark`, `/theme light`, `/theme system`). The automatic choice saves a light/dark pair such as `"paper/obsidian"`. A custom theme file that does not load is named in a warning at start.
 
 ### Adding or repairing a provider
 

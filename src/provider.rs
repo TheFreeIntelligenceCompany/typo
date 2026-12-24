@@ -976,7 +976,8 @@ pub fn complete(
     sink.print_run.end_request();
     // Some providers say `tool_calls` for a reply that ran into its limit.
     result.map(|(reply, reason)| {
-        let reason = if stream.cut_off_call() { "length".to_owned() } else { reason };
+        let whole = matches!(reason.as_str(), "stop" | "end" | "tool_calls" | "function_call");
+        let reason = if whole && stream.cut_off_call() { "length".to_owned() } else { reason };
         (reply, reason)
     })
 }

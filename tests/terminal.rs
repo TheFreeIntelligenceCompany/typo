@@ -493,6 +493,18 @@ fn timp_is_hidden_without_its_flag() {
 }
 
 #[test]
+fn timp_proxy_is_started_shared_repaired_and_stopped() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/timp_proxy.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn completes_discovered_slash_commands_without_losing_the_draft() {
     let status = Command::new("python3")
         .args([

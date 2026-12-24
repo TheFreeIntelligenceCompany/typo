@@ -1421,6 +1421,7 @@ mod tests {
                         output_tokens: 120,
                         total_tokens: 420,
                         cost: 0.0,
+                        ..Default::default()
                     },
                     final_output: None,
                     error: None,

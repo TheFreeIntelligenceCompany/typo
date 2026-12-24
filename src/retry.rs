@@ -16,7 +16,12 @@ static SLOW_DOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rate.?limi
 
 /// Whether trying again can help with this error.
 pub(crate) fn retryable(error: &str) -> bool {
-    !crate::freepi::errors::is_non_retryable_freepi_error(error) && !PERMANENT.is_match(error) && TRANSIENT.is_match(error)
+    // A TIMP answer that broke off is repeated whatever the text says: its key prevents a second payment.
+    error.starts_with(crate::timp::BROKE_OFF)
+        || (!crate::freepi::errors::is_non_retryable_freepi_error(error)
+            && !error.starts_with(crate::timp::FINAL)
+            && !PERMANENT.is_match(error)
+            && TRANSIENT.is_match(error))
 }
 
 #[derive(Clone)]
@@ -98,12 +103,19 @@ mod tests {
         ] {
             assert_eq!(policy.delay(0, message), Some(10), "{message}");
         }
+        // An accepted TIMP answer that breaks off is repeated whatever the reason says.
+        for reason in ["the answer of job 0xabc is not complete: x", "billing", "invalid API key"] {
+            let error = format!("{}{reason}", crate::timp::BROKE_OFF);
+            assert_eq!(policy.delay(0, &error), Some(10), "{error}");
+            assert_eq!(policy.delay(3, &error), None, "{error}");
+        }
         for message in [
             "429 insufficient_quota",
             "503 billing suspended",
             "429 prompt is too long",
             "invalid API key",
             "Could not resolve AWS credentials: aws CLI not found",
+            "TIMP: this request may already be paid, so Typo did not repeat it. (HTTP 502)",
         ] {
             assert_eq!(policy.delay(0, message), None);
         }

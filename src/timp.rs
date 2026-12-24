@@ -2,18 +2,26 @@
 //!
 //! Routes OpenAI Chat Completions (`stream: true`, full tool calling) through the
 //! local `timp up` buyer proxy, which handles TEE attestation and on-chain USDC
-//! payment channels transparently.
+//! payment channels transparently. `timp_proxy` starts that proxy.
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::path::Path;
+use std::{path::Path, sync::Mutex};
 
 pub(crate) const ID: &str = "timp";
 pub(crate) const ALIAS: &str = "tee";
 pub(crate) const DISPLAY_NAME: &str = "TIMP (TEE Inference)";
 pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
 pub(crate) const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
+/// Stands for "the user chose no token", also in `auth.json`. A proxy that Typo starts has a
+/// random token instead.
 pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
+/// Starts every TIMP error that a repetition cannot fix, or that must not be repeated because the
+/// request may be paid. `retry` gives up when it sees this.
+pub(crate) const FINAL: &str = "TIMP: ";
+/// Starts the error of a request that the proxy got and did not finish answering. `retry` always repeats
+/// it within its limits, because a repetition with the same `Idempotency-Key` costs nothing more.
+pub(crate) const BROKE_OFF: &str = "The TIMP answer broke off and may already be paid: ";
 pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";
 pub(crate) const BASE_SEPOLIA_CHAIN_ID: u64 = 84_532;
 pub(crate) const BASE_SEPOLIA_USDC: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
@@ -84,10 +92,11 @@ pub(crate) fn base_url() -> String {
     }
 }
 
-/// Root URL of the local TIMP proxy (without trailing `/v1`), used for `/healthz`.
-pub(crate) fn proxy_root_url() -> String {
-    let url = base_url();
-    url.strip_suffix("/v1").unwrap_or(&url).to_owned()
+/// Does Typo run the proxy at `url` itself? Not when the user names an address, in
+/// `TIMP_PROXY_URL` or as `baseUrl` in `models.json`.
+pub(crate) fn manages(url: &str) -> bool {
+    url.trim_end_matches('/') == DEFAULT_PROXY_URL
+        && !std::env::var("TIMP_PROXY_URL").is_ok_and(|v| !v.trim().is_empty())
 }
 
 /// Bearer token sent to the local TIMP proxy:
@@ -145,6 +154,140 @@ pub(crate) fn redact_rpc_url(raw: &str) -> String {
         }
     }
     "<redacted-rpc-url>".to_owned()
+}
+
+/// Is `url` on this computer?
+pub(crate) fn is_local(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    })
+}
+
+/// Shorten every address in `text` to scheme and host, because the rest can hold a key.
+pub(crate) fn redact_node(text: &str) -> String {
+    text.split(' ')
+        .map(|word| match word.find("://") {
+            Some(at) => {
+                let from = word[..at].rfind(|c: char| !c.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+                format!("{}{}", &word[..from], redact_rpc_url(&word[from..]))
+            }
+            None => word.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What an error answer of the proxy means for the user. `None` for errors that may pass.
+pub(crate) fn explain_error(status: u16, body: &str, may_be_paid: bool) -> Option<String> {
+    let error = &json::parse(body).unwrap_or(Value::Null)["error"];
+    let detail = redact_node(error["message"].as_str().unwrap_or("no reason given"));
+    let meaning = match error["type"].as_str().unwrap_or("") {
+        _ if may_be_paid => "this request may already be paid, so Typo did not repeat it",
+        "insufficient_balance" => "the wallet is empty or holds too little. Add USDC and a little ETH: /timp fund",
+        "insufficient_budget" => "the spending limit is reached. TIMP_BUDGET_USD limits deposits and TIMP_DAILY_USD limits a day",
+        "model_not_found" => "no provider found for this model",
+        "idempotency_conflict" => "the provider or its rules changed after this request was sent. It may already be paid",
+        _ if status == 401 => "the proxy does not accept the token. Check TIMP_API_KEY or /login",
+        _ => return None,
+    };
+    Some(format!("{FINAL}{meaning}. ({detail})"))
+}
+
+/// May this failed request be paid? Then nothing may send it again in a changed form, because that
+/// would be a new request with its own price.
+pub(crate) fn keep_request(error: &str) -> bool {
+    error.starts_with(FINAL) || error.starts_with(BROKE_OFF)
+}
+
+/// A request that may cost money. It keeps its `Idempotency-Key` until it is answered, so that
+/// every repetition of the same request, by whatever part of Typo, is paid at most once.
+pub(crate) struct PaidRequest {
+    pub key: String,
+}
+
+struct Unanswered {
+    request: u64,
+    key: String,
+    /// Two equal requests at the same time are two requests.
+    running: bool,
+    /// A message says that the cost of this request is unknown.
+    unknown: bool,
+}
+
+static UNANSWERED: Mutex<Vec<Unanswered>> = Mutex::new(Vec::new());
+const MAX_UNANSWERED: usize = 256;
+
+impl PaidRequest {
+    pub(crate) fn begin(session: Option<&str>, body: &str) -> Result<Self, Error> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        (session, body).hash(&mut hasher);
+        let request = hasher.finish();
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = list.iter_mut().find(|r| r.request == request && !r.running) {
+            known.running = true;
+            return Ok(Self { key: known.key.clone() });
+        }
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|e| format!("Failed to generate a request key: {e}"))?;
+        // Every program with this wallet shares its keys, hence the prefix.
+        let key = format!("typo-{:032x}", u128::from_be_bytes(random));
+        if list.len() >= MAX_UNANSWERED
+            && let Some(oldest) = list.iter().position(|r| !r.running)
+        {
+            list.remove(oldest);
+        }
+        list.push(Unanswered { request, key: key.clone(), running: true, unknown: false });
+        Ok(Self { key })
+    }
+
+    /// The answer is here, so an equal request from now on is a new one. Returns the change of the
+    /// number of unknown costs: an earlier failure of this request is no longer one.
+    pub(crate) fn answered(&self) -> i64 {
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        let known = list.iter().position(|r| r.key == self.key).map(|at| list.remove(at));
+        -i64::from(known.is_some_and(|r| r.unknown))
+    }
+
+    /// The request may be paid, but nothing says what it cost. Returns the change of the number of
+    /// unknown costs: all failures of one request count once.
+    pub(crate) fn cost_unknown(&self) -> i64 {
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        let first = list.iter_mut().find(|r| r.key == self.key && !r.unknown);
+        first.map_or(0, |r| { r.unknown = true; 1 })
+    }
+}
+
+impl Drop for PaidRequest {
+    fn drop(&mut self) {
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = list.iter_mut().find(|r| r.key == self.key) {
+            known.running = false;
+        }
+    }
+}
+
+/// How many answers in `usage` have an unknown cost. An answer that settles an earlier unknown cost
+/// counts as -1, so that sums are right. Sessions of older versions do not have the field.
+pub(crate) fn unknown(usage: &Value) -> i64 {
+    usage["timpUnknown"].as_f64().unwrap_or(0.) as i64
+}
+
+pub(crate) fn add_unknown(total: &mut Value, usage: &Value) {
+    let sum = unknown(total) + unknown(usage);
+    if sum != 0 || total.has_key("timpUnknown") {
+        total["timpUnknown"] = sum.into();
+    }
+}
+
+/// `0.000412` for 412 micro-USDC. Two decimals at least.
+pub(crate) fn format_usdc(micro: u64) -> String {
+    let text = format!("{}.{:06}", micro / 1_000_000, micro % 1_000_000);
+    let keep = text.trim_end_matches('0').len().max(text.len() - 4);
+    text[..keep].to_owned()
 }
 
 /// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
@@ -212,4 +355,48 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
     models.extend(cfg["models"].members().cloned());
     cfg["models"] = models.into();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_keeps_its_key_until_it_is_answered() {
+        let begin = |body: &str| PaidRequest::begin(Some("key-test"), body).unwrap();
+        let first = begin("a");
+        let key = first.key.clone();
+        assert_ne!(begin("a").key, key, "two equal requests at the same time are two requests");
+        assert_ne!(begin("b").key, key);
+        drop(first);
+        let retry = begin("a");
+        assert_eq!(retry.key, key, "a failed request is repeated with its key");
+        assert_eq!((retry.cost_unknown(), retry.cost_unknown()), (1, 0), "one request has one unknown cost");
+        assert_eq!(retry.answered(), -1, "the answer names the cost");
+        drop(retry);
+        assert_ne!(begin("a").key, key, "an answered request is over");
+    }
+
+    #[test]
+    fn proxy_errors_say_what_is_missing() {
+        let body = |kind: &str| object! {error: {message: "node https://n.example/v2/SECRET", "type": kind}}.dump();
+        for (status, kind, text) in [
+            (402, "insufficient_balance", "wallet is empty"),
+            (402, "insufficient_budget", "spending limit"),
+            (404, "model_not_found", "no provider found"),
+            (401, "authentication_error", "does not accept the token"),
+        ] {
+            let error = explain_error(status, &body(kind), false).unwrap();
+            assert!(error.starts_with(FINAL) && error.contains(text) && !error.contains("SECRET"), "{error}");
+        }
+        assert_eq!(explain_error(502, &body("upstream_error"), false), None);
+        assert!(explain_error(502, &body("upstream_error"), true).unwrap().contains("may already be paid"));
+    }
+
+    #[test]
+    fn small_amounts_are_not_rounded_away() {
+        for (micro, text) in [(0, "0.00"), (412, "0.000412"), (4_980_000, "4.98"), (1_500_000, "1.50"), (12_000_001, "12.000001")] {
+            assert_eq!(format_usdc(micro), text);
+        }
+    }
 }

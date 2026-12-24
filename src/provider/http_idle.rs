@@ -55,6 +55,17 @@ impl Timeouts {
             provider: settings["retry"]["provider"]["timeoutMs"].as_u64(),
         })
     }
+    pub(crate) fn for_provider(mut self, provider: &str) -> Self {
+        if crate::freepi::is_freepi_provider(provider) && self.idle == DEFAULT {
+            // Freepi CLI 0.6.33: 15-minute idle timeout so multi-million-token Savant 1.4
+            // prompts do not time out waiting for their first token.
+            self.idle = 900_000;
+        } else if provider == crate::timp::ID && self.idle != 0 {
+            // `timp` may pay on the blockchain before the first word, and the request is paid then.
+            self.idle = self.idle.max(DEFAULT);
+        }
+        self
+    }
     pub(crate) fn request_ms(self) -> u64 {
         self.provider.unwrap_or(if self.idle == 0 {
             2147483647
@@ -364,6 +375,15 @@ mod tests {
             let _ = child.lock().unwrap().wait();
             assert!(failure.is_some_and(|f| f.contains("20ms")), "{api}");
         }
+    }
+
+    #[test]
+    fn timp_waits_at_least_five_minutes() {
+        let idle = |provider: &str, ms: u64| Timeouts { idle: ms, provider: None }.for_provider(provider).idle;
+        for (ms, expected) in [(30_000, 300_000), (300_000, 300_000), (600_000, 600_000), (0, 0)] {
+            assert_eq!(idle(crate::timp::ID, ms), expected);
+        }
+        assert_eq!((idle("openai", 30_000), idle(crate::freepi::PROVIDER_ID, DEFAULT)), (30_000, 900_000));
     }
 
     #[test]

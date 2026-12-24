@@ -1,6 +1,6 @@
 //! `typo timp` wallet onboarding, QR-code funding, status, and withdraw CLI.
 
-use crate::{Error, timp};
+use crate::{Error, timp, timp_proxy::Endpoint};
 use json::{JsonValue as Value, object};
 use std::{
     fs,
@@ -9,16 +9,19 @@ use std::{
     process::{ExitCode, Stdio},
 };
 
+const NOT_RUNNING: &str = "Typo starts it when you use the TIMP provider.";
+
 const HELP: &str = "Usage:
   typo timp setup                     Create/show wallet, QR code, and Base Sepolia balances
   typo timp fund                      Alias for `typo timp setup`
   typo timp status                    Show wallet address, balances, and local TIMP proxy health
-  typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>
+  typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>.
+                                      Asks for a confirmation in the terminal
   typo timp withdraw <0xDestination> --dry-run
 
 Environment:
-  TIMP_PROXY_URL   Local TIMP proxy URL (default: http://127.0.0.1:8787/v1)
-  TIMP_API_KEY     Optional bearer token for proxy (default: timp-local)
+  TIMP_PROXY_URL   Address of a proxy that you run yourself (default: Typo starts one)
+  TIMP_API_KEY     Token of your own proxy. Without TIMP_PROXY_URL, Typo looks for it on port 8787
   TIMP_RPC_URL     Base Sepolia RPC URL (default: https://sepolia.base.org)
   TIMP_PYTHON      Optional Python interpreter with `eth_account` / `web3` installed";
 
@@ -49,7 +52,7 @@ fn home_dir() -> Result<PathBuf, Error> {
         .ok_or_else(|| "Could not determine home directory ($HOME is not set)".into())
 }
 
-fn wallet_dir() -> Result<PathBuf, Error> {
+pub(crate) fn wallet_dir() -> Result<PathBuf, Error> {
     Ok(home_dir()?.join(".typo").join("timp"))
 }
 
@@ -139,7 +142,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     encode_hex(&sha256(data))
 }
 
@@ -545,7 +548,7 @@ fn http_get_json(url: &str, timeout_secs: u32) -> Result<(u16, Value, String), E
     http_get_json_auth(url, None, timeout_secs)
 }
 
-fn http_get_json_auth(
+pub(crate) fn http_get_json_auth(
     url: &str,
     bearer: Option<&str>,
     timeout_secs: u32,
@@ -560,8 +563,12 @@ fn http_get_json_auth(
         ));
     }
     let mut cmd = crate::process_env::command("curl");
+    cmd.arg("--disable");
+    if timp::is_local(url) {
+        // Another computer must not see the token on its way to this one.
+        cmd.args(["--noproxy", "*"]);
+    }
     cmd.args([
-        "--disable",
         "--silent",
         "--show-error",
         "--max-time",
@@ -634,13 +641,7 @@ fn run_setup() -> Result<ExitCode, Error> {
     println!("Next steps:");
     println!("  1. Fund {address} with a little Base Sepolia ETH (gas) + USDC:");
     println!("     USDC contract: {}", timp::BASE_SEPOLIA_USDC);
-    println!("  2. Start the local TIMP buyer proxy:");
-    println!(
-        "     TIMP_PROXY_TOKEN={} timp up --private-key-file {}",
-        timp::DEFAULT_API_KEY,
-        key_path.display()
-    );
-    println!("  3. Run Typo against TIMP:");
+    println!("  2. Run Typo with TIMP. It starts and stops the proxy itself:");
     println!("     typo --provider timp");
     println!("     typo --provider timp --model {}", timp::DEFAULT_MODEL);
     Ok(ExitCode::SUCCESS)
@@ -649,8 +650,8 @@ fn run_setup() -> Result<ExitCode, Error> {
 fn run_status() -> Result<ExitCode, Error> {
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
-    let proxy_root = timp::proxy_root_url();
-    let proxy_v1 = timp::base_url();
+    let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
+    let proxy_root = proxy_v1.strip_suffix("/v1").unwrap_or(&proxy_v1);
 
     println!("TIMP Status");
     println!("===========");
@@ -698,7 +699,7 @@ fn run_status() -> Result<ExitCode, Error> {
                 println!("  healthz:    {raw}");
             }
             if let Ok((200..=299, models_json, _)) =
-                http_get_json_auth(&format!("{proxy_v1}/models"), Some(&timp::api_key()), 3)
+                http_get_json_auth(&format!("{proxy_v1}/models"), Some(&token), 3)
                 && models_json["data"].is_array()
             {
                 let ids: Vec<&str> = models_json["data"]
@@ -715,13 +716,42 @@ fn run_status() -> Result<ExitCode, Error> {
         }
         Err(_) => {
             println!("Local proxy:  NOT RUNNING ({health_url})");
-            println!(
-                "  Start it with: TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
-                timp::DEFAULT_API_KEY
-            );
+            println!("  {NOT_RUNNING}");
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The terminal of the user, for a question that no pipe and no tool of the agent may answer.
+fn confirmation_terminal() -> Result<(fs::File, fs::File), Error> {
+    const REFUSED: &str = "`typo timp withdraw` moves money and needs your confirmation. Run it yourself in a terminal, outside Typo.";
+    // Typo sets this for everything it starts.
+    if std::env::var_os("PI_CODING_AGENT").is_some() {
+        return Err(REFUSED.into());
+    }
+    let (input, output) = if cfg!(windows) { ("CONIN$", "CONOUT$") } else { ("/dev/tty", "/dev/tty") };
+    let open = |path: &str| fs::OpenOptions::new().read(true).write(true).open(path).map_err(|_| REFUSED);
+    let terminal = (open(input)?, open(output)?);
+    // A background process shares the terminal but does not get what the user types.
+    #[cfg(unix)]
+    if rustix::termios::tcgetpgrp(&terminal.0).ok() != Some(rustix::process::getpgrp()) {
+        return Err(REFUSED.into());
+    }
+    Ok(terminal)
+}
+
+fn confirm_withdraw((input, output): &mut (fs::File, fs::File), amount: &str, destination: &str) -> Result<(), Error> {
+    // Only keys pressed after the question count.
+    #[cfg(unix)]
+    rustix::termios::tcflush(&*input, rustix::termios::QueueSelector::IFlush)?;
+    write!(output, "\nSend {amount} USDC to {destination}?\nThis cannot be undone. Type \"withdraw\" to send it: ")?;
+    output.flush()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(input), &mut line)?;
+    if line.trim() != "withdraw" {
+        return Err("Cancelled. Nothing was sent.".into());
+    }
+    Ok(())
 }
 
 fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
@@ -754,6 +784,9 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
         )
         .into());
     }
+
+    // Before anything else, so that nothing changes when nobody can confirm.
+    let mut terminal = if dry_run { None } else { Some(confirmation_terminal()?) };
 
     let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
         return Err("No TIMP wallet found at ~/.typo/timp/wallet.key. Run `typo timp setup` first.".into());
@@ -876,6 +909,9 @@ else:
             "Cannot send USDC transfer: wallet {source} has 0 Base Sepolia ETH for gas."
         )
         .into());
+    }
+    if let Some(terminal) = &mut terminal {
+        confirm_withdraw(terminal, &format_units(balances.usdc_units, 6, 6), &destination)?;
     }
 
     let transfer_script = r#"
@@ -1527,9 +1563,8 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
     match sub.as_str() {
         "" | "status" => {
             let rpc_url = timp::rpc_url();
-            let proxy_root = timp::proxy_root_url();
-            let proxy_v1 = timp::base_url();
-            let token = timp::api_key();
+            let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
+            let proxy_root = proxy_v1.strip_suffix("/v1").unwrap_or(&proxy_v1);
 
             let mut out = String::new();
             let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Status (Base Sepolia)"));
@@ -1620,14 +1655,8 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                         "  Proxy health: {}",
                         crate::canvas::warning(&format!("NOT RUNNING ({health_url})"))
                     );
-                    let _ = writeln!(
-                        out,
-                        "  Start proxy:  {}",
-                        crate::canvas::muted(&format!(
-                            "TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
-                            timp::DEFAULT_API_KEY
-                        ))
-                    );
+                    let reason = crate::timp_proxy::problem().unwrap_or_else(|| NOT_RUNNING.to_owned());
+                    let _ = writeln!(out, "  {}", crate::canvas::muted(&reason));
                 }
             }
             out.trim_end().to_owned()
@@ -1690,20 +1719,17 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
 /// Interactive TUI handler for `/proof`.
 pub(crate) fn render_tui_proof() -> String {
     use std::fmt::Write as _;
-    let proxy_root = timp::proxy_root_url();
+    let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
+    let proxy_root = proxy_v1.strip_suffix("/v1").unwrap_or(&proxy_v1);
     let proof_url = format!("{proxy_root}/timp/proof");
-    let token = timp::api_key();
 
     let (status, parsed, raw) = match http_get_json_auth(&proof_url, Some(&token), 4) {
         Ok(res) => res,
         Err(e) => {
             return format!(
-                "{}\n  Could not reach TIMP proxy at {proof_url}: {e}\n  Start it with: {}",
+                "{}\n  Could not reach TIMP proxy at {proof_url}: {e}\n  {}",
                 crate::canvas::warning("TIMP Proof unavailable (proxy not running)"),
-                crate::canvas::muted(&format!(
-                    "TIMP_PROXY_TOKEN={} timp up --private-key-file ~/.typo/timp/wallet.key",
-                    timp::DEFAULT_API_KEY
-                ))
+                crate::canvas::muted(NOT_RUNNING)
             );
         }
     };
@@ -1716,9 +1742,8 @@ pub(crate) fn render_tui_proof() -> String {
     }
     if status == 401 || status == 403 {
         return format!(
-            "{}\n  The proxy rejected the bearer token (HTTP {status}).\n  Check that `TIMP_API_KEY` matches the proxy's `TIMP_PROXY_TOKEN` (default: `{}`).",
-            crate::canvas::error("TIMP Proof authentication failed"),
-            timp::DEFAULT_API_KEY
+            "{}\n  The proxy rejected the bearer token (HTTP {status}).\n  Check that `TIMP_API_KEY` matches the proxy's `TIMP_PROXY_TOKEN`.",
+            crate::canvas::error("TIMP Proof authentication failed")
         );
     }
     if !(200..300).contains(&status) || !parsed.is_object() {

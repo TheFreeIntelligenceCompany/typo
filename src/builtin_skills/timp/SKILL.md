@@ -8,7 +8,7 @@ description: Operate TIMP (TEE Inference Marketplace Protocol) from Typo — exp
 Use this skill whenever the user asks how TIMP works, asks whether their session is running inside a confidential GPU enclave, or wants to inspect, fund, verify, or withdraw Base Sepolia testnet USDC.
 
 ## How This Session Works
-When Typo uses the `timp` provider, your prompts are routed through the user's local verifying TIMP proxy (`http://127.0.0.1:8787/v1`) to a hardware-attested confidential GPU enclave (**Intel TDX + NVIDIA H200 Confidential Computing**):
+When Typo uses the `timp` provider, your prompts are routed through a verifying TIMP proxy on the user's computer, which Typo starts and stops itself, to a hardware-attested confidential GPU enclave (**Intel TDX + NVIDIA H200 Confidential Computing**):
 1. **Hardware & TLS Pinning:** Before sending prompts, the local proxy verifies the enclave's Intel TDX v4 DCAP quote against Intel PCS, checks pinned `MRTD`/`RTMR3` measurements, and pins the enclave's TLS SPKI public key (L4 TLS passthrough — the cloud gateway cannot decrypt prompts or completions).
 2. **Model Identity:** The enclave hashes and verifies the loaded model weights and config against a cryptographic model manifest (`Qwen/Qwen4-35B-A3B-FP8`) before serving.
 3. **Micropayments & Receipts:** Inference is paid in Base Sepolia testnet USDC via a `DeliveryChannel` smart contract (`0xA54538446Add7a6cCbb62087eA9a433eA712806e`, chain `84532`) using off-chain EIP-712 vouchers and enclave-signed delivery receipts.

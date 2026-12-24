@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **TIMP starts by itself.** Choose the TIMP provider and Typo starts `timp up` with a free port and a new random token, and stops it when the last Typo that uses it ends. If `timp`, the wallet, money or a provider is missing, Typo says which.
+- **The footer shows real TIMP costs:** the last answer, the session total and the wallet balance. An answer that broke off or was cancelled counts as `+ 1 unknown`.
+- **TIMP requests are not paid twice.** A repeated request keeps its `Idempotency-Key`, and Typo does not repeat a request that the proxy marks as possibly paid. An answer that breaks off is repeated with its key; if it never completes, Typo says that it may already be paid.
+- **Fixed: the agent's tools cannot read the TIMP wallet files** or run `typo timp withdraw`. That command now asks you to type `withdraw` in the terminal before it sends money.
+
 ## 0.1.28
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.

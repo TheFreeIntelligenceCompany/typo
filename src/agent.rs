@@ -4047,7 +4047,14 @@ impl Agent {
         if let Some(session) = self.session.as_mut() {
             session.omit_last_attempt()?;
             let entry = session.transcript.last().unwrap().clone();
+            // The session does not have what the model changed in its transcript. Without that the
+            // repetition would be another request, and TIMP would charge for it again. A failed
+            // answer is in the session only.
+            let edited = self.freehand.enabled.then(|| self.messages.clone());
             self.rebuild_session_history()?;
+            if let Some(edited) = edited {
+                self.messages = edited;
+            }
             self.publish_projection(sink)?;
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }
@@ -11056,7 +11063,8 @@ impl Agent {
             }
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
-                if virtual_model {
+                // Another model would be a new request with its own price.
+                if virtual_model && !assistant["errorMessage"].as_str().is_some_and(crate::timp::keep_request) {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
@@ -11126,6 +11134,7 @@ impl Agent {
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
+                    && !crate::timp::keep_request(&error)
                     && self.settings.retry.delay(attempts, &error).is_none()
                     && let Some(rollback_note) =
                         self.freehand.rollback_last_good(&mut self.messages, &error)

@@ -168,6 +168,7 @@ mod terminal_image;
 mod terminal_palette;
 mod thinking;
 mod timp;
+mod timp_proxy;
 mod timp_command;
 mod tool_arguments;
 mod tool_history;
@@ -810,6 +811,12 @@ fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Re
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
 pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     let arguments = arguments.into_iter().collect::<Vec<_>>();
+    #[cfg(unix)]
+    if let [name, rest @ ..] = arguments.as_slice()
+        && name == timp_proxy::WATCHER
+    {
+        return timp_proxy::run_watcher(rest);
+    }
     process_env::configure(&arguments);
     if arguments.first().is_none_or(|arg| arg != "auth") {
         packages::cleanup_on_startup();
@@ -892,6 +899,7 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // Background commands have their own process groups: whatever started them, they
     // end with this process.
     background_shells::manager().stop_all_reporting();
+    timp_proxy::stop();
     match result {
         Ok(code) => code,
         Err(e) => {

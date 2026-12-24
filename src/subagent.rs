@@ -503,6 +503,8 @@ pub struct SubagentUsage {
     pub output_tokens: u64,
     pub total_tokens: u64,
     pub cost: f64,
+    /// TIMP answers of unknown cost.
+    pub timp_unknown: i64,
 }
 
 impl SubagentUsage {
@@ -520,6 +522,7 @@ impl SubagentUsage {
             .as_f64()
             .or_else(|| usage["cost"].as_f64())
             .unwrap_or(0.0);
+        self.timp_unknown += crate::timp::unknown(usage);
     }
 
     /// Reads both spellings: live updates say `input`, saved records say `inputTokens`.
@@ -530,6 +533,7 @@ impl SubagentUsage {
             output_tokens: read("output", "outputTokens"),
             total_tokens: read("totalTokens", "totalTokens"),
             cost: usage["cost"].as_f64().unwrap_or(0.0),
+            timp_unknown: crate::timp::unknown(usage),
         }
     }
 
@@ -539,6 +543,7 @@ impl SubagentUsage {
             "output": self.output_tokens,
             "totalTokens": self.total_tokens,
             "cost": self.cost,
+            "timpUnknown": self.timp_unknown,
         }
     }
 }
@@ -2747,16 +2752,21 @@ impl SubagentManager {
             sum.output_tokens += r.usage.output_tokens.saturating_sub(before.output_tokens);
             sum.total_tokens += r.usage.total_tokens.saturating_sub(before.total_tokens);
             sum.cost += (r.usage.cost - before.cost).max(0.0);
+            sum.timp_unknown += r.usage.timp_unknown - before.timp_unknown;
             if take {
                 billed.insert(r.id.clone(), r.usage.clone());
             }
         }
-        (sum.total_tokens > 0 || sum.cost > 0.0).then(|| {
-            object! {
+        (sum.total_tokens > 0 || sum.cost > 0.0 || sum.timp_unknown != 0).then(|| {
+            let mut usage = object! {
                 input: sum.input_tokens, output: sum.output_tokens,
                 cacheRead: sum.total_tokens.saturating_sub(sum.input_tokens + sum.output_tokens),
                 cacheWrite: 0, totalTokens: sum.total_tokens, cost: { total: sum.cost },
+            };
+            if sum.timp_unknown != 0 {
+                usage["timpUnknown"] = sum.timp_unknown.into();
             }
+            usage
         })
     }
 
@@ -5347,13 +5357,14 @@ mod tests {
         let spent = |id: &str, tokens: u64, cost: f64| {
             mgr.upsert_descendant_from_details(&object! {
                 subagentId: id, status: "running",
-                usage: SubagentUsage { input_tokens: tokens, output_tokens: 10, total_tokens: tokens + 15, cost }.to_json(),
+                usage: SubagentUsage { input_tokens: tokens, output_tokens: 10, total_tokens: tokens + 15, cost, timp_unknown: 1 }.to_json(),
             });
         };
         assert!(mgr.uncounted_usage(true).is_none());
         spent("sa-1.1", 100, 0.5);
         let seen = mgr.uncounted_usage(false).expect("a nested agent spent something");
         assert_eq!((seen["input"].as_u64(), seen["cacheRead"].as_u64(), seen["cost"]["total"].as_f64()), (Some(100), Some(5), Some(0.5)));
+        assert_eq!(seen["timpUnknown"].as_i64(), Some(1));
         assert_eq!(mgr.uncounted_usage(true), Some(seen));
         assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
         spent("sa-1.1", 140, 0.75);
@@ -5371,7 +5382,7 @@ mod tests {
         // What an agent still running has spent is no longer there to hand out.
         mgr.upsert_descendant_from_details(&object! {
             subagentId: "sa-1.1", status: "running",
-            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75 }.to_json(),
+            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75, timp_unknown: 0 }.to_json(),
         });
         assert_eq!(mgr.spend_left().unwrap(), Some(0.25));
         budget(Some(0.75));

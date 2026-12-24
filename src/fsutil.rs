@@ -2,6 +2,25 @@
 use crate::Error;
 use std::{fs, io::Write, path::Path};
 
+/// Share a lock on `path` (created if need be, mode 0600) with other holders of this function. `None`
+/// means that [`lock`] holds it. It ends when the file is dropped or the process ends, however it ends.
+#[cfg(unix)]
+pub(crate) fn lock_shared(path: &Path) -> Result<Option<fs::File>, Error> {
+    use rustix::fs::{FlockOperation, flock};
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
+    match flock(&file, FlockOperation::NonBlockingLockShared) {
+        Ok(()) => Ok(Some(file)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn lock_shared(path: &Path) -> Result<Option<fs::File>, Error> {
+    lock(path, false)
+}
+
 /// Take an exclusive lock on `path` (created if need be, mode 0600). With `wait` it blocks until the
 /// lock is free; without it, `None` means someone else holds it. The lock is released when the
 /// returned file is dropped.

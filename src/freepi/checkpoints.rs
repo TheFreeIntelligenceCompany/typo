@@ -1617,10 +1617,10 @@ fn protected_path(path: &str) -> bool {
         .any(|part| *part == ".env" || *part == ".envrc" || part.starts_with(".env."))
         || parts
             .windows(2)
-            .any(|pair| matches!(pair[0], ".typo" | ".pi" | ".free-pi") && pair[1] == "agent")
+            .any(|pair| matches!(pair[0], ".typo" | ".pi" | ".free-pi") && matches!(pair[1], "agent" | "timp"))
         || parts
             .iter()
-            .any(|part| matches!(*part, "vault" | ".vault" | ".secrets"))
+            .any(|part| matches!(*part, "vault" | ".vault" | ".secrets" | ".timp"))
         || parts.iter().any(|part| {
             matches!(
                 *part,
@@ -2159,6 +2159,10 @@ mod tests {
         fs::write(root.join(".typo/agent/credentials.json"), "private\n").unwrap();
         fs::create_dir_all(root.join(".free-pi/agent")).unwrap();
         fs::write(root.join(".free-pi/agent/auth.json"), "private\n").unwrap();
+        for dir in [".typo/timp", ".timp"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("wallet.db"), "private\n").unwrap();
+        }
         fs::write(root.join(".env"), "PRIVATE_VALUE=not-for-checkpoints\n").unwrap();
         fs::write(root.join("private.pem"), "private key data\n").unwrap();
         fs::create_dir_all(root.join("vault")).unwrap();
@@ -2168,6 +2172,7 @@ mod tests {
         assert!(!listing.contains("ignored.txt"));
         assert!(!listing.contains("credentials.json"));
         assert!(!listing.contains("auth.json"));
+        assert!(!listing.contains("wallet.db"));
         assert!(!listing.contains(".env"));
         assert!(!listing.contains("private.pem"));
         assert!(!listing.contains("vault/"));

@@ -77,6 +77,12 @@ pub struct Stream {
     tool_ids: BTreeMap<String, usize>,
     pub(super) chat_grammar_properties: BTreeMap<String, String>,
     usage: Option<Value>,
+    /// What TIMP charged for this answer, in micro-USDC.
+    pub(crate) timp_charge: Option<u64>,
+    /// TIMP brought no complete answer. A repetition brings the charge, if there is one.
+    pub(crate) timp_failed: bool,
+    /// Written to the message as `usage.timpUnknown`, see [`crate::timp::unknown`].
+    pub(crate) timp_unknown: i64,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
     secret_shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
@@ -386,6 +392,11 @@ impl Stream {
         );
     }
 
+    /// Did the answer end with a reason that is an error?
+    pub(crate) fn ended_with_error(&self) -> bool {
+        self.last_finish_error.is_some()
+    }
+
     fn delta(&mut self, chunk: &Value, model: &Value, events: &Events) -> Result<(), Error> {
         if self.response_id.is_none() {
             self.response_id = chunk["id"]
@@ -408,6 +419,12 @@ impl Stream {
         if usage.is_object() {
             self.usage = Some(usage.clone());
             events.set_usage(crate::session_message::normalized_usage(usage, model));
+        }
+        // `timp up` names the charge in a header only if it knows it before the first byte.
+        if model["provider"] == crate::timp::ID
+            && let Some(charge) = chunk["timp"]["actual_charge"].as_u64()
+        {
+            self.timp_charge = Some(charge);
         }
         if model["api"] != "openai-completions" && !chunk["error"].is_null() {
             return Err(chunk["error"]["message"]
@@ -639,6 +656,16 @@ impl Stream {
         }
         if let Some(usage) = &self.usage {
             message["usage"] = crate::session_message::normalized_usage(usage, model);
+        }
+        if let Some(charge) = self.timp_charge {
+            // The price list only allows an estimate. This is what the wallet paid.
+            message["usage"]["cost"]["total"] = (charge as f64 / 1e6).into();
+            message["usage"]["timpCharge"] = charge.into();
+        } else if self.timp_failed && message["usage"].is_object() {
+            message["usage"]["cost"]["total"] = 0.into();
+        }
+        if self.timp_unknown != 0 && message["usage"].is_object() {
+            message["usage"]["timpUnknown"] = self.timp_unknown.into();
         }
         restore_message(shield.as_ref(), message);
     }

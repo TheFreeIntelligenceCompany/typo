@@ -178,6 +178,9 @@ pub(crate) fn provider_auth_result(
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(crate::timp::base_url);
+            let running = (api_key == crate::timp::DEFAULT_API_KEY && crate::timp::manages(&base_url))
+                .then(crate::timp_proxy::current);
+            let (api_key, base_url) = running.map_or((api_key, base_url), |proxy| (proxy.token, proxy.url));
             object! {auth:object!{apiKey:api_key,baseUrl:base_url},source:"timp"}
         } else if llama {
             let mut credential = record.clone();

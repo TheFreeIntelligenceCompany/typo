@@ -20,6 +20,11 @@ impl std::fmt::Display for Failure {
     }
 }
 impl std::error::Error for Failure {}
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self { message: error.to_string(), from_extension: false, cancelled_by_extension: false }
+    }
+}
 impl Failure {
     pub fn aborted(&self, cancel: &provider::Cancellation) -> bool {
         cancel.aborted() || self.cancelled_by_extension

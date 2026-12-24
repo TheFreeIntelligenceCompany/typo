@@ -3330,7 +3330,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         output.push((false, format!("\n{}", notice_text(&markdown, damage))));
     }
     if busy || agent.session_busy() {
-        output.push((false, format!("\n{}", notice_text(&markdown, crate::agent::SESSION_BUSY))));
+        output.push((false, format!("\n{}", notice_text(&markdown, crate::session::BUSY))));
     }
     output.into_iter()
 }

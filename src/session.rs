@@ -690,33 +690,54 @@ pub struct Session {
     /// What to say when lines of the loaded file could not be read.
     pub damage: Option<String>,
 }
-/// Held while a run works in a session, so that a second Typo does not start a run in it: it would
+/// What a second Typo says that would write into a session another one works in.
+pub(crate) const BUSY: &str = "Another Typo is still working in this session. When it is done, open it again with /resume. To go on now, use /new, or start Typo with --fork to work in a copy.";
+
+/// Held while a run works in a session, so that a second Typo writes nothing into it: it would
 /// repeat calls that have no result yet, and the first one's results could no longer be saved.
 pub(crate) struct Working(PathBuf, #[allow(dead_code)] File);
 
+/// The locks this process holds. A second handle of the same process would not get past them.
+static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 impl Drop for Working {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // The file stays: whoever opened it before it was removed would hold a lock nobody sees.
+        MINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|path| *path != self.0);
     }
 }
 
 impl Session {
-    /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
-    pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
+    fn working_file(&self) -> Result<PathBuf, Error> {
         use std::hash::{Hash, Hasher};
         let mut name = std::hash::DefaultHasher::new();
         // The file of a new session does not exist yet, its folder does.
         let folder = self.path.parent().and_then(|folder| folder.canonicalize().ok());
         folder.map_or_else(|| self.path.clone(), |folder| folder.join(self.path.file_name().unwrap_or_default())).hash(&mut name);
-        let folder = crate::resources::agent_dir()?.join("working");
-        fs::create_dir_all(&folder)?;
-        let path = folder.join(format!("{:016x}", name.finish()));
+        Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+    }
+    /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
+    pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
+        let path = self.working_file()?;
+        fs::create_dir_all(path.parent().unwrap_or(&path))?;
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(Working(path, file))),
+            Ok(()) => {
+                MINE.lock().unwrap_or_else(|e| e.into_inner()).push(path.clone());
+                Ok(Some(Working(path, file)))
+            }
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(error.into()),
         }
+    }
+    /// Whether another Typo works in this session at this moment.
+    pub(crate) fn busy_elsewhere(&self) -> bool {
+        let Ok(path) = self.working_file() else { return false };
+        if self.ephemeral || MINE.lock().unwrap_or_else(|e| e.into_inner()).contains(&path) {
+            return false;
+        }
+        // Shared, so that two that only ask do not take each other for a run.
+        OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
     }
     pub(crate) fn is_saved(&self) -> bool {
         !self.ephemeral
@@ -1757,6 +1778,11 @@ impl Session {
         })
     }
     fn flush(&mut self) -> Result<(), Error> {
+        // A new name is taken in by the other Typo, see `adopt_renames`.
+        let renames = || self.pending.lines().all(|line| line.is_empty() || json::parse(line).is_ok_and(|e| e["type"] == "session_info"));
+        if self.size > 0 && self.busy_elsewhere() && !renames() {
+            return Err(BUSY.into());
+        }
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|error| at(parent, error))?
         }

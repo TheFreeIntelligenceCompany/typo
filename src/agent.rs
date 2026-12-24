@@ -194,8 +194,6 @@ fn nested_outcome(tool_call: &Value, result: Result<Value, String>) -> Value {
     object! {toolCall:tool_call.clone(),result:payload,isError:is_error}
 }
 
-pub(crate) const SESSION_BUSY: &str = "Another Typo is still working in this session. When it is done, open it again with /resume, or start a new session with /new.";
-
 enum ParallelExtensionMessage {
     Update(usize, Value),
     Entered(usize),
@@ -3546,7 +3544,7 @@ impl Agent {
         instructions: Option<&str>,
         sink: &Events,
     ) -> Result<Value, crate::compaction::Failure> {
-        let result = self.compact_with(instructions, sink, "manual", false, false, || Ok(()));
+        let result = self.hold_session(|agent| agent.compact_with(instructions, sink, "manual", false, false, || Ok(())));
         if result.is_ok() {
             self.freepi_recovery.compacted(true);
         }
@@ -10331,10 +10329,24 @@ impl Agent {
         }
     }
 
-    /// Whether another Typo works in this session at this moment.
     pub(crate) fn session_busy(&self) -> bool {
-        self.working.is_none()
-            && self.session.as_ref().is_some_and(|s| s.is_saved() && matches!(s.start_working(), Ok(None)))
+        self.session.as_ref().is_some_and(|session| session.busy_elsewhere())
+    }
+
+    /// Hold the session for `work`, or refuse it while another Typo works there.
+    fn hold_session<T, E: From<Error>>(&mut self, work: impl FnOnce(&mut Self) -> Result<T, E>) -> Result<T, E> {
+        if self.working.is_some() {
+            return work(self);
+        }
+        if let Some(session) = self.session.as_ref().filter(|session| session.is_saved()) {
+            // Without a lock, as in a folder that cannot be written, it goes on as before.
+            if let Ok(working) = session.start_working() {
+                self.working = Some(working.ok_or_else(|| Error::from(session::BUSY))?);
+            }
+        }
+        let result = work(self);
+        self.working = None;
+        result
     }
 
     fn run_inference(
@@ -10343,23 +10355,7 @@ impl Agent {
         before_start: &Value,
         sink: &mut Events,
     ) -> Result<String, Error> {
-        if self.working.is_some() {
-            return self.run_inference_alone(input, before_start, sink);
-        }
-        if let Some(session) = self.session.as_ref().filter(|session| session.is_saved()) {
-            match session.start_working() {
-                Ok(Some(working)) => self.working = Some(working),
-                Ok(None) => return Err(match sink.mode() {
-                    "print" | "json" => "Another Typo is still working in this session. Try again when it is done, or use --fork to go on in a copy.",
-                    _ => SESSION_BUSY,
-                }.into()),
-                // No lock, as in a folder that cannot be written: go on as before.
-                Err(_) => {}
-            }
-        }
-        let result = self.run_inference_alone(input, before_start, sink);
-        self.working = None;
-        result
+        self.hold_session(|agent| agent.run_inference_alone(input, before_start, sink))
     }
 
     fn run_inference_alone(

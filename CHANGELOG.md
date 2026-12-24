@@ -33,6 +33,7 @@
 - When you stop a group of agents, the model keeps the reports of those that had finished.
 - `wait_subagent` without a name returns only the results the model does not have yet, long ones shortened. It repeated every report of the session, each time.
 - While Typo works in a session, a second Typo opened on it says so and starts nothing there. It used to repeat the running command, and the first one could not save its work.
+- When an extension hung and Typo had to end it, the message now says that `/reload` starts the extensions again.
 - A reply that breaks off in the middle of an event is asked for again instead of ending the run.
 - `-p` runs name an MCP server that does not answer in time.
 - Agents started at the same moment no longer get the same name, nor work in the same saved session.

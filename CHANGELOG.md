@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`typo acp` tells the editor about a changed mode, model or thinking level** with `current_mode_update` and `config_option_update`, after the response.
 - **Compaction and branch summaries show in the conversation,** as one line that `Ctrl+O` expands.
 - **An agent file that lists `grep`, `find` or `ls` under `tools:` now gets them,** unless you excluded them or chose the tools yourself.
 - **`/tutorial` says what each command does** and names the guide files that exist, so it no longer guesses or searches for them.

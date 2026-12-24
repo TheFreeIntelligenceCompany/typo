@@ -330,17 +330,20 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     }
                     continue;
                 };
-                let outcome = switch_session_model(&mut agent, model_id, "acp");
+                let outcome = switch_session_model(&mut agent, model_id, "acp")
+                    .map(|()| session_config_options(&agent));
                 drop(agent);
-                if !is_notification {
-                    match outcome {
-                        Ok(()) => {
+                match outcome {
+                    Ok(options) => {
+                        if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                         }
-                        Err(e) => {
-                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
-                        }
+                        emit_settings_updates(&out, sid, None, options);
                     }
+                    Err(e) if !is_notification => {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                    }
+                    Err(_) => {}
                 }
             }
             "session/set_mode" => {
@@ -374,19 +377,14 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     }
                     continue;
                 };
+                let changed = (agent.permissions.mode != mode).then_some(mode);
                 agent.permissions.mode = mode;
+                let options = session_config_options(&agent);
                 drop(agent);
-                emit_session_update(
-                    &out,
-                    sid,
-                    object! {
-                        sessionUpdate: "current_mode_update",
-                        currentModeId: mode.as_str(),
-                    },
-                );
                 if !is_notification {
                     let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                 }
+                emit_settings_updates(&out, sid, changed, options);
             }
             "session/set_config_option" => {
                 let sid = params["sessionId"].as_str().unwrap_or("");
@@ -407,6 +405,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     }
                     continue;
                 };
+                let before = agent.permissions.mode;
                 let res: Result<Value, Error> = {
                     let apply = match config_id {
                         "model" => switch_session_model(&mut agent, val, "acp"),
@@ -420,19 +419,23 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     };
                     apply.map(|()| session_config_options(&agent))
                 };
+                let changed =
+                    Some(agent.permissions.mode).filter(|mode| *mode != before);
                 drop(agent);
-                if !is_notification {
-                    match res {
-                        Ok(options) => {
+                match res {
+                    Ok(options) => {
+                        if !is_notification {
                             let _ = write_frame(
                                 &out,
-                                &jsonrpc_result(id, object! { configOptions: options }),
+                                &jsonrpc_result(id, object! { configOptions: options.clone() }),
                             );
                         }
-                        Err(e) => {
-                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
-                        }
+                        emit_settings_updates(&out, sid, changed, options);
                     }
+                    Err(e) if !is_notification => {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                    }
+                    Err(_) => {}
                 }
             }
             "session/cancel" => {
@@ -1368,6 +1371,27 @@ fn emit_session_update(
         }
     };
     let _ = write_frame(out, &note);
+}
+
+/// What an editor's pickers need after a setting changed, sent after the response.
+fn emit_settings_updates(
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    session_id: &str,
+    new_mode: Option<PermissionMode>,
+    options: Value,
+) {
+    if let Some(mode) = new_mode {
+        emit_session_update(
+            out,
+            session_id,
+            object! { sessionUpdate: "current_mode_update", currentModeId: mode.as_str() },
+        );
+    }
+    emit_session_update(
+        out,
+        session_id,
+        object! { sessionUpdate: "config_option_update", configOptions: options },
+    );
 }
 
 fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Result<()> {

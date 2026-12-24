@@ -126,6 +126,27 @@ fn send_json(stdin: &mut impl Write, val: &Value) {
     stdin.flush().unwrap();
 }
 
+fn read_note(reader: &mut BufReader<impl std::io::Read>) -> Value {
+    let mut line = String::new();
+    assert!(reader.read_line(&mut line).unwrap() > 0, "EOF instead of a notification");
+    json::parse(line.trim()).expect("valid jsonrpc line")
+}
+
+/// The two notifications that follow a response which changed the permission mode.
+fn assert_settings_updates(reader: &mut BufReader<impl std::io::Read>, mode: &str) {
+    let note = read_note(reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "current_mode_update", "{note}");
+    assert_eq!(note["params"]["update"]["currentModeId"], mode, "{note}");
+    let note = read_note(reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "config_option_update", "{note}");
+    assert!(
+        note["params"]["update"]["configOptions"]
+            .members()
+            .any(|c| c["id"] == "mode" && c["currentValue"] == mode),
+        "{note}"
+    );
+}
+
 fn read_until_id(
     reader: &mut BufReader<impl std::io::Read>,
     want_id: u64,
@@ -217,6 +238,15 @@ print("data: [DONE]\n")
     );
     let set_model = read_until_id(&mut reader, 3, &mut notes);
     assert!(set_model["error"].is_null(), "{set_model}");
+    // The mode did not change, so only the options follow.
+    let note = read_note(&mut reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "config_option_update", "{note}");
+    assert!(
+        note["params"]["update"]["configOptions"]
+            .members()
+            .any(|c| c["id"] == "model" && c["currentValue"] == "local/mock-b"),
+        "{note}"
+    );
 
     // 4. session/prompt -> streams tool_call, tool_call_update, plan, agent_message_chunk
     send_json(
@@ -389,6 +419,7 @@ else:
     );
     let mode_res = read_until_id(&mut reader, 2, &mut notes);
     assert!(mode_res["error"].is_null());
+    assert_settings_updates(&mut reader, "ask");
 
     // Prompt triggers 2 writes -> server sends 2 bidirectional `session/request_permission` requests!
     send_json(
@@ -797,6 +828,7 @@ print("data: [DONE]\n")
             .any(|c| c["id"] == "mode" && c["currentValue"] == "read-only"),
         "expected updated mode configOption: {scfg}"
     );
+    assert_settings_updates(&mut acp_rd, "read-only");
 
     send_json(
         &mut acp_in,

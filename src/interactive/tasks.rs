@@ -1405,6 +1405,7 @@ mod tests {
         SubagentSnapshot {
             records: vec![
                 SubagentRecord {
+                    sent: None,
                     id: "sa-1".into(),
                     handle: "researcher-1".into(),
                     role: "Codebase Researcher".into(),
@@ -1440,6 +1441,7 @@ mod tests {
                     result_file: None,
                 },
                 SubagentRecord {
+                    sent: None,
                     id: "sa-1.1".into(),
                     handle: "leaf-grep".into(),
                     role: "Grep Leaf".into(),

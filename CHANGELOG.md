@@ -9,6 +9,7 @@
 - "Allow all file changes until you exit" now also covers agents started after you choose it, and `/permissions forget` names both `edit` and `write`.
 - A skill whose front matter cannot be read says so, and where, instead of "description is required".
 - `/provider` takes an address typed into its search, as `/login` does.
+- Text that many agents write at once is sent in larger pieces, so `--mode json` and RPC output of a large group is much smaller.
 - `/hotkeys` lists `Esc`.
 - In the regular (not full-screen) mode the `/compact` summary shows at once.
 - A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.

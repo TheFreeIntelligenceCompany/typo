@@ -627,6 +627,8 @@ pub struct SubagentRecord {
     pub pid: Option<u32>,
     pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+    /// When its progress was last sent, and the text that came since.
+    pub(crate) sent: Option<(Instant, String)>,
 }
 
 impl SubagentRecord {
@@ -1377,6 +1379,7 @@ impl SubagentManager {
                 .unwrap_or("")
                 .to_owned();
             let rec = SubagentRecord {
+                sent: None,
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -1997,6 +2000,7 @@ impl SubagentManager {
         let pid = item["pid"].as_u32();
         let result_file = item["resultFile"].as_str().map(PathBuf::from);
         SubagentRecord {
+            sent: None,
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -3235,6 +3239,7 @@ impl SubagentManager {
             ));
         }
         let record = SubagentRecord {
+            sent: None,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -3798,7 +3803,17 @@ impl SubagentManager {
                 return;
             }
             mutate(rec);
-            rec.progress_details(text_delta)
+            let (last, text) = rec.sent.take().map_or((None, String::new()), |(at, text)| (Some(at), text));
+            let text = text + text_delta.unwrap_or_default();
+            // Each update repeats the whole call, so streamed text of many agents is sent in
+            // larger pieces. Anything else goes out at once, with the text that waited.
+            let pause = Duration::from_millis((25 * self.active_count.load(Ordering::Relaxed) as u64).clamp(50, 1000));
+            if text_delta.is_some() && let Some(at) = last.filter(|at| at.elapsed() < pause) {
+                rec.sent = Some((at, text));
+                return;
+            }
+            rec.sent = Some((Instant::now(), String::new()));
+            rec.progress_details(Some(&text))
         };
         on_update(details.clone());
         self.emit_hook(object! {
@@ -4473,7 +4488,7 @@ impl SubagentManager {
                             if let Some(delta) = delta_ev["delta"].as_str() {
                                 self.update_record_and_emit(
                                     &spec.id,
-                                    None,
+                                    Some(""),
                                     |r| {
                                         if r.active_tool.is_none() && !delta.trim().is_empty() {
                                             r.active_tool = Some("thinking".to_owned());
@@ -5406,6 +5421,22 @@ mod tests {
         assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
         spent("sa-1.1", 140, 0.75);
         assert_eq!(mgr.uncounted_usage(true).unwrap()["cost"]["total"].as_f64(), Some(0.25));
+    }
+
+    #[test]
+    fn streamed_text_is_sent_in_pieces_without_losing_any() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-pieces".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! {id: "sa-1", handle: "sa-1", status: "running"});
+        mgr.records.lock().unwrap().push(SubagentRecord { status: SubagentStatus::Running, ..record });
+        let sent = Mutex::new(Vec::new());
+        let send = |details: Value| sent.lock().unwrap().push(details["textDelta"].as_str().unwrap_or("").to_owned());
+        for _ in 0..1000 {
+            mgr.update_record_and_emit("sa-1", Some("ab"), |r| r.transcript.push_str("ab"), &send);
+        }
+        mgr.update_record_and_emit("sa-1", None, |_| {}, &send);
+        let sent = sent.into_inner().unwrap();
+        assert_eq!(sent.concat(), "ab".repeat(1000));
+        assert!(sent.len() < 500, "{}", sent.len());
     }
 
     #[test]

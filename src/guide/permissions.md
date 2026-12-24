@@ -6,7 +6,7 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 - `unrestricted`: run everything
 - `ask`: ask before writes, shell commands and other changes
 - `auto`: allow what a built-in classifier calls safe, ask otherwise
-- `read-only`: refuse anything that changes state
+- `read-only`: refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 
 In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`).
 

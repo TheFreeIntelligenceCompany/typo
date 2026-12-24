@@ -12,6 +12,11 @@ pub(crate) const ALIASES: &[&str] = &[
     "status", "rename", "todos", "subagents", "wf", "mode", "clear", "exit", "cost", "price", "shortcuts", "keys",
 ];
 
+/// Whether `name` is one of Typo's own slash commands, aliases included.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    BUILTINS.iter().any(|(builtin, _)| *builtin == name)
+}
+
 /// The commands suggestions may name, without their other words.
 pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
     BUILTINS

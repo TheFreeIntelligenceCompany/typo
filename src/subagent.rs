@@ -810,6 +810,7 @@ pub struct SubagentManager {
     parent_policy: Mutex<ParentPolicy>,
     /// Limits from the user's agent files, applied to group and workflow roles.
     role_limits: Mutex<crate::agents_mode::RoleLimits>,
+    search_tools: Mutex<Vec<&'static str>>,
     /// What each agent spent that a saved tool result already counts.
     billed: Mutex<HashMap<String, SubagentUsage>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
@@ -889,6 +890,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
             billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -980,6 +982,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
             billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -1576,6 +1579,11 @@ impl SubagentManager {
 
     pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
         *self.role_limits.lock().unwrap() = limits;
+    }
+
+    /// Search tools a read-only child gets although a parent with a shell does not list them.
+    pub(crate) fn set_search_tools(&self, names: &[&'static str]) {
+        *self.search_tools.lock().unwrap() = names.to_vec();
     }
 
     pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
@@ -2766,10 +2774,13 @@ impl SubagentManager {
             .cloned()
             .collect();
         let max_child_base: Vec<String> = if child_read_only {
+            // A shell can already do everything these do, so this widens nothing.
+            let shell = parent_base.iter().any(|p| p == "bash" || p == "powershell");
+            let search = self.search_tools.lock().unwrap().clone();
             READ_ONLY_BUILTINS
                 .iter()
                 .map(|s| (*s).to_owned())
-                .filter(|t| parent_base.iter().any(|p| p == t))
+                .filter(|t| parent_base.iter().any(|p| p == t) || shell && search.contains(&t.as_str()))
                 .collect()
         } else {
             parent_base.clone()

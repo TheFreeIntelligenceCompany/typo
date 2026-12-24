@@ -220,9 +220,14 @@ pub fn file(input: &str, output: Option<&str>, args: &typo::Args) -> Result<Path
     if !path.exists() {
         return Err(format!("File not found: {}", path.display()).into());
     }
+    if path.is_dir() {
+        return Err(format!("Not a session file: {} is a folder", path.display()).into());
+    }
     let session = Session::read_export(path.clone()).map_err(|error| {
         if error.is::<crate::session::InvalidSessionHeader>() {
             format!("Session file is not a valid pi session: {}", path.display()).into()
+        } else if error.is::<std::io::Error>() {
+            format!("Cannot read {}: {error}", path.display()).into()
         } else {
             error
         }

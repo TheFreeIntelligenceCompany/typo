@@ -29,12 +29,15 @@ impl Retry {
     }
 
     pub fn delay(&self, completed: u32, error: &str) -> Option<u64> {
+        let transient = || {
+            !crate::freepi::errors::is_non_retryable_freepi_error(error)
+                && !error.starts_with(crate::timp::FINAL)
+                && !PERMANENT.is_match(error)
+                && TRANSIENT.is_match(error)
+        };
         if !self.enabled.get()
             || completed >= self.max
-            || crate::freepi::errors::is_non_retryable_freepi_error(error)
-            || error.starts_with(crate::timp::FINAL)
-            || PERMANENT.is_match(error)
-            || !TRANSIENT.is_match(error)
+            || !(error.starts_with(crate::timp::BROKE_OFF) || transient())
         {
             return None;
         }
@@ -67,6 +70,12 @@ mod tests {
             "curl: (56) Recv failure: Connection reset by peer",
         ] {
             assert_eq!(policy.delay(0, message), Some(10), "{message}");
+        }
+        // An accepted TIMP answer that breaks off is repeated whatever the reason says.
+        for reason in ["the answer of job 0xabc is not complete: x", "billing", "invalid API key"] {
+            let error = format!("{}{reason}", crate::timp::BROKE_OFF);
+            assert_eq!(policy.delay(0, &error), Some(10), "{error}");
+            assert_eq!(policy.delay(3, &error), None, "{error}");
         }
         for message in [
             "429 insufficient_quota",

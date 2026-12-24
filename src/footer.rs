@@ -15,6 +15,8 @@ struct Totals {
     cache_read: u64,
     cache_write: u64,
     cost: f64,
+    /// TIMP answers of unknown cost.
+    timp_unknown: i64,
 }
 
 impl Totals {
@@ -25,6 +27,7 @@ impl Totals {
         self.cache_read = self.cache_read.saturating_add(token("cacheRead"));
         self.cache_write = self.cache_write.saturating_add(token("cacheWrite"));
         self.cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
+        self.timp_unknown += crate::timp::unknown(usage);
     }
 
     fn merge(&mut self, other: &Self) {
@@ -33,6 +36,7 @@ impl Totals {
         self.cache_read = self.cache_read.saturating_add(other.cache_read);
         self.cache_write = self.cache_write.saturating_add(other.cache_write);
         self.cost += other.cost;
+        self.timp_unknown += other.timp_unknown;
     }
 }
 
@@ -124,14 +128,15 @@ impl Price {
     }
 }
 
-/// `Answer $0.000412 · Total $0.001 · Balance $4.98 + $0.02 deposited USDC`
-fn timp_stats(answer: Option<u64>, total: f64, balance: Option<crate::timp_proxy::Balance>, problem: bool) -> String {
+/// `Answer $0.000412 · Total $0.001 + 1 unknown · Balance $4.98 + $0.02 deposited USDC`
+fn timp_stats(answer: Option<u64>, total: f64, unknown: i64, balance: Option<crate::timp_proxy::Balance>, problem: bool) -> String {
     use crate::timp::format_usdc;
     let mut parts = Vec::new();
     if let Some(answer) = answer {
         parts.push(format!("Answer ${}", format_usdc(answer)));
     }
-    parts.push(format!("Total ${}", format_usdc((total * 1e6).round() as u64)));
+    let unknown = if unknown > 0 { format!(" + {unknown} unknown") } else { String::new() };
+    parts.push(format!("Total ${}{unknown}", format_usdc((total * 1e6).round() as u64)));
     if let Some(balance) = balance {
         let locked = if balance.locked > 0 { format!(" + ${} deposited", format_usdc(balance.locked)) } else { String::new() };
         parts.push(format!("Balance ${}{locked}", format_usdc(balance.free)));
@@ -176,8 +181,8 @@ pub(crate) struct Footer {
     shown: Shown,
 }
 
-/// Tokens, cost, and the TIMP balance or the lack of a proxy.
-type Shown = (u64, u64, Option<crate::timp_proxy::Balance>, bool);
+/// Tokens, cost, and for TIMP the unknown costs and the balance or the lack of a proxy.
+type Shown = (u64, u64, i64, Option<crate::timp_proxy::Balance>, bool);
 
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -571,7 +576,7 @@ impl Footer {
         } else {
             (None, false)
         };
-        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), balance, problem)
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem)
     }
 
     /// This turn so far, and the session's totals with it and with running agents.
@@ -639,6 +644,7 @@ impl Footer {
             stats.push(timp_stats(
                 live.timp_charge.or(self.timp_charge),
                 totals.cost,
+                totals.timp_unknown,
                 crate::timp_proxy::balance(),
                 crate::timp_proxy::problem().is_some(),
             ));
@@ -1135,6 +1141,7 @@ mod tests {
                 cache_read: 50,
                 cache_write: 50,
                 cost: 0.12,
+                timp_unknown: 0,
             },
             timp_charge: None,
             latest_cache_hit: Some(25.),
@@ -1168,10 +1175,16 @@ mod tests {
     fn timp_shows_the_answer_the_total_and_the_balance() {
         let balance = crate::timp_proxy::Balance { free: 4_980_000, locked: 20_000 };
         assert_eq!(
-            timp_stats(Some(412), 0.001, Some(balance), false),
+            timp_stats(Some(412), 0.001, 0, Some(balance), false),
             "Answer $0.000412 · Total $0.001 · Balance $4.98 + $0.02 deposited USDC"
         );
-        assert_eq!(timp_stats(None, 0., None, true), "Total $0.00 USDC · not ready, see /timp");
+        assert_eq!(timp_stats(None, 0., 0, None, true), "Total $0.00 USDC · not ready, see /timp");
+        assert_eq!(timp_stats(Some(412), 0.001, 1, None, false), "Answer $0.000412 · Total $0.001 + 1 unknown USDC");
+        let mut totals = Totals::default();
+        for usage in [json::object! {timpUnknown: 1}, json::object! {timpUnknown: 1}, json::object! {timpUnknown: -1, timpCharge: 412}, json::object! {timpCharge: 5}] {
+            totals.add(&usage);
+        }
+        assert_eq!(totals.timp_unknown, 1, "an answer settles the unknown cost of its earlier attempt");
         let mut footer = sample();
         footer.model.as_mut().unwrap().provider = crate::timp::ID.into();
         footer.timp_charge = Some(412);

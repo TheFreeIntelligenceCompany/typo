@@ -269,6 +269,7 @@ fn call_outcome(name: &str, result: Result<Value, Error>) -> (Value, Option<Stri
 }
 
 fn add_model_usage(total: &mut Value, usage: &Value) {
+    crate::timp::add_unknown(total, usage);
     for key in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
         total[key] = total[key]
             .as_u64()

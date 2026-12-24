@@ -10494,7 +10494,8 @@ impl Agent {
             }
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
-                if virtual_model {
+                // Another model would be a new request with its own price.
+                if virtual_model && !assistant["errorMessage"].as_str().is_some_and(crate::timp::keep_request) {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
@@ -10558,6 +10559,7 @@ impl Agent {
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
+                    && !crate::timp::keep_request(&error)
                     && self.settings.retry.delay(attempts, &error).is_none()
                     && let Some(rollback_note) =
                         self.freehand.rollback_last_good(&mut self.messages, &error)

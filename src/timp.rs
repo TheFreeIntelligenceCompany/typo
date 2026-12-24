@@ -19,6 +19,9 @@ pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
 /// Starts every TIMP error that a repetition cannot fix, or that must not be repeated because the
 /// request may be paid. `retry` gives up when it sees this.
 pub(crate) const FINAL: &str = "TIMP: ";
+/// Starts the error of an answer that the proxy accepted and did not finish. `retry` always repeats
+/// it within its limits, because a repetition with the same `Idempotency-Key` costs nothing more.
+pub(crate) const BROKE_OFF: &str = "The TIMP answer broke off and may already be paid: ";
 pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";
 pub(crate) const BASE_SEPOLIA_CHAIN_ID: u64 = 84_532;
 pub(crate) const BASE_SEPOLIA_USDC: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
@@ -193,6 +196,12 @@ pub(crate) fn explain_error(status: u16, body: &str, may_be_paid: bool) -> Optio
     Some(format!("{FINAL}{meaning}. ({detail})"))
 }
 
+/// May this failed request be paid? Then nothing may send it again in a changed form, because that
+/// would be a new request with its own price.
+pub(crate) fn keep_request(error: &str) -> bool {
+    error.starts_with(FINAL) || error.starts_with(BROKE_OFF)
+}
+
 /// A request that may cost money. It keeps its `Idempotency-Key` until it is answered, so that
 /// every repetition of the same request, by whatever part of Typo, is paid at most once.
 pub(crate) struct PaidRequest {
@@ -204,6 +213,8 @@ struct Unanswered {
     key: String,
     /// Two equal requests at the same time are two requests.
     running: bool,
+    /// A message says that the cost of this request is unknown.
+    unknown: bool,
 }
 
 static UNANSWERED: Mutex<Vec<Unanswered>> = Mutex::new(Vec::new());
@@ -229,13 +240,24 @@ impl PaidRequest {
         {
             list.remove(oldest);
         }
-        list.push(Unanswered { request, key: key.clone(), running: true });
+        list.push(Unanswered { request, key: key.clone(), running: true, unknown: false });
         Ok(Self { key })
     }
 
-    /// The answer is here, so an equal request from now on is a new one.
-    pub(crate) fn answered(&self) {
-        UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.key != self.key);
+    /// The answer is here, so an equal request from now on is a new one. Returns the change of the
+    /// number of unknown costs: an earlier failure of this request is no longer one.
+    pub(crate) fn answered(&self) -> i64 {
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        let known = list.iter().position(|r| r.key == self.key).map(|at| list.remove(at));
+        -i64::from(known.is_some_and(|r| r.unknown))
+    }
+
+    /// The request may be paid, but nothing says what it cost. Returns the change of the number of
+    /// unknown costs: all failures of one request count once.
+    pub(crate) fn cost_unknown(&self) -> i64 {
+        let mut list = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        let first = list.iter_mut().find(|r| r.key == self.key && !r.unknown);
+        first.map_or(0, |r| { r.unknown = true; 1 })
     }
 }
 
@@ -245,6 +267,19 @@ impl Drop for PaidRequest {
         if let Some(known) = list.iter_mut().find(|r| r.key == self.key) {
             known.running = false;
         }
+    }
+}
+
+/// How many answers in `usage` have an unknown cost. An answer that settles an earlier unknown cost
+/// counts as -1, so that sums are right. Sessions of older versions do not have the field.
+pub(crate) fn unknown(usage: &Value) -> i64 {
+    usage["timpUnknown"].as_f64().unwrap_or(0.) as i64
+}
+
+pub(crate) fn add_unknown(total: &mut Value, usage: &Value) {
+    let sum = unknown(total) + unknown(usage);
+    if sum != 0 || total.has_key("timpUnknown") {
+        total["timpUnknown"] = sum.into();
     }
 }
 
@@ -335,7 +370,8 @@ mod tests {
         drop(first);
         let retry = begin("a");
         assert_eq!(retry.key, key, "a failed request is repeated with its key");
-        retry.answered();
+        assert_eq!((retry.cost_unknown(), retry.cost_unknown()), (1, 0), "one request has one unknown cost");
+        assert_eq!(retry.answered(), -1, "the answer names the cost");
         drop(retry);
         assert_ne!(begin("a").key, key, "an answered request is over");
     }

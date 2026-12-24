@@ -81,6 +81,8 @@ pub struct Stream {
     pub(crate) timp_charge: Option<u64>,
     /// TIMP brought no complete answer. A repetition brings the charge, if there is one.
     pub(crate) timp_failed: bool,
+    /// Written to the message as `usage.timpUnknown`, see [`crate::timp::unknown`].
+    pub(crate) timp_unknown: i64,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
     secret_shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
@@ -661,6 +663,9 @@ impl Stream {
             message["usage"]["timpCharge"] = charge.into();
         } else if self.timp_failed && message["usage"].is_object() {
             message["usage"]["cost"]["total"] = 0.into();
+        }
+        if self.timp_unknown != 0 && message["usage"].is_object() {
+            message["usage"]["timpUnknown"] = self.timp_unknown.into();
         }
         restore_message(shield.as_ref(), message);
     }

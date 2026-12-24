@@ -199,7 +199,7 @@ pub(crate) fn combine_usage(first: &Value, second: &Value) -> Value {
     for key in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
         result[key] = sum(&first[key], &second[key]);
     }
-    for key in ["cacheWrite1h", "reasoning"] {
+    for key in ["cacheWrite1h", "reasoning", "timpUnknown"] {
         if first.has_key(key) || second.has_key(key) {
             result[key] =
                 (first[key].as_f64().unwrap_or(0.) + second[key].as_f64().unwrap_or(0.)).into();

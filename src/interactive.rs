@@ -403,7 +403,7 @@ pub(crate) const TIP_MARK: &str = "\x1b]typo-tip\x07";
 /// A marked transcript entry laid out for `width` columns; `None` for any other text.
 pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
     if text.contains(HELP_MARK) {
-        return Some(format!("\x1b[0m{}", help_notice()));
+        return Some(help_notice());
     }
     // Styled rows own their text, so the result must hold an escape.
     if text.contains(NOTE_MARK) {
@@ -4214,8 +4214,9 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
 pub(crate) const HELP_MARK: &str = "\x1b]typo-help\x07";
 
 /// The `/help` notice laid out for the current width.
+/// Starts with a reset: styled rows own their text, also in a terminal without colours.
 pub(crate) fn help_notice() -> String {
-    format!("\n{}", notice_block(&slash_help_text()))
+    format!("\x1b[0m\n{}", notice_block(&slash_help_text()))
 }
 
 fn slash_help_text() -> String {

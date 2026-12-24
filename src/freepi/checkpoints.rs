@@ -126,6 +126,20 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
     }))
 }
 
+/// Size and times of a converted file, to see that it is the one already saved.
+type Stamp = (u64, Option<SystemTime>, i64);
+/// Objects already holding the bytes of clean converted files, so each is read once a run.
+static RAW: LazyLock<Mutex<HashMap<PathBuf, (Stamp, String)>>> = LazyLock::new(Default::default);
+
+fn stamp(metadata: &fs::Metadata) -> Stamp {
+    #[cfg(unix)]
+    let changed = std::os::unix::fs::MetadataExt::ctime_nsec(metadata)
+        + 1_000_000_000 * std::os::unix::fs::MetadataExt::ctime(metadata);
+    #[cfg(not(unix))]
+    let changed = 0;
+    (metadata.len(), metadata.modified().ok(), changed)
+}
+
 /// A project too big or slow to save is not tried again on every message.
 static BLOCKED: LazyLock<Mutex<HashMap<(PathBuf, String), Blocked>>> =
     LazyLock::new(Default::default);
@@ -446,6 +460,22 @@ fn plan(root: &Path, checkpoint: &Checkpoint, current: &Snapshot) -> Result<Plan
         } else {
             removals.push(path.clone());
         }
+    }
+    // A folder that is a link now is never written through: it is left as it is and named.
+    let linked = |path: &str| {
+        Path::new(path)
+            .ancestors()
+            .skip(1)
+            .filter(|dir| !dir.as_os_str().is_empty() && root.join(dir).is_symlink())
+            .last()
+            .map(|dir| dir.to_string_lossy().into_owned())
+    };
+    let folders: BTreeSet<String> = writes.keys().chain(&not_covered).filter_map(|p| linked(p)).collect();
+    for folder in folders {
+        let inside = format!("{folder}/");
+        writes.retain(|path, _| !path.starts_with(&inside));
+        not_covered.retain(|path| *path != folder && !path.starts_with(&inside));
+        not_covered.insert(inside);
     }
     Ok(Plan {
         expected,
@@ -792,8 +822,14 @@ fn expire_private(root: &Path) {
 }
 
 fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
+    snapshot_reading(root, budget, budget / 3)
+}
+
+/// `converted_time` is how much of `budget` may pass while clean converted files are still read.
+fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> Result<Snapshot, Error> {
     let index = temp_index()?;
-    let deadline = Instant::now() + budget;
+    let start = Instant::now();
+    let deadline = start + budget;
     let env = vec![(
         "GIT_INDEX_FILE".into(),
         index.path.to_string_lossy().into_owned(),
@@ -856,6 +892,10 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             deadline,
         )?;
         dirty.extend(parse_flagged_paths(&flags)?);
+        // Git calls a converted file clean, but its HEAD blob is not the bytes on disk.
+        // Read after the real changes, and only while there is time for it.
+        let mut converted = converted_paths(root, &index_entries, deadline)?;
+        converted.retain(|path| !dirty.contains(path));
         // Refuse before reading thousands of files, not after.
         if dirty.len() > MAX_FILES {
             return Err("Working tree exceeds checkpoint file count limit.".into());
@@ -882,7 +922,7 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
         let mut updates = Vec::new();
         // Accepted bytes wait in the private directory to be hashed in one go,
         // so Git stores exactly what was checked.
-        let mut staged: Vec<(&str, String)> = Vec::new();
+        let mut staged: Vec<(&str, String, Option<Stamp>)> = Vec::new();
         let mut staged_list = Vec::new();
         let mut staged_bytes = 0u64;
         for (path, entry) in &index_entries {
@@ -896,7 +936,8 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                 record.kept.insert(path.clone());
             }
         }
-        for relative in &dirty {
+        let clean = converted.iter().map(|path| (path, true));
+        for (relative, clean) in dirty.iter().map(|path| (path, false)).chain(clean) {
             if Instant::now() >= deadline {
                 return Err("Checkpoint operation exceeded its time limit.".into());
             }
@@ -915,6 +956,17 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             let path = root.join(relative);
             let reservation = crate::file_mutation::reserve(&path)?;
             reservation.wait();
+            // One file or folder nobody may read is left out, not the whole project.
+            let locked = fs::symlink_metadata(&path)
+                .and_then(|meta| if meta.is_file() { fs::File::open(&path).map(drop) } else { Ok(()) })
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+            if locked {
+                record.skipped.insert(relative.to_owned());
+                if let Some(entry) = previous {
+                    append_index_remove(&mut updates, relative, &entry.oid);
+                }
+                continue;
+            }
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                     metadata
@@ -950,6 +1002,26 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
                 }
                 continue;
             }
+            let stamp = stamp(&metadata);
+            if clean {
+                let saved = RAW.lock().ok().and_then(|all| {
+                    all.get(&path).filter(|(seen, _)| *seen == stamp).map(|(_, oid)| oid.clone())
+                });
+                if let Some(oid) = saved {
+                    let mode = if is_executable(&metadata) { "100755" } else { "100644" };
+                    append_index_update(&mut updates, mode, &oid, relative);
+                    continue;
+                }
+                // A checkout where Git converted everything is too much to read at once.
+                // What is left is named, and read before a later message.
+                if start.elapsed() >= converted_time {
+                    record.skipped.insert(relative.to_owned());
+                    if let Some(entry) = previous {
+                        append_index_remove(&mut updates, relative, &entry.oid);
+                    }
+                    continue;
+                }
+            }
             if metadata.len() > MAX_FILE_BYTES {
                 return Err(format!("File exceeds checkpoint size limit: {relative}").into());
             }
@@ -978,7 +1050,7 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             fs::write(&copy, &bytes)?;
             staged_list.extend_from_slice(copy.to_string_lossy().as_bytes());
             staged_list.push(b'\n');
-            staged.push((mode, relative.to_owned()));
+            staged.push((mode, relative.to_owned(), clean.then_some(stamp)));
         }
         if !staged.is_empty() {
             // One Git process for all files, allowed the whole remaining budget.
@@ -1000,7 +1072,11 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             if oids.len() != staged.len() || !oids.iter().all(|oid| valid_oid(oid)) {
                 return Err("Git returned an invalid checkpoint object id.".into());
             }
-            for ((mode, relative), oid) in staged.iter().zip(oids) {
+            let mut saved = RAW.lock().ok();
+            for ((mode, relative, stamp), oid) in staged.iter().zip(oids) {
+                if let (Some(stamp), Some(saved)) = (stamp, saved.as_mut()) {
+                    saved.insert(root.join(relative), (*stamp, oid.to_owned()));
+                }
                 append_index_update(&mut updates, mode, oid, relative);
             }
         }
@@ -1123,6 +1199,57 @@ fn parse_status_paths(bytes: &[u8]) -> Result<BTreeSet<String>, Error> {
         let path = std::str::from_utf8(&record[3..])
             .map_err(|_| "Project contains a non-UTF8 changed path")?;
         paths.insert(path.to_owned());
+    }
+    Ok(paths)
+}
+
+/// Tracked files whose bytes on disk can differ from their blob: a different size
+/// (line endings, `ident`), or an attribute that rewrites content.
+fn converted_paths(
+    root: &Path,
+    entries: &BTreeMap<String, IndexFile>,
+    deadline: Instant,
+) -> Result<BTreeSet<String>, Error> {
+    let mut paths = BTreeSet::new();
+    if entries.is_empty() {
+        return Ok(paths);
+    }
+    let names = entries.keys().flat_map(|path| path.bytes().chain([0])).collect();
+    let attributes = run_git_before(
+        root,
+        &["check-attr", "-z", "--stdin", "filter", "ident", "working-tree-encoding"].map(str::to_owned),
+        &[],
+        Some(names),
+        deadline,
+    )?;
+    let mut fields = attributes.split(|b| *b == 0);
+    while let (Some(path), Some(_), Some(value)) = (fields.next(), fields.next(), fields.next()) {
+        if !matches!(value, b"unspecified" | b"unset") {
+            paths.insert(String::from_utf8_lossy(path).into_owned());
+        }
+    }
+    // Line endings always change the size. `core.autocrlf` cannot be asked about, because
+    // global settings are kept from these Git commands, and reading every file to compare
+    // endings is too slow for a large project.
+    let files: Vec<_> = entries
+        .iter()
+        .filter(|(_, entry)| matches!(entry.mode.as_str(), "100644" | "100755"))
+        .collect();
+    let ids = files.iter().flat_map(|(_, entry)| entry.oid.bytes().chain([b'\n'])).collect();
+    let sizes = run_git_before(
+        root,
+        &["cat-file", "--batch-check=%(objectsize)"].map(str::to_owned),
+        &[],
+        Some(ids),
+        deadline,
+    )?;
+    for ((path, _), size) in files.iter().zip(sizes.split(|b| *b == b'\n')) {
+        let size = std::str::from_utf8(size).ok().and_then(|size| size.parse::<u64>().ok());
+        if let Some(size) = size
+            && fs::symlink_metadata(root.join(path)).is_ok_and(|meta| meta.is_file() && meta.len() != size)
+        {
+            paths.insert((*path).clone());
+        }
     }
     Ok(paths)
 }
@@ -2531,5 +2658,89 @@ mod tests {
             assert!(unavailable(folder).unwrap().contains("home folder"));
             assert!(capture(folder, "s", 1).unwrap_err().to_string().contains("home folder"));
         }
+    }
+
+    #[test]
+    fn undo_puts_back_the_exact_bytes_of_files_git_converts() {
+        let root = temp_repo();
+        git_text(&root, &["config", "core.autocrlf", "true"]).unwrap();
+        fs::write(root.join(".gitattributes"), "*.lf eol=crlf\n*.id ident\n*.u16 working-tree-encoding=UTF-16LE\n").unwrap();
+        let files: [(&str, &[u8]); 4] = [
+            ("win.txt", b"a\r\nb\r\n"),
+            ("attr.lf", b"a\r\nb\r\n"),
+            ("v.id", b"$Id$\r\n"),
+            ("wide.u16", b"a\0\n\0"),
+        ];
+        for (name, bytes) in files {
+            fs::write(root.join(name), bytes).unwrap();
+        }
+        commit_all(&root);
+        // Check them out again, so the disk holds what Git would write.
+        for (name, _) in files {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        git_text(&root, &["checkout", "-q", "--", "."]).unwrap();
+        let before: Vec<_> = files.iter().map(|(name, _)| fs::read(root.join(name)).unwrap()).collect();
+        assert!(before[0].contains(&b'\r') && before[2].starts_with(b"$Id: "));
+        capture(&root, "bytes", 1).unwrap().unwrap();
+        for (name, _) in files {
+            fs::write(root.join(name), "changed\n").unwrap();
+        }
+        undo_to(&root, "bytes", 1).unwrap();
+        for ((name, _), bytes) in files.iter().zip(before) {
+            assert_eq!(fs::read(root.join(name)).unwrap(), bytes, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_left_out_and_named() {
+        use std::os::unix::fs::PermissionsExt;
+        for root in [temp_repo(), plain_folder()] {
+            fs::write(root.join("locked.txt"), "no\n").unwrap();
+            fs::set_permissions(root.join("locked.txt"), fs::Permissions::from_mode(0)).unwrap();
+            fs::write(root.join("open.txt"), "one\n").unwrap();
+            capture(&root, "locked", 1).unwrap().unwrap();
+            fs::write(root.join("open.txt"), "two\n").unwrap();
+            let (summary, _) = undo_to(&root, "locked", 1).unwrap();
+            assert!(summary.contains("Not covered by undo, left as they are: locked.txt"), "{summary}");
+            assert_eq!(read(&root, "open.txt"), "one\n");
+            assert!(root.join("locked.txt").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_became_a_link_is_left_alone_and_named() {
+        for root in [temp_repo(), plain_folder()] {
+            let outside = plain_folder();
+            fs::create_dir(root.join("dir")).unwrap();
+            fs::write(root.join("dir/a.txt"), "inside\n").unwrap();
+            fs::write(root.join("other.txt"), "one\n").unwrap();
+            fs::write(outside.join("a.txt"), "outside\n").unwrap();
+            capture(&root, "link", 1).unwrap().unwrap();
+            fs::remove_dir_all(root.join("dir")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("dir")).unwrap();
+            fs::write(root.join("other.txt"), "two\n").unwrap();
+            let (summary, _) = undo_to(&root, "link", 1).unwrap();
+            assert!(summary.contains("Not covered by undo, left as they are: dir/"), "{summary}");
+            assert_eq!(read(&root, "other.txt"), "one\n");
+            assert_eq!(read(&outside, "a.txt"), "outside\n");
+            assert!(root.join("dir").is_symlink());
+        }
+    }
+
+    #[test]
+    fn converted_files_there_is_no_time_to_read_are_named_and_read_later() {
+        let root = temp_repo().canonicalize().unwrap();
+        git_text(&root, &["config", "core.autocrlf", "true"]).unwrap();
+        fs::write(root.join("win.txt"), "a\r\n").unwrap();
+        commit_all(&root);
+        let minute = Duration::from_secs(60);
+        let skipped = |time| snapshot_reading(&root, minute, time).unwrap().record.skipped;
+        assert!(skipped(Duration::ZERO).contains("win.txt"));
+        assert!(skipped(minute).is_empty());
+        // Saved once, it is not read again, so no time is needed.
+        assert!(skipped(Duration::ZERO).is_empty());
     }
 }

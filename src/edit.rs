@@ -331,6 +331,9 @@ fn details(path: &str, old: &str, new: &str) -> Value {
     object! {diff:display.join("\n"),patch:patch,firstChangedLine:first}
 }
 
+/// The largest file read into memory to be edited; diffing takes several times its size.
+pub(crate) const MAX_BYTES: u64 = 100 * 1024 * 1024;
+
 pub fn execute(
     cwd: &std::path::Path,
     args: &Value,
@@ -369,6 +372,9 @@ pub fn execute(
     .ok_or_else(|| {
         format!("Could not edit file: {path}. It is not a regular file (a pipe or device).")
     })?;
+    if file.metadata()?.len() > MAX_BYTES {
+        return Err(format!("Could not edit file: {path}. It is larger than 100 MiB. Use bash (sed or a short script) to change it.").into());
+    }
     file.lock()?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -415,6 +421,18 @@ mod tests {
             })
             .collect::<Vec<_>>();
         apply(input, &edits, "file")
+    }
+    #[test]
+    fn a_file_too_large_to_edit_is_refused_before_it_is_read() {
+        let path = std::env::temp_dir().join(format!("typo-edit-large-{}", std::process::id()));
+        // Sparse: takes no room on disk.
+        std::fs::File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
+        let args = json::object! {path: path.to_str().unwrap(), edits: json::array![json::object!{oldText: "a", newText: "b"}]};
+        let error = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None)
+            .unwrap_err()
+            .to_string();
+        std::fs::remove_file(path).unwrap();
+        assert!(error.contains("larger than 100 MiB") && error.contains("bash"), "{error}");
     }
     #[test]
     fn upstream_edits_all_match_the_original_snapshot() {

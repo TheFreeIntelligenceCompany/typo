@@ -580,6 +580,8 @@ fn path_rule_matches(tool_name: &str, pattern: &str, raw: &str, cwd: &Path, allo
 pub struct PermissionPolicy {
     /// Why a permissions.json could not be read; everything is denied meanwhile.
     pub broken: Option<String>,
+    /// Why a settings.json could not be read, when that made the session ask.
+    pub settings_problem: Option<String>,
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,
@@ -600,6 +602,7 @@ impl Default for PermissionPolicy {
     fn default() -> Self {
         Self {
             broken: None,
+            settings_problem: None,
             mode: PermissionMode::Unrestricted,
             mode_configured: false,
             skipped_allow: 0,
@@ -1716,6 +1719,36 @@ impl PermissionPolicy {
         }
     }
 
+    /// A settings file that cannot be understood may have chosen `read-only` or `ask`, so the
+    /// session asks before changes. Callers skip this when `--permission-mode` was given.
+    /// The sentence to show is returned and kept in `settings_problem`.
+    pub fn ask_if_settings_unreadable(&mut self, agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Option<&str> {
+        let project = cwd.join(".pi");
+        self.settings_problem = [Some(agent_dir), project_trusted.then_some(project.as_path())]
+            .into_iter()
+            .flatten()
+            .find_map(|dir| {
+                let why = match crate::resources::config(dir, "settings.json") {
+                    Err(_) => "could not be read",
+                    Ok(s) if !s["permissionMode"].is_null() && !s["permissionMode"].is_string() => {
+                        "has a \"permissionMode\" that is not text"
+                    }
+                    Ok(_) => return None,
+                };
+                Some(format!(
+                    "{} {why}, so Typo asks before every change until it is fixed.",
+                    dir.join("settings.json").display()
+                ))
+            })
+            // `read-only` chosen elsewhere is stricter still and stays.
+            .filter(|_| self.mode != PermissionMode::ReadOnly);
+        if self.settings_problem.is_some() {
+            self.mode = self.mode.stricter(PermissionMode::Ask);
+            self.mode_configured = true;
+        }
+        self.settings_problem.as_deref()
+    }
+
     /// Apply a front end's own default when the user has not chosen a mode.
     /// It only ever tightens, so a stricter project mode is kept.
     pub fn default_unconfigured_mode(&mut self, fallback: PermissionMode) {
@@ -2083,7 +2116,7 @@ fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
     let lines = |n: usize| format!("{n} {}", if n == 1 { "line" } else { "lines" });
     let new = content.lines().count();
     let target = crate::tools::resolve_path(cwd, path).ok()?;
-    let shown = visible_controls(path);
+    let shown = named_file(cwd, path);
     match std::fs::metadata(&target) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Some(format!("Create {shown}? ({})", lines(new)))
@@ -2096,6 +2129,35 @@ fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The file as the call names it, followed by the file it really is when a link leads
+/// elsewhere: `notes.txt → /real/path`.
+fn named_file(cwd: &Path, path: &str) -> String {
+    let shown = visible_controls(path);
+    let Ok(target) = crate::tools::resolve_path(cwd, path) else {
+        return shown;
+    };
+    let mut plain = PathBuf::new();
+    for part in target.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                plain.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => plain.push(other),
+        }
+    }
+    // The folder Typo runs in may itself be reached through a link: that is not news.
+    let expected = match plain.strip_prefix(cwd) {
+        Ok(inside) => real_path(cwd).join(inside),
+        Err(_) => plain.clone(),
+    };
+    let real = target.canonicalize().unwrap_or_else(|_| real_path(&plain));
+    if real == expected {
+        return shown;
+    }
+    format!("{shown} → {}", visible_controls(&real.to_string_lossy()))
 }
 
 /// Set once someone was told that `/undo` cannot work here.
@@ -2136,7 +2198,7 @@ fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
         return format!("Allow {label}?");
     }
     match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
-        Some(path) => format!("Allow {tool_name} to {}?", visible_controls(path)),
+        Some(path) => format!("Allow {tool_name} to {}?", named_file(cwd, path)),
         None => format!("Allow {tool_name}?"),
     }
 }
@@ -2470,6 +2532,20 @@ mod tests {
         // Not a file that can be read: today's words.
         let args = json::object! {path:".", content:"x"};
         assert_eq!(super::approval_question(&dir, "write", &args), "Allow write to .?");
+        #[cfg(unix)]
+        {
+            let real = dir.canonicalize().unwrap().join("nums.txt");
+            std::os::unix::fs::symlink("nums.txt", dir.join("notes\t.txt")).unwrap();
+            let args = json::object! {path:"notes\t.txt", content:"x"};
+            let named = format!("notes    .txt → {}", real.display());
+            assert_eq!(super::approval_question(&dir, "write", &args), format!("Replace {named}? (1 → 1 line)"));
+            assert_eq!(super::approval_question(&dir, "edit", &args), format!("Allow edit to {named}?"));
+            // A folder that is a link, with a file that does not exist yet.
+            std::os::unix::fs::symlink(&dir, dir.join("here")).unwrap();
+            let args = json::object! {path:"here/new.txt", content:"x"};
+            let new = real.with_file_name("new.txt");
+            assert_eq!(super::approval_question(&dir, "write", &args), format!("Create here/new.txt → {}? (1 line)", new.display()));
+        }
         assert_eq!(super::undo_is_off("write", &dir), None);
         assert_eq!(super::undo_is_off("bash", std::path::Path::new("/")), None);
         assert!(super::undo_is_off("write", std::path::Path::new("/")).is_some());

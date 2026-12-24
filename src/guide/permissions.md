@@ -8,6 +8,8 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 - `auto`: allow what a built-in classifier calls safe, ask otherwise
 - `read-only`: refuse anything that changes state
 
+If `settings.json` cannot be read, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given.
+
 In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`).
 
 `permissions.json` can hold `allow`, `ask` and `deny` rules. A project's `.pi/permissions.json` can only tighten what the global file allows.

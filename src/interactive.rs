@@ -2646,7 +2646,7 @@ fn command(
                     &agent.settings.shell.cwd,
                     Some(agent.prompt_resources.trusted),
                 )?;
-                let loaded = crate::permissions::PermissionPolicy::load(
+                let mut loaded = crate::permissions::PermissionPolicy::load(
                     &agent_dir,
                     &agent.settings.shell.cwd,
                     agent.prompt_resources.trusted,
@@ -2655,7 +2655,16 @@ fn command(
                     res.setting("permissionClassifierModel").as_str(),
                     res.setting("permissionClassifierThreshold").as_f64(),
                 );
-                let said = agent.permissions.reloaded(loaded);
+                let problem = match agent.args.permission_mode {
+                    Some(_) => None,
+                    None => loaded
+                        .ask_if_settings_unreadable(&agent_dir, &agent.settings.shell.cwd, agent.prompt_resources.trusted)
+                        .map(str::to_owned),
+                };
+                let mut said = agent.permissions.reloaded(loaded);
+                if let Some(problem) = problem {
+                    said.push_str(&format!("\n{problem}"));
+                }
                 emit_notice(fullscreen, said);
             } else if trimmed.eq_ignore_ascii_case("save") {
                 let mode = agent.permissions.mode.as_str();
@@ -3208,10 +3217,16 @@ pub(crate) fn notice_text(markdown: &markdown::Markdown, text: &str) -> String {
         .join("\n")
 }
 
-fn show_model_config_error(fullscreen: bool) -> Result<(), Error> {
+fn show_model_config_error(fullscreen: bool, asking: Option<&str>) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
     let settings_path = dir.join("settings.json");
-    if settings_path.exists() {
+    if let Some(msg) = asking {
+        if fullscreen {
+            emit_notice(true, crate::canvas::warning(msg));
+        } else {
+            eprintln!("{msg}");
+        }
+    } else if settings_path.exists() {
         match crate::resources::config(&dir, "settings.json") {
             Err(error) => {
                 let msg = format!("settings.json error (using defaults): {error}");
@@ -4729,7 +4744,7 @@ pub fn run(
             migrated_credentials.join(", ")
         );
     }
-    show_model_config_error(fullscreen)?;
+    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref())?;
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope

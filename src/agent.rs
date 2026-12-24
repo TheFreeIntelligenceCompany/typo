@@ -1526,6 +1526,16 @@ impl Agent {
                 {
                     policy.mode = policy.mode.stricter(mode);
                 }
+                // A child is given its parent's mode as the flag, so this is the parent's job.
+                use std::io::IsTerminal as _;
+                if args.permission_mode.is_none()
+                    && let Some(said) = policy.ask_if_settings_unreadable(&agent_dir, cwd, project_trusted)
+                    && !args.is_interactive(std::io::stdin().is_terminal(), std::io::stdout().is_terminal())
+                {
+                    // Once per process: RPC and ACP load an agent for every session.
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| eprintln!("{said}"));
+                }
                 policy
             },
             permission_prompter: None,

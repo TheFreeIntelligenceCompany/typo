@@ -77,6 +77,7 @@ mod editor_layout;
 mod editor_viewport;
 mod events;
 mod export;
+mod extension_command;
 mod extensions;
 mod faux;
 mod file_mutation;
@@ -494,6 +495,7 @@ fn misplaced_subcommand(words: &[String]) -> Option<&str> {
         "trigger" => &["add", "list", "ls", "rm", "remove", "delete", "fire", "test", "serve", "install", "uninstall", "status"],
         "mcp" => &["list", "login", "logout", "add", "remove", "bus-bridge"],
         "secret" => &["set", "list", "ls", "rm", "remove", "delete", "get", "run", "path"],
+        "extension" | "extensions" => &["new", "list", "check"],
         "auth" => &["check", "print-api-key", "print-bearer-token"],
         _ => return None,
     };
@@ -911,6 +913,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         )
     }) {
         packages::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "extension" || arg == "extensions") {
+        args.next();
+        extension_command::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "mcp") {
         args.next();
         mcp::run(args.collect())
@@ -1633,6 +1638,7 @@ pub fn describe_cli() -> JsonValue {
             "typo auth --help",
             "typo mcp --help",
             "typo harnesses [list|check] [--json]",
+            "typo extension [new|list|check] [--json]",
             "typo acp [options]",
             "typo logout",
             "typo secret --help",
@@ -1693,6 +1699,7 @@ pub fn describe_cli() -> JsonValue {
             { "name": "journal", "usage": "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]] [--json]", "help": "typo journal --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
+            { "name": "extension", "aliases": ["extensions"], "usage": "typo extension new NAME [--project] | list [--json] | check NAME|PATH [--json]", "help": "typo extension --help" },
             { "name": "workflow", "usage": "typo workflow list|show|runs|status|delete [args]", "help": "typo workflow --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },

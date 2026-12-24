@@ -7,7 +7,7 @@ description: How to use, configure and improve Typo itself. Load this when asked
 
 Typo's own documentation is a set of short topic files in the `guide/` folder beside this file. They always match the running version, so read them with the read tool instead of relying on memory:
 
-- `guide/settings.md`, `models.md`, `tools.md`, `mcp.md`, `skills.md`, `secrets.md`, `subagents.md`, `hooks.md`, `schedule.md`, `statusline.md`, `permissions.md`, `automation.md`, and `index.md` for the layout of the agent folder.
+- `guide/settings.md`, `models.md`, `tools.md`, `mcp.md`, `skills.md`, `secrets.md`, `subagents.md`, `hooks.md`, `extensions.md`, `schedule.md`, `statusline.md`, `permissions.md`, `automation.md`, and `index.md` for the layout of the agent folder.
 - `typo guide <topic>` prints the same text, but the `typo` on the PATH may be an older version, so prefer the files.
 - `typo --help` lists every flag.
 
@@ -38,7 +38,7 @@ When asked to make Typo do something new, use the first of these that fits:
 | A command to run before or after tools, or when the agent stops | a hook (`guide/hooks.md`) |
 | Work on a schedule, or when another app calls in | `typo cron` or `typo trigger` (`guide/schedule.md`) |
 | A token or password kept for use by commands | the vault (`guide/secrets.md`) |
-| Changed behavior that none of these can express | an extension in `~/.typo/agent/extensions/` (`guide/skills.md`) |
+| Changed behavior that none of these can express | an extension: `typo extension new NAME`, then `typo extension check NAME` (`guide/extensions.md`) |
 
 Write global things under `~/.typo/agent/` and project-only things under `<project>/.pi/`. After creating one, run it once to prove it works, then tell the user to `/reload`.
 

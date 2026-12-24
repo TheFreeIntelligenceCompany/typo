@@ -187,7 +187,6 @@ pub(crate) fn missing_extension_paths(resources: &Resources) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(test)]
 pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
     discover_reporting(resources, args, &mut Vec::new())
 }
@@ -976,7 +975,7 @@ eval(source.toString('utf8'));"#,
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js, or start without extensions using \"typo -ne\".".into(),
+                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js 24 or newer, or start without extensions using \"typo -ne\".".into(),
                 _ => Error::from(error),
             })?;
         let mut input = BufWriter::new(child.stdin.take().unwrap());
@@ -2292,6 +2291,21 @@ impl Commands {
         Ok(report)
     }
 
+    /// The files this session loaded, with their sources, and what each registered.
+    pub(crate) fn loaded_extensions(&self) -> Result<(Vec<Value>, Value), Error> {
+        let Some(host) = &self.host else {
+            return Ok((Vec::new(), object! {extensions:[],errors:[]}));
+        };
+        let ask = |registrations: bool| {
+            host.request(
+                object! {op:"report_extensions", registrations:registrations},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )
+        };
+        Ok((ask(false)?["extensions"].members().cloned().collect(), ask(true)?))
+    }
+
     #[cfg(any(unix, windows))]
     pub(crate) fn widget_host(&self) -> Option<Arc<Host>> {
         self.host.clone()
@@ -2991,6 +3005,22 @@ impl Extensions {
             })?;
         }
         Ok(trusted)
+    }
+
+    /// What a session here would load, for `typo extension`: the host's report of each
+    /// file's registrations and errors, and every load error.
+    pub(crate) fn inspect(resources: &Resources, args: &Args) -> Result<(Value, Vec<String>), Error> {
+        let (host, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        let report = match host {
+            Some(host) => host.request(
+                object! {op:"report_extensions", registrations:true},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?,
+            None => object! {extensions:[],errors:[]},
+        };
+        let errors = all["errors"].members().filter_map(Value::as_str).map(str::to_owned).collect();
+        Ok((report, errors))
     }
 
     pub fn help(resources: &Resources, args: &Args) -> Result<String, Error> {

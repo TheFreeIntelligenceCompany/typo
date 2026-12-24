@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New `typo extension new NAME` writes a working starter extension with a tool, a slash command and a tool-call check.
+- New `typo extension list` and `typo extension check` show what each extension registers, or why it fails to load. `/extensions` shows the same for a running session.
+- Extensions are now documented in docs/EXTENSIONS.md and `typo guide extensions`, with examples in examples/extensions/.
+
 ## 0.1.30
 
 - The agent can no longer read the old oauth.json or oauth.json.migrated sign-in files.

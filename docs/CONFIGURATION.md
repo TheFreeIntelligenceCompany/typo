@@ -395,6 +395,10 @@ Output is shortened and has vault values replaced by their names. `--no-skills` 
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
 - **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`. In the main session a `tools` list limits every tool call, including calls made in a batch and calls made from Code Mode scripts or extension tools.
 
+## Extensions
+
+JavaScript and TypeScript files in `~/.typo/agent/extensions/` and in a trusted project's `.pi/extensions/` load at start. `extensions` in either `settings.json` adds more files or folders, `-e PATH` adds one for a run and `-ne` skips all but those. `typo extension new|list|check` creates, lists and tests them, and `/extensions` shows what a session loaded. See [EXTENSIONS.md](EXTENSIONS.md) for load order, trust, the API and troubleshooting.
+
 ## Hot-Reload & Self-Extending Harness
 
 Configure hot-reload permissions in `settings.json` (or `/settings`):

@@ -245,6 +245,17 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 
 **1**–**7** or **←** **→** change the section, **↑** **↓** move, **Enter** opens, and **Esc** goes back to the chat. The keys that work on the selected row are at the bottom. The mouse works too: click a tab, a row or a key, and scroll with the wheel. When Typo or an agent asks for approval while the panel is open, the question waits and the top right says so; press **A** to answer it. Changes to MCP servers or permissions made during a turn apply when it ends. `/panel mcp` opens a section directly.
 
+### Write an extension
+
+An extension adds tools, slash commands and checks on tool calls. It needs Node.js 24 or newer.
+
+```sh
+typo extension new hello
+typo extension check hello
+```
+
+Start `typo` and type `/hello-hello`. [EXTENSIONS.md](EXTENSIONS.md) walks through the rest.
+
 ## 7. Use External Official Harnesses & Multi-Model Reviews
 
 Typo can orchestrate locally installed official CLIs—**Claude Code**, **OpenAI Codex**, **OpenCode**, **Gemini CLI** (recommended with `GEMINI_API_KEY` / Vertex AI), and custom ACP agents—directly as subagents, bridged over Typo's authenticated Tree Bus (`typo mcp bus-bridge`) so different models collaborate and critique each other's work:

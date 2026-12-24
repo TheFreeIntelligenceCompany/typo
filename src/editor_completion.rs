@@ -185,6 +185,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("exit", "Exit typo"),
     ("context", "Show how full the conversation is"),
     ("skills", "Browse your skills"),
+    ("extensions", "List loaded extensions and what they add"),
     ("cost", "Alias for /usage"),
     ("price", "Alias for /usage"),
     ("shortcuts", "Alias for /hotkeys"),

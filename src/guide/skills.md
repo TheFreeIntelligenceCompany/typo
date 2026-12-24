@@ -1,4 +1,4 @@
-# Skills, prompts, agents and extensions
+# Skills, prompts and agents
 
 Skills are folders of instructions the agent loads when a task matches.
 
@@ -49,7 +49,7 @@ All frontmatter keys except `name` and `description` are optional (`mode: read_o
 
 Other resources:
 - Prompt templates: Markdown files in `prompts/` become `/name` commands.
-- Extensions: JavaScript or TypeScript in `extensions/` (needs Node.js 24 or newer). Load one for a run with `-e PATH`.
+- Extensions: JavaScript or TypeScript in `extensions/`. See `typo guide extensions`.
 - Packages: `typo install <source>` adds shared resources.
 
 Skills, prompts, agents, extensions and themes reload with `/reload`.

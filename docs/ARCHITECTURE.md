@@ -62,6 +62,8 @@ Before every provider request, `tool_history::repair` rewrites anything a provid
 
 ## Current Extension Boundary (Context for Future Rust Extensions)
 
+To write an extension, see [EXTENSIONS.md](EXTENSIONS.md).
+
 Today, Typo embeds ~46k lines of JavaScript (`src/extensions/` + `vendor/pi-*` + `vendor/typebox` + `vendor/quickjs-wasi`) compressed into the binary by `build.rs` purely to maintain Pi 1.0.0 JS/TS extension and Code Mode compatibility:
 
 - **When no extensions or Code Mode are loaded** (`-ne` or empty `extensions/`), Node.js is **never spawned** — Typo runs 100% natively in Rust.

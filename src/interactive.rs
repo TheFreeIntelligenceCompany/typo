@@ -2330,6 +2330,9 @@ fn command(
             let msg = workflow_command(agent, arg, &sink.cancel);
             emit_notice(fullscreen, printable(&msg));
         }
+        "/extensions" if arg.trim().is_empty() => {
+            emit_notice(fullscreen, crate::extension_command::session_list(agent)?);
+        }
         "/hooks" if arg.trim().is_empty() => {
             let hooks = &agent.prompt_resources.hooks;
             let lines = hooks.describe();
@@ -4207,6 +4210,7 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "peers"
             | "fast"
             | "hooks"
+            | "extensions"
             | "clear"
             | "changelog"
             | "hotkeys"
@@ -4386,6 +4390,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/mcp", "Add, remove and check MCP servers");
     row(&mut out, "/reload", "Reload settings, skills and context files");
     row(&mut out, "/hooks", "List configured hooks");
+    row(&mut out, "/extensions", "List loaded extensions");
     row(&mut out, "/hotkeys", "Show keyboard shortcuts");
     row(&mut out, "/changelog", "Show release notes");
     row(&mut out, "/bug", "Report a bug");
@@ -6133,6 +6138,7 @@ pub fn run(
                                 | "hotkeys"
                                 | "reload"
                                 | "hooks"
+                                | "extensions"
                                 | "reload-app"
                                 | "hot-reload"
                                 | "reexec"

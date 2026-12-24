@@ -15,10 +15,19 @@ const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
 let reportExtensions = [];
 let reportExtensionErrors = [];
-function rememberExtensionError(path,error) {
+function rememberExtensionError(path,error,line=errorLine(path,error)) {
     const message=String(error instanceof Error ? error.message : error);
     if (reportExtensionErrors.length >= 100) reportExtensionErrors.shift();
-    reportExtensionErrors.push({path,error:message});
+    reportExtensionErrors.push({path,error:message,...(line && {line})});
+}
+// The first line of the extension's own file that the error's stack names.
+function errorLine(path,error) {
+    const stack = String(error?.stack ?? "");
+    for (const name of [pathToFileURL(path).href,path]) {
+        const at = stack.indexOf(name + ":");
+        const line = at < 0 ? 0 : parseInt(stack.slice(at + name.length + 1),10);
+        if (line > 0) return line;
+    }
 }
 const toolSources = new Map();
 const toolRenderState = new Map();
@@ -3184,7 +3193,7 @@ async function initialize(request) {
                 for (const name of localServers.keys()) mcpServers.delete(name);
                 const message = err instanceof Error ? err.message : String(err);
                 const detail = err instanceof InvalidExtensionFactoryError ? message : "Failed to load extension: " + message;
-                registration = {error:`Failed to load extension "${path}": ${detail}`};
+                registration = {error:`Failed to load extension "${path}": ${detail}`,line:errorLine(path,err)};
             }
             loadedFactories.set(path, registration);
             write(JSON.stringify({loading:null}) + "\n");
@@ -3192,7 +3201,7 @@ async function initialize(request) {
         if (registration.error) {
             activeExtensions.delete(path);
             errors.push(registration.error);
-            rememberExtensionError(path,registration.error);
+            rememberExtensionError(path,registration.error,registration.line);
             continue;
         }
         reportExtensions.push(sourceInfo);

@@ -169,11 +169,25 @@ cargo run --locked --example rust_subagents
 
 ---
 
+## Extensions
+
+Add your own tools, slash commands and checks in TypeScript or JavaScript. The API is Pi 1.0.0's, and Node.js 24 or newer runs them.
+
+```sh
+typo extension new hello     # a working starter
+typo extension check hello   # what it registers, or why it fails
+```
+
+See [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
+
+---
+
 ## Documentation
 
 | Guide | What It Covers |
 |---|---|
 | [Getting Started](docs/GETTING_STARTED.md) | Installing, authenticating providers (`/login` & API keys), interactive shortcuts, slash commands, and sessions |
+| [Extensions](docs/EXTENSIONS.md) | Write your own tools, slash commands and tool-call checks in TypeScript: `typo extension new NAME`, the full API, recipes and troubleshooting |
 | [Configuration Reference](docs/CONFIGURATION.md) | `TYPO_AGENT_DIR` (`~/.typo/agent`), `settings.json`, `models.json`, `mcp.json`, `keybindings.json`, project trust, context files, prompts, and skills |
 | [RPC & Embedding Guide](docs/RPC_AND_EMBEDDING.md) | Driving Typo programmatically via `--mode rpc` and `--mode json` for automation and cloud sandboxes |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Rust module layout, tool scheduler, session tree, provider transports, and the current JS extension boundary |

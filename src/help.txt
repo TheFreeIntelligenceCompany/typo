@@ -19,6 +19,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo workflow --help
        typo classify --help
        typo harnesses [list|check] [--json]
+       typo extension [new|list|check] --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
 
@@ -60,6 +61,7 @@ Terminal media and FreePi commands
   /disconnect                 Remove that key
   /context                    Show how full the conversation is
   /skills                     Browse your skills
+  /extensions                 List loaded extensions and what they add
   /mcp add <name> <command or URL>  Add an MCP server and connect it
   /mcp remove <name>          Remove an MCP server
   exit, quit, :q, bye         Leave, like /quit
@@ -210,6 +212,8 @@ Examples
   typo guide secrets
   typo mcp serve --read-only
   typo harnesses list --json
+  typo extension new my-tool
+  typo extension check my-tool
   typo classify --list --json
   typo --continue -p 'What changed?'
 

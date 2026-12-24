@@ -771,16 +771,10 @@ fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (
 }
 
 impl ChildLaunchSpec {
-    /// Named as its row is: the given name, else the role.
+    /// The one name people see: the given name or title, else `Agent N`.
     fn shown_name(&self) -> String {
-        let who = format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id));
-        if !self.handle.starts_with("sa-") && self.handle.replace('-', " ") != who.to_lowercase() {
-            format!("{who} · {}", self.handle.replace('-', " "))
-        } else if !self.role.starts_with("sa-") && !self.role.starts_with("agent") {
-            format!("{who} · {}", self.role)
-        } else {
-            who
-        }
+        crate::interactive::tasks::agent_name(&self.id, &self.handle, &self.role)
+            .unwrap_or_else(|| format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id)))
     }
 }
 

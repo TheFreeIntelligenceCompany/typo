@@ -491,7 +491,9 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
         false,
     );
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+    // `Helper A` beside `helper-a` is a second name, not a role.
+    let plain = |text: &str| text.to_lowercase().replace(['-', '_'], " ");
+    let label = if !role.is_empty() && plain(&role) != plain(&handle) {
         format!("{handle} · {role}")
     } else {
         handle
@@ -522,22 +524,29 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
-/// The panel's name for an agent, else its role, else the kind of agent.
+/// The name the agent was given, else `Agent N`.
 fn agent_name(id: &str, handle: &str, title: &str, kind: &str) -> String {
-    let clean = |text: &str| super::strip_ansi_and_controls(text, false);
     // A single agent's handle repeats its kind when nothing else was asked for.
     let handle = if handle == kind { "" } else { handle };
-    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| {
-        let shared = [title, kind].into_iter().find(|name| !name.is_empty() && !name.starts_with("sa-"));
-        clean(shared.unwrap_or("agent"))
+    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| match id.strip_prefix("sa-") {
+        Some(number) => format!("Agent {}", super::strip_ansi_and_controls(number, false)),
+        None => "Agent".to_owned(),
     })
+}
+
+/// `sa-1` in a call reads as `Agent 1`; a name stays as it is.
+fn called(target: &str) -> String {
+    match target.strip_prefix("sa-") {
+        Some(number) => format!("Agent {number}"),
+        None => target.to_owned(),
+    }
 }
 
 /// `3 · sleeper 1`, with the panel's number for the agent when it has one.
 fn numbered(id: &str, name: &str) -> String {
     match id.strip_prefix("sa-") {
-        Some(number) => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
-        None => name.to_owned(),
+        Some(number) if name != format!("Agent {number}") => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
+        _ => name.to_owned(),
     }
 }
 
@@ -923,7 +932,7 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|s| super::strip_ansi_and_controls(s, false));
+                .map(|s| called(&super::strip_ansi_and_controls(s, false)));
             let label = match (action, target.as_deref()) {
                 ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
                 ("abort", None) => " ● Stop all agents".to_owned(),
@@ -937,10 +946,10 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             ))
         }
         "send_message" => {
-            let to = super::strip_ansi_and_controls(
+            let to = called(&super::strip_ansi_and_controls(
                 args["to"].as_str().unwrap_or("peer"),
                 false,
-            );
+            ));
             let topic = super::strip_ansi_and_controls(
                 args["topic"].as_str().unwrap_or(""),
                 false,
@@ -3552,27 +3561,6 @@ mod tests {
     }
 
     #[test]
-    fn a_result_never_lands_under_another_call() {
-        for fullscreen in [false, true] {
-            let mut live = Live::default();
-            let mut out = Vec::new();
-            for event in [
-                object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
-                object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
-                object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
-            ] {
-                live.render(&event, fullscreen, false, &Display::default(), &mut out).unwrap();
-            }
-            let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
-            let result = shown.find("Successfully wrote").unwrap();
-            let header = shown[..result].rfind('●').unwrap();
-            assert!(shown[header..result].contains("a.txt · result"), "{shown}");
-            // The preview belongs to the call, not to its result.
-            assert_eq!(shown.matches("     x").count(), 1, "{shown}");
-        }
-    }
-
-    #[test]
     fn a_denied_write_says_so_on_its_header() {
         let start = object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"b.txt",content:"x"}};
         let other = object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}};
@@ -3592,6 +3580,27 @@ mod tests {
                 assert_eq!(screen.matches("     x").count(), 1, "{screen}");
                 assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
             }
+        }
+    }
+
+    #[test]
+    fn a_result_never_lands_under_another_call() {
+        for fullscreen in [false, true] {
+            let mut live = Live::default();
+            let mut out = Vec::new();
+            for event in [
+                object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
+                object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
+                object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
+            ] {
+                live.render(&event, fullscreen, false, &Display::default(), &mut out).unwrap();
+            }
+            let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
+            let result = shown.find("Successfully wrote").unwrap();
+            let header = shown[..result].rfind('●').unwrap();
+            assert!(shown[header..result].contains("a.txt · result"), "{shown}");
+            // The preview belongs to the call, not to its result.
+            assert_eq!(shown.matches("     x").count(), 1, "{shown}");
         }
     }
 
@@ -3865,7 +3874,7 @@ mod renderer_text_tests {
             {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
         ]};
         let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
-        assert!(card.contains("✓ 1 · worker · 0:06 · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
+        assert!(card.contains("✓ Agent 1 · 0:06 · alpha") && card.contains("✗ Agent 2 · boom"), "{card}");
         assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
@@ -3982,8 +3991,8 @@ mod renderer_text_tests {
         )
         .expect("wait_subagent result");
         assert!(rendered.contains("2 done"), "{rendered:?}");
-        assert!(rendered.contains("1 · snake game · 1:26"), "{rendered:?}");
-        assert!(rendered.contains("2 · memory game · 1:12"), "{rendered:?}");
+        assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
+        assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
         assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
         assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");

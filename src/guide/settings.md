@@ -21,6 +21,7 @@ Common keys:
 - `defaultProjectTrust`: how untrusted project folders are treated.
 - `enableSkillCommands`: type `/skill:name` to run a skill.
 - `maxSubagentDepth`: how deeply subagents may start subagents.
+- `maxSubagents`: how many subagents a session runs at the same time (6). `maxSubagentsTotal`: how many it may start in all (24). Each takes about 25 MB of memory; the provider's request limit is usually reached first.
 - `shellPath`, `shellCommandPrefix`, `shellToolTimeoutSeconds`, `httpProxy`: how commands and requests run.
 - `idleCompaction` defaults to true globally. In the terminal, **Idle compaction** saves a local Markdown work log in the agent folder under `handoffs/` and shortens large idle contexts before a known cache expiry. It requires **Auto-compact**.
 - `freeModeAtStartup` defaults to true globally. **Free Mode at startup** allows automatic FreePi selection when no personal default is set. Explicit models and restored sessions take priority. Use `/free` to switch a live session.

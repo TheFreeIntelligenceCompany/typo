@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Run many more subagents.** `maxSubagents` and `maxSubagentsTotal` in `settings.json` raise the limits of 6 at once and 24 in all. Subagents told to slow down by the provider now wait their turn, up to 8 tries, instead of failing together.
 - **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
 - **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
 - **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.

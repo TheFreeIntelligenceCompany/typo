@@ -1360,8 +1360,11 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         super::emit_notice(
             agent.settings.fullscreen,
             format!(
-                "Removed the {} key.{}",
-                printable(name),
+                "Removed {}.{}",
+                match keys {
+                    2.. => format!("all {keys} {} keys", printable(name)),
+                    _ => format!("the {} key", printable(name)),
+                },
                 if catalog::env_name(id).is_some_and(|name| std::env::var(name).is_ok_and(|key| !key.is_empty())) {
                     " Your environment still has one, so it stays connected."
                 } else {

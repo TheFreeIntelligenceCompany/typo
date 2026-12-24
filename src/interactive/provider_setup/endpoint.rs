@@ -14,6 +14,7 @@ const ANTHROPIC: &str = "anthropic-messages";
 const GOOGLE: &str = "google-generative-ai";
 const BAD_ENDPOINT: &str = "That is not an address or a provider Typo knows. Try https://api.example.com/v1.";
 const BAD_KEY: &str = "Enter a valid API key value.";
+const NAMED_KEY: &str = "Paste the key itself, not the name of a variable.";
 const BUILTINS: &[(&str, &str, &str)] = &[
     ("anthropic", "https://api.anthropic.com", ANTHROPIC),
     (
@@ -366,6 +367,9 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
         value = value[7..].trim();
     }
     let value = unquote(value).ok_or_else(|| BAD_KEY.to_owned())?.trim();
+    if value.strip_prefix('$').is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_{}".contains(&b))) {
+        return Err(NAMED_KEY.into());
+    }
     if value.is_empty()
         || value
             .chars()

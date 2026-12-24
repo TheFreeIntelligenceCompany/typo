@@ -11145,6 +11145,10 @@ impl Agent {
                 self.settings.retry.in_line = crate::request_line::applies(&conn);
                 let another_key = crate::request_line::another_key(&conn, &error, refused_keys + 1);
                 refused_keys += usize::from(another_key);
+                if another_key && sink.mode() == "tui" {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+                    sink.notice(&crate::interactive::notice_text(&markdown, "Trying your next key for this provider."))?;
+                }
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()

@@ -1255,6 +1255,8 @@ struct SavedProvider {
     has_key: bool,
     /// Keys saved in auth.json: the main one and the extra ones.
     keys: usize,
+    /// Those of them that requests can use.
+    usable: usize,
     /// Typo saved something for it; otherwise an environment variable connects it.
     stored: bool,
     /// Signed in with an account instead of a key.
@@ -1288,6 +1290,7 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
     }
     let environment: Vec<&str> = ids[known..].to_vec();
     let count = |id: &str| crate::connection::key_count(&auth[id]);
+    let usable = |id: &str| count(id).min(1 + crate::connection::extra_keys(&auth[id]).len());
     let mut saved: Vec<_> = ids
         .into_iter()
         .map(|id| SavedProvider {
@@ -1298,6 +1301,7 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     .unwrap_or_else(|| crate::provider_names::display_name(id)),
             ),
             keys: count(id),
+            usable: usable(id),
             status: {
                 let unchecked = auth[id]["unchecked"] == true;
                 let keyless = disk["providers"][id]["apiKey"] == "local" && !auth[id].is_object();
@@ -1318,7 +1322,7 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                         names => format!("needs {}, which is not set", names.join(", ")),
                     },
                 };
-                match count(id) {
+                match usable(id) {
                     keys @ 2.. => format!("{status} · {keys} keys"),
                     _ => status,
                 }
@@ -1391,7 +1395,10 @@ fn provider_menu(
         Some(address) => format!("{}\n{}", provider.name, super::printable(address)),
         None => provider.name.clone(),
     };
-    let title = match provider.keys {
+    let title = match provider.usable {
+        _ if provider.has_key && !provider.stored => {
+            format!("{title}\nIts key comes from your environment. Save one here to use several keys.")
+        }
         keys @ 2.. => format!("{title}\n{keys} keys share the work."),
         _ => title,
     };

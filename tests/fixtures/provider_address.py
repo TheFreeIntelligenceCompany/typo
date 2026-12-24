@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Add a provider")
         send(f"127.0.0.1:{port}\r")
         expect(b"That is a web page")
-        assert b"Paste your key" not in output, "asked for a key before trying the address"
+        assert b"Typo tries the key first" not in output, "asked for a key before trying the address"
         send("\x1b")
         expect(b"Add a provider")
         send("\x1b")

@@ -952,7 +952,16 @@ fn agent_esc(
 static PINNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 pub(crate) fn pin_notice(text: &str) {
-    PINNED.lock().unwrap().push(crate::width::normalize_terminal_text(text).into_owned());
+    let mut pinned = PINNED.lock().unwrap();
+    // A newer notice of the same kind takes the place of the last one.
+    let kind = |line: &str| line.split(' ').next().map(str::to_owned);
+    pinned.retain(|old| kind(old) != kind(text));
+    pinned.push(crate::width::normalize_terminal_text(text).into_owned());
+}
+
+/// The screen now shows another conversation or another point in it.
+pub(crate) fn unpin_notices() {
+    PINNED.lock().unwrap().clear();
 }
 
 pub struct Editor {
@@ -3523,7 +3532,7 @@ impl Editor {
                         host.editor_event("", None)?;
                     }
                     if !before.is_empty() {
-                        PINNED.lock().unwrap().clear();
+                        unpin_notices();
                     }
                     self.finish_prompt(&frame, &before)?;
                     self.add_history(&before);

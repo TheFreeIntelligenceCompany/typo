@@ -377,14 +377,14 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     }
                     continue;
                 };
-                let changed = (agent.permissions.mode != mode).then_some(mode);
                 agent.permissions.mode = mode;
                 let options = session_config_options(&agent);
                 drop(agent);
                 if !is_notification {
                     let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                 }
-                emit_settings_updates(&out, sid, changed, options);
+                // Asked for by name, so it is confirmed even when it was already set.
+                emit_settings_updates(&out, sid, Some(mode), options);
             }
             "session/set_config_option" => {
                 let sid = params["sessionId"].as_str().unwrap_or("");
@@ -1128,10 +1128,10 @@ fn session_config_options(agent: &Agent) -> Value {
             "type": "select",
             currentValue: agent.permissions.mode.as_str(),
             options: [
-                { value: "unrestricted", name: "Unrestricted" },
-                { value: "ask", name: "Ask" },
-                { value: "auto", name: "Auto (System-1)" },
-                { value: "read-only", name: "Read-Only" }
+                { value: "unrestricted", name: PermissionMode::Unrestricted.name() },
+                { value: "ask", name: PermissionMode::Ask.name() },
+                { value: "auto", name: PermissionMode::Auto.name() },
+                { value: "read-only", name: PermissionMode::ReadOnly.name() }
             ]
         },
         object! {
@@ -1174,10 +1174,10 @@ fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
         }
     }
     let available_modes = array![
-        object! { id: "unrestricted", name: "Unrestricted", description: "Allow all tools except explicit deny rules" },
-        object! { id: "ask", name: "Ask", description: "Allow read-only tools; request permission for writes and shell" },
-        object! { id: "auto", name: "Auto (System-1)", description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
-        object! { id: "read-only", name: "Read-Only", description: "Block all mutating and shell tools" }
+        object! { id: "unrestricted", name: PermissionMode::Unrestricted.name(), description: "Allow all tools except explicit deny rules" },
+        object! { id: "ask", name: PermissionMode::Ask.name(), description: "Allow read-only tools; request permission for writes and shell" },
+        object! { id: "auto", name: PermissionMode::Auto.name(), description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
+        object! { id: "read-only", name: PermissionMode::ReadOnly.name(), description: "Block all mutating and shell tools" }
     ];
     object! {
         sessionId: session_id,

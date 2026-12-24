@@ -283,6 +283,11 @@ fn same_server(a: &str, b: &str) -> bool {
     a == b || matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a.has_host() && a.origin() == b.origin())
 }
 
+/// The key typed for an address, unless `base` is now another server.
+fn key_typed_for(base: &str, typed: Option<(String, String)>) -> Option<String> {
+    typed.filter(|(at, _)| same_server(base, at)).map(|(_, key)| key)
+}
+
 /// Whether a `models.json` provider sets headers: its own, a model's or an override's.
 fn has_headers(provider: &json::JsonValue) -> bool {
     std::iter::once(provider)
@@ -638,7 +643,7 @@ fn choose(
             add(if has_key { "Change the key" } else { "Add a key" }, Key);
         }
         if !page {
-            add("Provider options", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     }
     if !unlisted {
@@ -654,7 +659,7 @@ fn choose(
             None => add("Choose later", Save),
         }
         if action == Action::Add {
-            add("Provider options", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     } else if action != Action::Models {
         add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
@@ -768,8 +773,9 @@ fn attempt(
     let mut again = false;
     let mut prompted = false;
     let mut required = false;
-    // The key field was opened from the list of choices: Esc goes back there.
-    let mut from_list: Option<String> = None;
+    // The key field was opened from the list of choices: Esc goes back there, with the key
+    // that was typed for this address. It never goes to another server.
+    let mut from_list: Option<(String, String)> = None;
     let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
@@ -842,7 +848,7 @@ fn attempt(
         if ask {
             match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
-                    if let Some(before) = from_list.take() {
+                    if let Some(before) = key_typed_for(&ep.base, from_list.take()) {
                         (raw, ask) = (before, false);
                         issue.clear();
                         continue;
@@ -958,7 +964,7 @@ fn attempt(
             }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
-                from_list = Some(std::mem::take(&mut raw));
+                from_list = Some((ep.base.clone(), std::mem::take(&mut raw)));
                 ask = true;
                 probing = false;
                 continue;
@@ -1102,6 +1108,9 @@ mod spelling_tests {
     #[test]
     fn a_typed_key_stays_only_with_its_server() {
         assert!(super::same_server("https://api.acme.com/v1", "https://api.acme.com"));
+        let typed = || Some(("https://api.acme.com/v1".to_owned(), "key".to_owned()));
+        assert_eq!(super::key_typed_for("https://api.acme.com", typed()).as_deref(), Some("key"));
+        assert_eq!(super::key_typed_for("https://api.other.com/v1", typed()), None);
         for other in ["http://api.acme.com/v1", "https://api.acme.com:8443/v1", "https://acme.com/v1", "acme"] {
             assert!(!super::same_server("https://api.acme.com/v1", other), "{other}");
         }

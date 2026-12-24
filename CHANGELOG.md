@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Each permission mode has one name:** Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
+- **Each permission mode has one name,** also in editors: Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
 - **Key hints use the same words everywhere:** Enter says choose, open, next, save or the action; Esc says back, cancel, close or deny; the order is arrows, Enter, other keys, Esc. Panel key letters are capitals.
 - **The current item is marked with a check mark** in the Permissions list of `/panel` too.
 - **Provider setup names the provider in every title,** and `Provider options` has one name and one key, `Tab options`.

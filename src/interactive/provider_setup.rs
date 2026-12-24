@@ -1339,7 +1339,7 @@ fn provider_menu(
         choices.push((if !provider.stored || !provider.has_key { "Add a key" } else { "Replace the key" }, Do::Key));
     }
     if provider.own_address {
-        choices.push(("Provider options", Do::Edit));
+        choices.push(("Provider options: name, address, format", Do::Edit));
     }
     if provider.stored {
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));

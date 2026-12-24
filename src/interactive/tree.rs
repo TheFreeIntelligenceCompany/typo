@@ -937,6 +937,7 @@ fn navigate(
     if !agent.settings.fullscreen {
         super::show_history(agent, false);
     }
+    crate::editor::unpin_notices();
     super::emit_notice(agent.settings.fullscreen, "Navigated to selected point");
     Ok(true)
 }

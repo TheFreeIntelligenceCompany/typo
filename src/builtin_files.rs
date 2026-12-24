@@ -102,7 +102,7 @@ pub(crate) fn starts_build(tool: &str, arguments: &json::JsonValue) -> bool {
             path.extension().is_some_and(|x| x == "md" || x == "txt")
                 // The word itself: EXPLANATION.md and airplane.txt are the user's files.
                 && path.file_stem().is_some_and(|name| {
-                    name.to_string_lossy().split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("plan"))
+                    name.to_string_lossy().split(|c: char| !c.is_alphanumeric()).any(|word| ["plan", "plans"].iter().any(|plan| word.eq_ignore_ascii_case(plan)))
                 })
         })
 }
@@ -251,7 +251,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("typo-builtin-tutorial-{}", std::process::id()));
         let built = super::sync(&dir).expect("written");
         let text = std::fs::read_to_string(&built.tutorial_agent).unwrap();
-        let guide = dir.join("builtin/skills/typo/guide");
+        let guide = dir.join("builtin").join("skills/typo/guide");
         assert!(text.contains(&format!("In `{}`", guide.display())), "{text}");
         let named: Vec<_> = text.split('`').filter(|word| word.ends_with(".md")).collect();
         assert!(named.len() > 5, "{named:?}");
@@ -402,7 +402,7 @@ mod typed_plan_tests {
         assert_eq!(early(&[&start, &change, &edit]).as_deref(), Some("p1"));
         assert!(super::starts_build("write", &json::object! {path: "/x/planner/src/plan.rs"}));
         for (path, builds) in [
-            ("docs/PLAN.md", false), ("my-plan.md", false), ("plan_v2.txt", false),
+            ("docs/PLAN.md", false), ("my-plan.md", false), ("plan_v2.txt", false), ("PLANS.md", false),
             ("EXPLANATION.md", true), ("airplane.txt", true), ("planets.md", true), ("plan/notes.md", true),
         ] {
             assert_eq!(super::starts_build("write", &json::object! {path: path}), builds, "{path}");

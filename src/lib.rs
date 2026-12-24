@@ -715,6 +715,12 @@ fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Re
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
 pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     let arguments = arguments.into_iter().collect::<Vec<_>>();
+    #[cfg(unix)]
+    if let [name, rest @ ..] = arguments.as_slice()
+        && name == timp_proxy::WATCHER
+    {
+        return timp_proxy::run_watcher(rest);
+    }
     process_env::configure(&arguments);
     if arguments.first().is_none_or(|arg| arg != "auth") {
         packages::cleanup_on_startup();

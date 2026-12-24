@@ -1,7 +1,8 @@
 //! Runs `timp up` for the TIMP provider: one port and one random token for each start.
 //!
-//! The proxy lives as long as Typo. A small watcher process stops it when Typo ends, however
-//! Typo ends. Another Typo on this computer uses the same proxy while it runs.
+//! Every Typo that uses the proxy shares a lock on its users file. The system releases that lock
+//! when a Typo ends, however it ends. A small watcher process stops the proxy when nobody holds the
+//! lock any more, so the proxy can outlive the Typo that started it.
 
 use crate::{
     Error,
@@ -11,13 +12,13 @@ use crate::{
 };
 use json::{JsonValue as Value, object};
 use std::{
-    io::{BufRead, Read},
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
         Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -37,17 +38,17 @@ pub(crate) struct Endpoint {
 
 struct Own {
     child: Child,
-    /// Stops `child` when its standard input closes, which happens when Typo ends.
-    watcher: Option<Child>,
     endpoint: Endpoint,
+    /// The shared lock on the users file.
+    _users: File,
 }
 
 enum State {
     Idle,
     /// Started by this process.
     Own(Own),
-    /// Started by another Typo.
-    Shared(Endpoint),
+    /// Started by another Typo. `_users` is as in [`Own`].
+    Shared { endpoint: Endpoint, _users: File },
     /// Started by the user, on the default port and with the user's token.
     External,
 }
@@ -75,7 +76,7 @@ pub(crate) fn problem() -> Option<String> {
 /// The proxy to ask about status and proofs, without starting one.
 pub(crate) fn current() -> Endpoint {
     if let Ok(state) = STATE.try_lock()
-        && let State::Own(Own { endpoint, .. }) | State::Shared(endpoint) = &*state
+        && let State::Own(Own { endpoint, .. }) | State::Shared { endpoint, .. } = &*state
     {
         return endpoint.clone();
     }
@@ -124,7 +125,7 @@ fn ensure_locked(
             }
         }
         // Its process number alone proves nothing: a crashed proxy keeps it until its Typo looks.
-        State::Shared(endpoint) if accepts(&endpoint.url, &endpoint.token) => return Ok(endpoint.clone()),
+        State::Shared { endpoint, .. } if accepts(&endpoint.url, &endpoint.token) => return Ok(endpoint.clone()),
         _ => {}
     }
     if token != timp::DEFAULT_API_KEY {
@@ -137,9 +138,7 @@ fn ensure_locked(
             return Err(format!("{FINAL}the proxy that you started at {} does not answer any more. Start it again.", timp::DEFAULT_PROXY_URL).into());
         }
     }
-    if let State::Own(own) = std::mem::replace(&mut **state, State::Idle) {
-        own.stop();
-    }
+    **state = State::Idle;
     let dir = wallet_dir()?;
     let key = dir.join("wallet.key");
     let has_key = key.is_file();
@@ -155,38 +154,51 @@ fn ensure_locked(
         pause(cancel)?;
     };
     let settings = settings(&dir);
+    // Hold the lock before asking the proxy, so that it cannot stop between the answer and its use.
+    // While a watcher stops a proxy, this waits.
+    let users_path = dir.join(format!("timp-proxy-{}.users", &settings[..16]));
+    let users = loop {
+        if let Some(users) = crate::fsutil::lock_shared(&users_path)? {
+            break users;
+        }
+        pause(cancel)?;
+    };
     if let Some(endpoint) = recorded(&dir, &settings)
         && accepts(&endpoint.url, &endpoint.token)
     {
-        **state = State::Shared(endpoint.clone());
+        **state = State::Shared { endpoint: endpoint.clone(), _users: users };
         return Ok(endpoint);
     }
-    let own = start(&dir, has_key.then_some(key.as_path()), &settings, cancel)?;
+    let own = start(&dir, has_key.then_some(key.as_path()), &settings, users, &users_path, cancel)?;
     let endpoint = own.endpoint.clone();
     **state = State::Own(own);
     Ok(endpoint)
 }
 
-/// Stop the proxy if this process started it.
+/// Stop using the proxy. Its watcher stops it if nobody else uses it.
 pub(crate) fn stop() {
-    // A start in progress holds the lock. Its watcher ends it together with Typo.
+    // A start in progress holds the mutex. The end of Typo releases its lock.
     let Ok(mut state) = STATE.try_lock() else { return };
-    if let State::Own(own) = std::mem::replace(&mut *state, State::Idle) {
+    let last = std::mem::replace(&mut *state, State::Idle);
+    if cfg!(not(unix))
+        && let State::Own(own) = last
+    {
         own.stop();
     }
 }
 
 impl Own {
+    /// Stop a proxy that nobody uses.
     fn stop(mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            // Its process number may already belong to another program.
-            if let Some(mut watcher) = self.watcher.take() {
-                let _ = watcher.kill();
-                let _ = watcher.wait();
-            }
-        } else if let Some(mut watcher) = self.watcher.take() {
-            drop(watcher.stdin.take());
-        } else {
+        #[cfg(unix)]
+        if let Some(pid) = i32::try_from(self.child.id()).ok().and_then(rustix::process::Pid::from_raw)
+            && matches!(self.child.try_wait(), Ok(None))
+        {
+            // If it does not end by itself, the watcher ends it.
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
+        }
+        #[cfg(not(unix))]
+        {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -265,7 +277,14 @@ fn find_timp() -> Option<PathBuf> {
         .find(|path| path.is_absolute() && path.is_file())
 }
 
-fn start(dir: &Path, key: Option<&Path>, settings: &str, cancel: &Cancellation) -> Result<Own, Error> {
+fn start(
+    dir: &Path,
+    key: Option<&Path>,
+    settings: &str,
+    users: File,
+    users_path: &Path,
+    cancel: &Cancellation,
+) -> Result<Own, Error> {
     let program = find_timp().ok_or_else(|| format!(
         "{FINAL}the `timp` program is not installed. Install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol, or set TIMP_PYTHON to the Python that has it."
     ))?;
@@ -277,6 +296,12 @@ fn start(dir: &Path, key: Option<&Path>, settings: &str, cancel: &Cancellation) 
     let token = random_token()?;
     let token_file = dir.join("timp-proxy.token");
     crate::fsutil::write_private(&token_file, token.as_bytes())?;
+    // The proxy can live longer than this Typo, so it writes to a file and not to a pipe.
+    let log_path = dir.join(format!("timp-proxy-{}.log", std::process::id()));
+    crate::fsutil::write_private(&log_path, b"")?;
+    let log = std::fs::OpenOptions::new().append(true).open(&log_path)?;
+    let mut output = File::open(&log_path)?;
+    let _ = std::fs::remove_file(&log_path);
     let mut command = crate::process_env::command(&program);
     // Port 0 lets the system choose a free port.
     command.args(["up", "--host", "127.0.0.1", "--port", "0", "--bearer-token-file"]).arg(&token_file);
@@ -297,43 +322,37 @@ fn start(dir: &Path, key: Option<&Path>, settings: &str, cancel: &Cancellation) 
         // No web page may use a proxy that Typo starts.
         .env_remove("TIMP_PROXY_ALLOW_ORIGIN")
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(log.try_clone()?)
+        .stderr(log);
     // Ctrl+C in the terminal must not end the proxy before the answer that it pays for.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn().map_err(|e| format!("{FINAL}could not start {}: {e}", program.display()))?;
-    let (ready, port) = mpsc::channel();
-    let stdout = child.stdout.take().ok_or("Missing timp output")?;
-    let stderr = child.stderr.take().ok_or("Missing timp output")?;
-    std::thread::spawn(move || {
-        // Read to the end, or the proxy would block on a full pipe.
-        for line in std::io::BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
-            if let Some(url) = String::from_utf8_lossy(&line).trim().strip_prefix("export OPENAI_BASE_URL=") {
-                let _ = ready.send(url.to_owned());
-            }
-        }
-    });
-    let errors = std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut stderr = stderr;
-        let _ = (&mut stderr).take(16 * 1024).read_to_end(&mut kept);
-        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
-        kept
-    });
-    let mut own = Own {
-        watcher: watch(child.id())?,
-        child,
-        endpoint: Endpoint { url: String::new(), token },
-    };
+    let child = command.spawn().map_err(|e| format!("{FINAL}could not start {}: {e}", program.display()))?;
+    // The process number of the group that the watcher stops.
+    let pid = child.id();
+    let mut own = Own { child, endpoint: Endpoint { url: String::new(), token }, _users: users };
+    #[cfg(unix)]
+    if let Err(error) = watch(pid, users_path) {
+        own.stop();
+        return Err(error);
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, users_path);
+    let mut text = Vec::new();
     let deadline = Instant::now() + START_LIMIT;
     let failed = loop {
-        if let Ok(url) = port.try_recv() {
-            own.endpoint.url = url;
+        let ended = own.child.try_wait()?;
+        output.read_to_end(&mut text)?;
+        let line = String::from_utf8_lossy(&text);
+        // Only a complete line has the complete address.
+        let url = line.split_inclusive('\n').filter(|line| line.ends_with('\n'))
+            .find_map(|line| line.trim().strip_prefix("export OPENAI_BASE_URL="));
+        if let Some(url) = url {
+            own.endpoint.url = url.to_owned();
             break None;
         }
-        if let Some(status) = own.child.try_wait()? {
-            break Some(status);
+        if ended.is_some() {
+            break ended;
         }
         if cancel.aborted() || Instant::now() >= deadline {
             own.stop();
@@ -346,9 +365,7 @@ fn start(dir: &Path, key: Option<&Path>, settings: &str, cancel: &Cancellation) 
         std::thread::sleep(POLL);
     };
     if let Some(status) = failed {
-        own.stop();
-        let errors = errors.join().unwrap_or_default();
-        return Err(format!("{FINAL}{}", start_error(&String::from_utf8_lossy(&errors), status.code())).into());
+        return Err(format!("{FINAL}{}", start_error(&String::from_utf8_lossy(&text), status.code())).into());
     }
     let port = own.endpoint.url.strip_suffix("/v1").and_then(|url| url.rsplit(':').next())
         .and_then(|port| port.parse::<u16>().ok()).filter(|port| *port != 0);
@@ -372,32 +389,53 @@ fn start_error(stderr: &str, code: Option<i32>) -> String {
     format!("`timp up` did not start: {}", last.strip_prefix("error: ").unwrap_or(&last))
 }
 
-/// Start the process that stops the proxy when Typo ends, also when Typo is killed.
+/// First argument of the process that [`watch`] starts.
 #[cfg(unix)]
-fn watch(pid: u32) -> Result<Option<Child>, Error> {
-    const SCRIPT: &str = r#"read -r _
-kill -s TERM -- "-$1" 2>/dev/null
-n=0
-while [ "$n" -lt 50 ] && kill -s 0 -- "-$1" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
-kill -s KILL -- "-$1" 2>/dev/null"#;
-    let mut command = crate::process_env::command("/bin/sh");
-    command.args(["-c", SCRIPT, "sh", &pid.to_string()])
-        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+pub(crate) const WATCHER: &str = "__timp-proxy-watcher";
+
+/// Start the process that stops the proxy `pid` when nobody uses it any more.
+#[cfg(unix)]
+fn watch(pid: u32, users: &Path) -> Result<(), Error> {
+    let mut command = crate::process_env::command(std::env::current_exe()?);
+    command.arg(WATCHER).arg(pid.to_string()).arg(users)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    match command.spawn() {
-        Ok(child) => Ok(Some(child)),
-        Err(error) => {
-            if let Some(pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
-            Err(error.into())
-        }
-    }
+    let mut watcher = command.spawn()?;
+    // Collect it when it ends before this Typo, which happens after a crash of the proxy.
+    let _ = std::thread::Builder::new().name("timp-watcher".into()).spawn(move || watcher.wait());
+    Ok(())
 }
 
-#[cfg(not(unix))]
-fn watch(_pid: u32) -> Result<Option<Child>, Error> {
-    Ok(None)
+/// Wait until nobody holds the users file, then stop the proxy. Ends earlier if the proxy ends.
+#[cfg(unix)]
+pub(crate) fn run_watcher(args: &[String]) -> std::process::ExitCode {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    let [pid, users] = args else { return std::process::ExitCode::FAILURE };
+    let Some(pid) = pid.parse().ok().filter(|pid| *pid > 1).and_then(Pid::from_raw) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let runs = || test_kill_process_group(pid).is_ok();
+    // Kept until the proxy is gone, so that a new Typo does not begin to use it.
+    let _lock = loop {
+        if !runs() {
+            return std::process::ExitCode::SUCCESS;
+        }
+        match crate::fsutil::lock(Path::new(users), false) {
+            Ok(Some(lock)) => break Some(lock),
+            Ok(None) => std::thread::sleep(Duration::from_millis(500)),
+            // Without the file nobody can tell who uses the proxy.
+            Err(_) => break None,
+        }
+    };
+    let _ = kill_process_group(pid, Signal::TERM);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runs() && Instant::now() < deadline {
+        std::thread::sleep(POLL);
+    }
+    if runs() {
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+    std::process::ExitCode::SUCCESS
 }
 
 /// Read the balance in the background. The footer shows it when it arrives.

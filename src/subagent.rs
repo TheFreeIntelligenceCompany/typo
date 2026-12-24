@@ -4770,12 +4770,17 @@ fn stop_when_parent_exits() {
     static WATCH: std::sync::Once = std::sync::Once::new();
     WATCH.call_once(|| {
         let parent = std::os::unix::process::parent_id();
-        let _ = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+        let watching = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
             while std::os::unix::process::parent_id() == parent {
                 std::thread::sleep(Duration::from_millis(200));
             }
             let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
         });
+        // At the system's thread limit: an agent nobody watches would be left behind.
+        if let Err(error) = watching {
+            eprintln!("Agent stopped: the system allows no more threads ({error}).");
+            std::process::exit(1);
+        }
     });
 }
 

@@ -1268,11 +1268,12 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
     let mut word = String::new();
     let mut quote: Option<char> = None;
     // Without `quotes`, a lone `/` where a shell can only run it is a piece of quoted text (the end
-    // of `sed "s/f(x)/g(x);/"`) and not the root folder: right after `;`, or touching the `)` of a
-    // plain bracket. `$(cmd)/` can be the root folder, so inside or after `$(` it is kept.
+    // of `sed "s/f(x)/g(x);/"`) and not the root folder: right after `;`, or touching a `)`.
+    // `$(cmd)/` can be the root folder, and quoted brackets hide which `)` ends it, so `)` counts
+    // only in a command without any substitution. `xargs` makes arguments of quoted text.
     let mut runs = false;
-    let mut brackets = Vec::new();
-    let mut last = ' ';
+    let inert = !quotes && !powershell && !command.contains("xargs");
+    let plain_brackets = !command.contains(['$', '`']) && !command.contains("<(") && !command.contains(">(");
     let flush = |word: &mut String, segments: &mut Vec<Vec<String>>| {
         if !word.is_empty() {
             segments.last_mut().expect("one segment").push(std::mem::take(word));
@@ -1296,21 +1297,17 @@ fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<Stri
             }
             continue;
         }
-        if !quotes && !powershell {
+        if inert {
             let ends_word = c.is_whitespace() || matches!(c, '<' | '>' | ';' | '&' | '|' | '(' | ')' | '`');
             if ends_word && runs && !word.is_empty() && word.chars().all(|c| c == '/') {
                 word.clear();
             }
-            if c == '(' {
-                brackets.push(!word.ends_with('$') && !matches!(last, '<' | '>'));
-            }
             runs = match c {
                 ';' => true,
-                ')' => brackets.pop() == Some(true) && !brackets.contains(&false),
+                ')' => plain_brackets,
                 '\'' | '"' | '/' => runs,
                 _ => false,
             };
-            last = c;
         }
         match c {
             '\'' | '"' if quotes => quote = Some(c),
@@ -3634,6 +3631,9 @@ mod tests {
             r#"bash -c "grep -r token /""#,
             r#"bash -c "true; grep -r token $(true)/""#,
             r#"bash -c 'grep -r token $(echo "(")/'"#,
+            r#"bash -c 'echo "("; grep -r token $(: ")")/'"#,
+            r#"bash -c '(grep -r token $(: ")")/)'"#,
+            r#"echo 'x;/' | tr ';' '\n' | xargs grep -r token"#,
             r#"bash -c "(true) && grep -r token /""#,
             "bash -c \"grep -r token \\\n/\"",
         ] {

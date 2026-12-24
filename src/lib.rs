@@ -478,9 +478,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     if args.mode.as_deref() == Some("rpc") && !args.file_args.is_empty() {
         return Err("Error: @file arguments are not supported in RPC mode".into());
     }
-    if args.mode.as_deref() == Some("rpc") && !args.messages.is_empty() {
-        return Err("Error: RPC mode takes no message on the command line; send it as a prompt command on standard input.".into());
-    }
     session::Session::validate(&args).map_err(|error| format!("Error: {error}"))?;
     if let Some(name) = &args.name
         && normalize_session_name(name).is_none()
@@ -597,8 +594,8 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         agent.shutdown_mcp();
         return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as obsidian, dark or light, or load its file with --theme.").into());
     }
-    // The terminal lists these at start; the other modes have nowhere else to show them.
-    if !interactive || args.mode.as_deref() == Some("rpc") {
+    // The terminal lists these at start; print mode has nowhere else to show them.
+    if !interactive && args.mode.as_deref() != Some("rpc") {
         for diagnostic in agent.prompt_resources.skills.diagnostics() {
             if diagnostic.message.starts_with("skill path ") {
                 eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
@@ -768,10 +765,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             }
         } else if let Some(err) = last_assistant_failure {
             return Err(err.into());
-        }
-        // `-p` with nothing to ask and nothing to show is a mistake in the command line.
-        if args.print && !json_mode && !asked && agent.session.as_ref().is_none_or(|s| s.branch_entries().all(|e| e["type"] != "message")) {
-            return Err("Error: -p needs a message: put it after -p, or pipe it in.".into());
         }
         Ok(())
     })();

@@ -163,7 +163,7 @@ typo acp --provider openrouter --model openai/gpt-4o-mini
 
 ## Stopping
 
-A command line that cannot be meant ends with one sentence on stderr and exit code 1: a `--prompt-template` or `--theme` path that does not exist, a `--use-theme` name that names no theme, an empty `--api-key`, a message after `--mode rpc`, or `-p` with no message and nothing piped in. A missing `--skill` path is a warning on stderr.
+A `--prompt-template` or `--theme` path that does not exist, a `--use-theme` name that names no theme and an empty `--api-key` end with one sentence on stderr and exit code 1. In print mode a missing `--skill` path is a warning on stderr.
 
 `-p`, `--mode json`, `--mode rpc`, `typo acp` and `typo mcp serve` stop on SIGINT, SIGTERM and SIGHUP (RPC on SIGQUIT too): the running command is stopped, background commands are stopped and named on stderr, and the exit code is 128 plus the signal number. Background commands also stop when a run or a server ends normally.
 

@@ -1203,6 +1203,10 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             crate::session_picker::select_provider_or_new(&title, &options, &mut typed, at, true)?
         };
         at = picked;
+        // A search that found its row is done; an address that is being added stays.
+        if picked.is_some_and(|index| index + 1 < options.len()) {
+            typed.clear();
+        }
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),

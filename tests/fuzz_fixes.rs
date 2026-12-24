@@ -85,8 +85,6 @@ fn command_line_values_are_not_accepted_without_a_word() {
         (&["--prompt-template", "nope", "-p", "hi"][..], "--prompt-template path does not exist: nope"),
         (&["--theme", "nope.json", "-p", "hi"][..], "--theme path does not exist: nope.json"),
         (&["--use-theme", "nope", "-p", "hi"][..], "No theme \"nope\""),
-        (&["--mode", "rpc", "hello"][..], "RPC mode takes no message"),
-        (&["-p"][..], "-p needs a message"),
     ] {
         let (output, said) = keyed(args);
         assert_eq!(output.status.code(), Some(1), "{args:?} {said}");

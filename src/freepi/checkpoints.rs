@@ -628,8 +628,9 @@ pub(crate) fn unavailable(cwd: &Path) -> Option<String> {
         Some(_) => {}
         None => {
             let home = crate::path_input::home_dir().and_then(|home| home.canonicalize().ok());
-            if home.is_some_and(|home| home.starts_with(&cwd)) {
-                return Some("Undo is not available in your home folder or above it. Start Typo in a project folder.".into());
+            // On Windows the top of a second drive is not above the home folder.
+            if cwd.parent().is_none() || home.is_some_and(|home| home.starts_with(&cwd)) {
+                return Some("Undo is not available in your home folder, above it, or at the top of a disk. Start Typo in a project folder.".into());
             }
         }
     }

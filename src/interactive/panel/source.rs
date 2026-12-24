@@ -17,6 +17,9 @@ pub(crate) struct Skill {
     pub group: &'static str,
 }
 
+/// The one Cost line for everything the chat's own model did not spend.
+pub(crate) const AGENTS: &str = "agents, tools and summaries";
+
 #[derive(Clone, Default)]
 pub(crate) struct Cost {
     pub total: f64,
@@ -27,10 +30,20 @@ pub(crate) struct Cost {
 impl Cost {
     pub(crate) fn of(entries: &[json::JsonValue]) -> Self {
         let report = crate::usage::Report::from_entries(entries, |_, _| 0.0);
-        let models: Vec<_> = report.models.into_iter().map(|m| {
-            let name = if m.name == "Tools/summaries" { "agents and summaries".to_owned() } else { m.name };
-            (name, m.tokens, m.cost)
-        }).collect();
+        let mut models: Vec<(String, u64, f64)> = Vec::new();
+        // What agents spent is recorded in two places; a person reads one line.
+        let mut agents = (AGENTS.to_owned(), 0, 0.0);
+        for m in report.models {
+            if matches!(m.name.as_str(), "Tools/summaries" | "typo/subagents") {
+                agents.1 += m.tokens;
+                agents.2 += m.cost;
+            } else {
+                models.push((m.name, m.tokens, m.cost));
+            }
+        }
+        if agents.1 > 0 || agents.2 > 0.0 {
+            models.push(agents);
+        }
         Self { total: models.iter().map(|m| m.2).sum(), models }
     }
 }

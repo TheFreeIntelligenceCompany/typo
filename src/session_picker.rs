@@ -322,7 +322,7 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
 pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Keys typed while an approval was open. The editor takes them back before it reads more.
 static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
-const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text is kept.";
+const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text comes back after you answer.";
 const EARLY_NOTE: &str = "This question just opened. Press Enter again to choose.";
 
 pub(crate) fn take_kept_keys() -> Vec<u8> {

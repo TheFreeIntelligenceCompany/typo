@@ -258,6 +258,8 @@ pub struct Agent {
     session_hot_exec_approved: bool,
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
+    /// The assistant message whose change the user allowed while a `/plan` was waiting.
+    build_approved: Option<Value>,
     freepi_recovery: crate::freepi::recovery::Recovery,
     guides: hosted_skills::State,
     second_task_hint: crate::freepi::second_task_hint::SecondTaskHint,
@@ -1467,6 +1469,7 @@ impl Agent {
             session_hot_reload_approved: false,
             session_hot_exec_approved: false,
             interactive_prompt_available: false,
+            build_approved: None,
             freepi_recovery: Default::default(),
             guides: Default::default(),
             second_task_hint: crate::freepi::second_task_hint::SecondTaskHint::new(
@@ -6817,10 +6820,19 @@ impl Agent {
                 PolicyAction::AllowNormal => {}
             }
         }
+        // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
+        let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
+            .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
+            .flatten()
+            // One yes covers the other changes of the same step.
+            .filter(|step| self.build_approved.as_ref() != Some(step));
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
             _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default() },
+            _ if build_step.is_some() => PolicyVerdict::Ask {
+                reason: "You asked for a plan first. Allowing this starts the build.".to_owned(),
+            },
             (_, Some(Permission::Allow)) => return Ok(None),
             (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
             (other, _) => other,
@@ -6873,6 +6885,9 @@ impl Agent {
                 "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."
             )));
         };
+        if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
+            self.build_approved = build_step;
+        }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),

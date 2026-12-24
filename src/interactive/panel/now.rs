@@ -166,16 +166,21 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         },
         ("permissions", _) => vec![plain("What Typo may do without asking you first.")],
         ("cost", _) => {
-            let mut lines: Vec<Line> = src
-                .cost
-                .models
-                .iter()
-                .map(|(name, tokens, cost)| plain(format!("{}  {name}  {} tokens", dollars(*cost), crate::usage::format_tokens(*tokens))))
-                .collect();
+            let mut models = src.cost.models.clone();
             let agents = agents_cost(ctx);
             if agents > 0.0 {
-                lines.push(plain(format!("{}  other agent work", dollars(agents))));
+                match models.iter_mut().find(|m| m.0 == super::source::AGENTS) {
+                    Some(line) => line.2 += agents,
+                    None => models.push((super::source::AGENTS.to_owned(), 0, agents)),
+                }
             }
+            let mut lines: Vec<Line> = models
+                .iter()
+                .map(|(name, tokens, cost)| {
+                    let tokens = if *tokens > 0 { format!("  {} tokens", crate::usage::format_tokens(*tokens)) } else { String::new() };
+                    plain(format!("{}  {name}{tokens}", dollars(*cost)))
+                })
+                .collect();
             if lines.is_empty() {
                 lines.push(dim("Nothing spent yet."));
             }

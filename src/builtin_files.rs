@@ -37,9 +37,16 @@ pub(crate) fn go_ahead(text: &str) -> bool {
 /// and since then nobody said to build and no file was changed. Plan mode is an instruction
 /// to the model, so this is read from the conversation and nothing else is stored.
 pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> bool {
+    // A change the user denied did not start the build.
+    let mut denied = Vec::new();
     for message in newest_first.map(|entry| &entry["message"]) {
         let content = &message["content"];
-        if message["role"] == "user" {
+        if message["role"] == "toolResult" {
+            let text = content.as_str().or_else(|| content[0]["text"].as_str()).unwrap_or("");
+            if text.starts_with("The user denied this ") {
+                denied.push(&message["toolCallId"]);
+            }
+        } else if message["role"] == "user" {
             let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()));
             let Some(text) = text else { continue };
             if typed_plan(text).is_some_and(|typed| typed != "/plan") {
@@ -51,15 +58,29 @@ pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValu
         } else if message["role"] == "assistant"
             && content.members().any(|part| {
                 part["type"] == "toolCall"
-                    && matches!(part["name"].as_str(), Some("edit" | "write"))
-                    // The one file planning may write is the plan itself.
-                    && !part["arguments"]["path"].as_str().is_some_and(|path| path.to_lowercase().contains("plan"))
+                    && !denied.contains(&&part["id"])
+                    && starts_build(part["name"].as_str().unwrap_or(""), &part["arguments"])
             })
         {
             return false;
         }
     }
     false
+}
+
+/// Whether the call changes the project, which planning does not do. The one file planning may
+/// write is the plan itself.
+// ponytail: shell commands and agents are not covered; they also explore. Ask for those too if a model builds with them.
+pub(crate) fn starts_build(tool: &str, arguments: &json::JsonValue) -> bool {
+    matches!(tool, "edit" | "write")
+        && !arguments["path"].as_str().is_some_and(|path| path.to_lowercase().contains("plan"))
+}
+
+/// The assistant message a call belongs to, when nobody has said to build yet: this call would
+/// start the build, so the user is asked first.
+pub(crate) fn builds_too_early<'a>(mut newest_first: impl Iterator<Item = &'a json::JsonValue>) -> Option<&'a json::JsonValue> {
+    let step = newest_first.find(|entry| entry["message"]["role"] == "assistant")?;
+    planning(newest_first).then_some(&step["id"])
 }
 
 /// Program text, not secrets: readable by others, writable only by the owner.
@@ -317,6 +338,15 @@ mod typed_plan_tests {
         assert!(!on(&[&start, &user("Build it.")]));
         assert!(!on(&[&start, &call("edit", "src/lib.rs")]));
         assert!(!on(&[&user("hello")]));
+        // A change the user denied leaves the plan waiting.
+        let edit = json::object! {id: "e2", message: {role: "assistant", content: [{type: "toolCall", id: "c1", name: "edit", arguments: {path: "src/lib.rs"}}]}};
+        let no = json::object! {message: {role: "toolResult", toolCallId: "c1", content: [{type: "text", text: "The user denied this `edit` call, so it did not run."}]}};
+        assert!(on(&[&start, &edit, &no]));
+        // The call that would start the build is asked about, unless the user said to build.
+        let early = |oldest_first: &[&json::JsonValue]| super::builds_too_early(oldest_first.iter().rev().copied()).map(json::JsonValue::to_string);
+        assert_eq!(early(&[&start, &change, &edit]).as_deref(), Some("e2"));
+        assert_eq!(early(&[&start, &user("build it"), &edit]), None);
+        assert_eq!(early(&[&start, &edit, &user("and a test"), &edit]), None);
         assert!(!go_ahead("go away") && !go_ahead("build itself") && go_ahead("go ahead, please"));
     }
 

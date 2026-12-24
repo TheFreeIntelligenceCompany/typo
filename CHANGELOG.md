@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.32
+
 - Claude now works in Typo on your Claude subscription. Install Claude Code, run `claude auth login` and choose a Claude Code model in `/model` (or `--model claude-code/opus`). Typo's prompt, tools, permissions, agents and `/undo` work as with any other model. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself.
 
 ## 0.1.31

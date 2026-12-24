@@ -6286,6 +6286,7 @@ pub fn run(
             if let Err(error) = remember_mode(&mut agent) {
                 emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
             }
+            freepi::tell_checkpoint(&agent, fullscreen);
             freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
             // review. Do not open a selector over the resumed editor.

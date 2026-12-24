@@ -6199,6 +6199,10 @@ impl Agent {
         self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
     }
 
+    pub(crate) fn has_extensions(&self) -> bool {
+        self.extensions.has_host()
+    }
+
     /// Add tools to the list the model gets from its next request.
     fn declare_tools(&mut self, added: &[Value]) -> Result<(), Error> {
         let mut next = self.definitions.clone();
@@ -11445,6 +11449,9 @@ impl Agent {
                         function["arguments"] = args.dump().into();
                     }
                 }
+            }
+            if !reply["tool_calls"].is_empty() {
+                crate::freepi::checkpoints::settle();
             }
             let parallel = self.parallel_tool_batch(&reply["tool_calls"], &stop, sink, false)?;
             for (index, call) in reply["tool_calls"]

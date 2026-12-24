@@ -67,17 +67,53 @@ pub(crate) struct RestoreResult {
     pub removed: Vec<String>,
 }
 
+/// The checkpoint being made beside the request, and how the last one ended.
+static RUNNING: Mutex<Option<thread::JoinHandle<Result<(), String>>>> = Mutex::new(None);
+static ENDED: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+/// Start the next checkpoint beside the request, which takes longer to answer than this to finish.
+/// Whatever may change files calls `settle` first.
+pub(crate) fn begin(cwd: &Path, session_id: &str) {
+    settle();
+    let (cwd, session, at) = (cwd.to_owned(), session_id.to_owned(), now());
+    let task = thread::spawn(move || save(&cwd, &session, None, at).map(|_| ()).map_err(|error| error.to_string()));
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+}
+
+/// Wait until the checkpoint that `begin` started is made.
+pub(crate) fn settle() {
+    // Held while waiting: a second caller must not go on before the checkpoint is made.
+    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(task) = running.take() {
+        let ended = task.join().unwrap_or_else(|_| Err("Saving the files stopped unexpectedly.".into()));
+        *ENDED.lock().unwrap_or_else(|e| e.into_inner()) = Some(ended);
+    }
+}
+
+/// How the last checkpoint ended, once.
+pub(crate) fn take_ended() -> Option<Result<(), String>> {
+    ENDED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+#[cfg(test)]
 pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<Checkpoint>, Error> {
-    if seq == 0 {
+    save(cwd, session_id, Some(seq), now())
+}
+
+/// Save the files as checkpoint `seq`, or as the next one. `at` is its time in seconds:
+/// `/undo list` names a checkpoint by the first message sent from then on.
+fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Option<Checkpoint>, Error> {
+    if seq == Some(0) {
         return Err("Checkpoint sequence numbers start at one.".into());
     }
     let root = repo_root(cwd)?;
     let session = safe_session(session_id);
+    let existing = list(&root, &session)?;
+    let seq = seq.unwrap_or_else(|| existing.last().map_or(1, |last| last.seq.saturating_add(1)));
     let reference = format!("{PREFIX}/{session}/{seq:04}");
-    if resolve_ref(&root, &reference).is_ok() {
+    if existing.iter().any(|item| item.seq == seq) {
         return Err("Checkpoint sequence already exists.".into());
     }
-    let existing = list(&root, &session)?;
     if existing.is_empty() && private_dir(&root).is_some() {
         expire_private(&root);
     }
@@ -112,11 +148,11 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
     {
         // Nothing changed since: move its time to now, so /undo list names the request
         // about to run and not an earlier one that changed nothing.
-        let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;
+        let commit = make_commit(&root, &snapshot, "Typo turn checkpoint", at)?;
         update_ref(&root, &last.reference, &commit)?;
         return Ok(None);
     }
-    let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;
+    let commit = make_commit(&root, &snapshot, "Typo turn checkpoint", at)?;
     update_ref(&root, &reference, &commit)?;
     let excess = (existing.len() + 1).saturating_sub(MAX_PER_SESSION);
     for old in &existing[..excess] {
@@ -127,7 +163,7 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         commit_sha: commit,
         tree_sha: snapshot.tree_sha,
         reference,
-        created_at: now(),
+        created_at: at,
     }))
 }
 
@@ -562,7 +598,7 @@ pub(crate) fn restore(
     }
     // Saved only once nothing stands in the way: the newest such ref is what
     // `/undo back` restores, and a refused undo must not take that over.
-    let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo")?;
+    let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo", now())?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
         safe_session(session_id),
@@ -1385,7 +1421,7 @@ fn read_record(root: &Path, commit: &str) -> Result<Option<Record>, Error> {
     }))
 }
 
-fn make_commit(root: &Path, snapshot: &Snapshot, title: &str) -> Result<String, Error> {
+fn make_commit(root: &Path, snapshot: &Snapshot, title: &str, at: i64) -> Result<String, Error> {
     let head = resolve_head(root);
     let mut args = vec![
         "-c".into(),
@@ -1409,6 +1445,7 @@ fn make_commit(root: &Path, snapshot: &Snapshot, title: &str) -> Result<String, 
             "GIT_COMMITTER_EMAIL".into(),
             "checkpoints@typo.invalid".into(),
         ),
+        ("GIT_COMMITTER_DATE".into(), format!("@{at} +0000").into()),
     ];
     let paths = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
     let record = json::object! {

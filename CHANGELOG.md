@@ -22,6 +22,7 @@
 - When a `-p` or `--mode json` run ends while background agents still work, it says which ones it stopped, and the session remembers it.
 - A tool call whose arguments break off is no longer run. Some providers report such a reply as complete, and Typo then saved half a file or ran half a command and called it a success. The model is now told that nothing ran.
 - In `-p` runs and in agents, a model that starts a background command can read its output, wait for it and stop it.
+- Messages are sent sooner: Typo makes the checkpoint for `/undo` while the request is on its way, and finishes it before anything can change a file.
 - `/hotkeys` lists `Esc`.
 - In the regular (not full-screen) mode the `/compact` summary shows at once.
 - A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.

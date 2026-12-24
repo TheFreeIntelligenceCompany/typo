@@ -487,13 +487,26 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
         return;
     };
     let cwd = &agent.settings.shell.cwd;
-    let result = match folder_gone(agent) {
-        Some(gone) => Err(gone.into()),
-        None => checkpoints::list(cwd, session).and_then(|items| {
-            let seq = items.last().map_or(1, |last| last.seq.saturating_add(1));
-            checkpoints::capture(cwd, session, seq)
-        }),
-    };
+    if let Some(gone) = folder_gone(agent) {
+        return tell_skipped(agent, fullscreen, Err(gone));
+    }
+    checkpoints::begin(cwd, session);
+    // An extension may change files before the first tool runs.
+    if agent.has_extensions() {
+        checkpoints::settle();
+    }
+}
+
+/// After a turn: say when its checkpoint could not be made.
+pub(super) fn tell_checkpoint(agent: &Agent, fullscreen: bool) {
+    checkpoints::settle();
+    if let Some(ended) = checkpoints::take_ended() {
+        tell_skipped(agent, fullscreen, ended);
+    }
+}
+
+fn tell_skipped(agent: &Agent, fullscreen: bool, result: Result<(), String>) {
+    let cwd = &agent.settings.shell.cwd;
     // Say why once, not before every message, as in a project too large to save.
     let Ok(mut skipped) = SKIPPED.lock() else {
         return;
@@ -502,7 +515,7 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
         skipped.clear();
         return;
     };
-    let e = strip_ansi_and_controls(&e.to_string(), false);
+    let e = strip_ansi_and_controls(&e, false);
     let too_big = e.contains("limit") || e.contains("timed out");
     let said = if too_big && checkpoints::outside_git(cwd) {
         let why = if e.contains("file count") {
@@ -528,6 +541,7 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
 static SKIPPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
+    checkpoints::settle();
     // One message, not two: the note after a change stays quiet once /undo has answered.
     if missing_for_undo(agent).is_some() {
         SAID.store(true, std::sync::atomic::Ordering::SeqCst);

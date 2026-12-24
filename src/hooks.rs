@@ -214,6 +214,9 @@ impl Hooks {
 
     /// Run every matching command for the event and merge what they decided.
     pub(crate) fn run(&self, input: &Input) -> Outcome {
+        if self.has(input.event) {
+            crate::freepi::checkpoints::settle();
+        }
         let mut matching: Vec<&Entry> = Vec::new();
         for entry in self.entries.get(&input.event).into_iter().flatten() {
             let applies = match (&entry.matcher, input.target) {

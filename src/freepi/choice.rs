@@ -428,7 +428,7 @@ fn ask_free_text(question: &str, context: &str) -> Result<Option<String>, Error>
     }
     let enter = term.key_label(Key::Enter, "Enter").to_owned();
     let esc = term.key_label(Key::Cancel, "Esc").to_owned();
-    let hint = format!("{enter} send   {esc} skip");
+    let hint = format!("{enter} send   {esc} cancel");
     session_picker::line_input(&mut term, &head, "> ", &hint, "", true)
 }
 

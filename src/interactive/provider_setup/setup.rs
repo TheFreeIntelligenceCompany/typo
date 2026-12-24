@@ -535,7 +535,7 @@ fn key_prompt(
     } else if offline {
         "Paste your key. You are offline, so it is not checked."
     } else {
-        "Typo tries the key first. If that fails, you choose what to do."
+        "Typo checks the key first. If that fails, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")

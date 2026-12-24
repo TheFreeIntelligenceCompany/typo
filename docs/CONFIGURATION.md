@@ -170,7 +170,7 @@ There is no limit unless you set one. To set one, open `/settings` and choose **
 - **When it is checked:** before each model request and before an agent starts, never in the middle of an answer. One request can therefore go past the limit.
 - **At the limit** Typo asks. `Continue, and ask again after another $5.00` allows that much more; `Stop here` or `Esc` ends the turn, and the conversation stays usable. The next turn asks again, also one that a schedule or a finished agent starts.
 - **`-p` and `--mode json`** print the reason on stderr and exit with code 3, keeping the output already written. **RPC and ACP** end the turn with an error message; no question is asked.
-- **Agents** of Typo get the money that is left as their own limit and stop with `stopped at the spending limit`. Agents running side by side can each use that amount. External agents (Claude Code, Codex, ACP) cannot be limited while they run: Typo only refuses to start one once the limit is reached.
+- **Agents** of Typo get the money that is left as their own limit and stop with `stopped at the spending limit`. Agents running side by side share it: once they have spent it together, each stops before its next request. External agents (Claude Code, Codex, ACP) cannot be limited while they run: Typo only refuses to start one once the limit is reached.
 - **Summaries Typo starts itself** (automatic and idle compaction) wait while you are over the limit. `/compact` still works.
 - **Models the limit cannot apply to:** FreePi models, subscriptions, free models and models whose price Typo does not know. Typo says so once.
 

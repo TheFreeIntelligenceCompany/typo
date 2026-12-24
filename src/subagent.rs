@@ -2984,7 +2984,17 @@ impl SubagentManager {
             )
             .into());
         }
-        let prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        let mut prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        // A member of a group has its turn already; a single agent may just have taken the slot.
+        while group_member
+            && prev_active >= self.config.max_concurrent
+            && !cancel.aborted()
+            && !self.shutdown_flag.load(Ordering::Acquire)
+        {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(25));
+            prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        }
         if prev_active >= self.config.max_concurrent {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
@@ -4267,7 +4277,7 @@ impl SubagentManager {
 
         // Companion watchdog for timeout & cancellation reaping.
         let mut deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
-        // Waiting for the user does not use up the agent's time.
+        // Waiting for the user or for a free request slot does not use up the agent's time.
         let asking = Arc::new(AtomicBool::new(false));
         let wd_asking = asking.clone();
         let done_flag = Arc::new(AtomicBool::new(false));
@@ -4280,9 +4290,13 @@ impl SubagentManager {
             .name(format!("typo-sa-wd-{}", spec.id))
             .spawn(move || {
                 let mut last = Instant::now();
+                let (mut looked, mut in_line) = (last, false);
                 while !wd_done.load(Ordering::Relaxed) {
                     let now = Instant::now();
-                    if wd_asking.load(Ordering::Relaxed) {
+                    if now - looked > Duration::from_secs(1) {
+                        (looked, in_line) = (now, crate::request_line::waits(pid));
+                    }
+                    if in_line || wd_asking.load(Ordering::Relaxed) {
                         deadline += now - last;
                     }
                     last = now;
@@ -4322,6 +4336,7 @@ impl SubagentManager {
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mut turns_seen = 0usize;
         let mut ended = false;
+        let mut over_limit = false;
         let mut settled = false;
         let mut shells_ended: Vec<String> = Vec::new();
 
@@ -4527,6 +4542,15 @@ impl SubagentManager {
                         |r| r.usage.add_from_value(&usage),
                         on_update,
                     );
+                    // Agents side by side share what is left: together they may not go past it.
+                    if msg["stopReason"] == "toolUse" && self.spend_left().is_err() {
+                        over_limit = true;
+                        if let Ok(mut guard) = child_stdin.lock()
+                            && let Some(stdin) = guard.as_mut()
+                        {
+                            let _ = writeln!(stdin, r#"{{"type":"abort"}}"#).and_then(|()| stdin.flush());
+                        }
+                    }
                 }
                 Some("turn_end") => {
                     turns_seen += 1;
@@ -4594,6 +4618,9 @@ impl SubagentManager {
         }
         if timed_out.load(Ordering::Relaxed) {
             return Err(format!("Subagent timed out after {}s", spec.timeout_secs).into());
+        }
+        if over_limit {
+            return Err("Agent stopped at the spending limit.".into());
         }
         if let Some(err) = turn_error {
             return Err(err.into());

@@ -984,8 +984,9 @@ pub(crate) fn complete_warm(
     stream: &mut crate::stream::Stream,
     sink: &crate::events::Events,
 ) -> Result<(json::JsonValue, String), Error> {
+    let last = crate::request_line::last_used(connection);
     complete_inner(
-        connection,
+        last.as_ref().unwrap_or(connection),
         messages,
         definitions,
         options,

@@ -36,13 +36,18 @@ const LONGEST_GAP: u64 = 5 * SECOND;
 /// not that too many were running.
 const FAST: usize = 4;
 /// ponytail: a request made while an extension of the same process holds the only slot would wait
-/// for itself. It goes ahead after this long; track the owner if that ever matters.
+/// for itself. It goes ahead when no request started for this long; track the owner if that matters.
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 
+/// No credit left. Some providers send this as a 429 too, so it is looked for first.
+static NO_CREDIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)insufficient_quota|insufficient.{0,20}(?:credit|balance|funds)|credit balance is too low|out of budget|available balance|monthly usage limit").unwrap()
+});
 static SLOW_DOWN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)rate.?limit|too many requests|\b429\b").unwrap());
 static KEY_REFUSED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b40[12]\b|insufficient_quota|insufficient.{0,20}(?:credit|balance|funds)|quota exceeded|out of budget|available balance|monthly usage limit|(?:invalid|incorrect).{0,20}api.?key|invalid_api_key|authentication_error").unwrap()
+    // The number only where a status stands: errors also count tokens.
+    Regex::new(r"(?i)(?:^|status |http |error |\()40[12]\b|quota exceeded|(?:invalid|incorrect).{0,20}api.?key|invalid_api_key|authentication_error").unwrap()
 });
 
 /// What the end of a request says about the key it used.
@@ -57,10 +62,12 @@ enum Outcome {
 
 impl Outcome {
     fn of_error(error: &str) -> Self {
-        if KEY_REFUSED.is_match(error) {
+        if NO_CREDIT.is_match(error) {
             Self::KeyRefused
         } else if SLOW_DOWN.is_match(error) {
             Self::SlowDown
+        } else if KEY_REFUSED.is_match(error) {
+            Self::KeyRefused
         } else {
             Self::Other
         }
@@ -107,6 +114,15 @@ impl Lane {
             limit: self.limit, gap: self.gap, until: self.until, cut: self.cut, strikes: self.strikes,
             benched: self.benched, used: self.used, starts: self.starts.clone(), active: self.active.clone(),
         }
+    }
+
+    /// Times from before the clock was set back would hold requests up until it catches up.
+    fn no_later_than(&mut self, now: u64) {
+        self.until = self.until.min(now + LONGEST_PAUSE);
+        self.benched = self.benched.min(now + BENCH);
+        self.cut = self.cut.min(now);
+        self.used = self.used.min(now);
+        self.starts.retain(|at| *at <= now);
     }
 
     /// The limit in force, with the user's own.
@@ -248,7 +264,9 @@ impl Line {
             return Next::Go(key);
         }
         let soonest = free.map(|(_, at)| at.saturating_sub(now)).min();
-        Next::Wait(soonest.unwrap_or(100 + 10 * place as u64).clamp(20, 500), place)
+        // Those far back look less often, so that a long line does not keep the computer busy.
+        let turn = (100 + 10 * place as u64).min(2000);
+        Next::Wait(soonest.map_or(turn, |soonest| soonest.clamp(20, 500)), place)
     }
 
     fn all(&self) -> Vec<String> {
@@ -292,8 +310,10 @@ impl Store {
         let path = self.file("json");
         let now = crate::session::millis();
         // A state that cannot be read is started again: it holds nothing worth keeping.
-        let mut line = fs::read_to_string(&path).ok().and_then(|text| json::parse(&text).ok())
-            .map_or_else(Line::default, |value| Line::read(&value));
+        let before = fs::read_to_string(&path).unwrap_or_default();
+        let mut line = json::parse(&before).map_or_else(|_| Line::default(), |value| Line::read(&value));
+        line.swept = line.swept.min(now);
+        line.lanes.values_mut().for_each(|lane| lane.no_later_than(now));
         if now.saturating_sub(line.swept) > 2 * SECOND {
             line.swept = now;
             let gone: Vec<_> = line.all().into_iter().filter(|name| self.dead(name)).collect();
@@ -301,6 +321,9 @@ impl Store {
         }
         let result = change(&mut line, now);
         let text = line.write().dump();
+        if text == before {
+            return Ok(result);
+        }
         let new = self.file("new");
         {
             use std::io::Write;
@@ -383,25 +406,30 @@ impl Turn {
         let lead = std::env::var_os(crate::subagent::ENV_SUBAGENT_DEPTH).is_none();
         let last = LAST.lock().unwrap().get(&self.store.id).cloned();
         let since = Instant::now();
+        // The last start of any request, and when this one first saw it.
+        let mut moved = (0, since);
         let mut notice = None;
         loop {
             if cancel.aborted() {
                 return Ok(false);
             }
-            let next = self.store.change(|line, now| {
+            let (next, started) = self.store.change(|line, now| {
                 let next = line.ask(&self.name, lead, keys, last.as_deref(), cap, now);
                 if matches!(next, Next::Go(_)) {
                     self.started = now;
                 }
-                next
+                (next, keys.iter().map(|key| line.lanes[key].used).max().unwrap_or_default())
             })?;
+            if started != moved.0 {
+                moved = (started, Instant::now());
+            }
             match next {
                 Next::Go(key) => {
                     LAST.lock().unwrap().insert(self.store.id.clone(), key.clone());
                     self.key = Some(key);
                     return Ok(true);
                 }
-                Next::Wait(..) if since.elapsed() > LONGEST_WAIT => return Err("The line does not move".into()),
+                Next::Wait(..) if moved.1.elapsed() > LONGEST_WAIT => return Err("The line does not move".into()),
                 Next::Wait(delay, ahead) => {
                     if since.elapsed() > Duration::from_secs(1) {
                         notice.get_or_insert_with(crate::working_indicator::WaitingInLine::start).ahead(ahead);
@@ -468,12 +496,31 @@ pub(crate) fn applies(connection: &Connection) -> bool {
     line_of(connection).is_some()
 }
 
-/// After a key was refused or ran out of credit: is there another one to try?
-pub(crate) fn another_key(connection: &Connection, error: &str) -> bool {
+/// The connection with the key this process used last: the provider's prompt cache belongs to it.
+pub(crate) fn last_used(connection: &Connection) -> Option<Connection> {
+    let (store, keys) = line_of(connection).filter(|(_, keys)| keys.len() > 1)?;
+    let last = LAST.lock().unwrap().get(&store.id).cloned()?;
+    keys.into_iter().find(|(lane, _)| *lane == last)?.1.map(|key| connection.with_key(key))
+}
+
+/// Whether the process with this id has a request that waits for its turn.
+pub(crate) fn waits(pid: u32) -> bool {
+    let Ok(files) = crate::resources::agent_dir().and_then(|dir| Ok(fs::read_dir(dir.join("request-line"))?)) else {
+        return false;
+    };
+    let mine = format!("{pid}-");
+    files.flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|end| end == "json"))
+        .filter_map(|path| json::parse(&fs::read_to_string(path).ok()?).ok())
+        .any(|line| line["waiting"].members().any(|entry| entry["name"].as_str().is_some_and(|name| name.starts_with(&mine))))
+}
+
+/// After a key was refused or ran out of credit: is there another one to try? `tried` counts the
+/// refusals in this turn, so that it ends when the line could not remember them.
+pub(crate) fn another_key(connection: &Connection, error: &str, tried: usize) -> bool {
     if Outcome::of_error(error) != Outcome::KeyRefused {
         return false;
     }
-    let Some((store, keys)) = line_of(connection).filter(|(_, keys)| keys.len() > 1) else { return false };
+    let Some((store, keys)) = line_of(connection).filter(|(_, keys)| tried < keys.len()) else { return false };
     store.change(|line, now| keys.iter().any(|(lane, _)| line.lanes.get(lane).is_none_or(|lane| lane.benched <= now)))
         .unwrap_or(false)
 }
@@ -578,11 +625,24 @@ mod tests {
             ("Rate limit reached", Outcome::SlowDown),
             ("429 insufficient_quota", Outcome::KeyRefused),
             ("401 Incorrect API key provided", Outcome::KeyRefused),
+            ("429 Rate limit reached: Limit 30000, Used 29600, Requested 402", Outcome::SlowDown),
+            ("429 Quota exceeded for metric: requests per minute", Outcome::SlowDown),
+            ("400 Your credit balance is too low to access the Anthropic API", Outcome::KeyRefused),
+            ("400 maximum is 401 tokens", Outcome::Other),
             ("503 overloaded", Outcome::Other),
             ("request 14290 failed", Outcome::Other),
         ] {
             assert_eq!(Outcome::of_error(error), outcome, "{error}");
         }
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_hold_requests_up() {
+        let (mut line, k) = (Line::default(), keys(&["k"]));
+        assert!(go(&mut line, "a", &k, 90_000_000).is_some());
+        line.lanes.get_mut("k").unwrap().end("a", 90_000_000, Outcome::SlowDown, 90_000_000);
+        line.lanes.get_mut("k").unwrap().no_later_than(1_000_000);
+        assert!(go(&mut line, "b", &k, 1_000_000 + LONGEST_PAUSE).is_some());
     }
 
     #[test]

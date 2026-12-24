@@ -10687,6 +10687,7 @@ impl Agent {
             self.append_turn_input(input, sink, &mut new_messages)?;
         }
         let mut attempts = 0;
+        let mut refused_keys = 0;
         let mut overflow_attempted = false;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
@@ -11124,7 +11125,8 @@ impl Agent {
                 }
                 self.settings.retry.agents_running = self.subagents.running_agents() > 0;
                 self.settings.retry.in_line = crate::request_line::applies(&conn);
-                let another_key = crate::request_line::another_key(&conn, &error);
+                let another_key = crate::request_line::another_key(&conn, &error, refused_keys + 1);
+                refused_keys += usize::from(another_key);
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
@@ -11194,6 +11196,7 @@ impl Agent {
                 }
                 sink.emit(event)?;
                 attempts = 0;
+                refused_keys = 0;
             }
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {

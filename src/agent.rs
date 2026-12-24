@@ -1378,10 +1378,15 @@ impl Agent {
                     .max_subagent_depth
                     .or_else(|| resources.setting("maxSubagentDepth").as_u32())
                     .unwrap_or(crate::subagent::DEFAULT_MAX_DEPTH);
+                let count = |name: &str, default: usize| {
+                    resources.setting(name).as_usize().filter(|n| *n > 0).unwrap_or(default).min(crate::subagent::MOST_AGENTS)
+                };
                 crate::subagent::SubagentConfig {
                     enabled,
                     peer_bus_enabled,
                     max_depth,
+                    max_concurrent: count("maxSubagents", crate::subagent::DEFAULT_MAX_CONCURRENT),
+                    max_total_in_tree: count("maxSubagentsTotal", crate::subagent::DEFAULT_MAX_TOTAL_IN_TREE),
                     ..crate::subagent::SubagentConfig::default()
                 }
             }

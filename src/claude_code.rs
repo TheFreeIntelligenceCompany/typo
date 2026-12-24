@@ -141,10 +141,25 @@ fn remember(reply: &Value) {
         }
         kept
     }).collect();
-    let next = object! { models: models };
-    if !next["models"].is_empty() && cache(&dir) != next {
+    let known = cache(&dir);
+    let next = object! { models: merged(&known["models"], models) };
+    if !next["models"].is_empty() && known != next {
         let _ = crate::fsutil::write_private(&dir.join(CACHE), next.dump().as_bytes());
     }
+}
+
+/// The same Claude Code reports a short list on one start and a long one on the next. A model
+/// seen once stays, so that a saved choice does not disappear.
+// ponytail: a retired model stays listed until claude-code.json is deleted; Claude Code refuses it with its own message.
+fn merged(known: &Value, mut reported: Vec<Value>) -> Vec<Value> {
+    let has = |list: &[Value], m: &Value| list.iter().any(|other| other["value"] == m["value"]);
+    let known: Vec<Value> = known.members().cloned().collect();
+    if reported.iter().all(|m| has(&known, m)) {
+        return known;
+    }
+    let missing: Vec<Value> = known.into_iter().filter(|m| !has(&reported, m)).collect();
+    reported.extend(missing);
+    reported
 }
 
 /// Everything that decides which system prompt, built-in tools, settings and MCP servers Claude
@@ -818,6 +833,19 @@ impl Drop for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shorter_model_list_does_not_drop_a_model_seen_before() {
+        // Reported by two starts of Claude Code 2.1.358.
+        let list = |ids: &[&str]| ids.iter().map(|id| object! { value: *id }).collect::<Vec<_>>();
+        let ids = |list: Vec<Value>| list.iter().map(|m| m["value"].to_string()).collect::<Vec<_>>();
+        let long = ["default", "opus", "claude-fable-5-2", "sonnet", "haiku", "claude-opus-5-5"];
+        let short = ["default", "opus", "fable", "sonnet", "haiku"];
+        assert_eq!(ids(merged(&list(&long).into(), list(&short[..2]))), long);
+        assert_eq!(ids(merged(&list(&long).into(), list(&short))),
+            ["default", "opus", "fable", "sonnet", "haiku", "claude-fable-5-2", "claude-opus-5-5"]);
+        assert_eq!(ids(merged(&Value::Null, list(&short))), short);
+    }
 
     #[test]
     fn claude_is_listed_only_when_its_program_exists() {

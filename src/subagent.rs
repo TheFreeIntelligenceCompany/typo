@@ -5382,7 +5382,7 @@ mod tests {
         // What an agent still running has spent is no longer there to hand out.
         mgr.upsert_descendant_from_details(&object! {
             subagentId: "sa-1.1", status: "running",
-            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75 }.to_json(),
+            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75, timp_unknown: 0 }.to_json(),
         });
         assert_eq!(mgr.spend_left().unwrap(), Some(0.25));
         budget(Some(0.75));

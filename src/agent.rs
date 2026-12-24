@@ -288,6 +288,8 @@ pub struct Agent {
     pub(crate) permission_prompter: Option<PermissionPrompter>,
     /// The tool call being checked, which a permission request names.
     permission_call_id: Value,
+    /// What Ctrl+C in an approval stops: the whole reply, not only the call or script that asks.
+    reply_cancel: provider::Cancellation,
     /// See [`Agent::tell_unasked`].
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
@@ -1564,6 +1566,7 @@ impl Agent {
             },
             permission_prompter: None,
             permission_call_id: Value::Null,
+            reply_cancel: Default::default(),
             unasked_notice: Vec::new(),
             freehand,
         };
@@ -2442,15 +2445,37 @@ impl Agent {
 
     pub fn replace_session(
         &mut self,
-        next: Self,
+        mut next: Self,
         reason: &str,
         sink: &Events,
     ) -> Result<(), Error> {
         // The conversation being left keeps what its agents did and it has not read yet. Reopening
         // the same file has already read it, so nothing may be added there.
         let reopened = next.session.as_ref().map(|s| &s.path) == self.session.as_ref().map(|s| &s.path);
-        if !reopened
-            && let Some(entry) = self.subagents.stopped_at_close(None)
+        let unread = if reopened { None } else { self.subagents.stopped_at_close(None) };
+        // A copy of the conversation that includes an agent's launch needs its result too.
+        if reason == "fork"
+            && let Some(mut entry) = unread.clone()
+            && let Some(session) = next.session.as_mut()
+        {
+            let launched: Vec<String> = session.branch_entries().map(|entry| entry.dump()).collect();
+            let mut records = entry["data"]["records"].take();
+            records.members_mut().for_each(|record| {
+                let id = record["id"].dump();
+                if !launched.iter().any(|entry| entry.contains(&id)) {
+                    *record = Value::Null;
+                }
+            });
+            let kept: Vec<Value> = records.members().filter(|record| !record.is_null()).cloned().collect();
+            if !kept.is_empty() {
+                entry["data"]["records"] = kept.into();
+                next.subagents.restore_stopped(std::iter::once(&entry));
+                if let Err(error) = session.append_entry(entry) {
+                    eprintln!("Could not save which agents were stopped: {error}");
+                }
+            }
+        }
+        if let Some(entry) = unread
             && let Some(session) = self.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {
@@ -5873,7 +5898,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter(&self.permission_call_id, "saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, &sink.cancel, &self.reply_cancel)?)
                 } else {
                     None
                 }
@@ -6236,6 +6261,7 @@ impl Agent {
                     &choices,
                     2,
                     &|| cancel.aborted(),
+                    Some(&self.reply_cancel),
                 )? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {
@@ -6483,10 +6509,10 @@ impl Agent {
                     .unwrap()
                     .create(schedule, prompt, label, max_runs, now_ms)?;
                 format!(
-                    "Scheduled {} [{}] (next in {}s): {}",
+                    "Scheduled {} [{}] (next {}): {}",
                     job.id,
                     job.schedule_raw,
-                    job.next_fire_ms.saturating_sub(now_ms) / 1000,
+                    crate::automation::relative(job.next_fire_ms, now_ms),
                     job.prompt
                 )
             }
@@ -7235,7 +7261,7 @@ impl Agent {
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
             if !std::mem::replace(&mut self.refusal_told, true) {
@@ -10585,6 +10611,7 @@ impl Agent {
         sink: &mut Events,
         allow_follow: bool,
     ) -> Result<String, Error> {
+        self.reply_cancel = sink.cancel.clone();
         let providers = &self.prompt_resources.providers;
         if providers.has_virtual_models()
             && let (Some(session), Some(selected)) = (&mut self.session, &self.connection)

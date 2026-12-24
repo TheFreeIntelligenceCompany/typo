@@ -192,6 +192,15 @@ pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String
 
 thread_local! {
     static PENDING_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static IN_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The full screen is painted again when a command ends, which would wipe what an extension
+/// said while it ran.
+fn keep_command_notice(text: &str) {
+    if IN_COMMAND.get() {
+        emit_notice(true, strip_ansi_and_controls(text, true));
+    }
 }
 
 /// Emit a slash-command confirmation or warning notice.
@@ -2318,6 +2327,9 @@ fn command(
             for warning in &hooks.warnings {
                 text.push_str(&format!("\n{}", crate::canvas::warning(&printable(&format!("  ! {warning}")))));
             }
+            if !agent.prompt_resources.trusted {
+                text.push_str("\nThis folder is not trusted, so hooks of its own are not loaded. /trust changes that.");
+            }
             emit_notice(fullscreen, text);
         }
         "/agent" | "/mode" => {
@@ -2656,10 +2668,10 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "Loop {} scheduled [{}] (next in {}s): {}\nStop it in /panel > 4 Schedule > X.",
+                        "Loop {} scheduled [{}] (next {}): {}\nStop it in /panel > 4 Schedule > X.",
                         job.id,
                         job.schedule_raw,
-                        job.next_fire_ms.saturating_sub(now_ms) / 1000,
+                        crate::automation::relative(job.next_fire_ms, now_ms),
                         job.prompt
                     ),
                 );
@@ -3303,8 +3315,14 @@ pub(crate) fn notice_text(markdown: &markdown::Markdown, text: &str) -> String {
         .join("\n")
 }
 
-fn show_model_config_error(fullscreen: bool, asking: Option<&str>) -> Result<(), Error> {
+fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &crate::catalog::ProviderRegistrations) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
+    if let Ok(models) = crate::resources::config(&dir, "models.json") {
+        for note in providers.unknown_apis(&models) {
+            let note = crate::canvas::warning(&printable(&note));
+            if fullscreen { emit_notice(true, note) } else { eprintln!("{note}") }
+        }
+    }
     let settings_path = dir.join("settings.json");
     if let Some(msg) = asking {
         if fullscreen {
@@ -4196,8 +4214,9 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
 pub(crate) const HELP_MARK: &str = "\x1b]typo-help\x07";
 
 /// The `/help` notice laid out for the current width.
+/// Starts with a reset: styled rows own their text, also in a terminal without colours.
 pub(crate) fn help_notice() -> String {
-    format!("\n{}", notice_block(&slash_help_text()))
+    format!("\x1b[0m\n{}", notice_block(&slash_help_text()))
 }
 
 fn slash_help_text() -> String {
@@ -4835,7 +4854,7 @@ pub fn run(
             migrated_credentials.join(", ")
         );
     }
-    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref())?;
+    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers)?;
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope
@@ -6095,7 +6114,13 @@ pub fn run(
         }
         let mut ran_turn = false;
         #[cfg(any(unix, windows))]
-        let result = match agent.handle_prompt_command(&line, &mut sink) {
+        IN_COMMAND.set(true);
+        #[cfg(any(unix, windows))]
+        let handled = agent.handle_prompt_command(&line, &mut sink);
+        #[cfg(any(unix, windows))]
+        IN_COMMAND.set(false);
+        #[cfg(any(unix, windows))]
+        let result = match handled {
             // Local commands (e.g. /mcp, extension commands with custom UI) can open
             // selectors and clear the alternate screen; redraw fullscreen cleanly on return.
             Ok(true) => {

@@ -1288,7 +1288,10 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     _ if environment.contains(&id) => "key from your environment".into(),
                     _ if unchecked => "key saved, not checked".into(),
                     _ if auth[id].is_object() => "connected".into(),
-                    _ => "added, no key saved".into(),
+                    _ => match crate::catalog::unset_key_names(&disk["providers"][id]) {
+                        names if names.is_empty() => "added, no key saved".into(),
+                        names => format!("needs {}, which is not set", names.join(", ")),
+                    },
                 }
             },
             active: active == Some(id),

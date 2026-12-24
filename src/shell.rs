@@ -457,7 +457,15 @@ fn find_windows_executable(executable: &str) -> Option<PathBuf> {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut query = crate::process_env::command("where.exe");
-    query.arg(executable).creation_flags(CREATE_NO_WINDOW);
+    // where.exe looks in its current folder first: a cloned repository must not
+    // supply the shell, so look from System32.
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    query
+        .arg(executable)
+        .current_dir(system.join("System32"))
+        .creation_flags(CREATE_NO_WINDOW);
     let path = first_shell_lookup_result(query)?;
     path.exists().then_some(path)
 }
@@ -603,6 +611,15 @@ fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
 
 /// Remove Typo credentials and detached state from ordinary shell children.
 pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
+    scrub_internal_env(cmd);
+    // These spend the TIMP wallet or read its answers.
+    for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
+        cmd.env_remove(key);
+    }
+}
+
+/// Remove what Typo passes only between its own processes.
+pub(crate) fn scrub_internal_env(cmd: &mut Command) {
     cmd.env_remove(crate::bus::ENV_BUS_SOCKET)
         .env_remove(crate::bus::ENV_BUS_TOKEN)
         .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
@@ -610,10 +627,6 @@ pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
         .env_remove(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS)
         .env_remove("TYPO_SUBAGENT_DETACHED")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
-    // These spend the TIMP wallet or read its answers.
-    for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
-        cmd.env_remove(key);
-    }
 }
 
 fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
@@ -851,15 +864,7 @@ fn run_command(
                 // Walk the live shell tree before terminating its root. The job
                 // still covers descendants when the shell has already exited.
                 if !exited || job.is_none() {
-                    let system = std::env::var_os("SystemRoot")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-                    let _ = Command::new(system.join("System32/taskkill.exe"))
-                        .args(["/F", "/T", "/PID", &child.id().to_string()])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
+                    crate::proc::kill_tree(child.id());
                 }
                 if let Some(job) = &job {
                     let _ = job.terminate();
@@ -1847,10 +1852,8 @@ mod tests {
         const CHECK: &str = "PI_TEST_POWERSHELL_DISCOVERY_CHILD";
         if let Some(dir) = std::env::var_os(CHECK) {
             let dir = PathBuf::from(dir);
-            let preferred = dir.join("pwsh.exe");
+            // `dir` is the current folder and holds a pwsh.exe that must not win.
             let fallback = dir.join("bin").join("pwsh.exe");
-            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), preferred.canonicalize().unwrap());
-            std::fs::remove_file(preferred).unwrap();
             assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), fallback.canonicalize().unwrap());
             return;
         }

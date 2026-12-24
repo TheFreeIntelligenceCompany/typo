@@ -89,7 +89,7 @@ jobs:
             cross_target: false
             run_tests: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Verify tag matches Cargo.toml version
@@ -113,7 +113,7 @@ jobs:
           git -C pinned-pi fetch --depth 1 origin "$PINNED_PI_SHA"
           git -C pinned-pi checkout --detach FETCH_HEAD
           test "$(git -C pinned-pi rev-parse HEAD)" = "$PINNED_PI_SHA"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.cross_target && matrix.target || '' }}
       - name: Install musl toolchain (Linux musl)
@@ -140,7 +140,7 @@ jobs:
       - name: Install fixture prerequisites (macOS)
         if: runner.os == 'macOS' && matrix.run_tests
         run: brew install fd ripgrep
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: matrix.run_tests
         with:
           node-version: '24'
@@ -151,6 +151,10 @@ jobs:
       - name: Release build (native)
         if: matrix.cross_target == false
         run: cargo build --locked --release
+      - name: Installer and self-update test
+        if: matrix.cross_target == false && runner.os != 'Windows'
+        shell: bash
+        run: python3 scripts/test_distribution_pipeline.py
       - name: Release build (musl static)
         if: matrix.cross_target
         env:
@@ -180,7 +184,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python3 scripts/verify_installed.py dist/*.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: typo-${{ matrix.target }}
           path: |
@@ -198,10 +202,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: typo-*
           merge-multiple: true
@@ -217,7 +221,7 @@ jobs:
           cp install.ps1 dist/install.ps1
           ls -la dist/
       - name: Upload assembled release bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: typo-release-bundle
           path: dist/
@@ -249,7 +253,10 @@ jobs:
             exit 0
           fi
           VERSION="$(python3 -c 'import json,pathlib; print(json.loads(pathlib.Path("dist/manifest.json").read_text())["version"])')"
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/TheFreeIntelligenceCompany/homebrew-tap.git" tap
+          # gh hands git the token from the environment: never in argv or .git/config.
+          export GH_TOKEN="$TAP_TOKEN"
+          gh auth setup-git
+          git clone https://github.com/TheFreeIntelligenceCompany/homebrew-tap.git tap
           mkdir -p tap/Formula
           cp dist/free-typo-code.rb tap/Formula/free-typo-code.rb
           cd tap
@@ -274,12 +281,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Download release bundle (full release run)
         if: ${{ inputs.npm_only_tag == '' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: typo-release-bundle
           path: dist
@@ -294,7 +301,7 @@ jobs:
           gh release download "$TAG" -p SHA256SUMS.txt -D dist --clobber
           VERSION="${TAG#freepi-v}"
           VERSION="$VERSION" python3 -c 'import json,os,pathlib; pathlib.Path("dist/manifest.json").write_text(json.dumps({"version": os.environ["VERSION"]}))'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -302,7 +309,7 @@ jobs:
         shell: bash
         run: |
           npm --version
-          npm install -g npm@latest
+          npm install -g npm@11.5.1
           npm --version
       - name: Prepare, test, and publish free-typo-code
         shell: bash

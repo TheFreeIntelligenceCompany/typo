@@ -392,6 +392,10 @@ pub(crate) fn execute_prepared(
                 .metadata()
                 .map_err(|error| fs_error(error, "fstat", None))?
                 .is_file();
+            // The approved path may have been swapped for a link to a credential file since.
+            if regular && crate::permissions::is_credential_handle(&file, crate::resources::agent_dir().ok().as_deref()) {
+                return Err("Blocked by hard safety floor: direct access to a credential file".into());
+            }
             if regular {
                 file.lock()?;
             }

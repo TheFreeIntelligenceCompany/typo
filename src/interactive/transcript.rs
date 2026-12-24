@@ -1878,7 +1878,7 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
         if !detail.is_empty() {
             detail.push_str("  ");
         }
-        detail.push_str(&format!("{key}={}", printable(&text)));
+        detail.push_str(&format!("{key}={}", super::strip_ansi_and_controls(&text, false)));
     }
     let room = super::terminal_width().saturating_sub(crate::width::visible_width(&label) + 6).max(12);
     let detail = crate::session_picker::clipped_ellipsis(&detail, room);
@@ -3543,6 +3543,12 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_header_drops_text_direction_overrides_from_arguments() {
+        let header = super::generic_header(&"mcp__docs__open".into(), &json::object! {title:"a\u{202e}b\u{061c}c"});
+        assert!(header.contains("title=abc"), "{header:?}");
+    }
 
     #[test]
     fn a_summary_is_collapsed_until_expanded() {

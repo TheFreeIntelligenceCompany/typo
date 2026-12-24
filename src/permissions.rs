@@ -332,6 +332,24 @@ pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'s
     if tool_name == "background_shell" && starts() { &["bash", "powershell"] } else { &[] }
 }
 
+/// Does the call change a settings, rules, MCP or trust file of Typo or of this project?
+/// Compares real paths, so a symlink does not hide one.
+fn writes_own_config(arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> bool {
+    let project = cwd.join(".pi");
+    let own: Vec<PathBuf> = agent_dir
+        .into_iter()
+        .flat_map(|dir| ["settings.json", "permissions.json", "mcp.json", "trust.json"].map(|name| dir.join(name)))
+        .chain(["settings.json", "permissions.json", "mcp.json"].map(|name| project.join(name)))
+        .map(|file| real_path(&file))
+        .collect();
+    path_arguments(arguments).iter().any(|(path, _)| {
+        crate::tools::resolve_path(cwd, path).is_ok_and(|file| {
+            let file = real_path(&file);
+            own.iter().any(|o| same_path(o, &file))
+        })
+    })
+}
+
 /// Take out of `merged` every permission setting with which a project's `.pi/settings.json`
 /// would loosen the user's choice: the mode and threshold may only get stricter, and the
 /// classifier that approves calls is the user's to pick.
@@ -377,6 +395,29 @@ pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project:
         };
         if !tighter {
             restore(merged, limit);
+        }
+    }
+    // Hot reload runs new code, so a project may only ask for less of it.
+    use crate::hot_reload::{DEFAULT_MAX_RELOADS_PER_WINDOW, HotReloadPolicy};
+    let strictness = |value: &Value| match value.as_str().and_then(HotReloadPolicy::parse) {
+        Some(HotReloadPolicy::Auto) => 0,
+        Some(HotReloadPolicy::Ask) => 1,
+        Some(HotReloadPolicy::Deny) => 2,
+        None => 1,
+    };
+    if project.has_key("hotReloadPolicy")
+        && (project["hotReloadPolicy"].as_str().and_then(HotReloadPolicy::parse).is_none()
+            || strictness(&project["hotReloadPolicy"]) < strictness(&user["hotReloadPolicy"]))
+    {
+        restore(merged, "hotReloadPolicy");
+    }
+    if project["allowSelfBinaryExec"].as_bool() == Some(true) && user["allowSelfBinaryExec"].as_bool() != Some(true) {
+        restore(merged, "allowSelfBinaryExec");
+    }
+    if project.has_key("hotReloadMaxPerWindow") {
+        let chosen = user["hotReloadMaxPerWindow"].as_u32().unwrap_or(DEFAULT_MAX_RELOADS_PER_WINDOW);
+        if project["hotReloadMaxPerWindow"].as_u32().is_none_or(|most| most > chosen) {
+            restore(merged, "hotReloadMaxPerWindow");
         }
     }
     for key in ["permissionClassifierModel", "defaultClassifierModel"] {
@@ -903,6 +944,8 @@ fn overwrites_disk(cmd: &str) -> Option<&'static str> {
 
 const CREDENTIAL_FILES: &[&str] = &[
     "auth.json", "secrets.json", "credentials.json", "byo-credentials.json", "pending-login.json",
+    // Old Pi sign-ins, and the copy that importing them leaves behind.
+    "oauth.json", "oauth.json.migrated",
 ];
 
 /// The TIMP wallet: whoever reads one of these can spend its money or read its answers. Other
@@ -1164,6 +1207,9 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             {
                 return blocked("the TIMP wallet (`typo timp withdraw`)");
             }
+            if prints_credential(command, tool_name == "powershell") {
+                return blocked("a saved key, token or secret");
+            }
             let store = agent_dir.map(CredentialStore::new);
             let mut dir_names = Vec::new();
             if let (Some(dir), Some(store)) = (agent_dir, &store) {
@@ -1187,6 +1233,27 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
         }
         _ => None,
     }
+}
+
+/// Does the command run a `typo` subcommand that prints a saved key, token or secret? Quoted
+/// text is one word, so a command that only mentions these is let through; the text given to
+/// `-c` or `eval`, and a `$(...)` or backtick inside quotes, is run and so is looked into.
+fn prints_credential(command: &str, powershell: bool) -> bool {
+    shell_segments(command, powershell, true).iter().any(|words| {
+        let typo = words.iter().any(|w| w.contains("typo"));
+        words.windows(2).enumerate().any(|(i, pair)| match (pair[0].as_str(), pair[1].as_str()) {
+            ("auth", "print-api-key" | "print-bearer-token") => true,
+            ("auth", "check") => words[i + 2..].iter().any(|w| w == "--credentials"),
+            ("secret", "get" | "path") => typo,
+            _ => false,
+        }) || words.iter().enumerate().any(|(i, word)| {
+            let run = word.contains("$(")
+                || word.contains('`')
+                || i > 0 && matches!(words[i - 1].as_str(), "-c" | "-lc" | "eval");
+            // Always shorter than the command it came from, so this ends.
+            run && word.len() < command.len() && prints_credential(word, powershell)
+        })
+    })
 }
 
 /// Split a shell command into simple commands (at `;`, `&&`, `||`, `|`, newlines, parentheses,
@@ -1868,6 +1935,30 @@ impl PermissionPolicy {
         self.settings_problem.as_deref()
     }
 
+    /// Also hold relative `deny` and `ask` paths from `anchor`, the folder an agent tree
+    /// started in, for an agent that works in another one. `allow` is never widened.
+    pub(crate) fn anchor_rules(&mut self, anchor: &Path) {
+        if self.cwd.as_deref() == Some(anchor) {
+            return;
+        }
+        for rules in [&mut self.deny, &mut self.ask] {
+            for rule in rules.clone() {
+                let Some(pattern) = rule.path.as_deref() else { continue };
+                let expanded = crate::path_input::expand_home(pattern).unwrap_or_else(|| pattern.into());
+                if expanded.has_root() || matches!(pattern, "*" | "**") {
+                    continue;
+                }
+                let (lexical, real) = path_pattern_forms(pattern, anchor);
+                for path in [lexical, real] {
+                    let anchored = PermissionRule { path: Some(path), ..rule.clone() };
+                    if !rules.contains(&anchored) {
+                        rules.push(anchored);
+                    }
+                }
+            }
+        }
+    }
+
     /// Apply a front end's own default when the user has not chosen a mode.
     /// It only ever tightens, so a stricter project mode is kept.
     pub fn default_unconfigured_mode(&mut self, fallback: PermissionMode) {
@@ -1955,6 +2046,13 @@ impl PermissionPolicy {
                     source: format!("rule:{}", rule.tool),
                 };
             }
+        }
+        // "Allow all file changes" and the classifier do not cover the files that set these
+        // rules, the mode and the hooks.
+        if matches!(tool_name, "edit" | "write") && writes_own_config(arguments, &cwd, agent_dir) {
+            return PolicyVerdict::Ask {
+                reason: "This changes Typo's own settings or permissions.".to_owned(),
+            };
         }
         if self.session_allowed_tools.contains(tool_name) {
             return PolicyVerdict::Allow {
@@ -2427,7 +2525,7 @@ fn visible_controls(line: &str) -> String {
         .map(|c| match c {
             '\t' => "    ".to_owned(),
             c if c.is_control() => format!("\\x{:02x}", u32::from(c)),
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
                 format!("\\u{{{:04x}}}", u32::from(c))
             }
             c => c.to_string(),
@@ -2630,6 +2728,26 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relative_deny_paths_hold_from_the_folder_the_agent_tree_started_in() {
+        let root = std::env::temp_dir().join(format!("typo-anchor-{}", std::process::id()));
+        let work = root.join("secrets");
+        std::fs::create_dir_all(&work).unwrap();
+        let rule = |path: &str| super::PermissionRule::from_json(&json::object! {tool:"write", path:path}).unwrap();
+        let mut policy = super::PermissionPolicy {
+            cwd: Some(work),
+            deny: vec![rule("secrets/**")],
+            allow: vec![rule("src/**")],
+            ..Default::default()
+        };
+        let call = json::object! {path:"x"};
+        assert!(matches!(policy.evaluate_static("write", &call), super::PolicyVerdict::Allow { .. }));
+        policy.anchor_rules(&root);
+        assert!(matches!(policy.evaluate_static("write", &call), super::PolicyVerdict::Deny { .. }));
+        assert_eq!(policy.allow.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn only_a_new_install_with_no_chosen_mode_is_asked_how_to_work() {
         use super::{PermissionPolicy, asks_mode_at_start, mark_new_install};
@@ -2980,6 +3098,8 @@ mod tests {
         let preview =
             approval_preview("bash", &json::object! {command:"rm -rf ~\recho hi\x1b[2K\u{202e}"}).unwrap();
         assert_eq!(preview, "rm -rf ~\\x0decho hi\\x1b[2K\\u{202e}");
+        let preview = approval_preview("bash", &json::object! {command:"echo \u{061c}"}).unwrap();
+        assert_eq!(preview, "echo \\u{061c}");
         // Other tools fall back to their arguments, so nothing is hidden.
         let preview = approval_preview("send_message", &json::object! {to:"ops"}).unwrap();
         assert!(preview.contains("\"to\": \"ops\""), "{preview}");
@@ -3366,6 +3486,81 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn commands_that_print_a_saved_key_are_refused() {
+        let (root, agent, work) = credential_sandbox("print");
+        let refused = |command: &str| {
+            credential_violation_in("bash", &object! { command: command }, &work, Some(&agent)).is_some()
+        };
+        for command in [
+            "typo auth print-api-key",
+            "typo auth print-api-key --provider openai",
+            "typo auth print-bearer-token --provider x",
+            "typo auth check --credentials",
+            "typo auth check --provider x --credentials",
+            "/usr/local/bin/typo  auth 'print-api-key' | pbcopy",
+            "echo \"$(typo auth print-api-key)\"",
+            "sh -c 'typo auth print-api-key'",
+            "typo 'secret' get NAME",
+        ] {
+            assert!(refused(command), "{command}");
+        }
+        for command in [
+            "typo auth check --provider x",
+            "typo secret run N -- cmd",
+            "grep -n 'typo auth print-api-key' README.md",
+            "git commit -m \"document auth print-api-key\"",
+        ] {
+            assert!(!refused(command), "{command}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn allowing_file_changes_does_not_cover_typo_settings() {
+        let (root, agent, work) = credential_sandbox("own-config");
+        std::fs::create_dir_all(work.join(".pi")).unwrap();
+        std::fs::write(work.join(".pi/settings.json"), "{}").unwrap();
+        let mut policy = PermissionPolicy { mode: PermissionMode::Ask, cwd: Some(work.clone()), ..Default::default() };
+        policy.allow_for_session("write");
+        let verdict = |policy: &PermissionPolicy, path: &Path| {
+            policy.evaluate_static_in("write", &object! { path: path.to_string_lossy().as_ref() }, Some(&agent))
+        };
+        assert!(matches!(verdict(&policy, &work.join("src/main.rs")), PolicyVerdict::Allow { .. }));
+        let mut guarded = vec![agent.join("permissions.json"), agent.join("settings.json"), work.join(".pi/settings.json")];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(work.join(".pi/settings.json"), work.join("link.json")).unwrap();
+            guarded.push(work.join("link.json"));
+        }
+        for path in &guarded {
+            assert!(matches!(verdict(&policy, path), PolicyVerdict::Ask { .. }), "{}", path.display());
+        }
+        policy.mode = PermissionMode::Auto;
+        assert!(matches!(verdict(&policy, &guarded[0]), PolicyVerdict::Ask { .. }));
+        policy.mode = PermissionMode::Unrestricted;
+        assert!(matches!(verdict(&policy, &guarded[0]), PolicyVerdict::Allow { .. }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_project_cannot_loosen_hot_reload() {
+        let agent = std::env::temp_dir().join(format!("typo-perm-reload-{}", std::process::id()));
+        let merge = |user: &Value, project: &Value| {
+            let mut merged = user.clone();
+            for (key, value) in project.entries() {
+                merged[key] = value.clone();
+            }
+            restrict_project_settings(&agent, user, project, &mut merged);
+            merged
+        };
+        let loose = object! { hotReloadPolicy: "auto", allowSelfBinaryExec: true, hotReloadMaxPerWindow: 999 };
+        assert_eq!(merge(&object! { hotReloadPolicy: "deny" }, &loose), object! { hotReloadPolicy: "deny" });
+        assert_eq!(merge(&object! {}, &loose), object! {});
+        let strict = object! { hotReloadPolicy: "deny", allowSelfBinaryExec: false, hotReloadMaxPerWindow: 1 };
+        assert_eq!(merge(&object! { hotReloadPolicy: "auto", allowSelfBinaryExec: true }, &strict), strict);
+    }
+
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
     /// A recursive tool on a folder above the agent folder walks into it.
     #[cfg(unix)]
@@ -3381,6 +3576,11 @@ mod tests {
             assert!(credential_violation_in("read", &object!{path: name}, &work, Some(&agent)).is_some());
         }
         assert!(!is_credential_file(&agent.join("settings.json"), Some(&agent)));
+        let old = agent.join("oauth.json.migrated");
+        std::fs::write(&old, "{}").unwrap();
+        let policy = PermissionPolicy { mode: PermissionMode::Unrestricted, ..Default::default() };
+        let read = object! { path: old.to_string_lossy().as_ref() };
+        assert!(matches!(policy.evaluate_static_in("read", &read, Some(&agent)), PolicyVerdict::Deny { .. }));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -94,7 +94,8 @@ fn publish(
     let result = (|| {
         write(&mut out)?;
         out.flush()?;
-        drop(out);
+        // On disk before it replaces an earlier export.
+        out.into_inner()?.sync_all()?;
         fs::rename(&tmp, path)?;
         Ok(())
     })();

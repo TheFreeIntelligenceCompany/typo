@@ -32,8 +32,13 @@ impl Mode {
     /// `TYPO_AUTO_UPDATE` wins over the `autoUpdate` setting (`"off"`, `"notify"`, `"install"`
     /// or a boolean). The default is `install`.
     pub fn resolve(setting: Option<&str>) -> Self {
-        let env = std::env::var("TYPO_AUTO_UPDATE").ok();
-        match env.as_deref().or(setting).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Self::choose(std::env::var("TYPO_AUTO_UPDATE").ok().as_deref(), setting)
+    }
+
+    /// A blank variable counts as unset.
+    fn choose(env: Option<&str>, setting: Option<&str>) -> Self {
+        let value = env.filter(|v| !v.trim().is_empty()).or(setting);
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             None | Some("" | "install" | "on" | "true" | "1" | "yes" | "auto") => Self::Install,
             Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => Self::Off,
             // Anything else, a typo included, never installs: replacing the program is the one
@@ -241,17 +246,17 @@ mod tests {
 
     #[test]
     fn the_setting_and_environment_choose_the_mode() {
-        // The environment is process-wide, so only the setting is exercised here.
-        if std::env::var_os("TYPO_AUTO_UPDATE").is_some() {
-            return;
-        }
-        assert_eq!(Mode::resolve(None), Mode::Install);
-        assert_eq!(Mode::resolve(Some("off")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("false")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("notify")), Mode::Notify);
-        assert_eq!(Mode::resolve(Some("disabled")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("of")), Mode::Notify, "a misspelling must not install");
-        assert_eq!(Mode::resolve(Some("install")), Mode::Install);
+        // The environment is process-wide, so its value is passed in.
+        assert_eq!(Mode::choose(Some("off"), Some("install")), Mode::Off);
+        assert_eq!(Mode::choose(Some("install"), Some("off")), Mode::Install);
+        assert_eq!(Mode::choose(Some(""), Some("off")), Mode::Off);
+        assert_eq!(Mode::choose(None, None), Mode::Install);
+        assert_eq!(Mode::choose(None, Some("off")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("false")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("notify")), Mode::Notify);
+        assert_eq!(Mode::choose(None, Some("disabled")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("of")), Mode::Notify, "a misspelling must not install");
+        assert_eq!(Mode::choose(None, Some("install")), Mode::Install);
     }
 
     #[test]

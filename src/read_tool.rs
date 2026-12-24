@@ -46,7 +46,7 @@ fn read_in(
             None,
         ));
     }
-    let mut file = crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &path)
+    let file = crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &path)
         .map_err(|error| tools::fs_error(error, "open", Some(&path)))?
         .ok_or_else(|| format!("Cannot read {name}: not a regular file (a pipe or device)."))?;
     // The permission check approved a path; it may have been swapped for a link to a credential
@@ -55,8 +55,13 @@ fn read_in(
         return Err("Blocked by hard safety floor: direct access to a credential file".into());
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    // Bounded by what is read, not by the reported size: /proc files report zero.
+    file.take(crate::edit::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| tools::fs_error(error, "read", None))?;
+    if bytes.len() as u64 > crate::edit::MAX_BYTES {
+        return Err(format!("Cannot read {name}: it is larger than 100 MiB. Use bash (head, sed or rg) to read part of it.").into());
+    }
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -274,6 +279,18 @@ mod tests {
         let error = read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).unwrap_err().to_string();
         assert!(error.contains("credential"), "{error}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_too_large_to_read_is_refused() {
+        let path = std::env::temp_dir().join(format!("typo-read-large-{}-{}", std::process::id(), crate::session::millis()));
+        // Sparse: takes no room on disk.
+        fs::File::create(&path).unwrap().set_len(crate::edit::MAX_BYTES + 1).unwrap();
+        let args = object! {path:path.to_str().unwrap(), limit:1};
+        let result = read_in(&std::env::temp_dir(), &args, &Value::Null, false, &Cancellation::default(), None);
+        fs::remove_file(path).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("larger than 100 MiB") && error.contains("bash"), "{error}");
     }
 
     #[cfg(unix)]

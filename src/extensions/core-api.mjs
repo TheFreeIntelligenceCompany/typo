@@ -10,6 +10,7 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {randomBytes, randomUUID} from "node:crypto";
 import {createInterface} from "node:readline";
+import {stripVTControlCharacters} from "node:util";
 
 export const VERSION = "1.0.0";
 
@@ -408,8 +409,13 @@ function themeFg(theme, token, text) {
 function themeBold(theme, text) {
     try { return theme?.bold?.(text) ?? text; } catch { return text; }
 }
+// Tool output and arguments reach the terminal, so escapes and controls (except
+// tab and newline) are removed, as Pi does.
+function plainText(value) {
+    return stripVTControlCharacters(String(value)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
 function getTextOutput(result) {
-    return (result?.content ?? []).filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
+    return (result?.content ?? []).filter((block) => block.type === "text").map((block) => plainText(block.text ?? "")).join("\n");
 }
 function shortenPath(value) {
     if (!value) return ".";
@@ -419,9 +425,9 @@ function renderer(name) {
     return {
         renderCall(args, theme, context) {
             let text = `${themeFg(theme, "toolTitle", themeBold(theme, name))}`;
-            if (name === "bash") text += ` ${themeFg(theme, "toolTitle", themeBold(theme, "$"))} ${themeFg(theme, "toolOutput", args?.command ?? "")}`;
-            else if (args?.pattern) text += ` ${themeFg(theme, "accent", name === "grep" ? `/${args.pattern}/` : args.pattern)} ${themeFg(theme, "toolOutput", `in ${shortenPath(args.path ?? ".")}`)}`;
-            else text += ` ${themeFg(theme, "toolOutput", shortenPath(args?.path ?? "."))}`;
+            if (name === "bash") text += ` ${themeFg(theme, "toolTitle", themeBold(theme, "$"))} ${themeFg(theme, "toolOutput", plainText(args?.command ?? ""))}`;
+            else if (args?.pattern) text += ` ${themeFg(theme, "accent", plainText(name === "grep" ? `/${args.pattern}/` : args.pattern))} ${themeFg(theme, "toolOutput", `in ${plainText(shortenPath(args.path ?? "."))}`)}`;
+            else text += ` ${themeFg(theme, "toolOutput", plainText(shortenPath(args?.path ?? ".")))}`;
             const component = context?.lastComponent;
             if (component?.setText) { component.setText(text); return component; }
             return textComponent(text);

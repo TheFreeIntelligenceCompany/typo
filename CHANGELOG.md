@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- The agent can no longer read the old oauth.json or oauth.json.migrated sign-in files.
+- The agent can no longer run the typo commands that print a saved key or token.
+- Allowing all file changes no longer lets the agent change Typo's own settings and permission files without asking.
+- A project's settings can no longer loosen your hot reload limits.
+- Text-direction characters can no longer reorder tool approval prompts or tool call lines.
+- Auto mode now judges tool calls against what you typed, not against reports from agents or extension-added messages.
+- Read-only OpenCode, Gemini and other ACP agents now ask before fetching a web page when your session asks for approval.
+- The spending limit now also stops image and classifier calls made inside a codemode script.
+- Your relative deny and ask path rules now also hold in an agent started in another folder.
+- An agent that could not be started no longer stays listed as running or keeps a slot.
+- `edit` and `write` now refuse a path that was swapped for a link to a credential file after it was approved.
+- `read` now refuses files larger than 100 MiB instead of loading them whole into memory.
+- `edit` now changes only the text you name: a fuzzy match no longer rewrites quotes, dashes, symbols or trailing spaces elsewhere on the touched lines.
+- `grep` with large context or matches in huge files no longer grows memory without limit, and Esc stops it while it formats results.
+- A provider base URL that contains a password or key no longer shows up in the process list, and braces or brackets in it are no longer expanded into several requests.
+- MCP servers started by a subagent no longer receive Typo's internal bus token or provider key.
+- Streaming a very large tool call, such as writing a big file, no longer stalls the reply.
+- Sending a message to a subagent that cannot receive it now reports an error instead of claiming it was sent.
+- A subagent that stops responding can no longer freeze the session when a message or cancel is sent to it.
+- On Windows, a hook or status-line command that times out or is cancelled now stops the programs it started too.
+- On Windows, a pwsh.exe, powershell.exe or bash.exe inside the project folder is no longer picked up as your shell.
+- Replies with a very large number of formulas no longer slow down the screen while they stream.
+- Pressing Up or Down after a draft was replaced no longer crashes Typo.
+- An export is now written to disk before it replaces an earlier export file.
+- Extensions that reuse Typo's built-in bash, read and search tools no longer pass terminal escape codes from commands or files to your screen.
+- Your terminal is restored to normal even if Typo cannot write to it while closing.
+- A stuck extension no longer stops Typo from reading Ctrl+C while the working indicator is animating.
+- Server notices shown by /whats-new and /update can no longer send control codes to your terminal.
+- `typo --describe` now lists every RPC command.
+- `typo --help` now lists /shells.
+- `typo --help` and `--describe` now name TYPO_OFFLINE.
+- The usage lists in `--help` and `--describe` now include every subcommand.
+- An empty TYPO_AUTO_UPDATE no longer overrides your autoUpdate setting.
+
 ## 0.1.29
 
 - **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). One `tasks` call takes 100 tasks (it was 8), and they all run at once instead of four at a time. `maxSubagents` and `maxSubagentsTotal` still change that.

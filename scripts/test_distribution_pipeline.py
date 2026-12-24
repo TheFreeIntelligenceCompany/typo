@@ -162,7 +162,7 @@ class DistributionPipelineTests(unittest.TestCase):
                 text=True,
             )
             rb = formula_path.read_text(encoding="utf-8")
-            self.assertIn("class TypoCode < Formula", rb)
+            self.assertIn("class FreeTypoCode < Formula", rb)
             self.assertIn('version "0.1.0"', rb)
             self.assertIn("typo-0.1.0-aarch64-apple-darwin.tar.gz", rb)
             self.assertIn("typo-0.1.0-x86_64-unknown-linux-gnu.tar.gz", rb)
@@ -191,6 +191,8 @@ class DistributionPipelineTests(unittest.TestCase):
         self.assertIn("render_homebrew_formula.py", wf_text)
         self.assertIn("x86_64-unknown-linux-musl", wf_text)
         self.assertIn("aarch64-unknown-linux-musl", wf_text)
+        self.assertNotIn("x-access-token:", wf_text, "tokens must not be in a clone URL")
+        self.assertNotIn("npm@latest", wf_text)
         for line in wf_text.splitlines():
             if line.lstrip().startswith("if:"):
                 self.assertNotIn("secrets.", line, "GitHub Actions forbids secrets.* in step if: expressions")
@@ -209,6 +211,8 @@ class DistributionPipelineTests(unittest.TestCase):
         if not typo_bin.is_file():
             typo_bin = ROOT / "target/debug/typo"
         if not typo_bin.is_file():
+            if os.environ.get("CI"):
+                self.fail("target/release/typo or target/debug/typo not built")
             self.skipTest("target/release/typo or target/debug/typo not built yet")
 
         actual_version = subprocess.check_output([str(typo_bin), "--version"], text=True).strip()

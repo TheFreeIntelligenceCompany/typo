@@ -172,7 +172,7 @@ pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String
                 continue;
             }
             // Strip Unicode BiDi overrides/isolates/marks so RLO (U+202E) cannot reverse card borders
-            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
                 continue;
             }
             '\n' => {

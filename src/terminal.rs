@@ -101,26 +101,29 @@ type InputMode = rustix::termios::Termios;
 #[cfg(windows)]
 type InputMode = u32;
 pub(crate) fn publish_working_frame(active: bool, frame: &str, message: &str, verbatim: bool) {
-    if let Some(host) = INPUT_HOST.lock().unwrap().upgrade() {
+    // Upgrade first: a host that stops reading blocks the write, and the key
+    // loop needs this lock to read Ctrl+C.
+    let host = INPUT_HOST.lock().unwrap().upgrade();
+    if let Some(host) = host {
         host.working_frame(active, frame, message, verbatim);
     }
 }
 pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host>>) {
-    let mut input_host = INPUT_HOST.lock().unwrap();
-    if let Some(host) = &host {
-        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
-    }
-    *input_host = host
+    *INPUT_HOST.lock().unwrap() = host
         .as_ref()
         .map(std::sync::Arc::downgrade)
         .unwrap_or_default();
+    if let Some(host) = &host {
+        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
+    }
 }
 
 fn update_keyboard_protocol(active: bool) {
-    if crate::keyboard_protocol::set_kitty_protocol_active(active)
-        && let Some(host) = INPUT_HOST.lock().unwrap().upgrade()
-    {
-        host.keyboard_protocol(active);
+    if crate::keyboard_protocol::set_kitty_protocol_active(active) {
+        let host = INPUT_HOST.lock().unwrap().upgrade();
+        if let Some(host) = host {
+            host.keyboard_protocol(active);
+        }
     }
 }
 
@@ -2033,7 +2036,8 @@ impl Terminal {
                 _ => "\x1b[?2004h",
             };
             if self.mode == Mode::FullscreenEditor {
-                write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+                // A failed write must not skip restoring the input modes below.
+                let _ = write!(self.output, "{MOUSE_DISABLE}\x1b[?7h");
             } else if self.mode == Mode::TreeSelector {
                 // `wheel` may still be on when a panic unwinds through a list.
                 let _ = self.wheel(false);
@@ -2059,7 +2063,7 @@ impl Terminal {
             #[cfg(windows)]
             {
                 self.raw.take();
-                self.output.flush()?;
+                let _ = self.output.flush();
             }
             #[cfg(unix)]
             if let Some(restore) = &self.restore {
@@ -2229,6 +2233,66 @@ mod tests {
         assert!(!board.covers(approval));
         board.foreground = true;
         assert!(board.covers(approval), "an external editor has the keyboard");
+    }
+
+    #[test]
+    fn a_failed_terminal_write_still_restores_the_input_modes() {
+        let (mut term, _master) = pty_terminal_output(Mode::FullscreenEditor, "/dev/null");
+        term.output = File::open("/dev/null").expect("read-only output");
+        let _ = term.leave();
+        let modes = rustix::termios::tcgetattr(&term.file).expect("modes");
+        assert!(modes.local_modes.contains(rustix::termios::LocalModes::ICANON));
+    }
+
+    #[test]
+    fn a_stalled_extension_host_does_not_hold_the_input_host_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-input-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("busy");
+        let _ = std::fs::remove_file(&busy);
+        let extension = dir.join("ext.js");
+        std::fs::write(
+            &extension,
+            format!(
+                "import fs from \"node:fs\";\n\
+                 export default function () {{\n\
+                 setTimeout(() => {{ fs.writeFileSync({busy:?}, \"\"); const end = Date.now() + 3000; while (Date.now() < end); }}, 100);\n}}\n"
+            ),
+        )
+        .unwrap();
+        let args = typo::Args {
+            extension: vec![extension.to_str().unwrap().to_owned()],
+            no_extensions: true,
+            project_trust_override: Some(true),
+            ..Default::default()
+        };
+        let resources = crate::resources::Resources::for_session(&dir, &args).unwrap();
+        let (host, _) = crate::extensions::Extensions::initialize(
+            &resources,
+            &args,
+            std::iter::empty(),
+            &[],
+        )
+        .unwrap();
+        let host = host.expect("extension host");
+        set_input_host(Some(host.clone()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !busy.exists() {
+            assert!(std::time::Instant::now() < deadline, "the extension never got busy");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Larger than the pipe, so the write blocks until the host reads again.
+        let writer = std::thread::spawn(|| {
+            publish_working_frame(true, "", &"x".repeat(4 << 20), false);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let blocked = !writer.is_finished();
+        let free = INPUT_HOST.try_lock().is_ok();
+        writer.join().unwrap();
+        set_input_host(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(blocked, "the frame write did not block");
+        assert!(free, "INPUT_HOST is held during the write");
     }
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};

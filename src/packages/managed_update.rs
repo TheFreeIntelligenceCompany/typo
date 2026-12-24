@@ -1018,6 +1018,34 @@ mod tests {
     }
 
     #[test]
+    fn a_download_that_differs_from_the_manifest_is_refused() {
+        let root = std::env::temp_dir().join(format!("typo-download-check-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("release.tar.gz");
+        fs::write(&source, "abc").unwrap();
+        let destination = root.join("download");
+        let mut artifact = Artifact {
+            archive_url: url::Url::from_file_path(&source).unwrap().to_string(),
+            kind: ArchiveKind::Tar,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned(),
+            binary: PathBuf::from("bin/typo"),
+            strip_components: 1,
+            size_bytes: Some(3),
+        };
+        download_archive(&artifact, &destination).unwrap();
+
+        artifact.size_bytes = Some(4);
+        let error = download_archive(&artifact, &destination).unwrap_err();
+        assert!(error.to_string().contains("size mismatch"), "{error}");
+
+        artifact.size_bytes = None;
+        artifact.sha256 = "0".repeat(64);
+        let error = download_archive(&artifact, &destination).unwrap_err();
+        assert!(error.to_string().contains("checksum mismatch"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn marker_requires_the_releases_layout() {
         let valid =
             manifest(r#"{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}"#);

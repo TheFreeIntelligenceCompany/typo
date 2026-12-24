@@ -251,6 +251,8 @@ pub(super) struct Response {
     open: Option<usize>,
     calls: HashMap<String, usize>,
     arguments: HashMap<usize, String>,
+    /// Argument bytes behind each call's preview.
+    previewed: HashMap<usize, usize>,
     id: Option<String>,
     usage: Option<Value>,
     reason: String,
@@ -392,7 +394,9 @@ impl Response {
             };
             let buffer = self.arguments.entry(i).or_default();
             buffer.push_str(&fragment);
-            self.blocks[i]["arguments"] = crate::stream_json::parse(buffer);
+            if crate::stream_json::preview_due(self.previewed.entry(i).or_default(), buffer.len()) {
+                self.blocks[i]["arguments"] = crate::stream_json::parse(buffer);
+            }
             events.update(object! {type:"toolcall_delta",contentIndex:i,delta:fragment})?;
         }
         Ok(())
@@ -403,6 +407,7 @@ impl Response {
         events: &Events,
     ) -> Result<(Value, String), Error> {
         self.close(events)?;
+        self.complete_arguments();
         for (i, b) in self
             .blocks
             .iter()
@@ -433,6 +438,12 @@ impl Response {
             crate::session_message::decode(&msg)?.ok_or("Missing Mistral message")?,
             stop.into(),
         ))
+    }
+    /// Parse every call's whole arguments; the previews may lag.
+    pub(super) fn complete_arguments(&mut self) {
+        for (&i, buffer) in &self.arguments {
+            self.blocks[i]["arguments"] = crate::stream_json::parse(buffer);
+        }
     }
     pub(super) fn cut_off_call(&self) -> bool {
         self.arguments.values().any(|arguments| crate::stream_json::cut_off(arguments))

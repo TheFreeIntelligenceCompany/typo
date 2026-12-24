@@ -60,8 +60,24 @@ pub(crate) fn kill_group(child: &mut std::process::Child) {
         use rustix::process::{Pid, Signal, kill_process_group};
         let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
     }
+    #[cfg(windows)]
+    kill_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Windows has no process group to signal: stop `pid` and everything it started.
+#[cfg(windows)]
+pub(crate) fn kill_tree(pid: u32) {
+    let system = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    let _ = Command::new(system.join("System32/taskkill.exe"))
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// The commands `capture` is waiting for, each the leader of its own process group.
@@ -183,6 +199,21 @@ mod tests {
         let error = capture(shell("sleep 30"), "", Duration::from_millis(300), 1000).err().unwrap();
         assert!(error.contains("timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_that_overruns_takes_its_grandchildren_with_it() {
+        let dir = std::env::temp_dir().join(format!("typo-proc-tree-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut command = shell("start /b cmd /c ping -n 5 127.0.0.1 ^>nul ^&^& echo x^>marker & ping -n 30 127.0.0.1 >nul");
+        command.current_dir(&dir);
+        let error = capture(command, "", Duration::from_secs(1), 1000).err().unwrap();
+        assert!(error.contains("timed out"), "{error}");
+        thread::sleep(Duration::from_secs(6));
+        let survived = dir.join("marker").exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!survived);
     }
 
     #[cfg(unix)]

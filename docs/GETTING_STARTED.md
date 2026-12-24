@@ -54,10 +54,11 @@ On your first interactive fullscreen launch, Typo displays a live-preview theme 
 - **Ember** — Deep espresso dark canvas with warm cream text & amber accents
 - **Nord** — Cool polar night slate with frost white text & glacier blue accents
 - **Paper** — Clean warm off-white daylight canvas with charcoal ink & cobalt accents
+- **Dark** and **Light** (`dark`, `light`) — The classic palettes
 - **System** — Inherit your terminal's native background and color palette
 - **Freepi** and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
 
-Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme system`).
+Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme dark`, `/theme light`, `/theme system`).
 
 ### Adding or repairing a provider
 

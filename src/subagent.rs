@@ -84,6 +84,8 @@ pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
 const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
+/// See [`SubagentManager::rule_anchor`].
+const ENV_SUBAGENT_RULE_ANCHOR: &str = "TYPO_SUBAGENT_RULE_ANCHOR";
 pub(crate) const ENV_SUBAGENT_ALLOW_EDITS: &str = "TYPO_SUBAGENT_ALLOW_EDITS";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
@@ -824,6 +826,12 @@ fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (
 }
 
 impl ChildLaunchSpec {
+    /// The parent runs without permission checks and has no rules of its own, so it would
+    /// not have asked either.
+    pub(crate) fn parent_unrestricted(&self) -> bool {
+        !self.policy.has_rules && self.policy.mode == Some(crate::permissions::PermissionMode::Unrestricted)
+    }
+
     /// The one name people see: the given name or title, else `Agent N`.
     fn shown_name(&self) -> String {
         crate::interactive::tasks::agent_name(&self.id, &self.handle, &self.role)
@@ -921,6 +929,7 @@ pub struct SubagentManager {
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
+    rule_anchor: std::sync::OnceLock<PathBuf>,
     session_id: String,
     self_address: AgentAddress,
     #[cfg(unix)]
@@ -981,6 +990,7 @@ impl SubagentManager {
             max_depth_limit: std::sync::atomic::AtomicU32::new(config.max_depth),
             config: config.clone(),
             cwd: cwd.clone(),
+            rule_anchor: Default::default(),
             session_id: session_id.clone(),
             self_address: self_address.clone(),
             #[cfg(unix)]
@@ -1078,6 +1088,7 @@ impl SubagentManager {
             max_depth_limit,
             config,
             cwd,
+            rule_anchor: Default::default(),
             session_id,
             self_address,
             #[cfg(unix)]
@@ -1116,6 +1127,16 @@ impl SubagentManager {
             typo_exe_override: Mutex::new(None),
             resumable: Mutex::default(),
             conversations: Default::default(),
+        })
+    }
+
+    /// The folder the first session of this agent tree works in. The user's relative `deny`
+    /// and `ask` paths also hold from there in an agent started in another folder.
+    pub(crate) fn rule_anchor(&self) -> &Path {
+        self.rule_anchor.get_or_init(|| {
+            std::env::var_os(ENV_SUBAGENT_RULE_ANCHOR)
+                .filter(|_| self.config.is_child())
+                .map_or_else(|| self.cwd.clone(), PathBuf::from)
         })
     }
 
@@ -3541,13 +3562,36 @@ impl SubagentManager {
         F: Fn(Value) + Send + Sync + 'static,
     {
         let mgr = self.clone();
-        std::thread::Builder::new()
+        let id = spec.id.clone();
+        let child = running_child.clone();
+        let spawned = std::thread::Builder::new()
             .name(format!("typo-subagent-{}", spec.id))
             .spawn(move || {
                 let cancel = running_child.cancel.clone();
                 let _ = mgr.run_child_sync(spec, &cancel, running_child, on_update);
-            })?;
+            });
+        if let Err(error) = spawned {
+            self.abandon_child(&id, &child, &format!("Could not start the agent: {error}"));
+            return Err(error.into());
+        }
         Ok(())
+    }
+
+    /// Undo what was reserved for a child that never ran.
+    fn abandon_child(&self, id: &str, running_child: &RunningChild, why: &str) {
+        let details = self.records.lock().unwrap().iter_mut().find(|r| r.id == id).map(|rec| {
+            rec.status = SubagentStatus::Failed;
+            rec.finished_at = Some(Instant::now());
+            rec.error = Some(why.to_owned());
+            rec.progress_details(None)
+        });
+        self.active_count.fetch_sub(1, Ordering::SeqCst);
+        self.running.lock().unwrap().remove(id);
+        self.release_tree_spawn();
+        running_child.mark_done();
+        if let Some(details) = details {
+            self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        }
     }
 
     /// Where a background RPC child leaves its answer, so a hot reload can pick it up.
@@ -4317,6 +4361,7 @@ impl SubagentManager {
         // Pass ALL secrets & identity strictly via private environment (NEVER argv).
         cmd.env(ENV_BUS_SOCKET, &bus_socket)
             .env(ENV_BUS_TOKEN, &bus_token)
+            .env(ENV_SUBAGENT_RULE_ANCHOR, self.rule_anchor())
             .env(ENV_SUBAGENT_ID, &spec.id)
             .env(ENV_SUBAGENT_HANDLE, &spec.handle)
             .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
@@ -4854,6 +4899,7 @@ impl SubagentManager {
             &spec.role,
             Some(format!("{}/{}", spec.provider, spec.model)),
         );
+        let _ = child_mgr.rule_anchor.set(self.rule_anchor().to_path_buf());
 
         let mut builder = crate::sdk::AgentBuilder::new()
             .working_dir(&spec.cwd)
@@ -5534,6 +5580,21 @@ mod tests {
         let inherited = *child.subagents().parent_policy.lock().unwrap();
         assert_eq!(inherited.mode, Some(PermissionMode::Ask));
         assert!(inherited.no_context_files);
+    }
+
+    #[test]
+    fn a_child_whose_thread_never_started_is_not_left_running() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-nothread".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! { id: "sa-1" });
+        mgr.records.lock().unwrap().push(SubagentRecord { status: SubagentStatus::Running, ..record });
+        let child = Arc::new(RunningChild::new(Cancellation::default(), None));
+        mgr.running.lock().unwrap().insert("sa-1".into(), child.clone());
+        mgr.active_count.store(1, Ordering::SeqCst);
+        mgr.total_spawned.store(1, Ordering::SeqCst);
+        mgr.abandon_child("sa-1", &child, "no thread");
+        assert!(mgr.records.lock().unwrap()[0].status == SubagentStatus::Failed);
+        assert!(mgr.running.lock().unwrap().is_empty() && child.wait_timeout(Duration::ZERO));
+        assert_eq!((mgr.active_count.load(Ordering::SeqCst), mgr.total_spawned.load(Ordering::SeqCst)), (0, 0));
     }
 
     #[test]

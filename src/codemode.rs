@@ -288,6 +288,8 @@ pub struct Bindings {
     pub tools: Vec<Value>,
     pub store: Value,
     pub providers: crate::catalog::ProviderRegistrations,
+    /// What the script's model calls may cost. `None` when nothing limits it.
+    pub spend_left: Option<f64>,
 }
 pub(crate) struct ToolCompletion {
     events: Option<mpsc::Sender<WorkerEvent>>,
@@ -374,6 +376,7 @@ pub fn execute(
         tools: available,
         store,
         providers,
+        spend_left,
     } = bindings;
     let args =
         crate::tool_arguments::validate("codemode", args, &definition()["function"]["parameters"])?;
@@ -542,7 +545,14 @@ pub fn execute(
                                 events.send(WorkerEvent::Tool { reply, result:Err(format!("Tool {name} not found")) })?;
                             }
                         } else if matches!(name, "models.classify" | "models.generateImages") {
-                            match crate::model_call::Request::prepare(name, args, &providers) {
+                            // Calls already in flight may still go past the limit.
+                            let spent = model_usage["cost"]["total"].as_f64().unwrap_or(0.);
+                            let prepared = if spend_left.is_some_and(|left| spent >= left) {
+                                Err(format!("{name}() did not run: stopped at the spending limit.").into())
+                            } else {
+                                crate::model_call::Request::prepare(name, args, &providers)
+                            };
+                            match prepared {
                                 Err(error) => send_reply(&mut stdin, reply, object! {error:error.to_string()})?,
                                 Ok(request) => {
                                     model_calls += 1;
@@ -694,6 +704,7 @@ mod tests {
                 tools: vec![],
                 store: Value::new_object(),
                 providers: Default::default(),
+                spend_left: None,
             },
             "script",
             &Cancellation::default(),
@@ -708,7 +719,7 @@ mod tests {
         let run = |code: &str, tools: Vec<Value>| {
             execute(
                 object! {code:code},
-                Bindings { tools, store: Value::new_object(), providers: Default::default() },
+                Bindings { tools, store: Value::new_object(), providers: Default::default(), spend_left: None },
                 "script", &Cancellation::default(), |_| Ok(()),
                 |_, _, _, _, _, _| panic!("unexpected tool call"),
             )
@@ -811,7 +822,7 @@ mod tests {
     #[test]
     fn a_missing_node_says_what_to_do() {
         if std::env::var_os("TYPO_TEST_NO_NODE").is_some() {
-            let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default() };
+            let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default(), spend_left: None };
             let error = execute(object! {code:"return 1"}, bindings, "call", &Cancellation::default(), |_| Ok(()), |_, _, _, _, _, _| Ok(()))
                 .unwrap_err()
                 .to_string();
@@ -827,6 +838,15 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn a_script_makes_no_model_call_once_the_money_is_spent() {
+        let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default(), spend_left: Some(0.) };
+        let code = "return await models.classify({provider:'x', id:'y'}, {})";
+        let (result, _) = execute(object! {code:code}, bindings, "call", &Cancellation::default(), |_| Ok(()), |_, _, _, _, _, _| Ok(()))
+            .unwrap();
+        assert!(result["content"].dump().contains("stopped at the spending limit"), "{}", result.dump());
     }
 
     #[test]

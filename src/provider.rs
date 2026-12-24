@@ -1755,6 +1755,20 @@ impl Drop for TempBody {
     }
 }
 
+/// Whether `url` holds something `ps` must not show: a user and password, or a query
+/// other than the ones Typo adds to pick an API.
+fn url_is_private(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+        || url.split_once('?').is_some_and(|(_, query)| {
+            query.split('&').any(|pair| {
+                let name = pair.split('=').next().unwrap_or("");
+                !matches!(name, "" | "alt" | "beta" | "api-version")
+            })
+        })
+}
+
 fn curl_request(
     connection: &crate::connection::Connection,
     url: &str,
@@ -1795,6 +1809,10 @@ fn curl_request(
         None => config_value(&payload),
     };
     config.push_str(&format!("data-binary = {body_argument}\n"));
+    let private_url = url_is_private(url);
+    if private_url {
+        config.push_str(&format!("url = {}\n", config_value(url)));
+    }
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {
@@ -1806,9 +1824,14 @@ fn curl_request(
         // Another computer must not see the prompt and the token on their way to this one.
         command.args(["--noproxy", "*"]);
     }
+    // Without --globoff, `{a,b}` or `[1-3]` in a base URL sends several requests.
+    command.args(["--globoff", "--proto", "=http,https"]);
     command.args([
-        "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-", url,
+        "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-",
     ]);
+    if !private_url {
+        command.arg(url);
+    }
     Ok((command, config, file_body))
 }
 
@@ -1972,6 +1995,39 @@ fn post_with_headers<T>(
         return Err(format!("Provider request failed ({status})").into());
     }
     response
+}
+
+#[cfg(test)]
+mod curl_url_tests {
+    use super::*;
+
+    #[test]
+    fn a_url_with_a_password_or_a_key_goes_through_stdin_and_is_not_globbed() {
+        let connection = crate::connection::Connection::for_upstream_test(
+            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:"http://127.0.0.1/v1"},
+            "off",
+            None,
+        );
+        let request = |url: &str| {
+            let (command, config, _body) =
+                curl_request(&connection, url, &object! {}, vec![], false).unwrap();
+            let args: Vec<String> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            (args, config)
+        };
+        for url in ["http://u:pw@127.0.0.1/v1/{a,b}", "https://a.test/v1?alt=sse&key=pw"] {
+            let (args, config) = request(url);
+            assert!(!args.iter().any(|arg| arg.contains("pw")), "{args:?}");
+            assert!(args.iter().any(|arg| arg == "--globoff"), "{args:?}");
+            assert!(config.contains(&format!("url = \"{url}\"\n")), "{config}");
+        }
+        let plain = "https://a.test/v1/messages?beta=true";
+        let (args, config) = request(plain);
+        assert_eq!(args.last().map(String::as_str), Some(plain));
+        assert!(!config.contains("url = "), "{config}");
+    }
 }
 
 #[cfg(test)]

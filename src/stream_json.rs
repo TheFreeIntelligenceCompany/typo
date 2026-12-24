@@ -37,6 +37,20 @@ impl StreamingArguments {
     }
 }
 
+/// Whether arguments still streaming in are worth parsing again. Parsing every small
+/// delta of a large call costs the square of its size, so past 4 KiB wait until they
+/// have grown by 1/64. Finished arguments are always parsed whole.
+pub(crate) fn preview_due(parsed_len: &mut usize, len: usize) -> bool {
+    let due = len < 4096 || len >= *parsed_len + *parsed_len / 64;
+    if due {
+        *parsed_len = len;
+    }
+    due
+}
+
+#[cfg(test)]
+thread_local! { pub(crate) static PARSE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub(crate) fn parse_repaired(input: &str) -> Result<Value, json::Error> {
     let error = match json::parse(input) {
         Ok(value) => return Ok(value),
@@ -75,6 +89,8 @@ pub(crate) fn parse_repaired(input: &str) -> Result<Value, json::Error> {
 }
 
 pub fn parse(input: &str) -> Value {
+    #[cfg(test)]
+    PARSE_CALLS.set(PARSE_CALLS.get() + 1);
     let mut value = json::parse(input).unwrap_or_else(|_| {
         // Pi's fallback parser trims the entire incomplete document before parsing.
         let rest =

@@ -391,14 +391,12 @@ mod tests {
 
     #[test]
     fn group_count_and_text_limits_are_enforced() {
-        let eight = (0..8)
-            .map(|_| r#"{"agent":"worker","task":"x"}"#)
-            .collect::<Vec<_>>()
-            .join(",");
-        assert!(parse(&args(&format!("{{\"tasks\":[{eight}]}}"))).is_ok());
-
-        let nine = format!("{eight},{{\"agent\":\"worker\",\"task\":\"x\"}}");
-        assert!(parse(&args(&format!("{{\"tasks\":[{nine}]}}"))).is_err());
+        let accepts = |mode: &str, count: usize| {
+            let tasks = vec![r#"{"agent":"worker","task":"x"}"#; count].join(",");
+            parse(&args(&format!("{{\"{mode}\":[{tasks}]}}"))).is_ok()
+        };
+        assert!(accepts("tasks", 100) && !accepts("tasks", 101));
+        assert!(accepts("chain", 8) && !accepts("chain", 9));
 
         let at_limit = "x".repeat(16 * 1024);
         let over_limit = "x".repeat(16 * 1024 + 1);

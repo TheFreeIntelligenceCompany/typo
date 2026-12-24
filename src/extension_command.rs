@@ -50,7 +50,7 @@ pub(crate) fn run(arguments: Vec<String>) -> Result<ExitCode, Error> {
     match words.as_slice() {
         ["new", name] => new(name, project),
         [] | ["list"] if !project => list(trust, as_json),
-        ["check", target] if !project => check(target, trust, as_json),
+        ["check", target] if !project && !target.is_empty() => check(target, trust, as_json),
         _ => Err(USAGE.into()),
     }
 }
@@ -71,8 +71,8 @@ fn new(name: &str, project: bool) -> Result<ExitCode, Error> {
             return Err(format!("{} already exists. Nothing was changed.", clean(&taken)).into());
         }
     }
-    fs::create_dir_all(&base)?;
-    fs::create_dir(&folder)?;
+    fs::create_dir_all(&base).map_err(|error| format!("Could not create {}: {error}", clean(&base)))?;
+    fs::create_dir(&folder).map_err(|error| format!("Could not create {}: {error}", clean(&folder)))?;
     // Model providers limit a tool name to 64 characters.
     let tool: String = name.chars().take(58).collect();
     let source = include_str!("extensions/starter.ts")
@@ -84,7 +84,9 @@ fn new(name: &str, project: bool) -> Result<ExitCode, Error> {
     let approve = if project && !Resources::load(&cwd, None)?.trusted { " --approve" } else { "" };
     println!("Created {}\n\nNext:", clean(&path));
     println!("  1. Edit the file.");
-    println!("  2. typo extension check {name}{approve}");
+    // By path in a project: the same name may exist in the user's own folder.
+    let target = if project { format!(".pi/extensions/{name}") } else { name.to_string() };
+    println!("  2. typo extension check {target}{approve}");
     println!("  3. Run /reload in Typo, or start typo.");
     if !approve.is_empty() {
         println!("\nThis folder is not trusted yet. Typo asks when you start it here.");
@@ -101,7 +103,10 @@ fn resources(trust: Option<bool>) -> Result<(Resources, typo::Args), Error> {
         ..Default::default()
     };
     crate::resources::initialize_auth_storage();
-    Ok((Resources::for_session(&std::env::current_dir()?, &args)?, args))
+    // Finding extensions already starts Node, which fails in its own words when it is too old.
+    let found = Resources::for_session(&std::env::current_dir()?, &args)
+        .map_err(|error| require_node().err().unwrap_or(error))?;
+    Ok((found, args))
 }
 
 /// Whether the project has extensions of its own that trust keeps out.

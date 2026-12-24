@@ -206,7 +206,11 @@ fn discover_reporting(resources: &Resources, args: &Args, errors: &mut Vec<Strin
             }
             if candidates.is_empty()
                 && root.source != "cli"
-                && let Ok(dir) = root.path.read_dir()
+                && let Ok(dir) = root.path.read_dir().inspect_err(|error| {
+                    // Once: the folders are read several times, later with the screen open.
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| eprintln!("Warning: extensions in {} were not loaded: {error}", root.path.display()));
+                })
             {
                 let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
                 entries.sort();

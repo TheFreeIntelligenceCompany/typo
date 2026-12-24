@@ -246,6 +246,7 @@ impl Watch {
         io::BufReader::new(Reader {
             stdout,
             state: self.0.clone(),
+            left: MAX_ANSWER,
         })
     }
 }
@@ -258,8 +259,12 @@ impl Drop for Watch {
         queue().1.notify_one();
     }
 }
+/// Far above any real answer; stops a broken server from filling the memory.
+const MAX_ANSWER: usize = 512 << 20;
+
 pub(crate) struct Reader {
     stdout: ChildStdout,
+    left: usize,
     state: Arc<Mutex<State>>,
 }
 impl Read for Reader {
@@ -281,6 +286,9 @@ impl Read for Reader {
             }
         }
         let n = self.stdout.read(buf)?;
+        self.left = self.left.checked_sub(n).ok_or_else(|| {
+            io::Error::other(format!("The provider's answer is larger than {} MB, so Typo stopped reading it.", MAX_ANSWER >> 20))
+        })?;
         let mut state = self.state.lock().unwrap();
         // Parsing, extension callbacks, and a blocked consumer do not represent network inactivity.
         // Keep the timer armed at EOF until the child is reaped.
@@ -339,6 +347,36 @@ mod tests {
         state.idle = 0;
         state.reading = true;
         assert!(state.deadline().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_answer_is_cut_off() {
+        let mut child = std::process::Command::new("/usr/bin/yes")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let state = State {
+            child: Arc::new(Mutex::new(child)),
+            idle: 0,
+            last: Instant::now(),
+            awaiting_headers: false,
+            reading: true,
+            wake_on_read: false,
+            absolute: None,
+            failure: None,
+            eof: false,
+        };
+        let state = Arc::new(Mutex::new(state));
+        let mut reader = Reader { stdout, state: state.clone(), left: 100_000 };
+        let mut body = Vec::new();
+        let error = reader.read_to_end(&mut body).unwrap_err().to_string();
+        assert!(error.contains("larger than") && body.len() <= 100_000, "{error}");
+        let state = state.lock().unwrap();
+        let mut child = state.child.lock().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     /// The configured request limit, against a real process that never answers.

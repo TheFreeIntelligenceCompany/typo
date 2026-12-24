@@ -4211,7 +4211,7 @@ async function handle(request) {
             const extensions = request.registrations ? reportExtensions.map(({path}) => {
                 const registration = loadedFactories.get(path);
                 return {
-                    path, commands: [...registration.localCommands.keys()], tools: [...registration.registered.keys()],
+                    path, commands: [...registration.localCommands.values()].map(command => [...commands].find(([, known]) => known === command)?.[0] ?? command.name), tools: [...registration.registered.keys()],
                     handlers: registration.listeners.map(([name]) => name), shortcuts: [...registration.localShortcuts.keys()],
                     flags: [...registration.localFlags.keys()], markdownTransformer: typeof registration.markdownTransformer === "function",
                     messageRenderers: [...registration.localMessages.keys()], entryRenderers: [...registration.localEntries.keys()],

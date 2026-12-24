@@ -450,7 +450,15 @@ pub(crate) fn renderer_text(text: &str) -> String {
         if text.as_bytes()[pos] == 0x1b {
             let length = crate::wrap::ansi_code_length(text, pos);
             if length > 0 {
-                result.push_str(&text[pos..pos + length]);
+                // Styles, links, prompt marks and images. Not the clipboard, the title or
+                // cursor moves, which text an extension passes on could contain.
+                let code = &text[pos + 1..pos + length];
+                let shown = code.starts_with('_')
+                    || code.starts_with('[') && code.ends_with(['m', 'K'])
+                    || ["]8;", "]133;", "]1337;File="].iter().any(|start| code.starts_with(start));
+                if shown {
+                    result.push_str(&text[pos..pos + length]);
+                }
                 pos += length;
                 continue;
             }
@@ -4132,6 +4140,7 @@ mod renderer_text_tests {
         assert_eq!(renderer_text(osc), osc);
         let apc = "\x1b_payload\tdata\x1b\\APC";
         assert_eq!(renderer_text(apc), apc);
+        assert_eq!(renderer_text("a\x1b]52;c;QQ==\x07b\x1b]0;title\x07c\x1b[2Jd\x1b[1;1He"), "abcde");
         // An incomplete ESC introducer is dropped like any other control.
         assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
     }

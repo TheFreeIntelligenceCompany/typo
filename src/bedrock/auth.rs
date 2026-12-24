@@ -112,6 +112,9 @@ pub(crate) fn endpoint(base: Option<&str>, model: &str, env: &Value) -> Result<S
     {
         return Err("Expected an HTTP(S) Bedrock endpoint".into());
     }
+    if base.as_ref().is_some_and(crate::interactive::crosses_internet_in_clear) {
+        return Err("This Bedrock address is http, which would send your AWS sign-in unprotected over the internet. Use https.".into());
+    }
     let host = base.as_ref().and_then(host_region);
     let ambient_profile = setting(&Value::Null, "AWS_PROFILE").is_some();
     let preserve = host.is_none()

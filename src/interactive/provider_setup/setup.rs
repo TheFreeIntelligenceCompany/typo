@@ -1075,6 +1075,9 @@ fn attempt(
         }
         message.push_str(&super::default_note(agent)?);
         message.push_str(&crate::model_config::kept_note());
+        if url::Url::parse(&ep.base).is_ok_and(|url| endpoint::crosses_internet_in_clear(&url)) {
+            message.push_str(" This address is http, so your key and messages can be read on the way. Use https if it has it.");
+        }
         if new_key.is_some() && !checked {
             // With no models there is nothing to send a first message to.
             if models.is_empty() && selected.is_none() {

@@ -7,6 +7,10 @@
 - Extensions now receive `tool_execution_update` events, so they can follow a running command.
 - A `project_trust` handler that returns nothing no longer logs an error.
 - When an extension fails to load, Typo can now say on which line of the file.
+- Adding a provider with an http address on the internet now warns that the key and messages can be read on the way. Amazon Bedrock refuses such an address. Local and private addresses work as before.
+- An answer from a provider that never ends is cut off at 512 MB instead of filling the memory.
+- Updates unpack with the system's own tar and ignore tar options from the environment.
+- Text drawn by an extension can no longer write to the clipboard, change the window title or move the cursor. Colours, links and images still work.
 - Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 
 ## 0.1.30

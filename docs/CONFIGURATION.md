@@ -222,6 +222,8 @@ If you remove the provider your default model is on, `settings.json` records `re
 }
 ```
 
+Use `https` for an address on the internet: with `http`, the key and your messages can be read on the way. `/provider` warns about it, and Amazon Bedrock refuses it. `http` is fine for this computer, your local network and private networks such as Tailscale.
+
 `baseUrl` may end in `/v1`, or in the full route, for any `api`. Typo does not repeat that part when it builds the request address.
 
 `cost` is in US dollars per million tokens and drives the footer's running total. Without it, a model added to a provider that charges shows `cost unknown`.

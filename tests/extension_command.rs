@@ -119,10 +119,21 @@ fn a_plain_word_never_runs_a_folder_of_that_name() {
 }
 
 #[test]
+fn the_list_shows_names_that_can_be_typed() {
+    let folder = Folder::new("twice");
+    folder.typo(&["extension", "new", "hello"]);
+    let (_, out, _) = folder.typo(&["extension", "new", "hello", "--project"]);
+    assert!(out.contains("typo extension check .pi/extensions/hello --approve"), "{out}");
+    assert_eq!(folder.typo(&["extension", "check", ".pi/extensions/hello", "--approve"]).0, 0);
+    let (_, out, _) = folder.typo(&["extension", "list", "-a"]);
+    assert!(out.contains("/hello-hello:1") && out.contains("/hello-hello:2"), "{out}");
+}
+
+#[test]
 fn an_untrusted_project_runs_no_code() {
     let folder = Folder::new("trust");
     let (code, out, _) = folder.typo(&["extension", "new", "local", "--project"]);
-    assert!(code == 0 && out.contains("typo extension check local --approve"), "{out}");
+    assert!(code == 0 && out.contains("typo extension check .pi/extensions/local --approve"), "{out}");
     let file = folder.0.join("project/.pi/extensions/local/index.ts");
     // Loading this file leaves a mark in the project folder.
     let mark = "import { writeFileSync } from 'node:fs';\nexport default () => writeFileSync('ran', '');\n";

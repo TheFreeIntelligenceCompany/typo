@@ -185,12 +185,11 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
             }
             match crate::packages::run(update_args) {
                 Ok(_) => {
-                    lines.push("Self-update finished. Run /reload-app to hot-reload the new binary in place.".into());
+                    lines.push("Done. If a new version was installed, /reload switches this session to it.".into());
                     Ok(Some(lines.join("\n")))
                 }
                 Err(err) => {
-                    lines.push(format!("Self-update skipped/failed: {err}"));
-                    lines.push("You can also update manually via `npx -y free-typo-code@latest` or `cargo install --locked --force free-typo-code`.".into());
+                    lines.push(format!("Not updated. {err}"));
                     Ok(Some(lines.join("\n")))
                 }
             }

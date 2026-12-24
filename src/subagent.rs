@@ -38,6 +38,8 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
 pub const DEFAULT_MAX_CONCURRENT: usize = 100;
 pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 1000;
+/// How long `wait_subagent` collects further results after the first one.
+const GATHER: Duration = Duration::from_secs(3);
 /// The highest value the two settings above accept.
 pub const MOST_AGENTS: usize = 2000;
 
@@ -346,7 +348,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
                     },
                     "persistent": {
                         "type": "boolean",
@@ -437,7 +439,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns the results you do not have yet, long ones shortened. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -447,8 +449,8 @@ fn wait_subagent_definition() -> Value {
                     },
                     "action": {
                         "type": "string",
-                        "enum": ["wait", "status", "abort"],
-                        "description": "Action to perform (default 'wait')."
+                        "enum": ["wait", "wait_all", "status", "abort"],
+                        "description": "Action to perform (default 'wait'). 'wait_all' waits until every background agent is done."
                     },
                     "timeout_secs": {
                         "type": "integer",
@@ -755,11 +757,14 @@ struct RunningChild {
     cancel: Cancellation,
     done: Arc<(Mutex<bool>, Condvar)>,
     pid: Arc<Mutex<Option<u32>>>,
+    /// The parent's session stays held until the agent is done, also after the turn that started it.
+    _working: Option<Arc<crate::session::Working>>,
 }
 
 impl RunningChild {
-    fn new(cancel: Cancellation) -> Self {
+    fn new(cancel: Cancellation, working: Option<Arc<crate::session::Working>>) -> Self {
         Self {
+            _working: working,
             cancel,
             done: Arc::new((Mutex::new(false), Condvar::new())),
             pid: Arc::new(Mutex::new(None)),
@@ -909,6 +914,7 @@ pub struct SubagentManager {
     told: Mutex<std::collections::HashSet<String>>,
     /// Held from the choice of an agent's name until it is on the list: several start at once.
     naming: Mutex<()>,
+    working: Mutex<std::sync::Weak<crate::session::Working>>,
     /// Messages that arrived while `send_message` waited for another one's reply.
     held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
@@ -994,6 +1000,7 @@ impl SubagentManager {
             billed: Mutex::default(),
             told: Mutex::default(),
             naming: Mutex::default(),
+            working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -1090,6 +1097,7 @@ impl SubagentManager {
             billed: Mutex::default(),
             told: Mutex::default(),
             naming: Mutex::default(),
+            working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -1720,6 +1728,10 @@ impl SubagentManager {
         }
     }
 
+    pub(crate) fn hold_with(&self, working: &Arc<crate::session::Working>) {
+        *self.working.lock().unwrap() = Arc::downgrade(working);
+    }
+
     pub fn running_count(&self) -> usize {
         self.active_count.load(Ordering::Relaxed)
     }
@@ -2303,7 +2315,7 @@ impl SubagentManager {
             {
                 surviving += 1;
                 let cancel = Cancellation::default();
-                let rc = Arc::new(RunningChild::new(cancel.clone()));
+                let rc = Arc::new(RunningChild::new(cancel.clone(), self.working.lock().unwrap().upgrade()));
                 *rc.pid.lock().unwrap() = Some(child_pid);
                 self.running.lock().unwrap().insert(id.clone(), rc.clone());
                 self.active_count.fetch_add(1, Ordering::SeqCst);
@@ -2687,6 +2699,16 @@ impl SubagentManager {
         args: &Value,
         cancel: &Cancellation,
     ) -> Result<Value, Error> {
+        self.wait_subagent_until(args, cancel, || false)
+    }
+
+    /// `called` ends the wait early, as when the user has typed a message.
+    pub(crate) fn wait_subagent_until(
+        self: &Arc<Self>,
+        args: &Value,
+        cancel: &Cancellation,
+        called: impl Fn() -> bool,
+    ) -> Result<Value, Error> {
         let target = args["subagent_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let action = args["action"].as_str().unwrap_or("wait");
         let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
@@ -2713,7 +2735,27 @@ impl SubagentManager {
             });
         }
 
-        if action == "wait" {
+        // Without a name, `wait` ends with the first new result, so that the user hears of it.
+        if action == "wait" && target.is_none() {
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            let mut found = None;
+            while !cancel.aborted() && !called() && Instant::now() < deadline {
+                let (new, working) = {
+                    let records = self.records.lock().unwrap();
+                    let told = self.told.lock().unwrap();
+                    let background = || records.iter().filter(|r| r.background);
+                    (background().any(|r| r.status.is_terminal() && !told.contains(&r.id)), background().any(|r| !r.status.is_terminal()))
+                };
+                if !working {
+                    break;
+                }
+                // Agents that finish close together are told together.
+                if new && found.get_or_insert_with(Instant::now).elapsed() >= GATHER {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else if matches!(action, "wait" | "wait_all") {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             let waiters: Vec<Arc<RunningChild>> = {
                 // Looked up first: `records` is taken before `running`, never while holding it.
@@ -2729,7 +2771,7 @@ impl SubagentManager {
                 }
             };
             for waiter in waiters {
-                while !cancel.aborted() {
+                while !cancel.aborted() && !called() {
                     let rem = deadline.saturating_duration_since(Instant::now());
                     if rem.is_zero() || waiter.wait_timeout(rem.min(Duration::from_millis(100))) {
                         break;
@@ -2751,6 +2793,7 @@ impl SubagentManager {
             .collect();
         // Many reports share the room of eight, as in a group's result.
         let room = target.is_none().then(|| 8 * workflow::TEXT_LIMIT / wanted.len().max(8));
+        let mut working_names = Vec::new();
         let short = |text: &str| room.map_or_else(|| text.to_owned(), |room| group_result::bounded_to(text, room));
         for rec in wanted {
             if rec.status.is_terminal() {
@@ -2764,14 +2807,18 @@ impl SubagentManager {
             if target.is_none() || rec.final_output.is_some() {
                 item.remove("transcript");
             }
-            let working = target.is_none() && !rec.status.is_terminal();
-            let body_text = if working { "Still working.".to_owned() } else { short(rec
+            if target.is_none() && !rec.status.is_terminal() {
+                working_names.push(format!("{} ({})", rec.handle, rec.role));
+                let _ = results.push(item);
+                continue;
+            }
+            let body_text = short(rec
                 .final_output
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| (!rec.transcript.trim().is_empty()).then_some(rec.transcript.as_str()))
                 .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
-                .unwrap_or("(no text output)")) };
+                .unwrap_or("(no text output)"));
             let body_text = if body_text.ends_with(group_result::TRUNCATION_MARKER) {
                 format!("{body_text} [full report: wait_subagent {{\"subagent_id\":\"{}\"}}]", rec.id)
             } else {
@@ -2791,6 +2838,15 @@ impl SubagentManager {
                 body_text.trim(),
             ));
             let _ = results.push(item);
+        }
+        if !working_names.is_empty() {
+            let count = working_names.len();
+            let more = if count > 20 { format!(" and {} more", count - 20) } else { String::new() };
+            working_names.truncate(20);
+            let next = if summary_sections.is_empty() { "" } else {
+                " Tell the user in a sentence or two what the finished ones found, then call wait_subagent again."
+            };
+            summary_sections.push(format!("Still working ({count}): {}{more}.{next}", working_names.join(", ")));
         }
         let body = object! { "subagents": results };
         if summary_sections.is_empty() {
@@ -3358,7 +3414,7 @@ impl SubagentManager {
         on_update(initial_details);
 
         let child_cancel = Cancellation::default();
-        let running_child = Arc::new(RunningChild::new(child_cancel.clone()));
+        let running_child = Arc::new(RunningChild::new(child_cancel.clone(), self.working.lock().unwrap().upgrade()));
         self.running
             .lock()
             .unwrap()
@@ -3618,7 +3674,7 @@ impl SubagentManager {
         spec.background = true;
         spec.result_file = self.result_file(&id);
 
-        let running_child = Arc::new(RunningChild::new(Cancellation::default()));
+        let running_child = Arc::new(RunningChild::new(Cancellation::default(), self.working.lock().unwrap().upgrade()));
         let details = {
             let mut records = self.records.lock().unwrap();
             let rec = records
@@ -5201,10 +5257,19 @@ mod tests {
         let first = ask(object! {action: "status"});
         assert_eq!(first.len(), 2, "{first:?}");
         assert!(first[0].len() < 17 * 1024 && first[0].contains("[full report: wait_subagent"));
-        assert!(first[1].contains("Still working."));
+        assert!(first[1].contains("Still working (1): sa-2"));
+        assert!(first[1].contains("Tell the user"));
         let second = ask(object! {action: "status"});
         assert_eq!(second.len(), 1, "a result came twice");
         assert!(second[0].contains("sa-2"));
+        // A new result ends the wait while sa-2 still works, and so does a message from the user.
+        let record = manager.record_from_json(&object! {id: "sa-4", handle: "sa-4", status: "completed", background: true, finalOutput: "early"});
+        manager.records.lock().unwrap().push(record);
+        let start = Instant::now();
+        let third = ask(object! {timeout_secs: 60});
+        assert!(third[0].contains("early") && third[1].contains("sa-2") && start.elapsed() < Duration::from_secs(30), "{third:?}");
+        manager.wait_subagent_until(&object! {timeout_secs: 60}, &Cancellation::default(), || true).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
         assert!(ask(object! {action: "status", subagent_id: "sa-1"})[0].contains(&long));
     }
 

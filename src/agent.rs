@@ -232,7 +232,7 @@ pub struct Agent {
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
     /// Set while a run works in the session.
-    working: Option<session::Working>,
+    working: std::sync::Weak<session::Working>,
     definitions: Value,
     prepared_loadout: Value,
     unfiltered_tool_section: Option<Value>,
@@ -1493,7 +1493,7 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
-            working: None,
+            working: Default::default(),
             definitions,
             missing_extensions: Vec::new(),
             prepared_loadout: Value::Null,
@@ -3528,10 +3528,10 @@ impl Agent {
             return Ok(None);
         }
         let mut started = false;
-        let result = self.compact_with(None, sink, "idle", false, false, || {
+        let result = self.hold_session(|agent| agent.compact_with(None, sink, "idle", false, false, || {
             started = true;
             Ok(())
-        });
+        }));
         match result {
             Ok(data) => Ok(data["details"]["workDocument"].as_str().map(str::to_owned)),
             Err(failure) if !started || failure.aborted(&sink.cancel) => Ok(None),
@@ -4673,7 +4673,9 @@ impl Agent {
                             }
                             "send_message" => subagents.execute_send_message(&args, &cancel),
                             "list_peers" => subagents.execute_list_peers(&args),
-                            "wait_subagent" => subagents.execute_wait_subagent(&args, &cancel),
+                            "wait_subagent" => subagents.wait_subagent_until(&args, &cancel, || {
+                                queue.as_ref().is_some_and(|q| q.lock().is_ok_and(|q| !q.previews().0.is_empty()))
+                            }),
                             _ => Err(format!("Unknown subagent tool: {name}").into()),
                         };
                         let mut outcome = outcome.map_err(|e| e.to_string());
@@ -10333,20 +10335,27 @@ impl Agent {
         self.session.as_ref().is_some_and(|session| session.busy_elsewhere())
     }
 
-    /// Hold the session for `work`, or refuse it while another Typo works there.
+    /// Hold the session, or refuse while another Typo works there. It is held until the last copy
+    /// is dropped: a run, a `!command` and every background agent keep one.
+    pub(crate) fn hold(&mut self) -> Result<Option<std::sync::Arc<session::Working>>, Error> {
+        let Some(session) = self.session.as_ref().filter(|session| session.is_saved()) else { return Ok(None) };
+        let held = self.working.upgrade().filter(|working| working.is_for(session));
+        let working = match held {
+            Some(working) => working,
+            None => match session.start_working() {
+                Ok(working) => std::sync::Arc::new(working.ok_or(session::BUSY)?),
+                // Without a lock, as in a folder that cannot be written, it goes on as before.
+                Err(_) => return Ok(None),
+            },
+        };
+        self.working = std::sync::Arc::downgrade(&working);
+        self.subagents.hold_with(&working);
+        Ok(Some(working))
+    }
+
     fn hold_session<T, E: From<Error>>(&mut self, work: impl FnOnce(&mut Self) -> Result<T, E>) -> Result<T, E> {
-        if self.working.is_some() {
-            return work(self);
-        }
-        if let Some(session) = self.session.as_ref().filter(|session| session.is_saved()) {
-            // Without a lock, as in a folder that cannot be written, it goes on as before.
-            if let Ok(working) = session.start_working() {
-                self.working = Some(working.ok_or_else(|| Error::from(session::BUSY))?);
-            }
-        }
-        let result = work(self);
-        self.working = None;
-        result
+        let _working = self.hold()?;
+        work(self)
     }
 
     fn run_inference(

@@ -395,9 +395,10 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     } else {
         style(glyph(r.status, tick), paint(r.status))
     };
-    let number = pad_or_clip(number(&r.id), 2);
+    // "12", and "1.1" for an agent that agent 1 started.
+    let number = pad_or_clip(number(&r.id), 3);
     // marker, glyph, number, name, state, activity, time
-    let fixed = 2 + crate::width::visible_width(&glyph) + 1 + 3 + 9 + time.len() + 1;
+    let fixed = 2 + crate::width::visible_width(&glyph) + 1 + 4 + 9 + time.len() + 1;
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
     let doing = if room >= 12 {

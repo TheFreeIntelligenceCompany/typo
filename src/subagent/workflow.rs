@@ -53,7 +53,44 @@ pub(crate) fn tidy(args: &Value) -> Value {
             tidy.remove(key);
         }
     }
+    // An `agent` beside a list is meant for each entry that names none.
+    for list in ["tasks", "chain"] {
+        if tidy["agent"].is_string() && tidy[list].is_array() && tidy[list].members().all(Value::is_object) {
+            let agent = tidy.remove("agent");
+            for task in tidy[list].members_mut().filter(|task| blank(&task["agent"])) {
+                task["agent"] = agent.clone();
+            }
+        }
+    }
+    // The same single task sent in every form at once is that one task.
+    if tidy["tasks"].len() == 1 {
+        let task = tidy["tasks"][0]["task"].clone();
+        if tidy["chain"].len() == 1 && tidy["chain"][0]["task"] == task {
+            tidy.remove("chain");
+        }
+        if task.is_string() && tidy["workflow"]["goal"] == task {
+            tidy.remove("workflow");
+        }
+        if task.is_string() && tidy["task"] == task {
+            tidy.remove("task");
+        }
+    }
     tidy
+}
+
+#[test]
+fn an_agent_beside_a_list_is_for_the_entries_without_one() {
+    let sent = json::object! {agent:"worker",background:true,tasks:[{task:"a"},{agent:"scout",task:"b"}]};
+    let wanted = json::object! {background:true,tasks:[{task:"a",agent:"worker"},{agent:"scout",task:"b"}]};
+    assert_eq!(tidy(&sent), wanted);
+    assert!(parse(&sent).is_ok());
+    let one = json::object! {tasks:[{agent:"worker",task:"a"}]};
+    let mut all = one.clone();
+    all["chain"] = one["tasks"].clone();
+    all["workflow"] = json::object! {goal:"a"};
+    assert_eq!(tidy(&all), one);
+    all["workflow"] = json::object! {goal:"b"};
+    assert!(parse(&all).is_err());
 }
 
 /// Whether the caller limits a child to reading. Without this, a child has the
@@ -297,6 +334,7 @@ mod tests {
             r#""task":"","chain":[],"workflow":{"goal":""},"cwd":"","model":null"#,
             r#""background":true,"description":"x","handle":"h","read_only":false,"mode":"coding""#,
             r#""read_only":true"#,
+            r#""agent":"scout""#,
         ] {
             let parsed = parse(&args(&format!("{{{tasks},{extra}}}")));
             assert!(matches!(parsed, Ok(Request::Parallel(_))), "{extra}: {parsed:?}");
@@ -305,7 +343,6 @@ mod tests {
             r#""tools":["read"]"#,
             r#""tools":[]"#,
             r#""cwd":"sub""#,
-            r#""agent":"scout""#,
             r#""task":"also this""#,
         ] {
             let error = parse(&args(&format!("{{{tasks},{extra}}}"))).unwrap_err().to_string();

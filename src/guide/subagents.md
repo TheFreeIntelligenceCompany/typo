@@ -3,7 +3,7 @@
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`.
 
 - `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. With `tasks`, `background: true` starts each task as its own background agent with its own handle, up to `maxSubagents`, and names any that did not start. `chain` and `workflow` always run in the foreground. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits.
-- `wait_subagent` waits for, inspects or aborts them; without a name it returns the background results the model does not have yet
+- `wait_subagent` waits for, inspects or aborts them; without a name it returns as soon as some background agents finish, or you type a message, with the results the model does not have yet; `action: "wait_all"` waits for every one
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
 Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.

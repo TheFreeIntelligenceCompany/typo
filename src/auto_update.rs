@@ -1,7 +1,8 @@
 //! Automatic updates. At most twice a day an interactive Typo asks GitHub for the latest release.
 //! Where Typo owns the installation (the install script's layout, or a plain copy of the
-//! program) it installs the verified release in the background; a running session switches
-//! with `/reload`. Package managers own their installs, so there Typo only says how to upgrade.
+//! program) it installs the verified release in the background, and in npm's global folder it has
+//! npm do so; a running session switches with `/reload`. For Homebrew and Cargo it only says how
+//! to upgrade.
 use crate::Error;
 use std::{
     fs,
@@ -87,7 +88,7 @@ pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
 fn upgrade_command(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Homebrew => Some("brew upgrade free-typo-code"),
-        Kind::Npm => Some("npm i -g free-typo-code@latest"),
+        Kind::Npm => Some(if cfg!(unix) { "/update" } else { "npm i -g free-typo-code@latest" }),
         Kind::Cargo => Some("cargo install --locked --force free-typo-code"),
         Kind::Managed | Kind::Standalone => Some("typo update --self"),
         Kind::Development => None,
@@ -193,6 +194,8 @@ fn check_once(mode: Mode) -> Result<(), Error> {
             crate::packages::update_standalone(&executable, &latest)?;
         }
         (Mode::Install, Kind::Managed | Kind::Standalone) => {}
+        #[cfg(unix)]
+        (Mode::Install, Kind::Npm) if due && crate::packages::update_npm(&executable, &latest).is_ok() => {}
         _ => {
             if let Some(command) = upgrade_command(kind) {
                 notify(format!("↻ typo {latest} is available (you have {current}) · {command}"));
@@ -232,7 +235,7 @@ mod tests {
     #[test]
     fn package_managers_are_never_updated_behind_their_back() {
         assert_eq!(upgrade_command(Kind::Homebrew), Some("brew upgrade free-typo-code"));
-        assert_eq!(upgrade_command(Kind::Npm), Some("npm i -g free-typo-code@latest"));
+        assert_eq!(upgrade_command(Kind::Npm), Some(if cfg!(unix) { "/update" } else { "npm i -g free-typo-code@latest" }));
         assert_eq!(upgrade_command(Kind::Development), None);
     }
 

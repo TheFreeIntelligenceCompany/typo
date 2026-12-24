@@ -695,7 +695,13 @@ pub(crate) const BUSY: &str = "Another Typo is still working in this session. Wh
 
 /// Held while a run works in a session, so that a second Typo writes nothing into it: it would
 /// repeat calls that have no result yet, and the first one's results could no longer be saved.
-pub(crate) struct Working(PathBuf, #[allow(dead_code)] File);
+pub(crate) struct Working(PathBuf, File);
+
+impl Working {
+    pub(crate) fn is_for(&self, session: &Session) -> bool {
+        session.working_file().is_ok_and(|path| path == self.0)
+    }
+}
 
 /// The locks this process holds. A second handle of the same process would not get past them.
 static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -703,6 +709,8 @@ static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 impl Drop for Working {
     fn drop(&mut self) {
         // The file stays: whoever opened it before it was removed would hold a lock nobody sees.
+        // Unlocked while still on the list, or this process would take itself for another one.
+        let _ = self.1.unlock();
         MINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|path| *path != self.0);
     }
 }
@@ -718,12 +726,17 @@ impl Session {
     }
     /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
     pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
+        // The lock is named after the real folder, which a link leads to once it exists.
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
         let path = self.working_file()?;
         fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        let mut mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
         match file.try_lock() {
             Ok(()) => {
-                MINE.lock().unwrap_or_else(|e| e.into_inner()).push(path.clone());
+                mine.push(path.clone());
                 Ok(Some(Working(path, file)))
             }
             Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -733,7 +746,8 @@ impl Session {
     /// Whether another Typo works in this session at this moment.
     pub(crate) fn busy_elsewhere(&self) -> bool {
         let Ok(path) = self.working_file() else { return false };
-        if self.ephemeral || MINE.lock().unwrap_or_else(|e| e.into_inner()).contains(&path) {
+        let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+        if self.ephemeral || mine.contains(&path) {
             return false;
         }
         // Shared, so that two that only ask do not take each other for a run.

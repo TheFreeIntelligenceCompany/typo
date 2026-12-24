@@ -174,13 +174,24 @@ fn identity(number: u64) -> (usize, Rgb) {
     (n % 12, COLORS[n % COLORS.len()])
 }
 
+/// A look to the left, one to the right, and a blink. None reaches the bottom of its cell: eyes that
+/// did would run into those of the agent in the next row.
+const EYES: [&str; 3] = ["▘▘", "▝▝", "╴╴"];
+
+/// Each agent looks around in its own time: what it does at a step is drawn from both numbers.
+fn glance(number: u64, step: usize) -> &'static str {
+    let mut n = (number << 32 | step as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    n = (n ^ n >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    EYES[[0, 0, 0, 0, 1, 1, 1, 2][((n ^ n >> 27) >> 40) as usize % 8]]
+}
+
 /// A one-line bot, four columns wide. `restore` puts the row's own colours back.
 pub(crate) fn mini(number: u64, mood: Mood, step: usize, restore: &str) -> String {
     let body = identity(number).1;
     let eyes = match mood {
         Mood::Asleep => "╴╴",
-        Mood::Working if (step + number as usize) % 2 == 1 => "╻╻",
-        _ => "╹╹",
+        Mood::Working => glance(number, step),
+        Mood::Done => EYES[0],
     };
     let (paint, fill, ink) = (crate::canvas::fg_color(body), crate::canvas::bg_color(body), crate::canvas::fg_color(INK));
     format!("{paint}▐{fill}{ink}\x1b[1m{eyes}{restore}{paint}▌{restore}")
@@ -320,6 +331,16 @@ pub(crate) fn show_release() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_agents_do_not_look_around_together() {
+        for step in 0..200 {
+            assert!((1..=8).any(|n| glance(n, step) != glance(1, step)), "all alike at step {step}");
+        }
+        for n in 1..=8 {
+            assert!(EYES.iter().all(|eyes| (0..60).any(|step| glance(n, step) == *eyes)), "agent {n}");
+        }
+    }
 
     #[test]
     fn everything_fits_its_cells() {

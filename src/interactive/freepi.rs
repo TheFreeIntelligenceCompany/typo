@@ -473,6 +473,14 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
 }
 
 pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
+    // One message, not two: the note after a change stays quiet once /undo has answered,
+    // and an answer that follows the note does not repeat all of it.
+    let only_git = !agent.settings.shell.cwd.join(".git").exists()
+        && agent.prompt_resources.trusted
+        && agent.permissions.mode != PermissionMode::ReadOnly;
+    if missing_for_undo(agent).is_some() && SAID.swap(true, std::sync::atomic::Ordering::SeqCst) && only_git {
+        return Err("Can't undo: earlier changes were not saved. Run !git init to save later ones.".into());
+    }
     let session = checkpoint_session(agent)?;
     let cwd = &agent.settings.shell.cwd;
     let entries = checkpoints::list(cwd, session)?;

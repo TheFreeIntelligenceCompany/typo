@@ -2617,10 +2617,12 @@ mod tests {
             ..Default::default()
         };
         policy.allow_for_session("write");
-        let verdict = |tool: &str, args: json::JsonValue| policy.evaluate_static(tool, &args);
+        let store = std::env::temp_dir().join("typo-one-grant");
+        let keys = store.join("auth.json").to_string_lossy().into_owned();
+        let verdict = |tool: &str, args: json::JsonValue| policy.evaluate_static_in(tool, &args, Some(&store));
         for tool in ["write", "edit"] {
             assert!(matches!(verdict(tool, json::object! {path:"a.txt"}), PolicyVerdict::Allow { .. }), "{tool}");
-            assert!(matches!(verdict(tool, json::object! {path:".env"}), PolicyVerdict::Deny { .. }), "{tool}");
+            assert!(matches!(verdict(tool, json::object! {path:keys.as_str()}), PolicyVerdict::Deny { .. }), "{tool}");
         }
         assert!(matches!(verdict("edit", json::object! {path:"locked.txt"}), PolicyVerdict::Deny { .. }));
         assert!(matches!(verdict("bash", json::object! {command:"touch a.txt"}), PolicyVerdict::Ask { .. }));

@@ -160,6 +160,8 @@ Tools & instructions
  -na, --no-approve            Skip resources that require project trust
       --permission-mode MODE  Override permissionMode for this run:
                               unrestricted, ask, auto, or read-only
+      --spend-limit DOLLARS   Pause once the session has spent this much (or off);
+                              -p and --mode json stop with exit code 3
       --hot-reload-policy P   Approval policy for reload_harness / save_capability:
                               ask (default), auto (autonomous w/ circuit breaker), deny
       --auto-hot-reload       Shorthand for --hot-reload-policy auto

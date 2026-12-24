@@ -754,6 +754,8 @@ struct ParentPolicy {
     /// The parent has `deny` or `ask` rules, or hooks that check tool calls. Only
     /// native children can apply those.
     has_rules: bool,
+    /// The money the parent has left under its spending limit.
+    spend_left: Option<f64>,
 }
 
 /// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
@@ -781,6 +783,9 @@ impl ChildLaunchSpec {
 impl ParentPolicy {
     #[cfg(unix)]
     fn apply_rpc(self, cmd: &mut Command) {
+        // Always said, so the child never falls back to the limit in settings.json.
+        cmd.arg("--spend-limit")
+            .arg(self.spend_left.map_or_else(|| "off".to_owned(), |left| format!("{left:.6}")));
         if let Some(mode) = self.mode {
             cmd.arg("--permission-mode").arg(mode.as_str());
         }
@@ -1516,8 +1521,10 @@ impl SubagentManager {
         no_context_files: bool,
         can_ask: bool,
         has_rules: bool,
+        spend_left: Option<f64>,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
+            spend_left,
             mode: Some(mode),
             no_context_files,
             can_ask,
@@ -1555,6 +1562,16 @@ impl SubagentManager {
         };
         let (full, read_only) = external_access(policy, read_only, &tools);
         if full { None } else { crate::harness::unasked_sentence(spec, read_only) }
+    }
+
+    /// What an agent starting now may spend; an error when the limit is already reached.
+    fn spend_left(&self) -> Result<Option<f64>, Error> {
+        let Some(budget) = self.parent_policy.lock().unwrap().spend_left else { return Ok(None) };
+        let running = self.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+        match crate::spend_limit::left(running, budget) {
+            left if left >= 0.000_001 => Ok(Some(left)),
+            _ => Err("Agent not started: stopped at the spending limit.".into()),
+        }
     }
 
     pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
@@ -2713,6 +2730,9 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
+        // Money already spent by agents still running is no longer there to hand out.
+        let spend_left = self.spend_left()?;
+
         // 2. Task & parameters
         let task = args["task"]
             .as_str()
@@ -3126,7 +3146,7 @@ impl SubagentManager {
             .flatten();
 
         let spawn_spec = ChildLaunchSpec {
-            policy,
+            policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
             id: id.clone(),
@@ -3341,6 +3361,7 @@ impl SubagentManager {
         if let Some(remaining) = self.config.remaining_timeout_secs {
             spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
         }
+        spec.policy.spend_left = self.spend_left()?;
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
@@ -4540,6 +4561,7 @@ impl SubagentManager {
         }
 
         let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
+        session.set_child_spend_limit(spec.policy.spend_left);
         crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
@@ -4989,7 +5011,7 @@ mod tests {
             let mut command = Command::new(std::env::current_exe().unwrap());
             policy.apply_rpc(&mut command);
             let flags = command.get_args().collect::<Vec<_>>();
-            assert_eq!(flags, ["--permission-mode", "ask", "--no-context-files"]);
+            assert_eq!(flags, ["--spend-limit", "off", "--permission-mode", "ask", "--no-context-files"]);
         }
         let child = crate::sdk::AgentBuilder::new().offline().no_context_files()
             .build_with_subagent_manager(manager.clone(), policy.mode).unwrap();
@@ -5053,6 +5075,24 @@ mod tests {
         assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
         spent("sa-1.1", 140, 0.75);
         assert_eq!(mgr.uncounted_usage(true).unwrap()["cost"]["total"].as_f64(), Some(0.25));
+    }
+
+    #[test]
+    fn an_agent_gets_the_money_that_is_left_and_none_starts_without_any() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-limit".into(), None).unwrap();
+        let budget = |left| mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, left);
+        budget(None);
+        assert_eq!(mgr.spend_left().unwrap(), None);
+        budget(Some(1.0));
+        assert_eq!(mgr.spend_left().unwrap(), Some(1.0));
+        // What an agent still running has spent is no longer there to hand out.
+        mgr.upsert_descendant_from_details(&object! {
+            subagentId: "sa-1.1", status: "running",
+            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75 }.to_json(),
+        });
+        assert_eq!(mgr.spend_left().unwrap(), Some(0.25));
+        budget(Some(0.75));
+        assert!(mgr.spend_left().unwrap_err().to_string().contains("stopped at the spending limit"));
     }
 
     #[test]

@@ -13,6 +13,7 @@ Common keys:
 - `defaultProvider`, `defaultModel`, `defaultThinkingLevel`: the model to start with (`/model` changes it for the session).
 - `defaultTools`: tools on at start. `["+grep", "-write"]` adds or removes from the defaults and keeps the subagent tools (removing one, such as `"-subagent"`, turns them all off). A plain list replaces the defaults, subagent tools included.
 - `permissionMode`: `unrestricted`, `ask`, `auto` or `read-only` (`typo guide permissions`).
+- `sessionSpendLimit`: a number of dollars, or absent for no limit (the default). Typo pauses and asks once a session has spent that much on models billed per token. `--spend-limit 5` or `--spend-limit off` sets it for one run.
 - `theme`: `obsidian`, `freepi`, `freepi-day`, `ember`, `nord`, `paper`, `dark`, `light` or `system`. `colorBlindFriendly: true` shows success in blue instead of green.
 - `tuiMode`, `editorPaddingX`, `outputPad`, `fullscreenBottomMargin`, `showResponseStats`: how the terminal screen looks.
 - `statusLine`: lines under the footer (`typo guide statusline`). `hooks`: commands around tools (`typo guide hooks`).

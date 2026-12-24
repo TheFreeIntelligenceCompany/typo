@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-## 0.1.27
-
 - **A new install asks once how Typo should work:** `Ask me first` or `Run freely`. Existing installs keep their mode and are not asked.
 - **Starting Claude Code, Codex, OpenCode, Gemini or another ACP agent says in the question that it can edit files without asking you,** when your session asks before changes or has rules or hooks.
+- **You can set a spending limit per session,** in `/settings`, with `sessionSpendLimit` or `--spend-limit 5`. Typo pauses and asks when it is reached; `-p` and JSON runs stop with exit code 3. There is no limit unless you set one.
+
+## 0.1.27
+
 - **`/panel` Cost shows one line for agents** instead of three.
 - **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.

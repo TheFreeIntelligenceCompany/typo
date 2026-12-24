@@ -35,8 +35,9 @@
 - When you stop a group of agents, the model keeps the reports of those that had finished.
 - `wait_subagent` without a name returns only the results the model does not have yet, long ones shortened. It repeated every report of the session, each time.
 - While Typo works in a session, a second Typo opened on it says so and starts nothing there. That also holds while a `!command` or a background agent is still running. It used to repeat the running command, and the first one could not save its work.
+- Over RPC, `new_session` and `switch_session` stop the agents of the session you leave, as `/new` does.
 - When an extension hung and Typo had to end it, the message now says that `/reload` starts the extensions again.
-- `/update`, `typo update --self` and automatic updates work for an npm install (`npm i -g free-typo-code`). They used to say that this installation cannot be updated.
+- `/update`, `typo update --self` and automatic updates work for an npm install (`npm i -g free-typo-code`). They used to say that this installation cannot be updated. If the download fails, the version you have stays.
 - While agents work in the background, the main agent gets their results as they finish, says what they found and goes on waiting for the rest. A message you type is answered then, not after the last agent. `wait_subagent` with `action: "wait_all"` waits for all of them.
 - Agents look around and blink each in its own time, and the eyes of neighbouring rows no longer run into each other. Numbers such as 1.1 are shown in full.
 - A call that names `agent` beside a list of tasks is no longer refused: it is used for the tasks that name none. The same single task sent as `tasks`, `chain` and `workflow` at once runs as one task.

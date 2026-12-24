@@ -63,12 +63,15 @@ pub(crate) fn tidy(args: &Value) -> Value {
         }
     }
     // The same single task sent in every form at once is that one task.
+    // A form that limits the agent is kept, and so refused: dropping it would drop the limit.
     if tidy["tasks"].len() == 1 {
-        let task = tidy["tasks"][0]["task"].clone();
-        if tidy["chain"].len() == 1 && tidy["chain"][0]["task"] == task {
+        let only = tidy["tasks"][0].clone();
+        let task = only["task"].clone();
+        let same = |form: &Value| *form == only || !(restricted(form) || form["tools"].is_array());
+        if tidy["chain"].len() == 1 && tidy["chain"][0]["task"] == task && same(&tidy["chain"][0]) {
             tidy.remove("chain");
         }
-        if task.is_string() && tidy["workflow"]["goal"] == task {
+        if task.is_string() && tidy["workflow"]["goal"] == task && same(&tidy["workflow"]) {
             tidy.remove("workflow");
         }
         if task.is_string() && tidy["task"] == task {
@@ -89,8 +92,13 @@ fn an_agent_beside_a_list_is_for_the_entries_without_one() {
     all["chain"] = one["tasks"].clone();
     all["workflow"] = json::object! {goal:"a"};
     assert_eq!(tidy(&all), one);
+    all["workflow"] = json::object! {goal:"a",read_only:true};
+    assert!(parse(&all).is_err());
     all["workflow"] = json::object! {goal:"b"};
     assert!(parse(&all).is_err());
+    let mut limited = one.clone();
+    limited["chain"] = json::array![{agent:"scout",task:"a",read_only:true}];
+    assert!(parse(&limited).is_err());
 }
 
 /// Whether the caller limits a child to reading. Without this, a child has the

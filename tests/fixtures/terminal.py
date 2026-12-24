@@ -362,8 +362,12 @@ module.exports = pi => {
         # The removed template is now a mistyped command: asked about, not sent.
         send("/review removed", b"Did you mean /preview?")
         os.write(master, b"\x03")
+        read_prompt()
         send("after removal")
-        body = last_request()
+        # The prompt can be ready again before the request is written on a slow machine.
+        deadline = time.monotonic() + 30
+        while (body := last_request())["messages"][-1]["content"][0]["text"] != "after removal" and time.monotonic() < deadline:
+            time.sleep(0.1)
         assert body["messages"][-1]["content"][0]["text"] == "after removal", body["messages"][-1]
         assert "tool_search" in {t["function"]["name"] for t in body["tools"]}
         assert (root / "settings.json").read_text() == "{"

@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(status, {"error": {"message": "0x1 needs 500000", "type": kind}}, headers)
         paid.write_text(json.dumps(body))
         if mode == "crash" and not again: os._exit(1)
-        if mode == "drop" and not again:
+        if mode == "always drop" or (mode == "drop" and not again):
             self.close_connection = True
             return self.connection.close()
         if mode == "slow": time.sleep(4)
@@ -255,12 +255,14 @@ def failed_answers_show_only_what_was_paid():
         assert "is not complete" in home.output and len({entry["key"] for entry in home.posts()}) == 1, home.output[-2000:]
         # The second attempt names the cost that the first one did not know.
         assert home.costs() == [(0, 1), (0.000412, -1)], home.costs()
-    with Home(FAKE_TIMP="always cut") as home:
-        home.ask()
-        assert len(home.posts()) == 4 and len({entry["key"] for entry in home.posts()}) == 1, home.posts()
-        end = json.loads(next(line for line in home.output.splitlines() if line.startswith('{"type":"auto_retry_end"')))
-        assert not end["success"] and "may already be paid" in end["finalError"], end
-        assert home.costs() == [(0, 1), (0, 0), (0, 0), (0, 0)], home.costs()
+    # Broken off in the middle, and before the first header.
+    for mode in "always cut", "always drop":
+        with Home(FAKE_TIMP=mode) as home:
+            home.ask()
+            assert len(home.posts()) == 4 and len({entry["key"] for entry in home.posts()}) == 1, home.posts()
+            end = json.loads(next(line for line in home.output.splitlines() if line.startswith('{"type":"auto_retry_end"')))
+            assert not end["success"] and "may already be paid" in end["finalError"], (mode, end)
+            assert home.costs() == [(0, 1), (0, 0), (0, 0), (0, 0)], home.costs()
     # A complete answer that ends with an error is paid. A repetition would only bring it again.
     with Home(FAKE_TIMP="failed") as home:
         home.ask()

@@ -6,6 +6,13 @@
 - **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
 - **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.
 - **`/undo list` names the request whose changes each checkpoint takes back,** also after requests that changed no files.
+- **A reply cut off by a lost connection stays.** When every retry fails, the part you saw is still there after resuming, and your next message tells the model what it had said.
+- **A request you stopped stays stopped.** Your next message tells the model that you stopped it.
+- **"Could not reach ..." says how to send again:** press ↑.
+- **"Summarize branch?" says what picking a point in `/tree` does,** and `/resume` and `/fork` say when they switch the model or working folder.
+- **A damaged session file says how many lines could not be read.** Upgrading an old damaged session keeps a copy of it.
+- **Approving a write over an existing file shows what is removed,** like an edit.
+- **In a very short window, one step up from "Deny" is "Allow once".**
 - **A full disk or a file size limit no longer ends the run when a large request cannot be saved to its temporary file.** The request is sent without the file, so the model sees the failed write and the run goes on.
 - **A terminal command such as `/undo` or `/new` sent over RPC, ACP or `typo mcp serve` is refused** with an error, naming the RPC command for the job where there is one, instead of going to the model as a message.
 - **RPC says why an accepted prompt failed** (for example the session could not be saved, or the extension host exited) with an assistant message before `agent_settled`.

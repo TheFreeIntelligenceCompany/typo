@@ -307,15 +307,12 @@ fn rows(session: &Session) -> Vec<Row> {
             tone,
             label: label.into(),
             // The system prompt is bookkeeping, not a message anyone wrote.
-            settings: (kind == "message" && e["message"]["role"] == "system") || matches!(
-                kind,
-                "label"
-                    | "context_edit"
-                    | "custom"
-                    | "model_change"
-                    | "thinking_level_change"
-                    | "session_info"
-            ),
+            settings: (kind == "message" && e["message"]["role"] == "system")
+                || (kind == "custom_message" && e["customType"] == "cut-off-reply")
+                || matches!(
+                    kind,
+                    "label" | "context_edit" | "custom" | "model_change" | "thinking_level_change" | "session_info"
+                ),
         });
     }
     rows
@@ -664,7 +661,7 @@ fn select(
 fn summary_choice() -> Result<Option<Option<String>>, Error> {
     loop {
         let mut picker = crate::session_picker::ExtensionSelector::open(
-            json::object! {method:"select",title:"Summarize branch?",options:["No summary","Summarize","Summarize with custom prompt"]},
+            json::object! {method:"select",title:"Summarize branch?",message:"The conversation continues from there. Your files do not change.",options:["No summary","Summarize","Summarize with custom prompt"]},
         )?;
         let choice = loop {
             if let Some(value) = picker.poll()? {

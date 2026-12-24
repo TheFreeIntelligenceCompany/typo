@@ -361,6 +361,39 @@ fn details(path: &str, old: &str, new: &str) -> Value {
     object! {diff:display.join("\n"),patch:patch,firstChangedLine:first}
 }
 
+/// A replaced file as the approval shows it: `- ` removed, `+ ` added and a few
+/// unchanged lines around them. None when no line differs.
+pub(crate) fn removed_and_added(old: &str, new: &str) -> Option<String> {
+    let old: Vec<_> = old.lines().collect();
+    let new: Vec<_> = new.lines().collect();
+    let groups = group_diff_ops(diff::line_operations(&old, &new), 3);
+    if groups.iter().flatten().all(|op| op.tag() == DiffTag::Equal) {
+        return None;
+    }
+    let mut shown = Vec::new();
+    let mut end = 0;
+    for group in &groups {
+        if group[0].old_range().start > end {
+            shown.push("  ...".to_owned());
+        }
+        for op in group {
+            for change in op.iter_changes(&old, &new) {
+                let sign = match change.tag() {
+                    ChangeTag::Equal => ' ',
+                    ChangeTag::Delete => '-',
+                    ChangeTag::Insert => '+',
+                };
+                shown.push(format!("{sign} {}", change.value()));
+            }
+        }
+        end = group[group.len() - 1].old_range().end;
+    }
+    if end < old.len() {
+        shown.push("  ...".to_owned());
+    }
+    Some(shown.join("\n"))
+}
+
 /// The largest file read into memory to be edited; diffing takes several times its size.
 pub(crate) const MAX_BYTES: u64 = 100 * 1024 * 1024;
 

@@ -258,6 +258,17 @@ pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
         .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
 }
 
+/// An unreachable server leaves the message unanswered: say how to send it once more.
+fn how_to_resend(text: String) -> String {
+    if !text.starts_with("Could not reach ") {
+        return text;
+    }
+    match text.strip_suffix("then try again.") {
+        Some(start) => format!("{start}then press ↑ to send your message again."),
+        None => format!("{text} Press ↑ to send your message again."),
+    }
+}
+
 fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let endpoint = sent_to(message, endpoint);
     let endpoint = endpoint.as_ref();
@@ -275,7 +286,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
             let detail = detail.unwrap_or("Unknown error");
             Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
-                |text| printable(&text),
+                |text| printable(&how_to_resend(text)),
             )))
         }
         _ => None,
@@ -2831,7 +2842,7 @@ impl Live {
             // Esc while waiting to try again is not a failure to report.
             let cancelled = detail == "Retry cancelled";
             let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
-            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(how_to_resend)).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
             let clean = printable(&text);
@@ -4291,8 +4302,12 @@ mod saved_blocks_tests {
         assert_eq!(plain_error("500: boom", Some(&groq)), None);
         let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
         assert_eq!(
-            super::message_status(&refused, Some(&local)).unwrap(),
-            "Could not reach OpenAI. Check its address in /provider."
+            super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
+            "Could not reach OpenAI. Check its address in /provider. Press ↑ to send your message again."
+        );
+        assert_eq!(
+            super::how_to_resend("Could not reach FreePi (freepi.ai). Check your connection, then try again.".into()),
+            "Could not reach FreePi (freepi.ai). Check your connection, then press ↑ to send your message again."
         );
         assert!(super::retried(&refused, Some(&refused)));
         assert!(!super::retried(&refused, Some(&json::object! {role:"user"})));

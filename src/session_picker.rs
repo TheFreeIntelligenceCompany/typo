@@ -449,6 +449,8 @@ pub struct ExtensionSelector {
     /// Nothing is selected, so Enter answers nothing.
     unpicked: bool,
     /// Screen row (zero-based) and option index of each choice drawn, for clicks.
+    /// The choices top to bottom, as they were last drawn.
+    order: Vec<usize>,
     rows_at: Vec<(usize, usize)>,
 }
 impl ExtensionSelector {
@@ -474,6 +476,7 @@ impl ExtensionSelector {
             typing,
             unpicked: typing,
             rows_at: Vec::new(),
+            order: Vec::new(),
             deadline: request["timeout"]
                 .as_u64()
                 .filter(|&ms| ms > 0)
@@ -658,11 +661,17 @@ impl ExtensionSelector {
             modal.rows = modal::text(TOO_SHORT, w, crate::canvas::warning);
         }
         let visible = layout.rows.saturating_sub(modal.rows.len()).max(1);
-        let start = (self.index + 1).saturating_sub(visible);
+        // With choices out of sight, "Allow once" goes next to "Deny", so the first
+        // step up from the safe choice is never the widest grant.
+        self.order = (0..self.options.len()).collect();
+        if self.approval && visible < self.options.len() && self.options.len() == 3 && self.request["cutDefault"] == 2 {
+            self.order.swap(0, 1);
+        }
+        let start = (self.row() + 1).saturating_sub(visible);
         self.rows_at.clear();
-        for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
+        for &i in self.order.iter().skip(start).take(visible) {
             self.rows_at.push((layout.body_top() + modal.rows.len(), i));
-            modal.rows.push(modal::choice(option, !self.unpicked && i == self.index, w));
+            modal.rows.push(modal::choice(&self.options[i], !self.unpicked && i == self.index, w));
         }
         modal.hint = if self.approval {
             approval_hint(
@@ -728,6 +737,14 @@ impl ExtensionSelector {
         }
         Ok(self.term.key()?)
     }
+    /// Where the selected choice is on the screen.
+    fn row(&self) -> usize {
+        self.order.iter().position(|&i| i == self.index).unwrap_or(self.index)
+    }
+    fn step(&mut self, by: isize) {
+        let row = self.row().saturating_add_signed(by).min(self.options.len().saturating_sub(1));
+        self.index = self.order.get(row).copied().unwrap_or(row);
+    }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
         // A click selects a choice; a second click on it takes it.
         let key = match key {
@@ -784,10 +801,8 @@ impl ExtensionSelector {
         match key {
             Key::PageUp if self.cut => self.scroll = self.scroll.saturating_sub(self.page),
             Key::PageDown if self.cut => self.scroll += self.page,
-            Key::Up | Key::Text('k') => self.index = self.index.saturating_sub(1),
-            Key::Down | Key::Text('j') => {
-                self.index = (self.index + 1).min(self.options.len().saturating_sub(1))
-            }
+            Key::Up | Key::Text('k') => self.step(-1),
+            Key::Down | Key::Text('j') => self.step(1),
             Key::Cancel | Key::Interrupt | Key::Eof => {
                 return Ok(Some(json::object! {id:id,cancelled:true}));
             }
@@ -3350,6 +3365,7 @@ mod approval_typing_tests {
             approval: true,
             typing,
             unpicked: typing,
+            order: Vec::new(),
             rows_at: Vec::new(),
         };
         (selector, write)
@@ -3363,6 +3379,24 @@ mod approval_typing_tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn a_short_window_steps_up_from_deny_to_allow_once() {
+        take_kept_keys();
+        for (rows, above_deny) in [(24, "Allow for this session"), (6, "Allow once")] {
+            let (mut selector, _) = selector(false);
+            let (read, mut write) = std::io::pipe().unwrap();
+            let out = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
+            selector.term = Terminal::for_suite(std::fs::File::from(std::os::fd::OwnedFd::from(read)), out, 80, rows);
+            selector.request["title"] = "Allow bash to run this command?".into();
+            selector.request["message"] = "Ask mode is on.".into();
+            selector.request["preview"] = "echo one".into();
+            selector.index = 2;
+            selector.render().unwrap();
+            assert_eq!(press(&mut selector, &mut write, b"\x1b[A"), None);
+            assert_eq!(selector.options[selector.index], above_deny, "{rows} rows");
+        }
     }
 
     #[test]
@@ -3387,8 +3421,9 @@ mod approval_typing_tests {
                 height,
             );
             keys = write;
-            // Up to "Allow once", then Enter.
-            let answer = press(&mut dialog, &mut keys, b"\x1b[A\x1b[A\x1b[A\r");
+            // On "Allow once", then Enter.
+            (dialog.index, dialog.unpicked) = (0, false);
+            let answer = press(&mut dialog, &mut keys, b"\r");
             assert_eq!(answer.as_deref(), (!hidden).then_some("Allow once"), "{height}");
         }
     }

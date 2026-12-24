@@ -7807,6 +7807,12 @@ impl Agent {
                 {
                     goal.user_stopped = false;
                 }
+                // The terminal only: RPC and print transcripts stay as Pi writes them.
+                if sink.mode() == "tui"
+                    && let Some(note) = self.session.as_ref().and_then(session::Session::cut_off_note)
+                {
+                    self.append_prompt_message(&note, sink, new_messages)?;
+                }
                 self.user(text, images, sink, new_messages)
             }
             crate::rpc::TurnInput::Custom(message) => {

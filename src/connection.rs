@@ -734,6 +734,22 @@ enum ModelSource<'a> {
     Sdk(&'a Value),
 }
 
+/// `maxRequests` of one provider. A value that cannot be used is an error: ignored, it would
+/// leave the provider without the limit its user asked for.
+fn request_cap(setting: &Value, provider: &str) -> Result<Option<usize>, Error> {
+    let wrong = || format!("Invalid maxRequests setting: {setting}. Write it per provider, such as {{\"{provider}\": 20}}.");
+    if setting.is_null() {
+        return Ok(None);
+    }
+    if !setting.is_object() {
+        return Err(wrong().into());
+    }
+    match setting.entries().find(|(name, _)| name.eq_ignore_ascii_case(provider)) {
+        None => Ok(None),
+        Some((_, most)) => Ok(Some(most.as_usize().filter(|most| *most > 0).ok_or_else(wrong)?)),
+    }
+}
+
 impl Connection {
     /// Effective speed / service tier (`fast`, `ultrafast`, `priority`, `flex`),
     /// preferring explicit per-operation SDK `serviceTier` over the session default.
@@ -1004,7 +1020,7 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&settings),
-            request_cap: settings["maxRequests"][&*provider].as_usize().filter(|most| *most > 0),
+            request_cap: request_cap(&settings["maxRequests"], provider)?,
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
             sdk_thinking: None,
@@ -1724,5 +1740,17 @@ mod tests {
         .unwrap();
         assert!(crate::resources::auth_config(&dir).unwrap().has_key("anthropic"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod request_cap_tests {
+    #[test]
+    fn a_request_limit_that_cannot_be_used_is_an_error() {
+        let cap = |text: &str| super::request_cap(&json::parse(text).unwrap(), "openrouter").map_err(|e| e.to_string());
+        assert_eq!((cap("null"), cap(r#"{"groq":2}"#), cap(r#"{"OpenRouter":2}"#)), (Ok(None), Ok(None), Ok(Some(2))));
+        for wrong in ["1", r#"{"openrouter":"1"}"#, r#"{"openrouter":0}"#] {
+            assert!(cap(wrong).unwrap_err().contains(r#"{"openrouter": 20}"#), "{wrong}");
+        }
     }
 }

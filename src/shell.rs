@@ -726,6 +726,8 @@ fn run_command(
         cmd
     };
     if tool {
+        // Nobody can type in an editor that git opens for the model: keep the prepared text instead.
+        cmd.env("GIT_EDITOR", "true");
         for (key, value) in &settings.session_env {
             if let Some(value) = value {
                 cmd.env(key, value);

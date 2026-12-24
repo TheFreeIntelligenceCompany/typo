@@ -900,6 +900,13 @@ impl Session {
         }
         Ok(cwd)
     }
+    /// The name, or else the first message, as in the list of saved sessions.
+    pub(crate) fn title(&self) -> Option<String> {
+        self.name().map(str::to_owned).or_else(|| {
+            let entry = self.transcript.iter().find(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")?;
+            Some(crate::session_list::first_words(&entry["message"]["content"])).filter(|text| !text.is_empty())
+        })
+    }
     pub fn name(&self) -> Option<&str> {
         self.transcript
             .iter()

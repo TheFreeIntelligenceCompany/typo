@@ -369,12 +369,13 @@ impl Group<'_> {
         }
     }
 
-    fn run(&self, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
+    fn run(&self, number: Option<u64>, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
         let _permit = match self.acquire() {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
-        let args = member_args(self.manager, self.parent_tools, &self.limits, role, title, task, read_only);
+        let mut args = member_args(self.manager, self.parent_tools, &self.limits, role, title, task, read_only);
+        args["number"] = number.into();
         let update = self.update.clone();
         let mode = self.mode;
         let outcome = self.manager.execute_one(
@@ -410,10 +411,11 @@ impl Group<'_> {
         self.check_cancel()?;
         let rows = std::thread::scope(|scope| -> Result<Vec<Value>, Error> {
             let mut jobs = Vec::with_capacity(tasks.len());
-            for task in tasks {
+            let first = self.manager.next_id.fetch_add(tasks.len() as _, Ordering::Relaxed);
+            for (task, number) in tasks.iter().zip(first..) {
                 self.check_cancel()?;
                 jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
-                    self.run(&task.agent, task.title.as_deref(), &task.task, task.read_only, None)
+                    self.run(Some(number as u64), &task.agent, task.title.as_deref(), &task.task, task.read_only, None)
                 })?);
             }
             jobs.into_iter()
@@ -438,7 +440,7 @@ impl Group<'_> {
                     break;
                 }
             };
-            let result = self.run(&task.agent, task.title.as_deref(), &text, task.read_only, None);
+            let result = self.run(None, &task.agent, task.title.as_deref(), &text, task.read_only, None);
             let completed = result["status"] == "completed";
             previous = result["preview"].as_str().unwrap_or_default().to_owned();
             rows.push(result);
@@ -451,7 +453,7 @@ impl Group<'_> {
 
     fn workflow(&self, goal: &str, read_only: bool) -> Result<Vec<Value>, Error> {
         let capture = PlanCapture::default();
-        let mut planner = self.run("planner", None, &format!(
+        let mut planner = self.run(None, "planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
         ), true, Some(capture.clone()));
         self.check_cancel()?;
@@ -498,7 +500,7 @@ impl Group<'_> {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let review = self.run("reviewer", None, &format!(
+        let review = self.run(None, "reviewer", None, &format!(
             "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
         ), read_only, None);
         let mut runs = vec![planner];

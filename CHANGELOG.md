@@ -10,6 +10,13 @@
 - A skill whose front matter cannot be read says so, and where, instead of "description is required".
 - `/provider` takes an address typed into its search, as `/login` does.
 - Text that many agents write at once is sent in larger pieces, so `--mode json` and RPC output of a large group is much smaller.
+- An agent that gave its answer but was slow to close, as on a busy computer, is no longer reported as failed.
+- Agents of one group are numbered in the order of their tasks. An agent whose request waits for a free slot says so, and the count shows how many wait. One stopped by the spending limit counts as stopped, not failed.
+- In Ask me first mode, waiting for your own agent no longer asks for approval.
+- A `git commit` without a message, run by the model, ends at once instead of opening an editor nobody can type in (`GIT_EDITOR=true` for the model's commands).
+- A `maxRequests` setting that cannot be used is an error instead of being ignored, and provider names in it may be written in any case.
+- `typo -p` with a provider hidden for a mistake in `models.json` names the mistake. `typo acp` lists open sessions with their first message as title.
+- In regular mode, the notice that agents or a background command finished no longer leaves the top border of the Agents box in the conversation.
 - `/hotkeys` lists `Esc`.
 - In the regular (not full-screen) mode the `/compact` summary shows at once.
 - A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.

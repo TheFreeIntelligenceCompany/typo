@@ -100,15 +100,16 @@ fn parse_tasks(value: &Value, most: usize, read_only: bool) -> Result<Vec<Task>,
     value
         .members()
         .map(|item| {
-            if !item.is_object()
-                || !item.has_key("agent")
-                || !item.has_key("task")
-                || item
-                    .entries()
-                    .any(|(key, value)| !matches!(key, "agent" | "task") && !harmless(key, value))
-            {
+            let extra = item.entries().find(|(key, value)| !matches!(*key, "agent" | "task") && !harmless(key, value));
+            if extra.is_some() || !item.is_object() || !item.has_key("agent") || !item.has_key("task") {
+                let remove = extra.map(|(key, _)| if LIMIT_KEYS.contains(&key) {
+                    format!(" Put `{key}` next to `tasks`, not inside a task.")
+                } else {
+                    format!(" Remove `{key}`.")
+                });
                 return Err(invalid(format!(
-                    "Each subagent task takes agent, task and optional read_only. Send {EXAMPLE}."
+                    "Each subagent task takes agent, task and optional read_only.{} Send {EXAMPLE}.",
+                    remove.unwrap_or_default()
                 )));
             }
             let Some(agent) = item["agent"].as_str() else {
@@ -279,6 +280,13 @@ mod tests {
     use super::{Request, extend_schema, parse};
     fn args(raw: &str) -> json::JsonValue {
         json::parse(raw).expect("test arguments are valid JSON")
+    }
+
+    #[test]
+    fn a_refused_task_names_the_wrong_key() {
+        let refused = |text: &str| parse(&json::parse(text).unwrap()).err().unwrap().to_string();
+        assert!(refused(r#"{"tasks":[{"agent":"scout","task":"x","max_turns":3}]}"#).contains("Put `max_turns` next to `tasks`"));
+        assert!(refused(r#"{"tasks":[{"agent":"scout","task":"x","colour":"red"}]}"#).contains("Remove `colour`"));
     }
 
     #[test]

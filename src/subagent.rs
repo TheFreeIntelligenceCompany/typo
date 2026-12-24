@@ -597,6 +597,9 @@ impl BusMessageRecord {
     }
 }
 
+/// An agent that met the shared spending limit: stopped, not failed.
+pub(crate) const STOPPED_AT_LIMIT: &str = "Agent stopped at the spending limit.";
+
 #[derive(Clone, Debug)]
 pub struct SubagentRecord {
     pub id: String,
@@ -629,6 +632,8 @@ pub struct SubagentRecord {
     pub result_file: Option<PathBuf>,
     /// When its progress was last sent, and the text that came since.
     pub(crate) sent: Option<(Instant, String)>,
+    /// Its request waits for a free slot at the provider.
+    pub(crate) in_line: bool,
 }
 
 impl SubagentRecord {
@@ -1380,6 +1385,7 @@ impl SubagentManager {
                 .to_owned();
             let rec = SubagentRecord {
                 sent: None,
+            in_line: false,
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -2001,6 +2007,7 @@ impl SubagentManager {
         let result_file = item["resultFile"].as_str().map(PathBuf::from);
         SubagentRecord {
             sent: None,
+            in_line: false,
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -2972,6 +2979,7 @@ impl SubagentManager {
             LaunchKind::Member(generation) | LaunchKind::Workflow(generation, _) => Some(*generation),
         };
         let group_member = generation.is_some();
+        let number = group_member.then(|| args["number"].as_u64()).flatten();
         let workflow = matches!(launch, LaunchKind::Workflow(..));
         if workflow {
             child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL);
@@ -3129,7 +3137,8 @@ impl SubagentManager {
             .unwrap_or_else(|| inherited_provider.service_tier.clone());
 
         let child_depth = self.config.depth + 1;
-        let seq_num = self.next_id.fetch_add(1, Ordering::Relaxed);
+        // Agents of one group start at the same time; their numbers follow the order of the tasks.
+        let seq_num = number.unwrap_or_else(|| self.next_id.fetch_add(1, Ordering::Relaxed));
         let id = if self.config.depth == 0 {
             format!("sa-{seq_num}")
         } else {
@@ -3240,6 +3249,7 @@ impl SubagentManager {
         }
         let record = SubagentRecord {
             sent: None,
+            in_line: false,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -3698,7 +3708,7 @@ impl SubagentManager {
                     }
                     Err(err) => {
                         let msg = err.to_string();
-                        rec.status = if already_aborted || cancel.aborted() {
+                        rec.status = if already_aborted || cancel.aborted() || msg == STOPPED_AT_LIMIT {
                             SubagentStatus::Aborted
                         } else {
                             SubagentStatus::Failed
@@ -4311,6 +4321,8 @@ impl SubagentManager {
         let wd_timed_out = timed_out.clone();
         let wd_cancel = cancel.clone();
         let wd_stdin = child_stdin.clone();
+        let waited = Arc::new(AtomicBool::new(false));
+        let (wd_waited, wd_manager, wd_id) = (waited.clone(), self.clone(), spec.id.clone());
         let watchdog = std::thread::Builder::new()
             .name(format!("typo-sa-wd-{}", spec.id))
             .spawn(move || {
@@ -4319,7 +4331,14 @@ impl SubagentManager {
                 while !wd_done.load(Ordering::Relaxed) {
                     let now = Instant::now();
                     if now - looked > Duration::from_secs(1) {
+                        let before = in_line;
                         (looked, in_line) = (now, crate::request_line::waits(pid));
+                        if in_line != before {
+                            wd_waited.store(true, Ordering::Relaxed);
+                            if let Some(rec) = wd_manager.records.lock().unwrap().iter_mut().find(|r| r.id == wd_id) {
+                                rec.in_line = in_line;
+                            }
+                        }
                     }
                     if in_line || wd_asking.load(Ordering::Relaxed) {
                         deadline += now - last;
@@ -4625,7 +4644,9 @@ impl SubagentManager {
         done_flag.store(true, Ordering::Relaxed);
         // Closing stdin before settlement can cancel a still-running turn.
         *child_stdin.lock().unwrap() = None;
-        let status = reap_child(&mut child);
+        // The answer is in: a process that is slow to close, as on a busy computer, has not failed.
+        let finished = ended && settled;
+        let status = reap_child(&mut child, Duration::from_millis(if finished { 10_000 } else { 1500 }));
         if let Some(w) = watchdog {
             let _ = w.join();
         }
@@ -4642,16 +4663,17 @@ impl SubagentManager {
             return Err("Operation aborted".into());
         }
         if timed_out.load(Ordering::Relaxed) {
-            return Err(format!("Subagent timed out after {}s", spec.timeout_secs).into());
+            let line = if waited.load(Ordering::Relaxed) { " of work, not counting the wait for a free request slot" } else { "" };
+            return Err(format!("Subagent timed out after {}s{line}", spec.timeout_secs).into());
         }
         if over_limit {
-            return Err("Agent stopped at the spending limit.".into());
+            return Err(STOPPED_AT_LIMIT.into());
         }
         if let Some(err) = turn_error {
             return Err(err.into());
         }
-        let status = status?;
-        if !status.success() || !ended || !settled {
+        if !finished {
+            let status = status?;
             return Err(format!("Subagent exited before completing its RPC turn ({status})").into());
         }
         if final_text.is_empty() {
@@ -5050,8 +5072,8 @@ fn terminate_pid_gracefully(pid: u32) {
     }
 }
 
-fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
-    let deadline = Instant::now() + Duration::from_millis(1500);
+fn reap_child(child: &mut Child, patience: Duration) -> std::io::Result<std::process::ExitStatus> {
+    let deadline = Instant::now() + patience;
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
             return Ok(status);

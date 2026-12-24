@@ -382,6 +382,8 @@ impl BackgroundShellManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        // As for a command in the foreground: nobody can type in the editor.
+        cmd.env("GIT_EDITOR", "true");
         for (k, v) in &shell.session_env {
             match v {
                 Some(val) => {

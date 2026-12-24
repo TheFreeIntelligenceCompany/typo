@@ -124,7 +124,7 @@ Common settings:
 
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included. `"-web_search"` and `"-docs_lookup"` switch off [Freepi web search](FREEPI.md#web-search-with-any-model).
 
-Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes.
+Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes. These commands run with `GIT_EDITOR=true`, so git never waits for an editor: `git commit` without a message fails, and `git rebase --continue` keeps the prepared one.
 
 Long shell output is cut to its last 2000 lines or 50 KB and saved whole to a log in the temporary directory. If that log cannot be created or written (no space, no temporary directory), the command still runs to the end and the cut output is returned without a log path.
 

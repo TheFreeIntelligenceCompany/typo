@@ -667,6 +667,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "poll_messages"
             | "wait_for_message"
             | "list_subagents"
+            | "wait_subagent"
             | "tool_search"
             | "search_skills"
             | "load_tools"

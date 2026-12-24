@@ -1193,7 +1193,12 @@ impl Agent {
                 normalized_provider,
                 model,
                 args.thinking.as_deref(),
-            ).map_err(|error| format!("Error: {error}"))?;
+            ).map_err(|error| {
+                // A provider hidden for a mistake in models.json is not simply unknown.
+                let config = crate::resources::agent_dir().and_then(|dir| crate::resources::config(&dir, "models.json"));
+                let notes = config.map(|config| resources.providers().unknown_apis(&config)).unwrap_or_default();
+                format!("Error: {error}{}", notes.iter().map(|note| format!("\n{note}")).collect::<String>())
+            })?;
             if selected.fallback_template.is_some() && selected.provider != crate::timp::ID {
                 eprintln!(
                     "Warning: Model \"{}\" not found for provider \"{}\". Using custom model id.",

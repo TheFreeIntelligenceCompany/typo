@@ -1021,6 +1021,8 @@ pub struct Editor {
     last_empty_escape: Option<std::time::Instant>,
     /// When Esc last offered to stop the background agents.
     stop_agents_offered: Option<std::time::Instant>,
+    /// Lines to print above the prompt when it is next drawn; see `show_status_later`.
+    held_lines: Vec<String>,
     /// First visible layout row. Pi keeps this offset while the cursor stays in
     /// view and only moves it when the cursor leaves the visible page.
     scroll: usize,
@@ -1242,6 +1244,7 @@ impl Editor {
             last_interrupt: None,
             last_empty_escape: None,
             stop_agents_offered: None,
+            held_lines: Vec::new(),
             scroll: 0,
             drawn_draft: String::new(),
             border_color: None,
@@ -1313,6 +1316,7 @@ impl Editor {
             last_interrupt: None,
             last_empty_escape: None,
             stop_agents_offered: None,
+            held_lines: Vec::new(),
             scroll: 0,
             drawn_draft: String::new(),
             border_color: None,
@@ -1640,6 +1644,16 @@ impl Editor {
         };
         viewport.append_note(&format!("\n{note}\n"));
         self.viewport_pending = true;
+    }
+
+    /// `show_status` while the prompt waits for a key. Inline, a line printed at once would push
+    /// the drawn rows down and leave the first one behind, so the next draw prints it.
+    fn show_status_later(&mut self, text: &str) {
+        if self.viewport.is_some() {
+            self.show_status(text);
+        } else {
+            self.held_lines.push(crate::interactive::notice_block(text));
+        }
     }
 
     /// Like `show_status`, but replaces the trailing status line in-place when
@@ -2649,7 +2663,7 @@ impl Editor {
                             } else {
                                 None
                             };
-                            editor.show_status(&card.unwrap_or_else(|| {
+                            editor.show_status_later(&card.unwrap_or_else(|| {
                                 format!(
                                     "Video {id} · {}",
                                     crate::interactive::strip_ansi_and_controls(summary, true)
@@ -2703,7 +2717,7 @@ impl Editor {
                         .as_ref()
                         .and_then(|subagents| subagents.take_finished_notice())
                 {
-                    editor.show_status(&notice);
+                    editor.show_status_later(&notice);
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if editor.turn.is_none()
@@ -2712,7 +2726,7 @@ impl Editor {
                 {
                     // The footer still counts it until it is rebuilt.
                     editor.rebuild_widgets();
-                    editor.show_status(&notice);
+                    editor.show_status_later(&notice);
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 // The live handler cannot rebuild from the agent until it settles.
@@ -3467,6 +3481,14 @@ impl Editor {
                     frame = crate::editor_layout::Frame::default();
                 }
                 Key::Edit(EditKey::RefreshWidgets) => {
+                    if !self.held_lines.is_empty() {
+                        frame.narrowed(self.term.width);
+                        frame.clear(&mut self.paint)?;
+                        frame = crate::editor_layout::Frame::default();
+                        for line in std::mem::take(&mut self.held_lines) {
+                            self.queue_line(&line);
+                        }
+                    }
                     if self.turn.is_none()
                         && before.trim().is_empty()
                         && after.trim().is_empty()

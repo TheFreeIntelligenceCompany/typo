@@ -737,7 +737,7 @@ enum ModelSource<'a> {
 /// `maxRequests` of one provider. A value that cannot be used is an error: ignored, it would
 /// leave the provider without the limit its user asked for.
 fn request_cap(setting: &Value, provider: &str) -> Result<Option<usize>, Error> {
-    let wrong = || format!("Invalid maxRequests setting: {setting}. Write it per provider, such as {{\"{provider}\": 20}}.");
+    let wrong = || format!("Invalid maxRequests in settings.json: {setting}. Write it per provider, such as {{\"{provider}\": 20}}.");
     if setting.is_null() {
         return Ok(None);
     }

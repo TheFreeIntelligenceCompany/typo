@@ -773,6 +773,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         &sink,
     ));
     let result = result.and(agent.finish_print_followups(&mut sink, true));
+    // Agents end with this run: say which, and keep it for the next time the session is opened.
+    for name in agent.subagents.running_names() {
+        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("Stopped background agent {name} because typo is exiting.\n"));
+    }
+    agent.note_agents_stopped_by_close();
     // Upstream print mode disposes, then exits 129 (SIGHUP) / 130 (SIGINT) /
     // 143 (SIGTERM).
     #[cfg(unix)]

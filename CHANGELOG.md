@@ -17,6 +17,9 @@
 - A `maxRequests` setting that cannot be used is an error instead of being ignored, and provider names in it may be written in any case.
 - `typo -p` with a provider hidden for a mistake in `models.json` names the mistake. `typo acp` lists open sessions with their first message as title.
 - In regular mode, the notice that agents or a background command finished no longer leaves the top border of the Agents box in the conversation.
+- Pasting the name of a variable such as `GROQ_API_KEY` as a key is refused, with the reason.
+- In Look only mode, a refused call tells you how to change the mode. After a session is opened again, `/panel` says where the answers of its earlier agents are.
+- When a `-p` or `--mode json` run ends while background agents still work, it says which ones it stopped, and the session remembers it.
 - `/hotkeys` lists `Esc`.
 - In the regular (not full-screen) mode the `/compact` summary shows at once.
 - A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.

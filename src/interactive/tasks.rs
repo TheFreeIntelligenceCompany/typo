@@ -304,7 +304,7 @@ impl Counts {
         let mut parts: Vec<(String, Style)> = Vec::new();
         for (n, word, style) in [
             (self.working - self.waiting, "working", crate::canvas::warning as Style),
-            (self.waiting, "waiting for a slot", crate::canvas::muted),
+            (self.waiting, "waiting", crate::canvas::muted),
             (self.done, "finished", crate::canvas::success),
             (self.stopped, "stopped", crate::canvas::muted),
             (self.failed, "failed", crate::canvas::error),
@@ -1137,8 +1137,10 @@ fn list_lines(
     lines
 }
 
-fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
-    let text = if enabled {
+fn empty_lines(enabled: bool, earlier: bool, width: usize) -> Vec<String> {
+    let text = if enabled && earlier {
+        "No agents since this session was opened again.\n\nWhat the earlier ones answered is in the conversation. New agents appear here while they work."
+    } else if enabled {
         "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
     } else {
         "Agents are turned off. Restart typo without --no-subagents to use them."
@@ -1233,7 +1235,7 @@ fn render(
             lines
         };
         if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
-            rows.extend(empty_lines(state.enabled, inner).into_iter().take(room));
+            rows.extend(empty_lines(state.enabled, snap.earlier, inner).into_iter().take(room));
         } else if selected.is_none() {
             rows.extend(list_lines(snap, &entries, state, inner, room, tick).into_iter().map(|(l, _)| l));
         } else if inner >= 98 {
@@ -1411,6 +1413,7 @@ mod tests {
 
     fn sample_snapshot() -> SubagentSnapshot {
         SubagentSnapshot {
+            earlier: false,
             records: vec![
                 SubagentRecord {
                     sent: None,
@@ -1523,7 +1526,7 @@ mod tests {
         assert_eq!(all.summary().0, "3 finished · 1 stopped");
         assert_eq!(Counts { failed: 1, ..all }.summary().0, "3 finished · 1 stopped · 1 failed");
         assert_eq!(Counts { done: 0, ..all }.summary().0, "1 stopped");
-        assert_eq!(Counts { working: 3, waiting: 2, ..Counts::default() }.summary().0, "1 working · 2 waiting for a slot");
+        assert_eq!(Counts { working: 3, waiting: 2, ..Counts::default() }.summary().0, "1 working · 2 waiting");
     }
 
     #[test]

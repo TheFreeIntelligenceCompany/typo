@@ -731,6 +731,8 @@ pub struct ActiveSubagentSummary {
 
 #[derive(Clone, Debug)]
 pub struct SubagentSnapshot {
+    /// The session that was opened again had agents; those that finished are not listed.
+    pub earlier: bool,
     pub records: Vec<SubagentRecord>,
     pub messages: Vec<BusMessageRecord>,
     pub peers: Vec<PeerInfo>,
@@ -928,6 +930,8 @@ pub struct SubagentManager {
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
     shutdown_flag: AtomicBool,
+    /// See `SubagentSnapshot::earlier`.
+    earlier: AtomicBool,
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
     project_files_trusted: AtomicBool,
@@ -990,6 +994,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            earlier: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_files_trusted: AtomicBool::new(false),
@@ -1083,6 +1088,7 @@ impl SubagentManager {
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            earlier: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
             project_files_trusted: AtomicBool::new(false),
@@ -1513,6 +1519,7 @@ impl SubagentManager {
         let messages = self.bus_messages.lock().unwrap().clone();
         let peers = self.list_all_peers();
         SubagentSnapshot {
+            earlier: self.earlier.load(Ordering::Relaxed),
             records,
             messages,
             peers,
@@ -2041,6 +2048,14 @@ impl SubagentManager {
         }
     }
 
+    /// The agents still at work, as their number and name.
+    pub(crate) fn running_names(&self) -> Vec<String> {
+        self.records.lock().unwrap().iter()
+            .filter(|r| !r.status.is_terminal() && r.parent_id == self.config.self_id)
+            .map(|r| format!("{} ({})", r.id.trim_start_matches("sa-"), crate::interactive::strip_ansi_and_controls(&r.role, false)))
+            .collect()
+    }
+
     /// What to save when Typo closes with agents still working, so a resumed session says
     /// they did not finish.
     ///
@@ -2085,7 +2100,13 @@ impl SubagentManager {
 
     /// Put the agents a closed session cut off back on its list, as stopped.
     pub(crate) fn restore_stopped<'a>(&self, entries: impl Iterator<Item = &'a Value>) {
-        for entry in entries.filter(|e| e["customType"] == STOPPED_ENTRY) {
+        for entry in entries {
+            if entry["message"]["role"] == "toolResult" && entry["message"]["toolName"] == "subagent" {
+                self.earlier.store(true, Ordering::Relaxed);
+            }
+            if entry["customType"] != STOPPED_ENTRY {
+                continue;
+            }
             for item in entry["data"]["records"].members() {
                 let record = self.record_from_json(item);
                 // A new agent must not take the old one's number.

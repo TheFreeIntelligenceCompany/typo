@@ -370,6 +370,10 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
     if value.strip_prefix('$').is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_{}".contains(&b))) {
         return Err(NAMED_KEY.into());
     }
+    // A key has other characters than the name of a variable that holds one.
+    if ["_KEY", "_TOKEN"].iter().any(|end| value.ends_with(end)) && value.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+        return Err(NAMED_KEY.into());
+    }
     if value.is_empty()
         || value
             .chars()
@@ -587,7 +591,15 @@ fn has_controls_or_whitespace(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Endpoint, address_problem, api_key, builtin, key_problem, parse, provider_id, with_api};
+    use super::{NAMED_KEY, Endpoint, address_problem, api_key, builtin, key_problem, parse, provider_id, with_api};
+
+    #[test]
+    fn the_name_of_a_variable_is_not_taken_for_a_key() {
+        for name in ["$GROQ_API_KEY", "GROQ_API_KEY", "HF_TOKEN"] {
+            assert_eq!(api_key(name), Err(NAMED_KEY.into()), "{name}");
+        }
+        assert_eq!(api_key("gsk_API_KEY").as_deref(), Ok("gsk_API_KEY"));
+    }
 
     #[test]
     fn a_mistyped_scheme_is_asked_about_not_turned_into_an_address() {

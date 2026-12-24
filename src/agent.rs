@@ -8009,18 +8009,18 @@ impl Agent {
                 {
                     goal.user_stopped = false;
                 }
-                // The terminal only: RPC and print transcripts stay as Pi writes them.
-                if sink.mode() == "tui" {
-                    let notes = self.session.iter()
-                        .flat_map(|session| [
-                            session.cut_off_note().or_else(|| crate::tool_history::unrun_note(session.branch_entries())),
-                            session.closed_agents_note(),
-                        ])
-                        .flatten()
-                        .collect::<Vec<_>>();
-                    for note in notes {
-                        self.append_prompt_message(&note, sink, new_messages)?;
-                    }
+                // Only the terminal tells of a reply that was cut off: RPC and print transcripts
+                // stay as Pi writes them. Agents that closing Typo stopped are told of in every mode.
+                let tui = sink.mode() == "tui";
+                let notes = self.session.iter()
+                    .flat_map(|session| [
+                        tui.then(|| session.cut_off_note().or_else(|| crate::tool_history::unrun_note(session.branch_entries()))).flatten(),
+                        session.closed_agents_note(),
+                    ])
+                    .flatten()
+                    .collect::<Vec<_>>();
+                for note in notes {
+                    self.append_prompt_message(&note, sink, new_messages)?;
                 }
                 self.user(text, images, sink, new_messages)
             }

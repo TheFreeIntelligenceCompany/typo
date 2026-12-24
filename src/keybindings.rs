@@ -611,12 +611,13 @@ impl Bindings {
             .unwrap_or_else(|| "Unbound".to_owned())
     }
     pub(crate) fn matches_action(&self, raw: &[u8], action: &str) -> bool {
+        let normalized = normalized(raw);
         !raw.is_empty()
             && self
                 .action_keys(action)
                 .into_iter()
                 .flat_map(|key| encodings(&key))
-                .any(|encoding| encoding == raw)
+                .any(|encoding| encoding == raw || Some(&encoding) == normalized.as_ref())
     }
     pub fn format_hotkeys(&self, width: usize) -> String {
         use crate::model_scope::Direction;
@@ -893,18 +894,7 @@ impl Bindings {
                 })
                 .map_or(Key::Ignore, |(_, key)| *key);
         }
-        let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
-            crate::terminal::KittyKey::parse_shortcut(seq)
-                .map(|key| key.shortcut_encoding())
-                .or_else(|| {
-                    crate::terminal::normalize_kitty_csi(seq).map(|norm| {
-                        let mut out = Vec::with_capacity(2 + norm.len());
-                        out.extend_from_slice(b"\x1b[");
-                        out.extend_from_slice(&norm);
-                        out
-                    })
-                })
-        });
+        let normalized = normalized(bytes);
         let lookup = |bindings: &HashMap<Vec<u8>, usize>| {
             bindings
                 .get(bytes)
@@ -995,6 +985,22 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// A Kitty key report without its lock bits and event type, as the bindings are written.
+fn normalized(bytes: &[u8]) -> Option<Vec<u8>> {
+    bytes.strip_prefix(b"\x1b[").and_then(|seq| {
+        crate::terminal::KittyKey::parse_shortcut(seq)
+            .map(|key| key.shortcut_encoding())
+            .or_else(|| {
+                crate::terminal::normalize_kitty_csi(seq).map(|norm| {
+                    let mut out = Vec::with_capacity(2 + norm.len());
+                    out.extend_from_slice(b"\x1b[");
+                    out.extend_from_slice(&norm);
+                    out
+                })
+            })
+    })
 }
 
 fn encodings(key: &str) -> Vec<Vec<u8>> {
@@ -1280,6 +1286,8 @@ mod extension_shortcut_tests {
     fn extension_shortcuts_block_multi_key_reserved_action() {
         // An approval asks for this one: Ctrl+C stops the reply there.
         assert!(bindings(json::object! {}).matches_action(b"\x03", "app.clear"));
+        // Num Lock on, in a terminal with the Kitty protocol.
+        assert!(bindings(json::object! {}).matches_action(b"\x1b[99;133u", "app.clear"));
         let mut keys = bindings(json::object! {"app.clear": ["ctrl+x", "ctrl+y"]});
         keys.set_shortcuts(&[shortcut("ctrl+y")]);
         assert!(!registered(&keys, "ctrl+y"));

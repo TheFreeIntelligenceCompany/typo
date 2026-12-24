@@ -2375,8 +2375,9 @@ pub(crate) fn prompt_user_approval(
     arguments: &Value,
     reason: &str,
     cancel: &crate::provider::Cancellation,
+    reply: &crate::provider::Cancellation,
 ) -> Result<PromptChoice, Error> {
-    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(cancel))
+    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(reply))
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"

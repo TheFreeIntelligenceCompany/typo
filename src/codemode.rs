@@ -578,7 +578,7 @@ pub fn execute(
             }
         })();
         drop(finished);
-        timed_out = nested.aborted();
+        timed_out = source.timeout.is_some() && nested.aborted();
         nested.abort();
         for pending in running.values() {
             let record = &mut calls[pending.index];

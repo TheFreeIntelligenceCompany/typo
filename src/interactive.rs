@@ -199,7 +199,7 @@ thread_local! {
 /// said while it ran.
 fn keep_command_notice(text: &str) {
     if IN_COMMAND.get() {
-        emit_notice(true, printable(text));
+        emit_notice(true, strip_ansi_and_controls(text, true));
     }
 }
 

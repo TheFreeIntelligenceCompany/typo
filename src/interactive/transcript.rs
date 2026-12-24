@@ -2721,6 +2721,8 @@ pub(crate) struct Live {
     under_seen: usize,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
+    /// The same reply goes on after a compaction: a message sent meanwhile was not shown yet.
+    goes_on: bool,
     /// The last block printed in this run.
     block: Option<Block>,
     pub(crate) shown_error: Option<String>,
@@ -2939,6 +2941,7 @@ impl Live {
             super::keep_command_notice(event["message"].as_str().unwrap_or(""));
         }
         if kind == "compaction_end" {
+            self.goes_on = event["willRetry"] == true;
             self.finish_stream(&mut out)?;
             // Beside an editor, the notice is held above the prompt where it stays in view.
             if display.pins_notices && event["aborted"] != true && event["result"].is_object() {
@@ -3056,7 +3059,7 @@ impl Live {
             "agent_start" => {
                 self.block = None;
                 self.shown_error = None;
-                self.seen_user_prompt = false;
+                self.seen_user_prompt = std::mem::take(&mut self.goes_on);
                 self.tool_labels.clear();
                 self.tool_args.clear();
                 self.in_flight_tools.clear();

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.
-- **`Ctrl+C` in an approval stops the whole reply.** Esc still denies only that one call.
+- **`Ctrl+C` in an approval stops the whole reply.** Esc still denies only that one call, and so does either key in an agent's approval.
 - In the regular (not full-screen) mode a message is no longer printed twice from the second turn on.
 - What an extension command says with `ctx.ui.notify` now shows in full screen.
 - **`/loop` and `cron_create` times are local time,** as in `typo cron`: `0 9 * * *` is 9:00 where you are, not 9:00 UTC.

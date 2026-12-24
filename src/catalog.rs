@@ -80,7 +80,7 @@ impl ProviderRegistrations {
                 .find(|api| !supported_api(api) && *api != "pi-virtual");
             if let Some(api) = unknown {
                 notes.push(format!(
-                    "models.json: Typo does not know the api \"{api}\" of provider \"{id}\", so its models are hidden. Most servers use \"openai-completions\"; others are \"openai-responses\", \"anthropic-messages\" and \"google-generative-ai\"."
+                    "models.json: Typo does not know the api \"{api}\" of provider \"{id}\", so the models that use it are hidden. Most servers use \"openai-completions\"; others are \"openai-responses\", \"anthropic-messages\" and \"google-generative-ai\"."
                 ));
             }
         }
@@ -1152,9 +1152,10 @@ fn supported_api(api: &str) -> bool {
     )
 }
 
-/// Environment variables a provider's key in models.json names that are not set.
+/// Environment variables a provider's key in models.json names that are not set. A command or
+/// a key with a `$` inside is left out: part of it must not be shown.
 pub(crate) fn unset_key_names(provider: &Value) -> Vec<String> {
-    provider["apiKey"].as_str().map_or_else(Vec::new, |key| crate::connection::missing_env_names(key, &Value::Null))
+    provider["apiKey"].as_str().filter(|key| key.starts_with('$')).map_or_else(Vec::new, |key| crate::connection::missing_env_names(key, &Value::Null))
 }
 
 pub fn enumerate(

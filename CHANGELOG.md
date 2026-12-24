@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The size `/compact` reports afterwards matches what the next request sends,** so shortened tool output no longer makes it look larger.
 - **`typo acp` tells the editor about a changed mode, model or thinking level** with `current_mode_update` and `config_option_update`, after the response.
 - **Compaction and branch summaries show in the conversation,** as one line that `Ctrl+O` expands.
 - **An agent file that lists `grep`, `find` or `ls` under `tools:` now gets them,** unless you excluded them or chose the tools yourself.

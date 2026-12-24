@@ -3610,6 +3610,18 @@ impl Agent {
                     messages.push(decoded)?;
                 }
             }
+            // Measure what the next request sends, as `tokensBefore` (the provider's count of
+            // the last one) does: it may shorten long tool output.
+            if let Some(connection) = &self.connection {
+                let policy = self.settings.compaction.resolve_policy(connection)?;
+                after = crate::context_budget::sent_tokens(
+                    after,
+                    &messages,
+                    &self.definitions,
+                    &policy,
+                    Some(&self.prompt_resources.providers),
+                );
+            }
             entry["fromHook"] = from_extension.into();
             if let Err(error) = session.append_entry(entry) {
                 if reason == "idle" && let Some(path) = result["details"]["workDocument"].as_str() {

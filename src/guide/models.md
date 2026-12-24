@@ -1,6 +1,6 @@
 # Your own provider or model
 
-In a session, `/provider` adds any server: paste its address, then its key. This page is for writing it by hand, in `~/.typo/agent/models.json` (global; `TYPO_AGENT_DIR` overrides the folder). The file may hold `//` comments and trailing commas.
+In a session, `/provider` adds any server: paste its address, then its key. Choosing a provider there also offers **Add another key**, so several keys share the work (useful when each has its own request limit). This page is for writing it by hand, in `~/.typo/agent/models.json` (global; `TYPO_AGENT_DIR` overrides the folder). The file may hold `//` comments and trailing commas.
 
 A complete example for a server that speaks the OpenAI format:
 

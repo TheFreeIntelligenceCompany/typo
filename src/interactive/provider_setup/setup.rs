@@ -325,10 +325,11 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         // Losing TLS sends the key in the clear, even to the same host and port.
         let unencrypted = before.base.starts_with("https:") && !after.base.starts_with("https:");
         // Headers written in models.json can authenticate too, and they go with every message.
-        let sent = if has_key { Some("key") } else { has_headers(&saved.provider).then_some("custom headers") };
+        let word = if crate::connection::key_count(&saved.auth) > 1 { "keys" } else { "key" };
+        let sent = if has_key { Some(word) } else { has_headers(&saved.provider).then_some("custom headers") };
         if let Some(sent) = sent
             && (unencrypted || host(&after.base) != host(&before.base))
-            && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? {} saved for {}.", after.base, if has_key { "It was" } else { "They were" }, before.base))?
+            && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? {} saved for {}.", after.base, if sent == "key" { "It was" } else { "They were" }, before.base))?
         {
             continue;
         }

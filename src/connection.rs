@@ -369,6 +369,51 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     }
 }
 
+/// The extra keys an `api_key` record holds in `moreKeys`, resolved like `key` and with the
+/// same `env`. Left out: empty, unresolvable and repeated ones, the main key, and Claude
+/// subscription tokens. Records that must use exactly one credential have none. A TIMP
+/// record carries no mark of its own, so a caller must not ask for one.
+pub(crate) fn extra_keys(stored: &Value) -> Vec<String> {
+    if stored_kind(stored) != StoredKind::ApiKey
+        || stored["freepiByo"] == true
+        || stored.has_key("freepiIssuer")
+        || stored["env"].has_key("LLAMA_BASE_URL")
+    {
+        return Vec::new();
+    }
+    let resolve = |spec: &str| {
+        resolve_value(spec, &stored["env"], true)
+            .ok()
+            .filter(|key| !key.is_empty() && !key.contains(['\r', '\n', '\0']) && !is_claude_subscription_token(key))
+    };
+    let main = stored["key"].as_str().and_then(resolve);
+    let mut keys: Vec<String> = Vec::new();
+    for spec in stored["moreKeys"].members().filter_map(Value::as_str).filter(|spec| !spec.is_empty()) {
+        if let Some(key) = resolve(spec)
+            && main.as_ref() != Some(&key)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// How many keys are saved for this provider, whether or not each one resolves right now.
+pub(crate) fn key_count(stored: &Value) -> usize {
+    if stored["type"] != "api_key" || !stored["key"].is_string() {
+        return 0;
+    }
+    1 + stored["moreKeys"].members().count()
+}
+
+/// A replaced main key keeps the extra ones.
+pub(crate) fn keep_extra_keys(previous: &Value, next: &mut Value) {
+    if previous.has_key("moreKeys") && key_count(previous) > 0 && key_count(next) > 0 && next["freepiByo"] != true {
+        next["moreKeys"] = previous["moreKeys"].clone();
+    }
+}
+
 /// Ambient API keys come from the process environment. A credential's `env`
 /// map is only used while resolving that credential's own `key` template.
 fn ambient_key(provider: &str, descriptor: &Value) -> String {
@@ -1586,6 +1631,35 @@ mod tests {
                 .to_string(),
             "Provider credential command timed out"
         );
+    }
+
+    #[test]
+    fn extra_keys_resolve_like_the_main_key_and_leave_out_what_cannot_be_used() {
+        let record = object! {
+            type: "api_key", key: "$MAIN", env: {MAIN: "made-up-main", OTHER: "made-up-two"},
+            moreKeys: ["$OTHER", "made-up-main", "made-up-two", "", "$TYPO_TEST_UNSET_KEY", "sk-ant-oat01-made-up", 7, "made-up-three"]
+        };
+        assert_eq!(extra_keys(&record), ["made-up-two", "made-up-three"]);
+        for change in [("freepiByo", Value::from(true)), ("freepiIssuer", crate::freepi::DEFAULT_BASE_URL.into()), ("type", "oauth".into())] {
+            let mut other = record.clone();
+            other[change.0] = change.1;
+            assert!(extra_keys(&other).is_empty(), "{}", change.0);
+        }
+        let llama = object! {type: "api_key", env: {LLAMA_BASE_URL: "localhost:8080"}, moreKeys: ["made-up"]};
+        assert!(extra_keys(&llama).is_empty());
+        assert!(extra_keys(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_main_key_keeps_the_extra_keys() {
+        let previous = object! {type: "api_key", key: "made-up-old", moreKeys: ["made-up-two"]};
+        let mut next = object! {type: "api_key", key: "made-up-new"};
+        keep_extra_keys(&previous, &mut next);
+        assert_eq!(next["moreKeys"], previous["moreKeys"]);
+        for mut other in [object! {type: "oauth", access: "a"}, object! {type: "api_key", key: "k", freepiByo: true}, object! {type: "api_key"}] {
+            keep_extra_keys(&previous, &mut other);
+            assert!(!other.has_key("moreKeys"));
+        }
     }
 
     #[test]

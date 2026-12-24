@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One provider can have several API keys.** In `/provider`, choose a provider, then **Add another key**; **See or remove extra keys** lists them masked. They share the work when each key has its own request limit.
+
 ## 0.1.28
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.

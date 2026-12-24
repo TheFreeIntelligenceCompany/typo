@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.28
+
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.
 - **`Ctrl+C` in an approval stops the whole reply.** Esc still denies only that one call, and so does either key in an agent's approval.
 - In the regular (not full-screen) mode a message is no longer printed twice from the second turn on.

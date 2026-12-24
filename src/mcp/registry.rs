@@ -2202,6 +2202,12 @@ impl Registry {
         Some(format!("MCP tools are only reachable from the codemode or tool_search tool, but neither is active{reason}; they cannot be called."))
     }
 
+    /// The servers a run waits for that have not answered, for a message.
+    pub(crate) fn still_connecting(&self) -> String {
+        let names: Vec<_> = self.pending.iter().filter(|entry| uses(&entry.server.config, "direct")).map(|entry| entry.server.name.as_str()).collect();
+        names.join(", ")
+    }
+
     pub fn take_startup_timeout(&mut self) -> bool {
         std::mem::take(&mut self.startup_timed_out)
     }

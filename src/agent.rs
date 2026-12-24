@@ -194,6 +194,8 @@ fn nested_outcome(tool_call: &Value, result: Result<Value, String>) -> Value {
     object! {toolCall:tool_call.clone(),result:payload,isError:is_error}
 }
 
+pub(crate) const SESSION_BUSY: &str = "Another Typo is still working in this session. When it is done, open it again with /resume, or start a new session with /new.";
+
 enum ParallelExtensionMessage {
     Update(usize, Value),
     Entered(usize),
@@ -231,6 +233,8 @@ pub struct Agent {
     search_tools_allowed: Vec<&'static str>,
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
+    /// Set while a run works in the session.
+    working: Option<session::Working>,
     definitions: Value,
     prepared_loadout: Value,
     unfiltered_tool_section: Option<Value>,
@@ -1491,6 +1495,7 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
+            working: None,
             definitions,
             missing_extensions: Vec::new(),
             prepared_loadout: Value::Null,
@@ -7628,7 +7633,10 @@ impl Agent {
             self.extensions.take_mcp_servers(),
             |name| self.extensions.model_only(name),
         );
-        if self.mcp.take_startup_timeout() && matches!(sink.mode(), "rpc" | "tui") {
+        let waited = self.mcp.take_startup_timeout();
+        if waited && matches!(sink.mode(), "print" | "json") {
+            eprintln!("Warning: MCP: {} did not answer in time. The run goes on without its tools.", self.mcp.still_connecting());
+        } else if waited {
             sink.emit(object! {
                 "type": "extension_ui_request", id:session::uuid()?, method:"notify",
                 message:"MCP servers are still connecting; their tools become available once connected.",
@@ -10323,7 +10331,38 @@ impl Agent {
         }
     }
 
+    /// Whether another Typo works in this session at this moment.
+    pub(crate) fn session_busy(&self) -> bool {
+        self.working.is_none()
+            && self.session.as_ref().is_some_and(|s| s.is_saved() && matches!(s.start_working(), Ok(None)))
+    }
+
     fn run_inference(
+        &mut self,
+        input: crate::rpc::TurnInput,
+        before_start: &Value,
+        sink: &mut Events,
+    ) -> Result<String, Error> {
+        if self.working.is_some() {
+            return self.run_inference_alone(input, before_start, sink);
+        }
+        if let Some(session) = self.session.as_ref().filter(|session| session.is_saved()) {
+            match session.start_working() {
+                Ok(Some(working)) => self.working = Some(working),
+                Ok(None) => return Err(match sink.mode() {
+                    "print" | "json" => "Another Typo is still working in this session. Try again when it is done, or use --fork to go on in a copy.",
+                    _ => SESSION_BUSY,
+                }.into()),
+                // No lock, as in a folder that cannot be written: go on as before.
+                Err(_) => {}
+            }
+        }
+        let result = self.run_inference_alone(input, before_start, sink);
+        self.working = None;
+        result
+    }
+
+    fn run_inference_alone(
         &mut self,
         input: crate::rpc::TurnInput,
         before_start: &Value,

@@ -3322,6 +3322,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     if let Some(damage) = agent.session.as_ref().and_then(|session| session.damage.as_deref()) {
         output.push((false, format!("\n{}", notice_text(&markdown, damage))));
     }
+    if agent.session_busy() {
+        output.push((false, format!("\n{}", notice_text(&markdown, crate::agent::SESSION_BUSY))));
+    }
     output.into_iter()
 }
 

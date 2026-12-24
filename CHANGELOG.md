@@ -32,6 +32,10 @@
 - A message from one agent is no longer lost while the main agent waits for another one's reply.
 - When you stop a group of agents, the model keeps the reports of those that had finished.
 - `wait_subagent` without a name returns only the results the model does not have yet, long ones shortened. It repeated every report of the session, each time.
+- While Typo works in a session, a second Typo opened on it says so and starts nothing there. It used to repeat the running command, and the first one could not save its work.
+- A reply that breaks off in the middle of an event is asked for again instead of ending the run.
+- `-p` runs name an MCP server that does not answer in time.
+- Agents started at the same moment no longer get the same name, nor work in the same saved session.
 - **TIMP starts by itself.** Choose the TIMP provider and Typo starts `timp up` with a free port and a new random token, and stops it when the last Typo that uses it ends. If `timp`, the wallet, money or a provider is missing, Typo says which.
 - **The footer shows real TIMP costs:** the last answer, the session total and the wallet balance. An answer that broke off or was cancelled counts as `+ 1 unknown`.
 - **TIMP requests are not paid twice.** A repeated request keeps its `Idempotency-Key`, and Typo does not repeat a request that the proxy marks as possibly paid. An answer that breaks off is repeated with its key; if it never completes, Typo says that it may already be paid.

@@ -690,7 +690,37 @@ pub struct Session {
     /// What to say when lines of the loaded file could not be read.
     pub damage: Option<String>,
 }
+/// Held while a run works in a session, so that a second Typo does not start a run in it: it would
+/// repeat calls that have no result yet, and the first one's results could no longer be saved.
+pub(crate) struct Working(PathBuf, #[allow(dead_code)] File);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 impl Session {
+    /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
+    pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
+        use std::hash::{Hash, Hasher};
+        let mut name = std::hash::DefaultHasher::new();
+        // The file of a new session does not exist yet, its folder does.
+        let folder = self.path.parent().and_then(|folder| folder.canonicalize().ok());
+        folder.map_or_else(|| self.path.clone(), |folder| folder.join(self.path.file_name().unwrap_or_default())).hash(&mut name);
+        let folder = crate::resources::agent_dir()?.join("working");
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(format!("{:016x}", name.finish()));
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Working(path, file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+    pub(crate) fn is_saved(&self) -> bool {
+        !self.ephemeral
+    }
     pub(crate) fn begin_run_journal(&mut self) -> RunJournal {
         let writer = Self {
             journal: None,

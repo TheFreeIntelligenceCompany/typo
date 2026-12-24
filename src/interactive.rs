@@ -402,6 +402,11 @@ pub(crate) const TIP_MARK: &str = "\x1b]typo-tip\x07";
 /// Marks the welcome card, which is drawn again when the screen gets narrower than it.
 const CARD_MARK: &str = "\x1b]typo-card\x07";
 
+/// A tip cut to `width`; an example in quotes keeps its closing one.
+fn cut_tip(line: &str, width: usize) -> String {
+    crate::footer::truncate(line, width, if line.contains('"') { "…\"" } else { "…" })
+}
+
 /// A marked transcript entry laid out for `width` columns; `None` for any other text.
 pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
     if text.contains(HELP_MARK) {
@@ -418,11 +423,7 @@ pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
         let lines: Vec<String> = text
             .replace(TIP_MARK, "")
             .split('\n')
-            .map(|line| {
-                // An example in quotes keeps its closing one.
-                let end = if line.contains('"') { "…\"" } else { "…" };
-                crate::footer::truncate(line, width.saturating_sub(1).max(1), end)
-            })
+            .map(|line| cut_tip(line, width.saturating_sub(1).max(1)))
             .collect();
         return Some(format!("\x1b[0m{}", lines.join("\n")));
     }
@@ -5181,7 +5182,7 @@ pub fn run(
                 if fullscreen {
                     editor.show_status(&format!("{TIP_MARK}{tip}"));
                 } else {
-                    println!("{}", crate::footer::truncate(&format!(" {tip}"), terminal_width().saturating_sub(1), "…\""));
+                    println!("{}", cut_tip(&format!(" {tip}"), terminal_width().saturating_sub(1)));
                 }
                 #[cfg(not(any(unix, windows)))]
                 println!(" {tip}");
@@ -6863,7 +6864,9 @@ mod start_theme_and_card_tests {
 
     #[test]
     fn a_cut_tip_ends_in_a_quote_only_when_it_has_one() {
-        let cut = |tip: &str| laid_out(&format!("{TIP_MARK}{tip}"), 20).unwrap();
+        let cut = |tip: &str| {
+            crate::transcript_search::strip_terminal_sequences(&laid_out(&format!("{TIP_MARK}{tip}"), 20).unwrap())
+        };
         assert!(cut("First time in Typo? Type /tutorial").ends_with('…'));
         assert!(cut("Try \"fix the failing test\"").ends_with("…\""));
     }

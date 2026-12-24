@@ -2051,6 +2051,7 @@ mod tests {
         assert_eq!(read(&root, "notes.txt"), "written by hand\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_undo_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;

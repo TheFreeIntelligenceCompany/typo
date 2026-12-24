@@ -7,7 +7,7 @@ static PERMANENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient_quota|out of budget|quota exceeded|billing|subscription_sharing_usage_limit_exceeded|context length|context window|too many input tokens|prompt is too long").unwrap()
 });
 static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|429|500|502|503|504|520|524|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
+    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|429|500|502|503|504|520|524|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|18|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
 });
 
 /// Tries when told to slow down while agents share one account's limit.
@@ -103,6 +103,8 @@ mod tests {
         for message in [
             "curl: (7) Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
             "curl: (6) Could not resolve host: api.example.invalid",
+            "curl: (18) transfer closed with outstanding read data remaining",
+            "The connection closed in the middle of an event: the stream ended without the rest.",
             "curl: (56) Recv failure: Connection reset by peer",
         ] {
             assert_eq!(policy.delay(0, message), Some(10), "{message}");

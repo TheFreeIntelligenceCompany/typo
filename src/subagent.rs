@@ -907,6 +907,8 @@ pub struct SubagentManager {
     billed: Mutex<HashMap<String, SubagentUsage>>,
     /// Finished agents whose result the conversation already has.
     told: Mutex<std::collections::HashSet<String>>,
+    /// Held from the choice of an agent's name until it is on the list: several start at once.
+    naming: Mutex<()>,
     /// Messages that arrived while `send_message` waited for another one's reply.
     held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
@@ -991,6 +993,7 @@ impl SubagentManager {
             search_tools: Mutex::default(),
             billed: Mutex::default(),
             told: Mutex::default(),
+            naming: Mutex::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -1086,6 +1089,7 @@ impl SubagentManager {
             search_tools: Mutex::default(),
             billed: Mutex::default(),
             told: Mutex::default(),
+            naming: Mutex::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -3204,6 +3208,7 @@ impl SubagentManager {
         } else {
             format!("{}.{seq_num}", self.config.self_id)
         };
+        let naming = self.naming.lock().unwrap_or_else(|e| e.into_inner());
         let handle = self.allocate_handle(args["handle"].as_str(), &id);
         let role = args["role"]
             .as_str()
@@ -3345,6 +3350,7 @@ impl SubagentManager {
         };
         let initial_details = record.progress_details(None);
         self.records.lock().unwrap().push(record);
+        drop(naming);
         self.emit_hook(object! {
             "type": "subagent_update",
             "subagent": initial_details.clone(),

@@ -3080,7 +3080,14 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         .collect();
     entries.reverse();
     let transcript = agent.session.as_ref().map_or(&[][..], |session| &session.transcript);
-    let unrun = transcript::unrun_results(&entries, transcript);
+    let mut unrun = transcript::unrun_results(&entries, transcript);
+    let busy = !unrun.is_empty() && agent.session_busy();
+    if busy {
+        for (_, result) in &mut unrun {
+            result["message"]["content"][0]["text"] = "Another Typo is running this.".into();
+            result["message"]["isError"] = false.into();
+        }
+    }
     // Backwards, so the places still to fill do not move.
     for (at, result) in unrun.iter().rev() {
         entries.insert(*at, result);
@@ -3321,6 +3328,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     }
     if let Some(damage) = agent.session.as_ref().and_then(|session| session.damage.as_deref()) {
         output.push((false, format!("\n{}", notice_text(&markdown, damage))));
+    }
+    if busy || agent.session_busy() {
+        output.push((false, format!("\n{}", notice_text(&markdown, crate::session::BUSY))));
     }
     output.into_iter()
 }

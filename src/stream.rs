@@ -1085,6 +1085,10 @@ pub fn read(
                     }
                     break;
                 }
+                // Nothing follows an event that broke off, and this error is tried again.
+                if eof && json::parse(&data).is_err() {
+                    return Err("The connection closed in the middle of an event: the stream ended without the rest.".into());
+                }
                 let mut packet = if anthropic {
                     crate::stream_json::parse_repaired(&data)?
                 } else if sdk_openai {

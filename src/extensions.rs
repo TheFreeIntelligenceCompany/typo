@@ -478,7 +478,7 @@ impl Read for FetchBody {
                     self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Other,
-                        "Extension host exited",
+                        EXITED,
                     ));
                 }
             }
@@ -617,7 +617,7 @@ impl ModelHooks {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     self.host.hook_replies.lock().unwrap().remove(&hook_id);
-                    return Err(HookError::Host("Extension host exited".into()));
+                    return Err(HookError::Host(EXITED.into()));
                 }
             }
         }
@@ -696,7 +696,7 @@ impl ModelHooks {
                 Err(RecvTimeoutError::Disconnected) => {
                     self.host.hook_replies.lock().unwrap().remove(&hook_id);
                     self.host.hook_streams.lock().unwrap().remove(&hook_id);
-                    return Err(HookError::Host("Extension host exited".into()));
+                    return Err(HookError::Host(EXITED.into()));
                 }
             }
         }
@@ -831,11 +831,14 @@ fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Resu
         .map_err(|error| -> Error {
             // Say what happened rather than "Broken pipe".
             match error.kind() {
-                std::io::ErrorKind::BrokenPipe => "Extension host exited".into(),
+                std::io::ErrorKind::BrokenPipe => EXITED.into(),
                 _ => error.into(),
             }
         })
 }
+
+/// The program that runs the extensions has ended, as after Esc stopped one that hung.
+const EXITED: &str = "Extension host exited. Run /reload to start the extensions again.";
 
 pub(crate) struct Host {
     child: Mutex<Child>,
@@ -1375,7 +1378,7 @@ eval(source.toString('utf8'));"#,
             .unwrap()
             .clone()
             .ok_or("Missing model registry")?;
-        let host = providers.host.upgrade().ok_or("Extension host exited")?;
+        let host = providers.host.upgrade().ok_or(EXITED)?;
         let id = operation["id"]
             .as_u64()
             .ok_or("Missing model operation ID")?;
@@ -1653,7 +1656,7 @@ eval(source.toString('utf8'));"#,
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => {
-                        return Err("Extension host exited".into());
+                        return Err(EXITED.into());
                     }
                 }
             }
@@ -1850,7 +1853,7 @@ eval(source.toString('utf8'));"#,
             .lock()
             .unwrap()
             .as_mut()
-            .ok_or("Extension host exited")?
+            .ok_or(EXITED)?
             .insert(
                 id,
                 RequestRoute {
@@ -2175,7 +2178,7 @@ eval(source.toString('utf8'));"#,
                     Err(RecvTimeoutError::Disconnected) => {
                         return Err(match self.loading.lock().unwrap().as_ref() {
                             Some((path, _)) => format!("Error: Extension host exited while loading extension \"{path}\".\nHint: Start without extensions using \"typo -ne\".").into(),
-                            None => "Extension host exited".into(),
+                            None => EXITED.into(),
                         });
                     }
                 }

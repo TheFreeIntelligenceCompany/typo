@@ -1,4 +1,5 @@
-//! FreePi tools, registered only for a selected FreePi provider.
+//! FreePi tools. All of them come with a FreePi model; web search and docs lookup
+//! also come with any other model once a FreePi account is stored.
 
 use crate::{
     Error,
@@ -41,6 +42,49 @@ pub const TOOL_NAMES: &[&str] = &[
     "delegate_external_agent",
     "fusion_plan",
 ];
+
+/// The hosted tools that other providers' models get too.
+const WEB_TOOLS: [&str; 2] = ["web_search", "docs_lookup"];
+
+/// The web tools turned off with `"defaultTools": ["-name"]`.
+static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Whether the latest tool list had Freepi's own web tools, for their on-screen name.
+static WEB_DECLARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_switched_off(default_tools: &Value) {
+    let off = default_tools
+        .members()
+        .filter_map(|t| t.as_str()?.strip_prefix('-'))
+        .filter(|name| WEB_TOOLS.contains(name))
+        .map(str::to_owned)
+        .collect();
+    if let Ok(mut all) = SWITCHED_OFF.lock() {
+        *all = off;
+    }
+}
+
+/// A stored FreePi account that the web endpoints accept. They refuse guest trials.
+pub(crate) fn has_web_account() -> bool {
+    active_jwt().is_ok_and(|jwt| credentials::token_kind(&jwt) != credentials::TokenKind::Guest)
+}
+
+/// Whether `def` is a Freepi tool that a request to another provider may still declare.
+pub(crate) fn kept_for_other_providers(def: &Value) -> bool {
+    WEB_TOOLS.iter().any(|name| def["function"]["name"] == *name) && has_web_account()
+}
+
+/// The name people see for Freepi's web tools. `None` for anything else, also a
+/// personal tool that took the name.
+pub(crate) fn label(name: &str) -> Option<&'static str> {
+    if !WEB_DECLARED.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    match name {
+        "web_search" => Some("Web search (Freepi)"),
+        "docs_lookup" => Some("Docs lookup (Freepi)"),
+        _ => None,
+    }
+}
 
 /// Returns `true` if `name` is a FreePi tool.
 pub fn is_freepi_tool(name: &str) -> bool {
@@ -127,15 +171,23 @@ pub(crate) fn hosted_skills_enabled(args: &crate::Args) -> bool {
 
 pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) {
     let Value::Array(tools) = active else { return };
-    if !enabled || args.no_tools || args.no_builtin_tools {
+    if args.no_tools || args.no_builtin_tools {
         tools.retain(|d| !hosted(d));
         return;
     }
+    let web = !enabled && !resources::offline(args.offline) && has_web_account();
+    let off = SWITCHED_OFF.lock().map(|off| off.clone()).unwrap_or_default();
     let choice = freepi::choice::enabled();
     let planner = args.agent.as_deref() == Some("planner")
         || (args.tool_allowlist && args.tools.iter().any(|n| n == "submit_plan"));
     let can_delegate = cfg!(unix) && tools.iter().any(|d| d["function"]["name"] == "subagent");
     let available = |name: &Value| {
+        if off.iter().any(|t| name == t.as_str()) {
+            return false;
+        }
+        if !enabled {
+            return web && WEB_TOOLS.iter().any(|t| name == *t);
+        }
         (name != "find_skill" || hosted_skills_enabled(args))
             && (name != "ask_user" || choice)
             && (name != "submit_plan" || planner)
@@ -156,6 +208,8 @@ pub(crate) fn set_active(active: &mut Value, args: &crate::Args, enabled: bool) 
             tools.push(def.clone());
         }
     }
+    let declared = tools.iter().any(|d| d["function"]["name"] == "web_search" && hosted(d));
+    WEB_DECLARED.store(declared, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub(crate) fn set_active_for_skills(
@@ -305,7 +359,8 @@ pub(crate) fn execute_for(
     args: &Value,
     ctx: &Context<'_>,
 ) -> Result<Value, Error> {
-    if !freepi::is_freepi_provider(provider) {
+    let other = !freepi::is_freepi_provider(provider);
+    if other && !(WEB_TOOLS.contains(&name) && has_web_account()) {
         return Err("FreePi tools require an active FreePi model".into());
     }
     if let Some(reason) = freepi::guard::check_tool_call(name, args) {
@@ -318,7 +373,11 @@ pub(crate) fn execute_for(
     // Never forward the restored arguments to a hosted tool. Keep the session
     // lock out of network I/O, confirmation dialogs and background jobs.
     let mut masked;
-    let args = if sends_arguments_to_service(name)
+    let args = if other {
+        // The query leaves for a service that is not the model's provider: always mask it.
+        masked = masked_for_lookup(args)?;
+        &masked
+    } else if sends_arguments_to_service(name)
         && let Some(shield) = freepi::shield::for_provider(provider, ctx.session_id)?
     {
         masked = args.clone();
@@ -331,10 +390,18 @@ pub(crate) fn execute_for(
         args
     };
     let cwd = ctx.cwd;
+    // These read or save project files. Say the folder is gone before anything is paid for.
+    if matches!(
+        name,
+        "capture_screenshot" | "generate_image" | "look_at_image" | "image_to_svg" | "create_artifact"
+            | "agent_drive_save" | "agent_drive_get" | "create_video" | "resume_video"
+    ) {
+        crate::tools::require_session_folder(cwd, None)?;
+    }
     let base = freepi::base_url();
     let mut result = match name {
         "web_search" | "docs_lookup" | "freepi_stack" => {
-            freepi::web::execute(name, args, &base, &active_jwt()?, ctx.call_id)?
+            freepi::web::execute(name, args, &base, &active_jwt()?, ctx.call_id, other)?
         }
         "create_website" | "manage_websites" => {
             freepi::sites::execute(name, args, &base, &active_jwt()?, ctx)?
@@ -396,6 +463,16 @@ pub(crate) fn execute_for(
         }
     }
     Ok(result)
+}
+
+fn masked_for_lookup(args: &Value) -> Result<Value, Error> {
+    let mut masked = args.clone();
+    for key in ["query", "library", "library_id"] {
+        if let Some(text) = masked[key].as_str() {
+            masked[key] = freepi::shield::mask(text)?.into();
+        }
+    }
+    Ok(masked)
 }
 
 /// Text-only SDK convenience. Never opens a dialog, starts playback or approves a render.
@@ -474,6 +551,72 @@ Freepi on Typo — Quick Reference
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+
+    #[test]
+    fn a_stored_account_adds_web_search_to_other_providers() {
+        let Some(root) = freepi::isolated_test_home(
+            "freepi::tools::mode_tests::a_stored_account_adds_web_search_to_other_providers",
+        ) else { return };
+        let names = |active: &Value| {
+            active.members().filter(|d| hosted(d))
+                .filter_map(|d| d["function"]["name"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let sign_in = |payload: &str| {
+            let file = object! {token: format!("eyJhbGciOiJIUzI1NiJ9.{payload}.x")};
+            std::fs::write(credentials::credentials_path(&root), file.dump()).unwrap();
+        };
+        let own = crate::tools::definitions(&["read"]);
+        let active = |args: &crate::Args| {
+            let mut active = own.clone();
+            set_active(&mut active, args, false);
+            active
+        };
+        let args = crate::Args::default();
+        assert_eq!(active(&args), own, "no account");
+        sign_in("eyJndWVzdCI6dHJ1ZX0"); // {"guest":true}: Freepi refuses guests
+        assert_eq!(active(&args), own, "guest");
+        sign_in("eyJzdWIiOiJ1In0"); // {"sub":"u"}
+        assert_eq!(names(&active(&args)), ["web_search", "docs_lookup"]);
+        assert_eq!(label("web_search"), Some("Web search (Freepi)"));
+
+        // The tool flags and `"-name"` in defaultTools turn them off.
+        for args in [
+            crate::Args { no_tools: true, ..Default::default() },
+            crate::Args { no_builtin_tools: true, ..Default::default() },
+            crate::Args { offline: true, ..Default::default() },
+            crate::Args { tool_allowlist: true, tools: vec!["read".into()], ..Default::default() },
+            crate::Args { exclude_tools: vec!["web_search".into(), "docs_lookup".into()], ..Default::default() },
+        ] {
+            assert_eq!(active(&args), own);
+        }
+        set_switched_off(&json::array!["-web_search", "+grep"]);
+        assert_eq!(names(&active(&args)), ["docs_lookup"]);
+        set_switched_off(&Value::Null);
+
+        // A personal tool of the same name stays, alone and under its own name.
+        let mine = tool_def("web_search", "mine", object! {type:"object"});
+        let mut mixed = own.clone();
+        mixed.push(mine.clone()).unwrap();
+        set_active(&mut mixed, &args, false);
+        let same: Vec<_> = mixed.members().filter(|d| d["function"]["name"] == "web_search").collect();
+        assert_eq!(same, [&mine]);
+        assert_eq!(label("web_search"), None);
+
+        // Only the web tools run for another provider.
+        let ctx = Context {
+            call_id: None, session_id: None, cwd: &root, model: &Value::Null,
+            resize: false, cancel: &Default::default(), interactive: false,
+        };
+        assert!(execute_for("openrouter", "free_pi_docs", &Value::Null, &ctx).is_err());
+        assert!(kept_for_other_providers(&definitions()[definitions().iter()
+            .position(|d| d["function"]["name"] == "web_search").unwrap()]));
+
+        // What leaves is masked even with Secret Shield off.
+        let key = format!("ghp_{}", "A".repeat(40));
+        let sent = masked_for_lookup(&object! {query: format!("why does {key} fail"), num_results: 3}).unwrap();
+        assert!(!sent.dump().contains(&key) && sent["num_results"] == 3, "{sent}");
+    }
 
     #[test]
     fn find_skill_is_hidden_without_account() {

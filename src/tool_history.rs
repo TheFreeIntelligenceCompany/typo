@@ -324,6 +324,43 @@ fn convert<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
     Cow::Owned(output.into())
 }
 
+/// The hidden note the next message carries when Typo closed, or crashed, before tool calls finished.
+/// The request itself only gets "No result provided" for them, which a model reads as done.
+pub(crate) fn unrun_note<'a>(newest_first: impl Iterator<Item = &'a Value>) -> Option<Value> {
+    let mut answered = Vec::new();
+    // As in `Session::cut_off_note`: `!cmd`, /undo or an extension's message is not a new request.
+    for entry in newest_first.filter(|entry| match entry["type"].as_str() {
+        Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+        Some("custom_message") => entry["customType"] == "unrun-calls",
+        _ => false,
+    }) {
+        let message = &entry["message"];
+        match message["role"].as_str() {
+            Some("toolResult") => answered.push(&message["toolCallId"]),
+            Some("assistant") if message["stopReason"] == "toolUse" => {
+                let unrun: Vec<_> = message["content"]
+                    .members()
+                    .filter(|part| part["type"] == "toolCall" && !answered.contains(&&part["id"]))
+                    .map(|call| {
+                        let arguments = &call["arguments"];
+                        let what = arguments["path"].as_str().or_else(|| arguments["command"].as_str()).unwrap_or("");
+                        format!("{} {what}", call["name"].as_str().unwrap_or("tool"))
+                    })
+                    .collect();
+                return (!unrun.is_empty()).then(|| {
+                    let content = format!(
+                        "Note from Typo, not written by the user: Typo closed before these tool calls finished, so they did not run (a command may have run part way): {}. Check before relying on them.",
+                        unrun.join("; ")
+                    );
+                    object! {customType:"unrun-calls",display:false,content:content}
+                });
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +435,21 @@ mod tests {
         assert_eq!(cross[0]["tool_calls"][0]["id"], "some____call");
         assert_eq!(cross[1]["tool_call_id"], "some____call");
         assert_eq!(cross.len(), history.len());
+    }
+
+    #[test]
+    fn the_next_message_says_which_calls_never_ran() {
+        let call = |id: &str, path: &str| object! {type:"toolCall",id:id,name:"write",arguments:{path:path}};
+        let reply = object! {type:"message",message:{role:"assistant",stopReason:"toolUse",content:[call("1", "a.txt"), call("2", "b.txt")]}};
+        let result = object! {type:"message",message:{role:"toolResult",toolCallId:"1",isError:false}};
+        let said = super::unrun_note([&result, &reply].into_iter()).unwrap()["content"].to_string();
+        assert!(said.contains("write b.txt") && !said.contains("a.txt"), "{said}");
+        let shell = object! {type:"message",message:{role:"bashExecution",command:"ls"}};
+        let other = object! {type:"custom_message",customType:"extension",content:"x"};
+        assert!(super::unrun_note([&other, &shell, &result, &reply].into_iter()).is_some());
+        let given = object! {type:"custom_message",customType:"unrun-calls",content:"x"};
+        assert!(super::unrun_note([&shell, &given, &result, &reply].into_iter()).is_none());
+        let user = object! {type:"message",message:{role:"user",content:"hi"}};
+        assert!(super::unrun_note([&user, &reply].into_iter()).is_none());
     }
 }

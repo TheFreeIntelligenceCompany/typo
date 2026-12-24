@@ -67,18 +67,18 @@ with tempfile.TemporaryDirectory() as folder:
         assert [model["id"] for model in models] == ["made-up-model"], models
         expect(b"\x1b[7m \x1b[0m")
 
-        # Ctrl+C on "Leave without saving?" leaves; it does not go back to the key.
+        # Ctrl+C on "Exit without saving?" leaves; it does not go back to the key.
         send("/provider add https://models.example.invalid/v1\r")
         expect(b"API key")
         send("made-up-key")
         time.sleep(0.3)
         send("\x1b")
-        expect(b"Leave without saving")
+        expect(b"Exit without saving")
         time.sleep(0.3)
         pending.clear()
         send("\x03")
         expect(b"\x1b[7m \x1b[0m")
-        assert b"Paste your key" not in pending
+        assert b"Typo tries the key first" not in pending
         assert list(json.loads((root / "models.json").read_text())["providers"]) == ["local-9"]
 
         # Esc on "Remove Groq?" stays on Groq; removing it is said on the list.

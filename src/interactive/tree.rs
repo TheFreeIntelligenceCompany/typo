@@ -198,6 +198,11 @@ fn rows(session: &Session) -> Vec<Row> {
             .unwrap_or("");
         let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let field = |name: &str| e[name].as_str().unwrap_or("").to_owned();
+        // A cost record is bookkeeping: hoist its children.
+        if kind == "usage" {
+            pending.extend(children.iter().rev().map(|&child| (child, child_depth, parent)));
+            continue;
+        }
         // Labels follow Pi's tree selector (getEntryDisplayText).
         let text = match kind {
             "message" => {
@@ -209,7 +214,10 @@ fn rows(session: &Session) -> Vec<Row> {
                         "user: {}",
                         crate::tasks_loop::goal_label(&session_message::user_text(msg)).unwrap_or(text)
                     ),
-                    "assistant" if !text.is_empty() => format!("assistant: {text}"),
+                    "assistant" if !text.is_empty() => format!(
+                        "assistant: {}",
+                        text.trim_start_matches(['#', ' ']).replace("**", "")
+                    ),
                     "assistant" if msg["stopReason"] == "aborted" => {
                         "assistant: (aborted)".into()
                     }
@@ -307,15 +315,12 @@ fn rows(session: &Session) -> Vec<Row> {
             tone,
             label: label.into(),
             // The system prompt is bookkeeping, not a message anyone wrote.
-            settings: (kind == "message" && e["message"]["role"] == "system") || matches!(
-                kind,
-                "label"
-                    | "context_edit"
-                    | "custom"
-                    | "model_change"
-                    | "thinking_level_change"
-                    | "session_info"
-            ),
+            settings: (kind == "message" && e["message"]["role"] == "system")
+                || (kind == "custom_message" && matches!(e["customType"].as_str(), Some("cut-off-reply" | "agents-stopped-note")))
+                || matches!(
+                    kind,
+                    "label" | "context_edit" | "custom" | "model_change" | "thinking_level_change" | "session_info"
+                ),
         });
     }
     rows
@@ -433,7 +438,7 @@ fn select(
             }
             let layout = crate::modal::Layout::of(&term);
             let w = layout.width;
-            let hint = term.selection_hint("navigate", true);
+            let hint = term.selection_hint("open", true);
             let (hint, keys) = hint.split_once("\r\n").unwrap_or((hint.as_str(), ""));
             let keys: Vec<_> = keys
                 .split("   ")
@@ -664,7 +669,7 @@ fn select(
 fn summary_choice() -> Result<Option<Option<String>>, Error> {
     loop {
         let mut picker = crate::session_picker::ExtensionSelector::open(
-            json::object! {method:"select",title:"Summarize branch?",options:["No summary","Summarize","Summarize with custom prompt"]},
+            json::object! {method:"select",title:"Summarize branch?",message:"The conversation continues from there. Your files do not change.",options:["No summary","Summarize","Summarize with custom prompt"]},
         )?;
         let choice = loop {
             if let Some(value) = picker.poll()? {
@@ -932,6 +937,7 @@ fn navigate(
     if !agent.settings.fullscreen {
         super::show_history(agent, false);
     }
+    crate::editor::unpin_notices();
     super::emit_notice(agent.settings.fullscreen, "Navigated to selected point");
     Ok(true)
 }

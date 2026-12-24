@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Add a provider")
         send(f"127.0.0.1:{port}\r")
         expect(b"That is a web page")
-        assert b"Paste your key" not in output, "asked for a key before trying the address"
+        assert b"Typo tries the key first" not in output, "asked for a key before trying the address"
         send("\x1b")
         expect(b"Add a provider")
         send("\x1b")
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/provider\r")
         expect(b"Acme")
         send("Acme\r")
-        expect(b"Change its name, address or format")
+        expect(b"Provider options")
         send("\x1b[B\x1b[B\r")
         expect(b"Name \xc2\xb7 Acme")
         send("\r")
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/provider\r")
         expect(b"Relay")
         send("Relay\r")
-        expect(b"Change its name, address or format")
+        expect(b"Provider options")
         send("address\r")
         expect(b"Name \xc2\xb7 Relay")
         send("\x1b[B\r")
@@ -92,11 +92,11 @@ with tempfile.TemporaryDirectory() as folder:
 
         # The same host and port without TLS would send the key readable by anyone on the way.
         send("\x1b")
-        expect(b"Change its name, address or format")
+        expect(b"Provider options")
         send("\x1b")
         expect(b"Vault")
         send("Vault\r")
-        expect(b"Change its name, address or format")
+        expect(b"Provider options")
         send("address\r")
         expect(b"Name \xc2\xb7 Vault")
         send("\x1b[B\r")
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as folder:
         send(f"\x15http://127.0.0.1:{port}/v1\r")
         expect(b"Send your Vault key to")
         send("\x1b")
-        expect(b"Change its name, address or format")
+        expect(b"Provider options")
         assert json.loads(models.read_text())["providers"]["vault"]["baseUrl"].startswith("https:")
     finally:
         proc.terminate()

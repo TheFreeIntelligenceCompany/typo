@@ -354,7 +354,7 @@ impl TodoList {
 
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
-            return "No todos yet. Add one with /todo add <title>.".to_owned();
+            return "No todos yet.".to_owned();
         }
         let done = self
             .items

@@ -232,6 +232,12 @@ fn paint(status: SubagentStatus) -> fn(&str) -> String {
     }
 }
 
+/// Why an agent failed: a provider's answer in the words the chat uses, never raw JSON.
+fn failure(r: &SubagentRecord) -> String {
+    let raw = r.error.as_deref().filter(|e| !e.is_empty()).unwrap_or("No reason given.");
+    crate::interactive::transcript::agent_failure(raw, &r.model, &r.provider)
+}
+
 /// What it is doing now, or how it ended.
 fn activity(r: &SubagentRecord) -> String {
     match r.status {
@@ -241,7 +247,15 @@ fn activity(r: &SubagentRecord) -> String {
             if now.is_empty() { "starting".to_owned() } else { now }
         }
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
-        SubagentStatus::Failed => first_line(r.error.as_deref().unwrap_or("")),
+        SubagentStatus::Failed => {
+            let why = first_line(&failure(r));
+            // The full sentence does not fit a row, and the advice is its end.
+            if why.starts_with("This model is not available") {
+                "Model not available. Use /model.".to_owned()
+            } else {
+                why
+            }
+        }
         SubagentStatus::Aborted => match first_line(&r.transcript) {
             said if said.is_empty() => "no answer".to_owned(),
             said => said,
@@ -1038,7 +1052,7 @@ fn detail_lines(
     }
 
     if r.status == SubagentStatus::Failed {
-        section("Error", wrap(r.error.as_deref().unwrap_or("No reason given."), "  ", width));
+        section("Error", wrap(&failure(r), "  ", width));
     }
     // The transcript keeps what was said between tool calls; the final output may add to it.
     let transcript = r.transcript.trim_end();
@@ -1257,7 +1271,7 @@ fn render(
         }
         if selected.is_some() {
             keys.push(("↑↓ move", 3));
-            keys.push(("Enter output", 1));
+            keys.push(("Enter open", 1));
             if max_scroll > 0 {
                 keys.push(("PgUp/PgDn scroll", 2));
             }
@@ -1279,7 +1293,7 @@ fn render(
         keys.push(("Shift+X stop all", 4));
     }
     if matches!(selected, Some(BrowserEntry::Subagent(_))) {
-        keys.push(("i details", 6));
+        keys.push(("I details", 6));
     }
     if !state.full_output {
         keys.push(("1-7 section", 7));
@@ -1372,7 +1386,19 @@ mod tests {
     use super::*;
     use crate::bus::AgentAddress;
     use crate::subagent::SubagentUsage;
+
     use std::time::Instant;
+
+    #[test]
+    fn a_failed_agent_says_why_without_raw_json() {
+        let mut record = sample_snapshot().records.remove(0);
+        record.error = Some("429: {\"message\":\"slow down\"}".into());
+        assert_eq!(failure(&record), "OpenRouter is limiting your requests. Wait a minute, or choose another model with /model.");
+        record.error = Some("404: {\"message\":\"No endpoints found that support tool use.\"}".into());
+        assert!(failure(&record).starts_with("deepseek/deepseek-chat cannot use tools"));
+        record.error = Some("Aborted".into());
+        assert_eq!(failure(&record), "Aborted");
+    }
 
     fn sample_snapshot() -> SubagentSnapshot {
         SubagentSnapshot {
@@ -1600,9 +1626,9 @@ mod tests {
 
     #[test]
     fn hints_drop_whole_keys_and_keep_escape() {
-        let keys = [("↑↓ move", 3), ("Enter output", 1), ("M message", 2), ("Esc back", 0)];
-        assert_eq!(hints(&keys, 80), "↑↓ move   Enter output   M message   Esc back");
-        assert_eq!(hints(&keys, 36), "Enter output   M message   Esc back");
+        let keys = [("↑↓ move", 3), ("Enter open", 1), ("M message", 2), ("Esc back", 0)];
+        assert_eq!(hints(&keys, 80), "↑↓ move   Enter open   M message   Esc back");
+        assert_eq!(hints(&keys, 36), "Enter open   M message   Esc back");
         assert_eq!(hints(&keys, 10), "Esc back");
     }
 

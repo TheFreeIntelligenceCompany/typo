@@ -76,7 +76,7 @@ fn describe(name: &str, args: &Value) -> (String, String) {
         _ => plain(generic_header(&name.into(), &Value::Null)),
     };
     let detail = header.strip_prefix(label.as_str()).unwrap_or(&header).trim().to_owned();
-    (label, detail)
+    (crate::freepi::tools::label(name).map_or(label, str::to_owned), detail)
 }
 
 impl ToolRows {
@@ -136,6 +136,8 @@ impl ToolRows {
             row.failed += 1;
             row.ended = if denial(&raw).is_some() {
                 "denied"
+            } else if text == super::transcript::NOT_RUN {
+                "not run"
             } else if matches!(text.trim_end().lines().last(), Some("Command aborted" | "Operation aborted")) {
                 "stopped"
             } else {

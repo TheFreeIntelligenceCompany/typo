@@ -10,13 +10,13 @@ Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** i
 
 `/model` shows each model's price per million tokens when the catalog knows it. `/favourites` (also `/favorites` or `/scoped-models`) picks your Favourite models: **Enter** adds or removes, **Ctrl+S** saves, **Esc** discards unsaved changes. Ctrl+P switches between them, and a `/model` search with no favourite match searches every model. The first model you choose with `/model` is saved as the default. Later choices last for the session unless you press **Ctrl+S** in the picker.
 
-A thinking level you pick in the chat, with `/thinking` or `Shift+Tab`, is remembered for that model (`modelThinkingLevels` in settings), so `off` stays `off` after a restart. **Ctrl+S** in `/thinking` also makes it the default for models you have not set. Clear a remembered level in `/settings` → **Default thinking level per model**. RPC, the SDK and `--thinking` change only the current run.
+A thinking level you pick in the chat, with `/thinking` or `Shift+Tab`, is remembered for that model (`modelThinkingLevels` in settings), so `off` stays `off` after a restart. `Shift+Tab` during a reply applies from the next model call. **Ctrl+S** in `/thinking` also makes it the default for models you have not set. Clear a remembered level in `/settings` → **Default thinking level per model**. RPC, the SDK and `--thinking` change only the current run.
 
-With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted.
+With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted, unless you have signed in to Freepi and the model calls [`web_search` or `docs_lookup`](FREEPI.md#web-search-with-any-model), which send Freepi only the query.
 
 An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc opens Typo without saving a choice, and Typo asks again next time. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
 
-Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests; [web search](FREEPI.md#web-search-with-any-model) comes with every model once you have signed in. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
 
 [Typo Chromatic](../examples/chromatic/README.md) starts each FreePi login with a new private directory for `HOME`, `TYPO_AGENT_DIR` and `TMPDIR`. This keeps the Mac app separate from your CLI settings, keys and sessions. The app uses the default macOS sound input and a bundled English speech model.
 
@@ -46,6 +46,7 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 ├── models-store.json      # Cached remote model catalogs
 ├── bin/                   # Managed or user-supplied binaries (e.g., rg, fd) on tool PATH
 ├── sessions/              # Per-project Pi v3 JSONL session transcripts
+├── checkpoints/           # Private /undo copies for folders that are not Git projects
 ├── prompts/               # Global slash-command prompt templates
 ├── skills/                # Global skill directories
 ├── themes/                # Custom terminal & HTML export themes
@@ -83,6 +84,7 @@ Common settings:
   "fullscreenBottomMargin": 1,
   "showResponseStats": true,
   "permissionMode": "unrestricted",
+  "sessionSpendLimit": 5,
   "defaultClassifierModel": "typesafe/jev-latest",
   "shellPath": "/bin/zsh",
   "shellCommandPrefix": "",
@@ -117,7 +119,7 @@ Common settings:
 }
 ```
 
-`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included.
+`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included. `"-web_search"` and `"-docs_lookup"` switch off [Freepi web search](FREEPI.md#web-search-with-any-model).
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes.
 
@@ -157,9 +159,23 @@ Supported fields under `contextBudget` (and per-model overrides):
 - `classifierModel`: optional `provider/id` for `"classifier"` retention
 - `telemetry`: `true` emits metadata-only `context_budget` events (profile source, endpoint class, token/byte counts; never raw prompts or tool bodies).
 
+## Spending limit (`sessionSpendLimit`)
+
+There is no limit unless you set one. To set one, open `/settings` and choose **Spending limit per session**, put `"sessionSpendLimit": 5` in `settings.json`, or pass `--spend-limit 5` for one run. Amounts are dollars, such as `5` or `0.50`; `off` or an empty value removes the limit. A project's `.pi/settings.json` can set a lower limit than yours, never a higher one or none.
+
+- **What counts** is everything the session has spent, the same total as the footer and `/panel` Cost: replies, agents, tools and summaries. A resumed session keeps what it spent earlier.
+- **When it is checked:** before each model request and before an agent starts, never in the middle of an answer. One request can therefore go past the limit.
+- **At the limit** Typo asks. `Continue, and ask again after another $5.00` allows that much more; `Stop here` or `Esc` ends the turn, and the conversation stays usable. The next turn asks again, also one that a schedule or a finished agent starts.
+- **`-p` and `--mode json`** print the reason on stderr and exit with code 3, keeping the output already written. **RPC and ACP** end the turn with an error message; no question is asked.
+- **Agents** of Typo get the money that is left as their own limit and stop with `stopped at the spending limit`. Agents running side by side can each use that amount. External agents (Claude Code, Codex, ACP) cannot be limited while they run: Typo only refuses to start one once the limit is reached.
+- **Summaries Typo starts itself** (automatic and idle compaction) wait while you are over the limit. `/compact` still works.
+- **Models the limit cannot apply to:** FreePi models, subscriptions, free models and models whose price Typo does not know. Typo says so once.
+
 ## Provider setup and credential storage
 
 Paste an address into the `/login` search or go straight to `/provider custom`. Typo recognizes Fireworks, Boundless, Anthropic, Google, OpenAI, OpenRouter, LM Studio and Ollama. You can also paste a base URL or a full API route such as `localhost:11434/v1/chat/completions`. Typo fills in the scheme, removes the request suffix and shows the resulting destination before asking for a key. If the model list is not at the pasted address, Typo also tries `/v1` and the Anthropic format there. A path containing `/anthropic` selects Anthropic Messages. Local and private-network servers are tried without a key first. If the name is taken, Typo saves the new provider under a free one, such as `deepseek-anthropic`. Use a URL without a username, password, query string or fragment. Press **Tab** while adding a provider to edit its name, URL or protocol. The protocols are OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Google Gemini.
+
+**Ollama context size.** Ollama cuts off the start of a request that does not fit the context it loaded, so the model can miss its instructions without any error. In the interactive mode, after a request to a server on your computer or network, Typo asks it (`/api/ps`) what it loaded, shows that size in the footer and compacts to it. A `contextWindow` you set for the model in `models.json` wins. Under 16,000 tokens Typo warns and leaves compaction alone: quit Ollama and start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`, or raise **Context length** in the Ollama app's settings.
 
 The masked key field accepts the raw key, a Bearer token, an `Authorization: Bearer …` or `x-api-key: …` header, or a quoted assignment such as `export SERVICE_API_KEY="…"`. Typo extracts the value without executing the pasted text. At the original address, leave the field blank to reuse a saved key, a configured `apiKey` or a provider environment variable. Model discovery resolves environment references without saving a copy of the key or running credential commands. A blank key also works for servers without authentication. A provider ID takes priority over a matching display name. Manage FreePi accounts through `/login free-pi`.
 
@@ -176,7 +192,7 @@ If you remove the provider your default model is on, `settings.json` records `re
 
 ## Custom Providers (`models.json`)
 
-`models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.
+`models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command. Without the `$` a name is sent as it is written; `typo auth check --provider <id>` and a refused key both point that out. `typo guide models` has a short version of this section.
 
 ```json
 {
@@ -225,7 +241,7 @@ Manage stdio or Streamable HTTP MCP servers via CLI or by editing `mcp.json`:
 # Add a stdio MCP server
 typo mcp add echo --exposure direct -- python3 examples/mcp_echo_server.py
 
-# Add a Streamable HTTP MCP server
+# Add a Streamable HTTP MCP server (--url may be left out before an http or https address)
 typo mcp add docs --url https://mcp.example.com/mcp --header "Authorization: Bearer \${DOCS_TOKEN}"
 
 # Inspect server health, tools, and resources
@@ -247,6 +263,8 @@ Exposure modes:
 - `deferred` — discovered dynamically via `tool_search`
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
+
+Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
 
 ### Saved Code Mode tools
 
@@ -298,7 +316,7 @@ For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PA
 
 ## Scheduled jobs and triggers (`typo cron`, `typo trigger`)
 
-`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/` — the `automation` tree is owner-only (0700 directories, 0600 files) because logs hold prompts and model output — a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
+`typo cron` keeps durable jobs in `automation/jobs.json` (mode 0600) and runs them as headless `typo -p` processes even when no Typo is open: `typo cron install` registers a launchd agent (macOS) or a crontab line (Linux) that runs `typo cron tick` every minute. Each run's output is kept in `automation/runs/<job>/` — the `automation` tree is owner-only (0700 directories, 0600 files) because logs hold prompts and model output — a job never overlaps itself, a run is stopped after its `--timeout` (SIGTERM first, so Typo reaps its tools), and cron expressions are local time. Background commands a run started stop when it ends. A job cannot be named `all`, which `typo cron rm` uses for every job, and `typo cron next` shows at most 1000 runs. The `scheduled_job` tool exposes the same operations to the agent, with the job's permission mode capped at the session's. `--permission-mode` (a general flag) sets the mode for one run.
 
 `typo trigger serve` listens on loopback (default `127.0.0.1:7717`) and starts a run for `POST /trigger/<name>`. Triggers live in `triggers.json`; each needs a bearer token (`tokenSecret`) or an HMAC-SHA256 signature secret (`hmacSecret`) from the vault, and a trigger with neither is refused at startup. Re-adding an existing name updates the trigger and keeps its credentials — pass `--token-secret` or `--hmac-secret` to change them; the secret they name must already exist (`typo secret set NAME`). A generated token never replaces an existing one: when two names would share a vault name (`a-b` and `a_b`), the later one gets a numbered name. `typo trigger rm` deletes the trigger and the token `add` generated for it, never a secret you named. The prompt template fills in `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}`. Runs default to the read-only permission mode because the payload is untrusted. `typo trigger install` keeps the listener running (launchd on macOS, a systemd user unit on Linux). See `typo guide schedule`.
 
@@ -430,19 +448,25 @@ Configure `"defaultClassifierModel": "typesafe/jev-latest"` (or `"openrouter/typ
 
 ## Tool Permissions & System-1 Auto-Approve (`permissions.json`)
 
-Configure `permissionMode` in `settings.json`, `/settings`, by running `/permissions` and choosing from the list, or with `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; `/permissions forget <tool>` asks again for a tool you allowed until you exit, and `/permissions status` lists those by name; `/permissions reload` rereads the rules and keeps the mode in use (a stricter rule still applies); a conversation reopened with `/resume` or `/import` keeps its own mode when that asks more; `/panel permissions` does all of this on one screen). The footer starts with the mode: `tools run without asking` for `unrestricted` (`runs without asking` where the longer words do not fit), otherwise a badge such as `ask mode`:
-- `unrestricted` (default, except over ACP): permits tools unless matched by an explicit `deny` rule.
+Configure `permissionMode` in `settings.json`, `/settings`, by running `/permissions` and choosing from the list, or with `/permissions [unrestricted|ask|auto|read-only]` (until typo exits, across `/new` and `/resume`; `/permissions save` writes the current mode to `settings.json` for future runs; `/permissions forget <tool>` asks again for a tool you allowed until you exit, and `/permissions status` lists those by name; `/permissions reload` rereads the rules and keeps the mode in use (a stricter rule still applies); a conversation reopened with `/resume` or `/import` keeps its own mode when that asks more; `/panel permissions` does all of this on one screen). The four modes are named Run freely (`unrestricted`), Ask when risky (`auto`), Ask me first (`ask`) and Look only (`read-only`). The footer starts with the mode: `runs without asking` for Run freely, otherwise its name, such as `ask me first`:
+- `unrestricted` (default when no mode was chosen, except over ACP): permits tools unless matched by an explicit `deny` rule.
 - `ask`: allows read-only tools; prompts interactively (or blocks headlessly) for writes/shell/mutating tools unless matched by an `allow` rule. A subagent started from an interactive session asks in the same dialog, which names the agent (`Agent 1 · worker asks. Allow bash to run this command?`); **Allow … for this agent** covers that agent only. It is denied when nobody can answer: a headless parent, a lost parent, or an agent started by another agent. Questions from several agents come one at a time. A background agent can ask while you are typing: your draft is kept, and an approval dialog ignores every key but Esc and Ctrl+C for its first half second, so an Enter already on its way approves nothing. If the agent stops while its question is on screen, the question closes. Time spent waiting for your answer does not count toward the agent's timeout. When two dialogs are open, only the one on top takes keys, and none opens while an external editor (Ctrl+G) has the terminal.
 - `auto`: runs deterministic rules + a built-in hard safety floor (blocking destructive root/home `rm` including quoted/subshell forms, pipe-to-shell / process-substitution remote execution, raw disk overwrites, fork bombs, and direct/traversal access to `auth.json` or SSH private keys) first, then evaluates gray-area calls with a System-1 classifier (`typesafe/jev` or `llama-cpp`). Auto-approves only when `p(safe) >= permissionClassifierThreshold` (default `0.85`) and risk is `read_only` or `local_reversible`; fails closed to `ask` on uncertainty, errors, or timeouts. The classifier always sees the whole call: one whose arguments exceed 32,000 bytes is asked about without being sent.
-- `read-only`: blocks all mutating and shell tools (while still honoring any explicit `ask` rules on read-only tools).
+- `read-only`: blocks all mutating and shell tools (while still honoring any explicit `ask` rules on read-only tools). Since there is no shell, it adds `grep`, `find` and `ls` unless you chose the tools yourself (`--tools`, `--no-tools`, `--no-builtin-tools`, or plain names in `defaultTools`), and takes them away when the mode changes.
+
+**A new install** asks once, in the interactive program: `Ask me first` (`ask`) or `Run freely` (`unrestricted`). The answer is saved as `permissionMode` in `settings.json`. Esc asks before changes for that run and shows the question again next start. It is not shown when the agent folder already holds settings, a sign-in or sessions, when a flag, `settings.json`, `permissions.json` or a project has chosen a mode, or in print, JSON, RPC, ACP and MCP modes.
 
 **ACP sessions** (`typo acp`) start in `ask` unless `permissionMode` in `settings.json` or `mode` in the global `permissions.json` chooses a mode, so the editor is asked before writes and shell commands. A project file can still tighten it, and the client can switch with `session/set_mode`.
 
 Store global rules in `~/.typo/agent/permissions.json` (`deny` > `allow` > `ask`, with glob matchers on `tool`, `path`, and `command`). A `deny` or `ask` rule for `bash` or `powershell` also covers `background_shell` starting a command. Trusted `.pi/permissions.json` may only tighten `mode` and add `deny`/`ask` rules—never weaken mode or inject `allow` rules. A project's `.pi/settings.json` is held to the same rule: its `permissionMode` and `permissionClassifierThreshold` apply only when stricter than yours, and its `permissionClassifierModel` and `defaultClassifierModel` are ignored.
 
+A subagent starts in the mode its session is in at that moment, including one set with `/permissions` or `--permission-mode`, in place of the saved mode. The project's `.pi` files and the permission rules can still make it stricter. A running agent keeps its mode when you change yours.
+
+In a trusted project with its own rules, agents and jobs made by the `scheduled_job` tool cannot be given another working folder (`cwd`), since they would not apply the rules there. A project has its own rules when it has `.pi/permissions.json`, or its `.pi/settings.json` has hooks, a `permissionMode` other than `unrestricted`, a `permissionClassifierThreshold`, or cannot be read.
+
 `path` rules are matched against the path the tool will actually open, not just the text the model wrote. The argument is resolved against the session's working folder the same way the tools resolve it (`~/` expanded, `//`, `./` and `..` collapsed), and also with symlinks followed (a dangling symlink is followed to the file `write` would create); for `read` the alternate spelling the tool falls back to (a typographic apostrophe, a narrow space before AM/PM, decomposed accents) is checked as well. The rule pattern is turned into the same two forms: joined to the working folder (whose name is matched literally, even if it contains `[`, `*` or `?`) and normalized, and with symlinks in its literal folder part resolved. So `{"deny":[{"tool":"read","path":"/repo/secret.txt"}]}` also covers `secret.txt`, `./secret.txt`, `d/../secret.txt`, `/repo//secret.txt` and a symlink to the file. `deny` and `ask` rules match when any path form matches any pattern form, and their `tool` and `path` also accept `{a,b}` lists. `allow` rules are stricter: the path must not contain a `..` segment, its normalized form must match the normalized pattern, and its symlink-resolved form must match the symlink-resolved pattern. So `allow src/**` does not cover `src/../../etc/passwd`, a symlink in `src/` that points elsewhere, or (when `src` is itself a symlink) the link target's files named by their direct path. A bare `*` or `**` still allows every path except one containing `..`, which never matches an `allow` rule. A path that misses an `allow` rule falls back to the mode's normal handling (ask or classifier).
 
-An `allow` rule with a `path` never approves a shell command or an agent launch, since those do not open the `path` they are given. If either `permissions.json` is not valid JSON, has an unknown `mode`, has a rule list that is not a list, or has a `deny` or `ask` entry that could never apply (neither a name nor an object, or an invalid glob such as `**.pem`), every tool call is refused with the file name and the problem until you fix it and run `/permissions reload`. An unrecognised `permissionMode` in `settings.json` does the same. An `allow` entry with a misspelled key, an empty or non-text value, or none of `tool`, `path` and `command` is ignored, so it can never approve more than it says. The approval prompt wraps long commands and edits, and starts on **Deny** when some lines do not fit.
+An `allow` rule with a `path` never approves a shell command or an agent launch, since those do not open the `path` they are given. If either `permissions.json` is not valid JSON, has an unknown `mode`, has a rule list that is not a list, or has a `deny` or `ask` entry that could never apply (neither a name nor an object, or an invalid glob such as `**.pem`), every tool call is refused with the file name and the problem until you fix it and run `/permissions reload`. An unrecognised `permissionMode` in `settings.json` does the same. If `settings.json` (yours, or a trusted project's) cannot be read, or its `permissionMode` is not text, the session runs in `ask` until it is fixed (`read-only` chosen elsewhere stays), and Typo names the file. `--permission-mode` overrides this for one run, and `/permissions` still changes the mode in the session. An `allow` entry with a misspelled key, an empty or non-text value, or none of `tool`, `path` and `command` is ignored, so it can never approve more than it says. The approval prompt wraps long commands and edits, and starts on **Deny** when some lines do not fit. If a file changes, or a new one appears, after you were asked about a `write` to it, nothing is written and the model is told to read it again.
 
 `command` rules are plain globs over the command text and are **not a security boundary**: `deny rm *` does not stop `/bin/rm x`, `command rm x` or `sh -c 'rm x'`. Use them to steer the agent and to save prompts, and rely on the mode (`ask`, `read-only`) for enforcement.
 
@@ -468,7 +492,8 @@ Use `read-only` or `ask` mode when these matter.
 - The diff that `edit` reports is computed up to 4,000 changed lines (removed plus added). Past that it shows the lines between the unchanged start and end as removed and then added, instead of spending time and memory that grow with the square of the change. Pi has no such cap.
 - `edit` ignores trailing whitespace when the exact `oldText` is not found. When that drops whitespace from the end of `oldText`, the match must end a line, so `foo ` does not replace the start of `foobar`. Pi accepts it mid-line. A final line holding only whitespace, with no newline, is kept (Pi fails such an edit).
 - `edit` leaves each unchanged line with the ending it had, so a file with mixed endings stays mixed. New and changed lines get the file's ending (that of its first line feed). Pi rewrites every line with one ending. In a mixed file, an edit past the 4,000-line diff cap treats everything between the first and last changed lines as changed.
-- `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices.
+- `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices, and fails at once for a named pipe that nothing is reading.
+- `edit` refuses a file larger than 100 MiB; change it with a shell command.
 - `grep` context lines are counted by line feeds, like its line numbers, and carriage returns are removed from them. Pi also breaks context at a lone carriage return, which shows the wrong lines around a match.
 - `grep` shows matches from files whose names are not UTF-8, with `U+FFFD` for the unreadable bytes. The credential-file and `deny` rule filters are applied to the real name first.
 

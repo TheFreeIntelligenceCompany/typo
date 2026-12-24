@@ -920,6 +920,7 @@ fn describe_cli_schema_is_valid_json_and_matches_parser() {
                 "--max-subagent-depth" => "3",
                 "--hot-reload-policy" => "auto",
                 "--permission-mode" => "read-only",
+                "--spend-limit" => "5",
                 _ if val.starts_with('[') => "",
                 _ => "sample",
             };

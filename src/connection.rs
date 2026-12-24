@@ -181,6 +181,21 @@ pub(crate) fn config_env_names(spec: &str) -> Vec<String> {
     names
 }
 
+pub(crate) const LOOKS_LIKE_A_NAME: &str = " looks like a variable name";
+
+/// A key that is really a variable's name with its `$` forgotten, in words. Only a name
+/// that is set, or that ends like one, counts, so no real key is ever repeated.
+pub(crate) fn forgotten_dollar(key: &str) -> Option<String> {
+    let named = key.starts_with(|c: char| c.is_ascii_uppercase())
+        && key.contains('_')
+        && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    let known = || {
+        ["_KEY", "_TOKEN", "_SECRET"].iter().any(|end| key.ends_with(end))
+            || environment_value(&Value::Null, key).is_some()
+    };
+    (named && known()).then(|| format!("The API key{LOOKS_LIKE_A_NAME}. Did you mean ${key}?"))
+}
+
 fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
     config_env_names(spec)
         .into_iter()

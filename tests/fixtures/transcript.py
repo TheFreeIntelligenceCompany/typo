@@ -156,7 +156,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
         def visible():
             return "\n".join(row["text"] for row in screen.snapshot())
         try:
-            restored=until(b"Response was truncated before completion.")
+            restored=until(b"reached its output limit before")
             assert b"Stopped. Send a message to go on." in restored and b"Error: saved failure" in restored
             if not hide:
                 until(b"\x1b[7m \x1b[0m")

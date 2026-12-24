@@ -346,6 +346,8 @@ impl Drop for PrintRunGuard {
 }
 
 pub struct Events {
+    /// Another program sends these prompts, so terminal commands are refused.
+    pub(crate) from_client: bool,
     enabled: bool,
     terminal: bool,
     fullscreen: bool,
@@ -378,6 +380,7 @@ pub struct Events {
 impl Events {
     pub fn new(enabled: bool) -> Self {
         Self {
+            from_client: false,
             enabled,
             terminal: false,
             fullscreen: false,
@@ -593,18 +596,22 @@ impl Events {
             #[cfg(any(unix, windows))]
             match v["type"].as_str() {
                 Some("turn_start") => crate::working_indicator::active(true)?,
-                Some("agent_end" | "compaction_start") => {
-                    crate::working_indicator::active(false)?
+                Some("agent_end") => crate::working_indicator::active(false)?,
+                Some("compaction_start") => crate::working_indicator::compacting(true)?,
+                Some("compaction_end") => crate::working_indicator::compacting(false)?,
+                Some("auto_retry_start") => {
+                    // A crowded account gets more tries than the setting: keep hiding each failure.
+                    self.transcript_display.lock().unwrap().attempts = v["maxAttempts"].as_u32().unwrap_or(0);
+                    crate::working_indicator::retry_start(
+                        v["attempt"].as_u64().unwrap_or(0),
+                        v["maxAttempts"].as_u64().unwrap_or(0),
+                        &self.interrupt_key,
+                        &crate::interactive::transcript::retry_reason(
+                            v["errorMessage"].as_str().unwrap_or(""),
+                            self.transcript_display.lock().unwrap().endpoint.as_ref(),
+                        ),
+                    )?
                 }
-                Some("auto_retry_start") => crate::working_indicator::retry_start(
-                    v["attempt"].as_u64().unwrap_or(0),
-                    v["maxAttempts"].as_u64().unwrap_or(0),
-                    &self.interrupt_key,
-                    &crate::interactive::transcript::retry_reason(
-                        v["errorMessage"].as_str().unwrap_or(""),
-                        self.transcript_display.lock().unwrap().endpoint.as_ref(),
-                    ),
-                )?,
                 Some("auto_retry_end") => {
                     crate::working_indicator::retry_end(v["success"] == true)?
                 }

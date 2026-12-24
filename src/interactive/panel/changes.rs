@@ -43,7 +43,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             let (tone, word) = word(f);
             let lines = f.lines.map(|(a, d)| format!("  +{a} -{d}")).unwrap_or_default();
             let part = if f.staged() && f.unstaged() { ", partly staged" } else { "" };
-            let mut actions = vec![Action::open("diff")];
+            let mut actions = vec![Action::open("open")];
             actions.push(if f.unstaged() {
                 Action::new("Space", if f.conflict() { "mark resolved" } else { "stage" }, Act::Stage(f.path.clone(), true))
             } else {
@@ -66,7 +66,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         mark: (Tone::Dim, "○"),
         title: subject.clone(),
         note: (Tone::Dim, age.clone()),
-        actions: std::iter::once(Action::open("read")).chain(commit.clone()).collect(),
+        actions: std::iter::once(Action::open("open")).chain(commit.clone()).collect(),
     }));
     items
 }

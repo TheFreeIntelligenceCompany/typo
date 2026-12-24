@@ -841,6 +841,10 @@ fn scan_workflows(
 }
 
 fn read_workflow(path: &Path) -> Result<WorkflowSpec, Error> {
+    // A pipe or a device would block the read or never end it.
+    if !fs::metadata(path)?.is_file() {
+        return Err("not a regular file".into());
+    }
     let text = fs::read_to_string(path)?;
     WorkflowSpec::from_json(&json::parse(text.trim_start_matches('\u{feff}'))?)
 }
@@ -1063,6 +1067,89 @@ fn lock_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
         .ok_or_else(|| format!("Run \"{run_id}\" is already running; wait for it to finish").into())
 }
 
+/// The `subagent` call one step makes: its prompt, its agent file, then its own settings.
+pub(crate) fn step_arguments(
+    def: &WorkflowStep,
+    mut prompt: String,
+    agents: &AgentModes,
+) -> Value {
+    let mut args = object! {
+        task: prompt.as_str(),
+        role: def.role.as_deref().unwrap_or(def.id.as_str()),
+    };
+    if let Some(agent_name) = def.agent.as_deref()
+        && let Some(mode) = agents.find(agent_name)
+    {
+        if def.role.is_none() {
+            args["role"] = mode.name.as_str().into();
+        }
+        if let Some(h) = &mode.harness {
+            args["harness"] = h.as_str().into();
+        }
+        if def.provider.is_none()
+            && let Some(p) = &mode.provider
+        {
+            args["provider"] = p.as_str().into();
+        }
+        if def.model.is_none()
+            && let Some(m) = &mode.model
+        {
+            args["model"] = m.as_str().into();
+        }
+        if def.thinking.is_none()
+            && let Some(t) = &mode.thinking
+        {
+            args["thinking"] = t.as_str().into();
+        }
+        if let Some(tier) = &mode.service_tier {
+            args["service_tier"] = tier.as_str().into();
+        }
+        if def.read_only.is_none()
+            && let Some(ro) = mode.read_only
+        {
+            args["read_only"] = ro.into();
+        }
+        if def.tools.is_none()
+            && let Some(tools) = &mode.tools
+        {
+            let mut arr = Value::new_array();
+            for t in tools {
+                let _ = arr.push(t.as_str());
+            }
+            args["tools"] = arr;
+        }
+        if !mode.instructions.trim().is_empty() {
+            prompt = format!(
+                "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
+                mode.name,
+                mode.instructions.trim(),
+                prompt
+            );
+            args["task"] = prompt.as_str().into();
+        }
+    }
+    if let Some(p) = &def.provider {
+        args["provider"] = p.as_str().into();
+    }
+    if let Some(m) = &def.model {
+        args["model"] = m.as_str().into();
+    }
+    if let Some(t) = &def.thinking {
+        args["thinking"] = t.as_str().into();
+    }
+    if let Some(ro) = def.read_only {
+        args["read_only"] = ro.into();
+    }
+    if let Some(tools) = &def.tools {
+        let mut arr = Value::new_array();
+        for t in tools {
+            let _ = arr.push(t.as_str());
+        }
+        args["tools"] = arr;
+    }
+    args
+}
+
 /// Execute a workflow DAG wave-by-wave using `SubagentManager`.
 /// Each wave of ready steps runs concurrently in bounded batches via `std::thread::scope`.
 #[allow(clippy::too_many_arguments)]
@@ -1177,7 +1264,7 @@ pub fn execute_workflow(
         let mut wave_jobs: Vec<(usize, Value)> = Vec::with_capacity(ready.len());
         for &idx in &ready {
             let def = step_map[run.steps[idx].id.as_str()];
-            let mut prompt = match interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot) {
+            let prompt = match interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot) {
                 Ok(prompt) => prompt,
                 Err(error) => {
                     let step = &mut run.steps[idx];
@@ -1187,81 +1274,7 @@ pub fn execute_workflow(
                     continue;
                 }
             };
-            let mut args = object! {
-                task: prompt.as_str(),
-                role: def.role.as_deref().unwrap_or(def.id.as_str()),
-            };
-            if let Some(agent_name) = def.agent.as_deref()
-                && let Some(mode) = agents.find(agent_name)
-            {
-                if def.role.is_none() {
-                    args["role"] = mode.name.as_str().into();
-                }
-                if let Some(h) = &mode.harness {
-                    args["harness"] = h.as_str().into();
-                }
-                if def.provider.is_none()
-                    && let Some(p) = &mode.provider
-                {
-                    args["provider"] = p.as_str().into();
-                }
-                if def.model.is_none()
-                    && let Some(m) = &mode.model
-                {
-                    args["model"] = m.as_str().into();
-                }
-                if def.thinking.is_none()
-                    && let Some(t) = &mode.thinking
-                {
-                    args["thinking"] = t.as_str().into();
-                }
-                if let Some(tier) = &mode.service_tier {
-                    args["service_tier"] = tier.as_str().into();
-                }
-                if def.read_only.is_none()
-                    && let Some(ro) = mode.read_only
-                {
-                    args["read_only"] = ro.into();
-                }
-                if def.tools.is_none()
-                    && let Some(tools) = &mode.tools
-                {
-                    let mut arr = Value::new_array();
-                    for t in tools {
-                        let _ = arr.push(t.as_str());
-                    }
-                    args["tools"] = arr;
-                }
-                if !mode.instructions.trim().is_empty() {
-                    prompt = format!(
-                        "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
-                        mode.name,
-                        mode.instructions.trim(),
-                        prompt
-                    );
-                    args["task"] = prompt.as_str().into();
-                }
-            }
-            if let Some(p) = &def.provider {
-                args["provider"] = p.as_str().into();
-            }
-            if let Some(m) = &def.model {
-                args["model"] = m.as_str().into();
-            }
-            if let Some(t) = &def.thinking {
-                args["thinking"] = t.as_str().into();
-            }
-            if let Some(ro) = def.read_only {
-                args["read_only"] = ro.into();
-            }
-            if let Some(tools) = &def.tools {
-                let mut arr = Value::new_array();
-                for t in tools {
-                    let _ = arr.push(t.as_str());
-                }
-                args["tools"] = arr;
-            }
-            wave_jobs.push((idx, args));
+            wave_jobs.push((idx, step_arguments(def, prompt, agents)));
         }
 
         // Mark wave steps running and persist before spawning.

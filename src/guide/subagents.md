@@ -2,7 +2,7 @@
 
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`.
 
-- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits.
+- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. With `tasks`, `background: true` starts each task as its own background agent with its own handle, up to `maxSubagents`, and names any that did not start. `chain` and `workflow` always run in the foreground. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits.
 - `wait_subagent` waits for, inspects or aborts them
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
@@ -10,7 +10,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Rights
 
-A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. In a project with its own `.pi/permissions.json` or hooks, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in.
+A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. The permission mode is the one the session is in when it starts the agent, also one set with `/permissions` and not saved. The project's `.pi` files and the permission rules can still make it stricter. An agent that is running keeps the mode it started with. In a project with its own rules, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in. A project has its own rules when it has `.pi/permissions.json`, or its `.pi/settings.json` has hooks, a `permissionMode` other than `unrestricted`, a `permissionClassifierThreshold`, or cannot be read.
 
 Native children start without extensions, so a JavaScript extension's `tool_call` handlers do not check their calls; use permission rules or hooks for limits that children must keep.
 
@@ -21,6 +21,8 @@ Claude Code, Codex and ACP agents cannot apply Typo's rules, tool list or hooks,
 - **Read-only.** You asked for it, or your session lacks one of the three tools.
 
 Claude Code run this way does not ask about workspace trust itself. In a folder whose files you have not trusted in Typo, one that has `.claude/settings.json` or `.claude/settings.local.json` is started with your user settings only (`--setting-sources user`), so the project's hooks and permission rules do not load. `/trust` saves that decision.
+
+At the second level, the question that starts the agent says what it will do without asking, for example `Claude Code can edit files here without asking you.` If nothing asks (an allow rule, `Allow starting any agent until you exit`, or an unrestricted session with rules), the same sentence appears in the conversation. An agent that only reads carries no sentence.
 
 `permissionMode` for a harness in `harnesses.json` replaces the default, `"inherit"`. For example, `"plan"` or `"read-only"` keeps it read-only and `"acceptEdits"` keeps it at the second level. If a group task names a role for which you have an agent file that cannot change files, that limit applies.
 
@@ -44,7 +46,7 @@ A read-only native child has no shell. If it can `read`, it also gets `git_inspe
 
 ## Follow-ups and full reports
 
-`send_message` to a child of yours that completed continues it: it keeps its conversation, tools, working directory, model and permissions, and `wait_subagent` (or `expect_reply: true`) returns the answer. A permission mode that became stricter since then applies. A follow-up counts as one run against the tree limit. This works for single and grouped children, as long as the parent session's process runs. Stopped or failed children, external harness children and children that finished before a hot reload cannot be continued; start a new one. Until the parent exits, the conversations are kept in a private `0700` folder, `/tmp/typo-<uid>/sa-conv-*` (under `XDG_RUNTIME_DIR` if it is set); a parent that is killed leaves the folder behind.
+`send_message` to a child of yours that completed continues it: it keeps its conversation, tools, working directory, model and permissions, and `wait_subagent` (or `expect_reply: true`) returns the answer. The permission mode the session is in now applies, stricter or looser. A follow-up counts as one run against the tree limit. This works for single and grouped children, as long as the parent session's process runs. Stopped or failed children, external harness children and children that finished before a hot reload cannot be continued; start a new one. Until the parent exits, the conversations are kept in a private `0700` folder, `/tmp/typo-<uid>/sa-conv-*` (under `XDG_RUNTIME_DIR` if it is set); a parent that is killed leaves the folder behind.
 
 A group result shows up to 16 KiB of each report, and a small context window shortens each agent's part further. `wait_subagent` with that agent's `subagent_id` returns its full report.
 

@@ -1,7 +1,7 @@
 //! Bundled chat-completion model metadata, overlaid with agent-directory configuration.
 mod account_models;
 #[cfg(any(unix, windows))]
-pub(crate) use account_models::{DiscoveredModel, discover_endpoint, DiscoveryError};
+pub(crate) use account_models::{DiscoveredModel, DiscoveryError, discover_endpoint, fetch_endpoint};
 mod auth_result;
 mod availability;
 mod remote_cache;
@@ -626,7 +626,9 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
         return false;
     }
     let has_key = if kind == crate::connection::StoredKind::ApiKey {
-        if auth.has_key("key") && !auth["key"].is_string() {
+        // A key of only spaces is what would be sent, whatever the environment holds.
+        let blank = auth["key"].as_str().is_some_and(|s| !s.is_empty() && s.trim().is_empty());
+        if blank || auth.has_key("key") && !auth["key"].is_string() {
             false
         } else {
             auth["key"]
@@ -1756,20 +1758,31 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         .map(str::to_owned),
     ];
     let words = crate::fuzzy::tokens(query.unwrap_or_default());
+    if !words.is_empty() {
+        let name = |m: &Value| {
+            let (p, id) = (m["provider"].to_string(), m["id"].to_string());
+            let picker = crate::freepi::catalog::picker_id(&p, &id);
+            let fast = if picker == id { "" } else { " 🔥🔥🔥 ultrafast" };
+            format!("{p} {id} {picker}{fast}").to_lowercase()
+        };
+        let holds = |m: &Value| {
+            let name = name(m);
+            words.iter().all(|word| name.contains(word.as_str()))
+        };
+        // Scattered letters match half of a large catalog: they count only when nothing holds the words.
+        if all.iter().any(|m| holds(m)) {
+            all.retain(|m| holds(m));
+            // Then a provider or model of exactly that name comes first.
+            all.sort_by_key(|m| {
+                !["provider", "id"].iter().any(|field| m[*field].as_str().is_some_and(|v| words.contains(&v.to_lowercase())))
+            });
+        } else {
+            all.retain(|m| crate::fuzzy::score_tokens(&name(m), &words).is_some());
+        }
+    }
     for m in all {
         let p = m["provider"].to_string();
         let id = m["id"].to_string();
-        if !words.is_empty() {
-            let picker = crate::freepi::catalog::picker_id(&p, &id);
-            let mut name = format!("{p} {id} {picker}");
-            if picker != id {
-                name.push_str(" 🔥🔥🔥 ultrafast");
-            }
-            let name = name.to_lowercase();
-            if crate::fuzzy::score_tokens(&name, &words).is_none() {
-                continue;
-            }
-        }
         rows.push([
             p,
             id,

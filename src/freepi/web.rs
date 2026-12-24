@@ -197,12 +197,28 @@ fn output(name: &str, r: &Value) -> (String, Value, bool) {
     }
 }
 
+/// A web call that failed: what happened and what to do, for the model and the person.
+/// The turn goes on.
+fn did_not_run(what: &str, base: &str, error: &str) -> Value {
+    let why = if error.starts_with("HTTP 401") {
+        "your Freepi sign-in has expired. Run /login to sign in again".to_owned()
+    } else if let Some(reply) = error.strip_prefix("HTTP ") {
+        let message = reply.split_once(": ").map_or(reply, |m| m.1);
+        format!("Freepi says: {}", clean(message, 300).trim_end_matches('.'))
+    } else {
+        format!("could not reach Freepi ({base}). Check the connection")
+    };
+    let text = format!("{what} did not run: {why}. Do not retry; continue without it and tell the user.");
+    result(&text, object! {ok:false}, true)
+}
+
 pub(super) fn execute(
     name: &str,
     args: &Value,
     base: &str,
     jwt: &str,
     call_id: Option<&str>,
+    no_ads: bool,
 ) -> Result<Value, crate::Error> {
     let outcome = match name {
         "web_search" => {
@@ -214,7 +230,10 @@ pub(super) fn execute(
             {
                 return Err("Invalid tool arguments".into());
             }
-            api::tool_web_search(base, jwt, &q, args["num_results"].as_u64())?
+            match api::tool_web_search(base, jwt, &q, args["num_results"].as_u64(), no_ads) {
+                Ok(reply) => reply,
+                Err(error) => return Ok(did_not_run("Web search", base, &error.to_string())),
+            }
         }
         "docs_lookup" => {
             let lib = bounded(args, "library", 200)?;
@@ -224,7 +243,10 @@ pub(super) fn execute(
             } else {
                 Some(bounded(args, "library_id", 200)?)
             };
-            api::tool_docs_lookup(base, jwt, &lib, &q, id.as_deref())?
+            match api::tool_docs_lookup(base, jwt, &lib, &q, id.as_deref()) {
+                Ok(reply) => reply,
+                Err(error) => return Ok(did_not_run("Docs lookup", base, &error.to_string())),
+            }
         }
         "freepi_stack" => {
             let tool = bounded(args, "tool", 40)?;
@@ -248,6 +270,20 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_call_says_why_and_lets_the_turn_go_on() {
+        // A real refused connection: nothing listens on port 9.
+        let reply = execute("web_search", &object! {query:"x"}, "http://127.0.0.1:9", "t", None, true).unwrap();
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(reply["isError"] == true && text.starts_with("Web search did not run: could not reach Freepi (http://127.0.0.1:9)."), "{text}");
+        for (error, expected) in [
+            ("HTTP 401 (unauthorized): invalid token", "your Freepi sign-in has expired. Run /login"),
+            ("HTTP 429 (daily_cap): Daily limit reached.", "Freepi says: Daily limit reached. Do not retry"),
+        ] {
+            let text = did_not_run("Docs lookup", "b", error)["content"][0]["text"].to_string();
+            assert!(text.contains(expected), "{text}");
+        }
+    }
     #[test]
     fn web_bounds_reject_missing_and_long_values() {
         assert!(bounded(&object! {}, "query", 500).is_err());

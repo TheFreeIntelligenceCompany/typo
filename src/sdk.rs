@@ -422,7 +422,7 @@ impl AgentBuilder {
         }
         if let Some((mgr, parent_mode)) = injected_subagents {
             if let Some(mode) = parent_mode {
-                agent.permissions.mode = agent.permissions.mode.stricter(mode);
+                agent.permissions.inherit_mode(mode);
             }
             agent.replace_subagent_manager(mgr)?;
         } else if self.args.subagents {
@@ -487,6 +487,11 @@ impl AgentSession {
         let mut sink = Events::with_callback(move |raw| on_event(raw));
         sink.cancel = cancel;
         self.run_prompt(text.into(), &mut sink)
+    }
+
+    /// An in-process agent spends no more than its parent has left.
+    pub(crate) fn set_child_spend_limit(&mut self, left: Option<f64>) {
+        self.agent.set_child_spend_limit(left);
     }
 
     /// Access the live [`crate::subagent::SubagentManager`] (tree state, bus

@@ -84,21 +84,21 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
     try:
         wait(b"current result", timeout=30)
         send(b"\x1b[27u\x1b[27u")
-        first = wait(b"Enter navigate   Esc cancel")
+        first = wait(b"Enter open   Esc cancel")
         assert first.index(b"current branch") < first.index(b"old sibling")
         # Like Pi's tree help, the footer names the filter-cycle key.
         assert b"Ctrl+O filter" in first, first
         send(b"\x1bOd")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         send(b"\x1b[1;3D")
-        folded = wait(b"Enter navigate   Esc cancel")
+        folded = wait(b"Enter open   Esc cancel")
         # Markers and role prefixes are coloured (Pi's tree look); compare the text.
         plain_folded = re.sub(rb"\x1b\[[0-9;]*m", b"", folded)
         assert "⊞ • user: current branch".encode() in plain_folded and b"current result" not in folded
         send(b"\x1bOc")
-        assert b"current result" in wait(b"Enter navigate   Esc cancel")
+        assert b"current result" in wait(b"Enter open   Esc cancel")
         send(b"\x15")
-        filtered = wait(b"Enter navigate   Esc cancel")
+        filtered = wait(b"Enter open   Esc cancel")
         assert "Session tree · user-only".encode() in filtered and b"assistant:" not in filtered
         send(b"no-such-entry")
         wait(b"no-such-entry")
@@ -109,14 +109,14 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         assert path.read_text()==original
         # Search the other branch. Escape at the summary prompt returns to its selection.
         send(b"\x1bOR")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         send(b"old sibling\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\x1b")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         (root/"veto").touch()
         send(b"\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\r")
         wait(b"Navigation cancelled")
         (root/"veto").unlink()
@@ -124,9 +124,9 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         # Abort an in-flight provider call and reopen the tree without committing navigation.
         (root/"stall-hook").touch()
         send(b"/tree\r")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         send(b"old sibling\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\x1b[B\r")
         wait(b"Summarizing branch")
         end=time.monotonic()+12
@@ -134,12 +134,12 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
             assert time.monotonic()<end
             time.sleep(.01)
         send(b"\x1b")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         assert (root/"hook-aborted").exists() and path.read_text()==original
         (root/"stall-hook").unlink()
         (root/"stall-summary").touch()
         send(b"\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\x1b[B\r")
         wait(b"Summarizing branch")
         end=time.monotonic()+12
@@ -147,11 +147,11 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
             assert time.monotonic()<end
             time.sleep(.01)
         send(b"\x1b")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         assert path.read_text()==original and not (root/"after").exists()
         (root/"stall-summary").unlink()
         send(b"\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\r")
         wait(b"old sibling\x1b[7m \x1b[0m")
         send(b" revised\r")
@@ -171,9 +171,9 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         assert prep["commonAncestorId"]=="a1" and [e["id"] for e in prep["entriesToSummarize"]]==["u3","a3","t3"]
         # Summarize the abandoned branch and keep a draft typed before opening the tree.
         send(b"unsent\x1bOR")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         send(b"current branch\r")
-        wait(b"Enter select   Esc back")
+        wait(b"Enter choose   Esc back")
         send(b"\x1b[B\r")
         wait(b"Navigated to selected point")
         summary_request=json.loads(json.loads((root/"request").read_text().splitlines()[-1].removeprefix("data-binary = ")))
@@ -191,7 +191,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         assert persisted[-3]["parentId"]==summary["id"] and persisted[-3]["message"]["role"]=="system"
         assert persisted[-2]["parentId"]==persisted[-3]["id"] and persisted[-2]["message"]["role"]=="user"
         send(b"/tree\r")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         send(b"shared answerL")
         wait(b"Label (empty to remove)")
         send(b" Bookmark \r")
@@ -201,7 +201,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"tree response"},"finish_
         send(b"L")
         wait(b"Label (empty to remove)")
         send(b"\x15\r")
-        wait(b"Enter navigate   Esc cancel")
+        wait(b"Enter open   Esc cancel")
         labels=[json.loads(row) for row in path.read_text().splitlines() if json.loads(row)["type"]=="label"]
         assert [(entry["targetId"],entry.get("label")) for entry in labels]==[("a1","Bookmark"),("a1",None)]
         send(b"\x1b")

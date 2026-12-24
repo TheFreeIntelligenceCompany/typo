@@ -54,14 +54,15 @@ pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValu
 
 /// The `/plan` message that still waits for a go-ahead.
 fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> Option<&'a json::JsonValue> {
-    // A change that was denied, blocked or failed did not start the build.
-    let mut undone = Vec::new();
+    // Only a change that worked started the build. Denied and failed calls did not, nor did one with no
+    // result: Typo closed while it waited for approval, or crashed.
+    let mut done = Vec::new();
     for entry in newest_first {
         let message = &entry["message"];
         let content = &message["content"];
         if message["role"] == "toolResult" {
-            if message["isError"] == true {
-                undone.push(&message["toolCallId"]);
+            if message["isError"] != true {
+                done.push(&message["toolCallId"]);
             }
         } else if message["role"] == "user" {
             let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()));
@@ -75,7 +76,7 @@ fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> 
         } else if message["role"] == "assistant"
             && content.members().any(|part| {
                 part["type"] == "toolCall"
-                    && !undone.contains(&&part["id"])
+                    && done.contains(&&part["id"])
                     && starts_build(part["name"].as_str().unwrap_or(""), &part["arguments"])
             })
         {
@@ -83,6 +84,12 @@ fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> 
         }
     }
     None
+}
+
+/// Whether the yes that started a build still counts: it was for the plan still waiting, and the
+/// conversation has not gone back with `/tree` to before it was given.
+pub(crate) fn approval_holds<'a>(approved: &(json::JsonValue, json::JsonValue), plan: &json::JsonValue, mut branch: impl Iterator<Item = &'a json::JsonValue>) -> bool {
+    approved.0 == *plan && branch.any(|entry| entry["id"] == approved.1)
 }
 
 /// Whether the call changes the project, which planning does not do. The one file planning may
@@ -93,7 +100,10 @@ pub(crate) fn starts_build(tool: &str, arguments: &json::JsonValue) -> bool {
         && !arguments["path"].as_str().is_some_and(|path| {
             let path = Path::new(path);
             path.extension().is_some_and(|x| x == "md" || x == "txt")
-                && path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("plan"))
+                // The word itself: EXPLANATION.md and airplane.txt are the user's files.
+                && path.file_stem().is_some_and(|name| {
+                    name.to_string_lossy().split(|c: char| !c.is_alphanumeric()).any(|word| ["plan", "plans"].iter().any(|plan| word.eq_ignore_ascii_case(plan)))
+                })
         })
 }
 
@@ -132,12 +142,14 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
     let plan = root.join("prompts/plan.md");
+    // The agent folder can be anywhere, so the tutorial is told where its guide files are.
+    let tutorial = TUTORIAL_AGENT.replace("{GUIDE_DIR}", &root.join("skills/typo/guide").to_string_lossy());
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
         (timp_skill.clone(), TIMP_SKILL),
         (coordinator_agent.clone(), COORDINATOR_AGENT),
-        (tutorial_agent.clone(), TUTORIAL_AGENT),
+        (tutorial_agent.clone(), tutorial.as_str()),
         (dream.clone(), DREAM),
         (plan.clone(), PLAN),
     ];
@@ -231,6 +243,21 @@ mod tests {
         super::sync(&dir).expect("synced again");
         assert_eq!(std::fs::metadata(&built.skill).unwrap().modified().unwrap(), before, "an unchanged file is not rewritten");
         assert_ne!(std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(), "stale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_guide_file_the_tutorial_names_exists() {
+        let dir = std::env::temp_dir().join(format!("typo-builtin-tutorial-{}", std::process::id()));
+        let built = super::sync(&dir).expect("written");
+        let text = std::fs::read_to_string(&built.tutorial_agent).unwrap();
+        let guide = dir.join("builtin").join("skills/typo/guide");
+        assert!(text.contains(&format!("In `{}`", guide.display())), "{text}");
+        let named: Vec<_> = text.split('`').filter(|word| word.ends_with(".md")).collect();
+        assert!(named.len() > 5, "{named:?}");
+        for name in named {
+            assert!(guide.join(name).is_file(), "the tutorial names a missing guide file: {name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -358,7 +385,11 @@ mod typed_plan_tests {
         let change = user("yes, but in another file");
         assert!(on(&[&start, &read, &saved, &change]));
         assert!(!on(&[&start, &user("Build it.")]));
-        assert!(!on(&[&start, &call("edit", "src/lib.rs")]));
+        // A call with no result (Typo closed while it waited for approval, or crashed) built nothing.
+        assert!(on(&[&start, &call("edit", "src/lib.rs")]));
+        let built = json::object! {message: {role: "assistant", content: [{type: "toolCall", id: "c0", name: "edit", arguments: {path: "src/lib.rs"}}]}};
+        let ok = json::object! {message: {role: "toolResult", toolCallId: "c0", isError: false, content: [{type: "text", text: "done"}]}};
+        assert!(!on(&[&start, &built, &ok]));
         assert!(!on(&[&user("hello")]));
         // A change the user denied leaves the plan waiting.
         let edit = json::object! {id: "e2", message: {role: "assistant", content: [{type: "toolCall", id: "c1", name: "edit", arguments: {path: "src/lib.rs"}}]}};
@@ -370,9 +401,18 @@ mod typed_plan_tests {
         start["id"] = "p1".into();
         assert_eq!(early(&[&start, &change, &edit]).as_deref(), Some("p1"));
         assert!(super::starts_build("write", &json::object! {path: "/x/planner/src/plan.rs"}));
-        assert!(!super::starts_build("write", &json::object! {path: "docs/PLAN.md"}));
+        for (path, builds) in [
+            ("docs/PLAN.md", false), ("my-plan.md", false), ("plan_v2.txt", false), ("PLANS.md", false),
+            ("EXPLANATION.md", true), ("airplane.txt", true), ("planets.md", true), ("plan/notes.md", true),
+        ] {
+            assert_eq!(super::starts_build("write", &json::object! {path: path}), builds, "{path}");
+        }
         assert_eq!(early(&[&start, &user("build it"), &edit]), None);
-        assert_eq!(early(&[&start, &edit, &user("and a test"), &edit]), None);
+        // One yes covers the build until /tree goes back to before it.
+        let yes = (json::JsonValue::from("p1"), json::JsonValue::from("e2"));
+        assert!(super::approval_holds(&yes, &start["id"], [&edit, &start].into_iter()));
+        assert!(!super::approval_holds(&yes, &start["id"], [&start].into_iter()));
+        assert_eq!(early(&[&start, &built, &ok, &user("and a test"), &edit]), None);
         for yes in ["ok, build it", "Yes, build it please", "looks good!", "Great. Go ahead", "sure", "yes please"] {
             assert!(go_ahead(yes), "{yes}");
         }

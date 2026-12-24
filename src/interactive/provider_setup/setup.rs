@@ -167,7 +167,7 @@ fn resolve(text: &str) -> Result<Endpoint, Error> {
 fn read_name(current: &str) -> Result<Option<String>, Error> {
     let mut value = String::new();
     let field = Field {
-        title: "Provider name",
+        title: &format!("Name · {current}"),
         subtitle: "What to call it in Typo, such as Acme Server.",
         placeholder: current,
         action: "save",
@@ -208,14 +208,14 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
 }
 
 /// The detected format is nearly always right, so say when to touch it.
-fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
+fn read_format(current: &str, name: &str) -> Result<Option<&'static str>, Error> {
     let items: Vec<_> = FORMATS
         .iter()
         .map(|(api, name)| format!("{} {name}", if *api == current { "✓" } else { " " }))
         .collect();
-    let title = "API format\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.";
+    let title = format!("API format · {name}\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.");
     let now = FORMATS.iter().position(|(api, _)| *api == current);
-    Ok(crate::session_picker::select_provider_at(title, &items, "", now)?.map(|index| FORMATS[index].0))
+    Ok(crate::session_picker::select_provider_at(&title, &items, "", now)?.map(|index| FORMATS[index].0))
 }
 
 /// `keep_format`: the format is a saved provider's, so a new address that names none keeps it.
@@ -226,33 +226,38 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> R
         format!("Address · {}", ep.base),
         format!("API format · {}", format_name(ep.api)),
     ];
-    let picked = select_provider(&format!("Options · {shown}"), &choices, "")?;
-    let _esc = crate::modal::esc_says("back");
-    match picked {
-        Some(0) => {
-            if let Some(typed) = read_name(&shown)? {
-                ep.id = endpoint::provider_id(&typed)?;
-                *name = Some(typed);
+    // Esc in a field goes back to this list; a saved value or Esc on the list leaves it.
+    loop {
+        let picked = select_provider(&format!("Provider options · {shown}"), &choices, "")?;
+        let _esc = crate::modal::esc_says("back");
+        match picked {
+            Some(0) => {
+                if let Some(typed) = read_name(&shown)? {
+                    ep.id = endpoint::provider_id(&typed)?;
+                    *name = Some(typed);
+                    return Ok(());
+                }
             }
-        }
-        Some(1) => {
-            let mut typed = String::new();
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
-                // A name the user chose outlives a corrected address.
-                let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
-                let keep = keep_format && !endpoint::names_format(&typed, &next);
-                let next = Endpoint { id, ..next };
-                *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+            Some(1) => {
+                let mut typed = String::new();
+                if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
+                    // A name the user chose outlives a corrected address.
+                    let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
+                    let keep = keep_format && !endpoint::names_format(&typed, &next);
+                    let next = Endpoint { id, ..next };
+                    *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+                    return Ok(());
+                }
             }
-        }
-        Some(2) => {
-            if let Some(api) = read_format(ep.api)? {
-                *ep = endpoint::with_api(ep, api);
+            Some(2) => {
+                if let Some(api) = read_format(ep.api, &shown)? {
+                    *ep = endpoint::with_api(ep, api);
+                    return Ok(());
+                }
             }
+            _ => return Ok(()),
         }
-        _ => {}
     }
-    Ok(())
 }
 
 fn edit_options(
@@ -276,6 +281,11 @@ fn edit_options(
 
 fn same_server(a: &str, b: &str) -> bool {
     a == b || matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a.has_host() && a.origin() == b.origin())
+}
+
+/// The key typed for an address, unless `base` is now another server.
+fn key_typed_for(base: &str, typed: Option<(String, String)>) -> Option<String> {
+    typed.filter(|(at, _)| same_server(base, at)).map(|(_, key)| key)
 }
 
 /// Whether a `models.json` provider sets headers: its own, a model's or an override's.
@@ -386,7 +396,7 @@ pub(super) fn fetch(
                 );
                 crate::modal::Modal {
                     rows: crate::modal::text(&line, crate::modal::Layout::of(&term).width, canvas::muted),
-                    hint: "Esc stop".into(),
+                    hint: "Esc cancel".into(),
                     ..crate::modal::Modal::new(title.as_str())
                 }
                 .draw(&mut term)?;
@@ -525,7 +535,7 @@ fn key_prompt(
     } else if offline {
         "Paste your key. You are offline, so it is not checked."
     } else {
-        "Paste your key. Typo tries it first. If the server does not answer, you choose what to do."
+        "Typo tries the key first. If that fails, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
@@ -633,7 +643,7 @@ fn choose(
             add(if has_key { "Change the key" } else { "Add a key" }, Key);
         }
         if !page {
-            add("Change its name, address or format", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     }
     if !unlisted {
@@ -649,7 +659,7 @@ fn choose(
             None => add("Choose later", Save),
         }
         if action == Action::Add {
-            add("Change its name, address or format", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     } else if action != Action::Models {
         add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
@@ -660,7 +670,8 @@ fn choose(
         };
         if matches!(actions[index], Manual(_)) {
             if let Some(id) = super::prompt_field_validated(
-                "Model ID",
+                "save",
+                &format!("Model ID · {name}"),
                 "Use the ID the provider expects.",
                 "such as qwen3:32b",
                 false,
@@ -762,6 +773,9 @@ fn attempt(
     let mut again = false;
     let mut prompted = false;
     let mut required = false;
+    // The key field was opened from the list of choices: Esc goes back there, with the key
+    // that was typed for this address. It never goes to another server.
+    let mut from_list: Option<(String, String)> = None;
     let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
@@ -834,6 +848,11 @@ fn attempt(
         if ask {
             match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
+                    if let Some(before) = key_typed_for(&ep.base, from_list.take()) {
+                        (raw, ask) = (before, false);
+                        issue.clear();
+                        continue;
+                    }
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {
                         (true, true) => "key and name",
@@ -841,7 +860,7 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm_leaving(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                    if crate::session_picker::confirm_leaving(&format!("Exit without saving {name}? The {lost} you typed will be lost."))? {
                         return Ok(false);
                     }
                     continue;
@@ -857,7 +876,7 @@ fn attempt(
                     }
                     continue;
                 }
-                Answer::Submit => prompted = true,
+                Answer::Submit => (prompted, from_list) = (true, None),
             }
         }
         let normalized = endpoint::api_key(&raw)?;
@@ -945,7 +964,7 @@ fn attempt(
             }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
-                raw.clear();
+                from_list = Some((ep.base.clone(), std::mem::take(&mut raw)));
                 ask = true;
                 probing = false;
                 continue;
@@ -1089,6 +1108,9 @@ mod spelling_tests {
     #[test]
     fn a_typed_key_stays_only_with_its_server() {
         assert!(super::same_server("https://api.acme.com/v1", "https://api.acme.com"));
+        let typed = || Some(("https://api.acme.com/v1".to_owned(), "key".to_owned()));
+        assert_eq!(super::key_typed_for("https://api.acme.com", typed()).as_deref(), Some("key"));
+        assert_eq!(super::key_typed_for("https://api.other.com/v1", typed()), None);
         for other in ["http://api.acme.com/v1", "https://api.acme.com:8443/v1", "https://acme.com/v1", "acme"] {
             assert!(!super::same_server("https://api.acme.com/v1", other), "{other}");
         }

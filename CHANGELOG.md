@@ -2,6 +2,125 @@
 
 ## Unreleased
 
+- **Each permission mode has one name,** also in editors: Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
+- **Key hints use the same words everywhere:** Enter says choose, open, next, save or the action; Esc says back, cancel, close or deny; the order is arrows, Enter, other keys, Esc. Panel key letters are capitals.
+- **The current item is marked with a check mark** in the Permissions list of `/panel` too.
+- **Provider setup names the provider in every title,** and `Provider options` has one name and one key, `Tab options`.
+- **`/undo` says what a checkpoint is,** approvals say `Bash`, `/help` says Exit, and `still running` replaces `still runs`.
+- **Shorter lines** for the sound setting, the trust question and both key forms.
+- `/resume` search no longer lists sessions that do not contain the typed text.
+- A narrow footer keeps "runs without asking" and says "no model" when none is connected.
+- The `/quit` warning and the compaction notice stay above the prompt until your next message, at any window size.
+- `/hotkeys` no longer splits a key name across lines.
+- Reasoning keeps its bar when the window gets narrower during a reply or an approval.
+- Per-model thinking opens on the level in effect and marks it.
+- A failed agent says why in plain words, not raw JSON.
+- A cut approval preview counts the rest in rows.
+- Esc in provider setup goes back one screen.
+- `/tree` hides cost records and markdown marks in previews.
+- `/export` prints the full path on its own line, and wrapped reply timings keep the margin.
+- **The size `/compact` reports afterwards matches what the next request sends,** so shortened tool output no longer makes it look larger.
+- **`typo acp` tells the editor about a changed mode, model or thinking level** with `current_mode_update` and `config_option_update`, after the response.
+- **Compaction and branch summaries show in the conversation,** as one line that `Ctrl+O` expands.
+- **An agent file that lists `grep`, `find` or `ls` under `tools:` now gets them,** unless you excluded them or chose the tools yourself.
+- **`/tutorial` says what each command does** and names the guide files that exist, so it no longer guesses or searches for them.
+- **An HTTP MCP server that never answers no longer holds up `/quit`, exit or `Esc`.** Typo ends the waiting request at once.
+- **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
+- **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
+- **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**
+- **After a resume, the model is told which agents stopped when Typo closed,** with your next message, and the answers of those that had finished. A reply that closing ended is no longer called stopped by you.
+- **While planning, Typo asks before writing a file like `EXPLANATION.md`.** Only a `.md` or `.txt` file with the word "plan" in its name counts as the plan itself.
+- **Agents that may not work in the folder asked for are refused before you are asked to allow them.**
+- **Images sent over ACP (`session/prompt`) reach the model,** also as embedded resources, and `session/load` shows them again. Before, every prompt with an image failed.
+- **Two MCP servers whose names differ only by `-` and `_` can no longer take each other's place.** `typo acp` refuses the second, and `typo mcp add` refuses the name.
+- **`typo acp` tells the editor about an inline MCP server it refused or could not connect,** and a slow one no longer holds up `session/new`.
+- **A time limit for a classifier (`--timeout-ms`, `timeout_ms`) applies to hosted classifiers too,** and `retry.provider.timeoutMs` applies to every chat API.
+- **Code Mode without Node.js says to install it or use `--exposure direct`,** and `typo mcp list` says so beside a codemode server.
+- **`typo mcp add <name> http://...` saves the address as the server's URL,** without `--url`.
+- **`typo_todo` with a `session_id` writes the list that conversation reads:** its agent now has the `todo` tool, and a saved conversation is opened as needed.
+- **A damaged image given as `@file` is reported as unreadable,** also on stderr. A binary file that is not a supported image is refused instead of being pasted as text.
+- **A local Ollama model with a small context says so** instead of answering without its instructions. Typo asks a server on your computer or network what it loaded, shows that size in the footer and uses it for compaction. A size you set in `models.json` wins.
+- **`/export` and `/import` take one file name;** quote a name with spaces. An export no longer replaces a file that is not an export of the session, and `/journal html` keeps other files too.
+- **`/quit`, `/exit` and `Ctrl+D` ask before they stop working agents,** as they do for background commands. During a reply everything keeps working until you enter `/quit` again. Closing the terminal or pressing `Ctrl+C` twice still exits at once.
+- **A model that cannot use tools is named,** with `/model` as the way out, instead of the server's 404.
+- **`/model` keeps the price column while you search,** and models listed by OpenRouter have prices.
+- **Plainer messages:** `/undo` in a new untrusted session, `/usage` before the first reply, a removed provider when none is left, a failed agent's reason, the agent limit's settings file, and **Free Mode at startup** without a FreePi account.
+- **`/undo` names each Git submodule as not covered,** in its list and questions, and no longer says "no changes" where only a submodule may have changed.
+- **Closing Typo while a write waits for approval no longer ends planning.** The resumed conversation shows calls that never finished as not run, and your next message tells the model.
+- **After `/tree` goes back to before you allowed a build, Typo asks again.**
+- **Automatic compaction shows `Compacting context` and says how it ended,** also when you press `Esc`.
+- **What earlier restores replaced stays reachable:** `/undo list` shows it, and `/undo back 2` goes back further.
+- **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
+- **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
+- **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.
+- **`/undo list` names the request whose changes each checkpoint takes back,** also after requests that changed no files.
+- **A reply cut off by a lost connection stays.** When every retry fails, the part you saw is still there after resuming, and your next message tells the model what it had said.
+- **A request you stopped stays stopped.** Your next message tells the model that you stopped it.
+- **"Could not reach ..." says how to send again:** press ↑.
+- **"Summarize branch?" says what picking a point in `/tree` does,** and `/resume` and `/fork` say when they switch the model or working folder.
+- **A damaged session file says how many lines could not be read.** Upgrading an old damaged session keeps a copy of it.
+- **Approving a write over an existing file shows what is removed,** like an edit.
+- **In a very short window, one step up from "Deny" is "Allow once".**
+- **A full disk or a file size limit no longer ends the run when a large request cannot be saved to its temporary file.** The request is sent without the file, so the model sees the failed write and the run goes on.
+- **A terminal command such as `/undo` or `/new` sent over RPC, ACP or `typo mcp serve` is refused** with an error, naming the RPC command for the job where there is one, instead of going to the model as a message.
+- **RPC says why an accepted prompt failed** (for example the session could not be saved, or the extension host exited) with an assistant message before `agent_settled`.
+- **ACP permission requests name the real tool call, and `session/load` replays the whole conversation with its tool calls,** also for a session that is already open.
+- **`typo mcp serve` takes `session_id` or `sessionId` and refuses an id that is unknown or not a valid session id,** instead of starting a new conversation or writing outside the sessions folder.
+- **A failing `tool_result` extension hook is sent to RPC clients** as `extension_error`.
+- **Clearer errors:** `switch_session` names the file, a wrong `images` value on a prompt is refused, and a stopped MCP server is named with its last stderr line.
+- **Enter on an empty message box no longer sends a blank message while Typo works,** and each one no longer costs a reply.
+- **The transcript no longer disappears in fullscreen mode** after `Shift+Tab` or another shortcut, followed by a dialog such as `/undo`.
+- **A group of agents started with `background: true` runs in the background,** one agent per task. `chain` and `workflow` run in the foreground and say so.
+- **A resumed session says which agents stopped because Typo closed,** and lists them in `/panel agents`.
+- **`Shift+Tab` during a reply changes the thinking level** from the next model call.
+- **`/undo` and the resume hint show the `/plan` or skill command you typed.**
+- **A notice during a reply no longer makes a line of it appear twice.**
+- **A command too complex to check is no longer refused as credential access** just because it contains `...`.
+- **Background commands stop when Typo exits,** also after `-p`, `--mode json`, `typo cron` runs and `typo mcp serve`, and on a signal. Typo names the stopped commands on stderr.
+- **`typo mcp serve`, `typo acp` and `--mode rpc` stop the running command on Ctrl+C or a signal.**
+- **A signal to `-p` or `--mode json` while input is still being piped in stops the MCP servers too.**
+- **A named pipe or device given as a session or left in the workflows folder is refused** instead of hanging Typo.
+- **A session file that starts with a byte order mark opens.** A session whose history loops is named, with what to do.
+- **A cron job can no longer be named `all`** (so `typo cron rm all` cannot be mistaken for one job) or hold control characters. `typo cron next` shows at most 1000 runs.
+- **A command whose output is piped into something that stops reading,** such as `typo cron list | head -1`, exits quietly.
+- **A misspelt name in `--tools` or `--exclude-tools` gets a warning.**
+- **With piped input, `--session` naming another folder's session fails and says to use `--fork`.** It no longer reads your input as the answer to its question.
+- **Clearer errors:** file errors on sessions name the path, a deleted current folder is said to be gone, `--model=x` says to write `--model x`, and a key of only spaces is not `ready`. A failed save of a secret leaves no temporary file.
+- **Run many more subagents.** `maxSubagents` and `maxSubagentsTotal` in `settings.json` raise the limits of 6 at once and 24 in all. When the provider says to slow down, agents and the session that started them wait their turn, up to 8 tries, instead of failing together.
+- **`/model` with words no model holds opens the model list** with your words in the search. It used to switch to a look-alike model, which could be a paid one. `/provider` no longer runs a look-alike choice either.
+- **A file name with control characters is no longer offered by `@` or Tab,** and nothing in the message box can send commands to your terminal.
+- **`/resume`, `/new`, `/tree` and other commands that take no words say so** when you add some, instead of sending the line to the model.
+- **Sending a very long message is several times faster.**
+- **A provider name with no letters or numbers, such as `../..`, is refused.**
+- **In a very small window the approval box shows the command before anything else,** and only Deny works when there is no room for it.
+- **Narrowing the window in `--tui-mode regular` no longer leaves copies of the message box** when the box is away from the top of the screen.
+- **Failed saves say which file and what to do,** and so does a session that another Typo changed.
+- **A `settings.json` that cannot be read no longer turns `read-only` or `ask` into `unrestricted`.** The same goes for a `permissionMode` that is not text. Typo asks before every change until the file is fixed, and says which file. `--permission-mode` still decides for a run.
+- **`/undo` puts files back byte for byte where Git converts them,** such as CRLF line endings. A file you may not read, or a folder that became a link, is left alone and named instead of stopping undo.
+- **The question before a write or edit shows where a link leads:** `notes.txt → /real/path`.
+- **`write` to a named pipe that nobody reads fails at once** instead of freezing Typo.
+- **`edit` refuses files larger than 100 MiB** instead of reading them into memory.
+- **`edit` changes the text you named, or nothing.** Exact matches in the file decide, overlapping ones included, and a letter with a combining mark no longer counts as the letter alone.
+- **Read-only mode can search:** unless you chose the tools yourself, it adds `grep`, `find` and `ls`.
+- **An ask-mode run that nobody can answer says on stderr what it refused** and how to allow it.
+- **`/undo` and other built-in commands in `-p` and `--mode json` stop with exit code 1** instead of going to the model.
+- **A subcommand written after a flag** (`typo --offline cron list`) is no longer sent to the model; Typo asks you to put it first.
+- **`cron add` and `trigger add` leave a file of an unknown shape alone.**
+- **An extension that does not load within 30 seconds, or ends the host, is named.** Its Node process no longer stays behind when Typo is killed.
+- **Clearer errors** for missing Node.js, a broken theme file, `--export` of a folder and the spending limit.
+- **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
+- **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
+- **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.
+- **`--list-models <text>` lists the models that contain the text,** an exact provider or model name first. Looser matches show only when nothing contains it.
+- **`typo guide models`** explains how to add your own provider and test its key.
+- **After `/logout` of the provider you are using, Typo says what to do next,** and your next message opens the provider list instead of failing.
+- **`/undo` works in a folder that is not a Git project.** Typo keeps private copies under its agent directory and adds nothing to your folder.
+- **After `/undo` the model is told which files changed,** so it reads them again.
+- **Web search with your own model:** once you sign in to Freepi with `/login`, models from any provider get `web_search` and `docs_lookup`. Only the query is sent to Freepi.
+- **A new install asks once how Typo should work:** `Ask me first` or `Run freely`. Existing installs keep their mode and are not asked.
+- **Starting Claude Code, Codex, OpenCode, Gemini or another ACP agent says in the question that it can edit files without asking you,** when your session asks before changes or has rules or hooks.
+- **You can set a spending limit per session,** in `/settings`, with `sessionSpendLimit` or `--spend-limit 5`. Typo pauses and asks when it is reached; `-p` and JSON runs stop with exit code 3. There is no limit unless you set one.
+
 ## 0.1.27
 
 - **`/panel` Cost shows one line for agents** instead of three.
@@ -14,14 +133,14 @@
 - **Every denied call says `· denied` on its header,** a denied write included, live and after `/resume`.
 - **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`.**
 - **The footer says `tools run without asking` where it fits.**
-- **`/undo` in a folder without Git answers once,** and the first file change you are asked about there says `Undo is off here`.
+- **Where `/undo` cannot work, such as your home folder,** the first file change you are asked about there says why.
 - **An agent has one name everywhere:** the one given, as it was written, otherwise `Agent N`. A stopped agent's row ends `no answer`.
 - **A background shell is called `background command 1`** in the text you read; `/shells stop 1` works.
 - **`/resume` says `Names: all` and `Ctrl+N only named`.**
 - **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
 - **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
 - **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.
-- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not a Git project or not trusted. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
+- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not trusted or where undo is not available. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
 - **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
 - **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.
 - **After you deny a call, the model may make it again when you ask for it.** It used to read the denial as a lasting ban.

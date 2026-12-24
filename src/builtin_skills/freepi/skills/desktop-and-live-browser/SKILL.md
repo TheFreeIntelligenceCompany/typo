@@ -33,7 +33,7 @@ For Flutter emulators, Godot/Unity/Unreal windows, PySide6/Tkinter/Electron/Wind
 
 ## 2. Safe local OS diagnostics & public web extraction
 
-- **Disk, process, port, and container triage:** Always run read-only diagnostics first (`Get-Process`/`Get-PSDrive`/`netstat -ano` on Windows PowerShell; `df -h`/`du -sh`/`ps`/`docker system df` on macOS/Linux). Before deleting any file outside the repo (e.g., `C:\` temp/cache cleanup), list exact paths and sizes and ask the user to confirm — `/undo` checkpoints only cover files inside the repo.
+- **Disk, process, port, and container triage:** Always run read-only diagnostics first (`Get-Process`/`Get-PSDrive`/`netstat -ano` on Windows PowerShell; `df -h`/`du -sh`/`ps`/`docker system df` on macOS/Linux). Before deleting any file outside the repo (e.g., `C:\` temp/cache cleanup), list exact paths and sizes and ask the user to confirm — `/undo` checkpoints only cover files inside the folder Typo was started in.
 - **Public scraping / CSV extraction:** Do **not** use Chrome MCP for public pages. Prefer `../browser/SKILL.md` (`agent-browser read`/`eval`) or a local Python `urllib`/`csv` script that writes incrementally to disk so long runs survive restarts.
 
 ## 3. Signed-in browser control with Chrome MCP (optional OSS)

@@ -59,6 +59,13 @@ fn save_override(key: &str, level: Option<&str>) -> Result<Value, Error> {
     })
 }
 
+/// The level a model runs at: its own, else the default, as far as the model supports it.
+fn level_in_effect<'a>(overrides: &'a Value, choice: &ModelChoice, global_default: &str) -> &'a str {
+    overrides[&choice.key]
+        .as_str()
+        .unwrap_or_else(|| crate::thinking::clamp(&choice.model, global_default))
+}
+
 fn apply_to_session(
     agent: &mut Agent,
     sink: &Events,
@@ -148,7 +155,7 @@ fn draw_models(
         counter: crate::session_picker::position(cursor, visible.len(), list_height(term)),
         rows: vec![crate::canvas::muted("Step 1 of 2: choose a model"), modal::search(query, w)],
         min_rows: layout.rows,
-        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        hint: term.selection_hint("choose", true).replace("cancel", "back"),
         ..Modal::default()
     };
     modal.rows.resize(2 + layout.gap, String::new());
@@ -178,18 +185,13 @@ fn draw_levels(
     cursor: usize,
     global_default: &str,
 ) -> Result<(), Error> {
-    let active = overrides[&choice.key].as_str();
+    let active = level_in_effect(overrides, choice, global_default);
     let layout = Layout::of(term);
     let w = layout.width;
     let mut options: Vec<String> = crate::thinking::available(&choice.model)
         .iter()
         .map(|level| {
-            // No column for the mark when nothing is marked.
-            let check = match active {
-                Some(active) if active == *level => "✓ ",
-                Some(_) => "  ",
-                None => "",
-            };
+            let check = if active == *level { "✓ " } else { "  " };
             format!("{check}{:<8} {}", level, crate::thinking::description(level))
         })
         .collect();
@@ -199,7 +201,7 @@ fn draw_levels(
     let mut modal = Modal {
         title: format!("Thinking level · {}", choice.label),
         min_rows: layout.rows,
-        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        hint: term.selection_hint("choose", true).replace("cancel", "back"),
         ..Modal::default()
     };
     if layout.rows > options.len() {
@@ -314,13 +316,10 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                 Key::Enter => {
                     if let Some((index, choice)) = visible.get(cursor) {
                         selected = Some(*index);
-                        let active = overrides[&choice.key].as_str();
-                        level_cursor = active
-                            .and_then(|level| {
-                                crate::thinking::available(&choice.model)
-                                    .iter()
-                                    .position(|candidate| *candidate == level)
-                            })
+                        let active = level_in_effect(&overrides, choice, &global_default);
+                        level_cursor = crate::thinking::available(&choice.model)
+                            .iter()
+                            .position(|candidate| *candidate == active)
                             .unwrap_or(0);
                         step = 1;
                     }

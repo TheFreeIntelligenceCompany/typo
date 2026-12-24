@@ -261,6 +261,90 @@ pub(super) fn execute(
     ))
 }
 
+/// What one member of a group is started with: its role's limits and the group's.
+fn member_args(
+    manager: &SubagentManager,
+    parent_tools: &[String],
+    limits: &Value,
+    role: &str,
+    title: Option<&str>,
+    task: &str,
+    read_only: bool,
+) -> Value {
+    let mut args = object! {
+        role: title.unwrap_or(role), task: task, read_only: read_only,
+    };
+    if let Some((limited, tools)) = manager.role_limits.lock().unwrap().get(role) {
+        let read_only = read_only || *limited;
+        args["read_only"] = read_only.into();
+        if let Some(tools) = tools {
+            // Drop what the parent or a read-only child may not use anyway.
+            args["tools"] = tools
+                .iter()
+                .filter(|t| {
+                    parent_tools.contains(*t)
+                        && (!read_only
+                            || super::is_subagent_tool(t)
+                            || super::READ_ONLY_BUILTINS.contains(&t.as_str()))
+                })
+                .map(|t| Value::from(t.as_str()))
+                .collect::<Vec<_>>()
+                .into();
+        }
+    }
+    for key in workflow::LIMIT_KEYS {
+        if limits.has_key(key) {
+            args[key] = limits[key].clone();
+        }
+    }
+    args
+}
+
+/// A parallel group with `background`: each task becomes an ordinary background agent with
+/// its own handle. Those over the limits are named as not started, and nothing waits.
+pub(super) fn start_background(
+    manager: &Arc<SubagentManager>,
+    tasks: &[Task],
+    parent_tools: &[String],
+    provider: &InheritedProvider,
+    cancel: &Cancellation,
+    update: Update,
+    limits: &Value,
+) -> Value {
+    let mut started = Value::new_array();
+    let mut said = Vec::new();
+    let mut running = 0;
+    for task in tasks {
+        let name = task.title.as_deref().unwrap_or(&task.agent);
+        let mut args = member_args(manager, parent_tools, limits, &task.agent, task.title.as_deref(), &task.task, task.read_only);
+        args["background"] = true.into();
+        let update = update.clone();
+        let outcome = manager.execute_one(&args, parent_tools, provider, cancel, super::LaunchKind::Single, move |d| update(d));
+        let row = match outcome {
+            Ok(result) => {
+                running += 1;
+                let handle = result["details"]["handle"].as_str().unwrap_or(name);
+                let id = result["details"]["subagentId"].as_str().unwrap_or("");
+                said.push(format!("Started '{name}' (handle={handle}, id={id})."));
+                object! {handle: handle, role: name, subagentId: id}
+            }
+            Err(error) => {
+                said.push(format!("Not started: '{name}'. {error}"));
+                object! {handle: name, error: error.to_string()}
+            }
+        };
+        let _ = started.push(row);
+    }
+    if running > 0 {
+        said.push("They run in the background. Use wait_subagent to await them or send_message to reach one.".into());
+    }
+    object! {
+        isError: running == 0,
+        content: [{type: "text", text: said.join("\n")}],
+        details: {kind: "subagent", background: true, started: started},
+    }
+}
+
 impl Group<'_> {
     fn width(&self) -> usize {
         self.manager.config.max_concurrent.clamp(1, MAX_PARALLEL)
@@ -289,32 +373,7 @@ impl Group<'_> {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
         };
-        let mut args = object! {
-            role: title.unwrap_or(role), task: task, read_only: read_only,
-        };
-        if let Some((limited, tools)) = self.manager.role_limits.lock().unwrap().get(role) {
-            let read_only = read_only || *limited;
-            args["read_only"] = read_only.into();
-            if let Some(tools) = tools {
-                // Drop what the parent or a read-only child may not use anyway.
-                args["tools"] = tools
-                    .iter()
-                    .filter(|t| {
-                        self.parent_tools.contains(*t)
-                            && (!read_only
-                                || super::is_subagent_tool(t)
-                                || super::READ_ONLY_BUILTINS.contains(&t.as_str()))
-                    })
-                    .map(|t| Value::from(t.as_str()))
-                    .collect::<Vec<_>>()
-                    .into();
-            }
-        }
-        for key in workflow::LIMIT_KEYS {
-            if self.limits.has_key(key) {
-                args[key] = self.limits[key].clone();
-            }
-        }
+        let args = member_args(self.manager, self.parent_tools, &self.limits, role, title, task, read_only);
         let update = self.update.clone();
         let mode = self.mode;
         let outcome = self.manager.execute_one(

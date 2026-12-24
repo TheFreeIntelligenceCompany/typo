@@ -947,6 +947,23 @@ fn agent_esc(
     }
 }
 
+/// Warnings and notices that stay above the prompt, at any window size, until the next
+/// message is sent. Global: the renderer of a running reply adds to it too.
+static PINNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn pin_notice(text: &str) {
+    let mut pinned = PINNED.lock().unwrap();
+    // A newer notice of the same kind takes the place of the last one.
+    let kind = |line: &str| line.split(' ').next().map(str::to_owned);
+    pinned.retain(|old| kind(old) != kind(text));
+    pinned.push(crate::width::normalize_terminal_text(text).into_owned());
+}
+
+/// The screen now shows another conversation or another point in it.
+pub(crate) fn unpin_notices() {
+    PINNED.lock().unwrap().clear();
+}
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1027,6 +1044,14 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// What leaving now would stop.
+    fn running_work(&self) -> Option<String> {
+        crate::interactive::running_work(
+            self.subagents.as_ref().map_or(0, |agents| agents.running_agents()),
+            crate::background_shells::manager().running_count(),
+        )
+    }
+
     fn finish_prompt(
         &mut self,
         frame: &crate::editor_layout::Frame,
@@ -1135,23 +1160,25 @@ impl Editor {
         let height = layout.rows.saturating_sub(above).max(1);
         let start = (current + 1).saturating_sub(height);
         for (i, range) in ranges.iter().enumerate().skip(start).take(height) {
-            let mut line = text[range.clone()].to_owned();
-            if i == current {
-                let at = cursor.saturating_sub(range.start).min(line.len());
-                let mut end = (at + pastes.motion(&text[cursor..], false, false)).min(line.len());
-                if end == at {
-                    line.insert(at, ' ');
-                    end = at + 1;
-                }
-                line.insert_str(end, "\x1b[27m");
-                line.insert_str(at, "\x1b[7m");
-            }
+            use crate::editor_layout::drawable;
+            let source = &text[range.clone()];
+            let line = if i == current {
+                let at = cursor.saturating_sub(range.start).min(source.len());
+                let end = (at + pastes.motion(&text[cursor..], false, false)).min(source.len());
+                let under = drawable(&source[at..end]);
+                let under = if under.is_empty() { " " } else { &under };
+                format!("{}\x1b[7m{under}\x1b[27m{}", drawable(&source[..at]), drawable(&source[end..]))
+            } else {
+                drawable(source).into_owned()
+            };
             let prompt = if i == 0 { crate::canvas::accent("> ") } else { "  ".to_owned() };
             rows.push(format!("{prompt}{line}"));
         }
-        let mut hint = self.term.selection_hint("submit", false);
+        let verb = if title == "Report a bug" { "next" } else { "save" };
+        let mut hint = self.term.selection_hint(verb, false);
         if !single {
-            let longer = format!("Shift+Enter new line   {hint}");
+            // Arrows, Enter, other keys, Esc.
+            let longer = hint.replacen("   ", "   Shift+Enter new line   ", 1);
             if crate::width::visible_width(&longer) <= w {
                 hint = longer;
             }
@@ -1693,6 +1720,7 @@ impl Editor {
         };
         let viewing = self.viewport.is_some();
         if !viewing {
+            frame.narrowed(self.term.width);
             frame.clear(&mut self.paint)?;
         }
         self.apply_turn_output(&turn, false);
@@ -1707,6 +1735,20 @@ impl Editor {
     /// displays Kimi's graphical subagent panel if background subagents are
     /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
+        let mut rows = self.turn_work_rows(width, height);
+        // Below the reply and the working line, so it does not scroll away.
+        for notice in PINNED.lock().unwrap().iter() {
+            rows.push(String::new());
+            rows.extend(
+                crate::wrap::wrap_text_with_ansi(notice, width.saturating_sub(2).max(1))
+                    .into_iter()
+                    .map(|line| format!(" {}", crate::canvas::warning(&line))),
+            );
+        }
+        rows
+    }
+
+    fn turn_work_rows(&self, width: usize, height: usize) -> Vec<String> {
         let mut rows = Vec::new();
         if let Some(todos) = &self.todos {
             let todo_guard = todos.lock().unwrap();
@@ -2122,6 +2164,14 @@ impl Editor {
         self.widget_data = json::JsonValue::Null;
         self.widgets = Default::default();
     }
+    /// The footer of a running turn after `Shift+Tab`; the turn's end rebuilds it.
+    pub(crate) fn set_footer_thinking(&mut self, level: &str) {
+        if let Some(footer) = &mut self.footer {
+            footer.set_thinking(level);
+            self.rebuild_widgets();
+        }
+    }
+
     pub fn set_footer(&mut self, footer: crate::footer::Footer) {
         self.footer = Some(footer);
         self.rebuild_widgets();
@@ -3306,6 +3356,9 @@ impl Editor {
                                 event,
                                 EditorEvent::ToggleThinking | EditorEvent::ExpandTools
                             )));
+                    // Fullscreen keeps the view whatever the event: dropping it left a
+                    // blank screen when the handler only said something.
+                    let mut kept = false;
                     if !untouched
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
@@ -3316,7 +3369,10 @@ impl Editor {
                         // loop then draws it at the prompt's real height.
                         && !(staged && self.term.is_fullscreen())
                     {
-                        self.viewport = None;
+                        kept = self.term.is_fullscreen() && self.viewport.is_some();
+                        if !kept {
+                            self.viewport = None;
+                        }
                     }
                     // A live viewport renders its own status. Inline, make space
                     // above the draft and include the status in its next frame.
@@ -3336,8 +3392,17 @@ impl Editor {
                         (pastes.expand(&before), pastes.expand(&after))
                     };
                     self.staging = staged;
+                    let dialogs = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
                     let changes = on_event(self, event, left, right);
                     self.staging = false;
+                    // A dialog covered the view: paint it again.
+                    if kept
+                        && crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed) != dialogs
+                        && let Some(viewport) = &mut self.viewport
+                    {
+                        viewport.mark_dirty();
+                        self.viewport_pending = true;
+                    }
                     let changes = changes?;
                     if event == EditorEvent::RoomActivity
                         && let Some(prompt) = self.room_prompt.take()
@@ -3435,8 +3500,11 @@ impl Editor {
                     ));
                     before.push('\n');
                 }
-                Key::Edit(EditKey::FollowUp)
-                    if before.trim().is_empty() && after.trim().is_empty() =>
+                // A blank message is never sent while a reply runs (it would cost a
+                // paid reply of its own), nor as a follow-up.
+                Key::Enter | Key::Edit(EditKey::FollowUp)
+                    if (self.turn.is_some() || key != Key::Enter)
+                        && pastes.expand(&format!("{before}{after}")).trim().is_empty() =>
                 {
                     continue;
                 }
@@ -3463,6 +3531,9 @@ impl Editor {
                     {
                         host.editor_event("", None)?;
                     }
+                    if !before.is_empty() {
+                        unpin_notices();
+                    }
                     self.finish_prompt(&frame, &before)?;
                     self.add_history(&before);
                     return Ok(Some(before));
@@ -3477,6 +3548,11 @@ impl Editor {
                     return Ok(None);
                 }
                 Key::Delete if before.is_empty() && after.is_empty() => {
+                    // With work running, Ctrl+D is /quit, which asks first.
+                    if !single_line && self.dialog.is_none() && self.running_work().is_some() {
+                        self.finish_prompt(&frame, "/quit")?;
+                        return Ok(Some("/quit".into()));
+                    }
                     return Ok(None);
                 }
                 Key::Cancel
@@ -3504,13 +3580,9 @@ impl Editor {
                         return Ok(None);
                     }
                     self.last_interrupt = Some(now);
+                    let work = self.running_work();
                     if self.turn.is_none() {
-                        let shells = crate::background_shells::manager().running_count();
-                        let stops = if shells == 0 {
-                            String::new()
-                        } else {
-                            format!(" That stops {}.", crate::interactive::background_commands(shells))
-                        };
+                        let stops = work.map_or_else(String::new, |work| format!(" That stops {work}."));
                         let hint = if before.is_empty() && after.is_empty() {
                             format!("To exit, press Ctrl+C twice quickly, or Ctrl+D.{stops}")
                         } else {
@@ -3520,11 +3592,8 @@ impl Editor {
                         self.show_status_replacing(replaced, &crate::canvas::dim(&hint));
                     } else if before.is_empty() && after.is_empty() {
                         // Ctrl+C is often meant as "stop": say which key stops what.
-                        let hint = match crate::background_shells::manager().running_count() {
-                            0 => "Esc stops the reply. Ctrl+C twice quickly exits Typo.".to_owned(),
-                            1 => "Esc stops the reply. Ctrl+C twice quickly exits Typo and stops 1 background command.".to_owned(),
-                            n => format!("Esc stops the reply. Ctrl+C twice quickly exits Typo and stops {n} background commands."),
-                        };
+                        let stops = work.map_or_else(String::new, |work| format!(" and stops {work}"));
+                        let hint = format!("Esc stops the reply. Ctrl+C twice quickly exits Typo{stops}.");
                         self.show_status_replacing("Esc stops the reply.", &crate::canvas::dim(&hint));
                     }
                     apply_changes(
@@ -4212,6 +4281,68 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
         let sent = format!("[Image #{id}] ({})", path.display());
         assert_eq!(submitted, [sent.clone(), sent]);
+    }
+
+    /// Press `keys` in the real key loop of a fresh editor, returning what it submitted.
+    #[cfg(unix)]
+    fn submit_keys(
+        editor: &mut Editor,
+        keys: &[&str],
+        on_event: impl FnMut(&mut Editor, EditorEvent, String, String) -> Result<Vec<EditorChange>, Error>,
+    ) -> Option<String> {
+        editor.suite.as_mut().unwrap().commands = keys
+            .iter()
+            .map(|key| SuiteCommand::ReadKey(key.as_bytes().to_vec()))
+            .collect();
+        editor
+            .read_with(Vec::new(), "", false, on_event, |editor| editor.term.key())
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    fn key_editor(name: &str) -> (Editor, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("typo-editor-{name}-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        (Editor::for_suite(Terminal::for_suite(input, output, 80, 20)), root)
+    }
+
+    /// While a reply runs, Enter and Alt+Enter on a box with nothing but spaces and line
+    /// breaks send nothing: each blank message would cost a reply of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_blank_box_is_not_sent_while_a_reply_runs() {
+        let (mut editor, root) = key_editor("blank");
+        editor.set_turn(Some(crate::turn_input::Hooks::new(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )));
+        let keys = ["\r", "\x1b\r", " ", "\r", "\x1b[13;2u", "\r", "\x1b\r", "h", "i", "\r"];
+        let sent = submit_keys(&mut editor, &keys, |_, _, _, _| Ok(Vec::new()));
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("hi"));
+    }
+
+    /// Shift+Tab only says something. In fullscreen the conversation stays in the view,
+    /// so the next command's dialog leaves it to paint again.
+    #[cfg(unix)]
+    #[test]
+    fn a_shortcut_that_only_says_something_keeps_the_fullscreen_transcript() {
+        let (mut editor, root) = key_editor("keep-view");
+        editor.term.make_fullscreen();
+        editor.set_transcript(vec![(true, "hello".to_owned())]);
+        let sent = submit_keys(&mut editor, &["\x1b[Z", "x", "\r"], |editor, event, _, _| {
+            assert!(event == EditorEvent::CycleThinking);
+            editor.show_status_replacing("Thinking level: ", "Thinking level: low");
+            Ok(Vec::new())
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("x"));
+        let shown = editor.viewport.as_ref().expect("the view was dropped").recent().tail(80, 20).join("\n");
+        assert!(shown.contains("hello") && shown.contains("Thinking level: low"), "{shown}");
     }
 
     #[test]

@@ -192,7 +192,7 @@ fn draw_sign_in(
     rows.push(crate::canvas::muted(status));
     let cancel = term.key_label(crate::terminal::Key::Cancel, "Esc").to_owned();
     let hint = [
-        format!("Enter submit   Tab copy link   {cancel} cancel"),
+        format!("Enter save   Tab copy link   {cancel} cancel"),
         format!("Tab copy   {cancel} cancel"),
     ]
     .into_iter()

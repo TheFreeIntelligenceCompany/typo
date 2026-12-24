@@ -45,6 +45,8 @@ with tempfile.TemporaryDirectory() as folder:
                 expect(b"request transport = sse")
                 expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
+                # Keys typed before the list is open are lost on a slow machine.
+                expect(b"Search:")
                 os.write(master,b"trans")
                 expect(b"Transport    sse")
                 os.write(master,b"\r")

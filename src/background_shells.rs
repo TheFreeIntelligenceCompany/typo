@@ -662,6 +662,22 @@ impl BackgroundShellManager {
         None
     }
 
+    /// `stop_all` for a run that is ending with nobody at a screen: says which commands
+    /// it stopped, on stderr. A closed stderr is ignored.
+    pub(crate) fn stop_all_reporting(&self) {
+        use std::io::Write as _;
+        let running: Vec<_> = self.list().into_iter().filter(|s| s.status.is_running()).collect();
+        self.stop_all();
+        for shell in running.iter().rev() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Stopped background command {} ({}) because typo is exiting.",
+                number(&shell.id),
+                shell.label
+            );
+        }
+    }
+
     /// Stop all running background shells (called on shutdown).
     pub fn stop_all(&self) {
         let ids: Vec<String> = self

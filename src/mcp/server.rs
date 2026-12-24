@@ -170,25 +170,32 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         return Ok(());
     };
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(cfg, BufReader::new(io::stdin()), stdout)
+    serve_stdio(cfg, BufReader::new(io::stdin()), stdout, true)
 }
 
 pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     cfg: ServeConfig,
     reader: R,
     writer: Box<dyn Write + Send>,
+    handle_signals: bool,
 ) -> Result<(), Error> {
     let out = Arc::new(Mutex::new(writer));
     let mut state = McpServerState::new(cfg)?;
     let in_flight = InFlight::default();
     let (queue, requests) = mpsc::channel();
     let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
+    #[cfg(unix)]
+    if handle_signals {
+        stop_on_signals(in_flight.clone(), queue.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = handle_signals;
     // Tool calls block this thread, so stdin is read on its own: cancellations
     // and pings have to get through while a call runs.
     std::thread::Builder::new()
         .name("typo-mcp-stdin".into())
         .spawn(move || read_requests(reader, &reader_out, &reader_in_flight, queue))?;
-    for request in requests {
+    while let Ok(Some(request)) = requests.recv() {
         let (req, cancel): (Value, Cancellation) = request?;
         if cancel.aborted() {
             continue;
@@ -204,14 +211,46 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
         }
     }
     state.shutdown();
+    let signal = crate::terminal::process_signal();
+    if signal != 0 {
+        crate::background_shells::manager().stop_all_reporting();
+        std::process::exit(128 + signal);
+    }
     Ok(())
 }
+
+/// SIGINT, SIGTERM and SIGHUP cancel the running call, which stops its command, and end
+/// the server. A second one exits at once.
+#[cfg(unix)]
+fn stop_on_signals(in_flight: InFlight, queue: mpsc::Sender<Queued>) -> Result<(), Error> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    std::thread::Builder::new()
+        .name("typo-mcp-signals".into())
+        .spawn(move || {
+            for signal in signals.forever() {
+                if !crate::terminal::set_process_signal(signal) {
+                    crate::proc::kill_running();
+                    crate::background_shells::manager().stop_all_reporting();
+                    std::process::exit(128 + signal);
+                }
+                for cancel in in_flight.lock().unwrap().values() {
+                    cancel.abort();
+                }
+                let _ = queue.send(None);
+            }
+        })?;
+    Ok(())
+}
+
+/// A request for the serving thread, or `None` when there are no more.
+type Queued = Option<Result<(Value, Cancellation), io::Error>>;
 
 fn read_requests<R: BufRead>(
     mut reader: R,
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     in_flight: &InFlight,
-    queue: mpsc::Sender<Result<(Value, Cancellation), io::Error>>,
+    queue: mpsc::Sender<Queued>,
 ) {
     let mut line = String::new();
     loop {
@@ -219,7 +258,7 @@ fn read_requests<R: BufRead>(
             Ok(false) => break,
             Ok(true) => {}
             Err(error) => {
-                let _ = queue.send(Err(error));
+                let _ = queue.send(Some(Err(error)));
                 break;
             }
         }
@@ -256,11 +295,12 @@ fn read_requests<R: BufRead>(
                 .unwrap()
                 .insert(req["id"].dump(), cancel.clone());
         }
-        if queue.send(Ok((req, cancel))).is_err() {
+        if queue.send(Some(Ok((req, cancel)))).is_err() {
             return;
         }
     }
-    drop(queue);
+    // The signal thread holds a sender too, so the end is said, not left to the last drop.
+    let _ = queue.send(None);
     std::thread::sleep(EOF_GRACE);
     for cancel in in_flight.lock().unwrap().values() {
         cancel.abort();
@@ -277,6 +317,20 @@ struct McpServerState {
     todos: TodoList,
     /// Cancels the request being handled.
     cancel: Cancellation,
+}
+
+/// `session_id`, or `sessionId` as results spell it.
+fn requested_session(args: &Value) -> Result<Option<&str>, Error> {
+    let value = if args["session_id"].is_null() { &args["sessionId"] } else { &args["session_id"] };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let id = value.as_str().ok_or("`session_id` must be a string")?.trim();
+    Ok(Some(id).filter(|id| !id.is_empty()))
+}
+
+fn no_session(id: &str) -> String {
+    format!("No saved session has the id `{id}`. Omit `session_id` to start a new conversation.")
 }
 
 impl McpServerState {
@@ -298,6 +352,8 @@ impl McpServerState {
         );
         if let Some(m) = cfg.permission_override {
             policy.mode = m;
+        } else if let Some(said) = policy.ask_if_settings_unreadable(&agent_dir, &cfg.cwd, resources.trusted) {
+            eprintln!("{said}");
         }
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();
@@ -495,7 +551,8 @@ impl McpServerState {
                     "type": "object",
                     properties: {
                         prompt: { "type": "string", description: "Instruction or question for Typo." },
-                        session_id: { "type": "string", description: "Optional session ID to continue an existing conversation." },
+                        session_id: { "type": "string", description: "Optional ID of a conversation to continue: the `sessionId` of an earlier result. Omit to start a new one." },
+                        sessionId: { "type": "string", description: "Same as `session_id`." },
                         model: { "type": "string", description: "Optional model override (`provider/id` or model id)." },
                         thinking: { "type": "string", description: "Optional reasoning level (`off`, `low`, `medium`, `high`, `xhigh`, `max`)." },
                         read_only: { "type": "boolean", description: "Restrict this turn to read-only tools." },
@@ -522,12 +579,12 @@ impl McpServerState {
             },
             object! {
                 name: "typo_todo",
-                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), optionally scoped to a live `session_id`.",
+                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), or the checklist of the conversation `session_id`, which its agent reads with its `todo` tool.",
                 inputSchema: {
                     "type": "object",
                     properties: {
                         action: { "type": "string", "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"] },
-                        session_id: { "type": "string", description: "Optional live Typo session ID." },
+                        session_id: { "type": "string", description: "Optional: the `sessionId` of a conversation, to use its checklist." },
                         items: { "type": "array", items: { "type": "object" } },
                         id: { "type": ["string", "integer"] },
                         text: { "type": "string", description: "Alias for title." },
@@ -669,12 +726,15 @@ impl McpServerState {
         let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return tool_err("typo_prompt requires a non-empty `prompt` string");
         };
-        let requested_sid = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let requested_sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
 
         let sid = if let Some(existing_id) = requested_sid {
+            if let Err(e) = Session::check_id(existing_id) {
+                return tool_err(&e.to_string());
+            }
             if !self.sessions.contains_key(existing_id) {
                 match self.open_or_create_agent(Some(existing_id)) {
                     Ok((actual_id, agent)) => {
@@ -719,7 +779,15 @@ impl McpServerState {
             }
         }
 
-        let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
+        let goal_cap = args["goal_max_continuations"].as_usize().filter(|n| *n > 0);
+        // The goal wrapping would hide a terminal command from the check in `prompt`.
+        if goal_cap.is_some()
+            && let Some(name) = crate::editor_completion::builtin_in(prompt, &agent.commands())
+        {
+            return tool_err(&crate::editor_completion::terminal_only(name, false));
+        }
+
+        let effective_prompt = if let Some(max_c) = goal_cap {
             let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
             let initial = goal.initial_prompt();
             *agent.goal.lock().unwrap() = Some(goal);
@@ -763,6 +831,7 @@ impl McpServerState {
         });
 
         sink.cancel = self.cancel.clone();
+        sink.from_client = true;
 
         let outcome = agent.prompt(effective_prompt, Vec::new(), &mut sink);
         if let Err(err) = outcome
@@ -809,18 +878,21 @@ impl McpServerState {
         requested_sid: Option<&str>,
     ) -> Result<(String, Agent), Error> {
         let mut args = self.cfg.base_args.clone();
+        args.todo_tool = true;
         if let Some(sid) = requested_sid {
             args.session = Some(sid.to_owned());
         }
         let session = if args.no_session {
-            Some(Session::memory(requested_sid)?)
-        } else if let Some(sid) = requested_sid {
-            if let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? {
-                Some(Session::load(path)?)
-            } else {
-                let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
-                Some(Session::fresh(Some(sid), &self.cfg.cwd, Some(&dir), None)?)
+            // Nothing is saved, so only the conversations of this server can be continued.
+            if let Some(sid) = requested_sid {
+                return Err(no_session(sid).into());
             }
+            Some(Session::memory(None)?)
+        } else if let Some(sid) = requested_sid {
+            let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? else {
+                return Err(no_session(sid).into());
+            };
+            Some(Session::load(path)?)
         } else {
             let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
             Some(Session::fresh(None, &self.cfg.cwd, Some(&dir), None)?)
@@ -853,12 +925,22 @@ impl McpServerState {
     }
 
     fn tool_typo_todo(&mut self, args: &Value) -> Value {
-        if let Some(sid) = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && let Some(agent) = self.sessions.get_mut(sid)
-        {
+        let sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
+        if let Some(sid) = sid {
+            // A saved conversation that is not open yet, as `typo_prompt` would open it.
+            if !self.sessions.contains_key(sid) {
+                if let Err(e) = Session::check_id(sid) {
+                    return tool_err(&e.to_string());
+                }
+                match self.open_or_create_agent(Some(sid)) {
+                    Ok((_, agent)) => self.sessions.insert(sid.to_owned(), agent),
+                    Err(e) => return tool_err(&e.to_string()),
+                };
+            }
+            let agent = self.sessions.get_mut(sid).unwrap();
             let outcome = {
                 let mut list = agent.todos.lock().unwrap();
                 list.execute(args).map(|(s, m)| (s, m, list.to_json()))
@@ -886,8 +968,7 @@ impl McpServerState {
         let action = args["action"].as_str().unwrap_or("list");
         match action {
             "read" => {
-                let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty())
-                else {
+                let Ok(Some(sid)) = requested_session(args) else {
                     return tool_err("typo_sessions(action=\"read\") requires `session_id`");
                 };
                 match self.read_session_messages(sid) {
@@ -1222,6 +1303,32 @@ mod tests {
     }
 
     #[test]
+    fn typo_todo_with_a_session_id_is_the_list_that_session_reads() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-todo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: None,
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let empty = state.tool_typo_todo(&object! { action: "list" }).dump();
+        assert!(empty.contains("No todos yet") && !empty.contains("/todo"), "{empty}");
+        let (sid, agent) = state.open_or_create_agent(None).unwrap();
+        assert!(
+            agent.active_parent_tool_names().iter().any(|n| n == "todo"),
+            "the session's agent has no todo tool"
+        );
+        state.sessions.insert(sid, agent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mcp_serve_initialize_lists_tools_resources_prompts_and_respects_read_only() {
         let dir = std::env::temp_dir().join(format!("typo-mcp-serve-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1252,7 +1359,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"prompts/get\",\"params\":{\"name\":\"typo_goal\",\"arguments\":{\"objective\":\"Ship MCP\"}}}\n"
         );
         let buf = Arc::new(Mutex::new(Vec::new()));
-        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone()))).unwrap();
+        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone())), false).unwrap();
 
         let raw = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         let frames: Vec<Value> = raw.lines().map(|l| json::parse(l).unwrap()).collect();

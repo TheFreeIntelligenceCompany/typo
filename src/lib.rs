@@ -12,6 +12,7 @@ mod audio_card;
 mod image_render;
 mod media;
 mod media_file;
+mod ollama;
 mod mesh;
 mod screenshot_tool;
 mod video_card;
@@ -149,6 +150,7 @@ mod session_picker;
 mod session_tree;
 pub mod shell;
 pub mod skills;
+mod spend_limit;
 mod startup_session;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
@@ -240,7 +242,7 @@ mod session_picker {
             );
         }
         if current.is_none() {
-            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.");
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo run what is in it, and turns on /undo.");
             for (title, lines) in crate::session_picker::trust_sections(&cwd, crate::session_picker::trust_summary_lines(&cwd)) {
                 eprintln!("{title}");
                 for line in lines {
@@ -430,6 +432,21 @@ use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
 
+/// A subcommand written after a flag would be sent to the model as a prompt. Only these
+/// pairs are unmistakably commands; anything else stays a prompt.
+fn misplaced_subcommand(words: &[String]) -> Option<&str> {
+    let [command, verb, ..] = words else { return None };
+    let verbs: &[&str] = match command.as_str() {
+        "cron" => &["add", "create", "list", "ls", "show", "run", "pause", "disable", "resume", "enable", "delete", "remove", "rm", "logs"],
+        "trigger" => &["add", "list", "ls", "rm", "remove", "delete", "fire", "test", "serve", "install", "uninstall", "status"],
+        "mcp" => &["list", "login", "logout", "add", "remove", "bus-bridge"],
+        "secret" => &["set", "list", "ls", "rm", "remove", "delete", "get", "run", "path"],
+        "auth" => &["check", "print-api-key", "print-bearer-token"],
+        _ => return None,
+    };
+    verbs.contains(&verb.as_str()).then_some(command.as_str())
+}
+
 fn run_args(mut args: Args) -> Result<(), Error> {
     let diagnostics = args
         .diagnostics()
@@ -439,6 +456,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     for warning in diagnostics {
         eprintln!("{warning}");
+    }
+    if let Some(command) = misplaced_subcommand(&args.messages) {
+        return Err(format!("`{command}` is a command: put it first, as in `typo {command} {}`. To send these words as a prompt, quote them as one argument.", args.messages[1]).into());
     }
     if args.version {
         println!("{}", env!("CARGO_PKG_VERSION"));
@@ -492,6 +512,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             Err(error) => eprintln!("Unable to list extension flags: {error}"),
         }
         return Ok(());
+    }
+    if let Err(error) = std::env::current_dir() {
+        return Err(format!(
+            "The current folder no longer exists or cannot be read ({error}). Change to another folder and run typo again."
+        )
+        .into());
     }
     if let Some(query) = &args.list_models {
         resources::initialize_auth_storage();
@@ -562,9 +588,40 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     let json_mode = args.mode.as_deref() == Some("json");
     let mut sink = events::Events::new(json_mode);
+    sink.from_client = true;
+    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
+    // work and exits 130 exactly like SIGTERM/SIGHUP. Installed before stdin is read:
+    // a signal there must still stop the MCP servers that are already running.
+    #[cfg(unix)]
+    let _signal_handle = if interactive {
+        None
+    } else {
+        Some(terminal::install_signal_handler(
+            std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
+            true,
+        )?)
+    };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        io::stdin().read_to_end(&mut stdin)?;
+        // Read on a thread: a signal does not interrupt a blocked read.
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = sent.send(io::stdin().read_to_end(&mut bytes).map(|_| bytes));
+        });
+        stdin = loop {
+            match received.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(bytes) => break bytes?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(error) => return Err(error.into()),
+            }
+            #[cfg(unix)]
+            if terminal::process_signal() != 0 {
+                agent.shutdown_mcp();
+                background_shells::manager().stop_all_reporting();
+                std::process::exit(128 + terminal::process_signal());
+            }
+        };
     }
     let (file_text, mut images) = input::attachments(&args.file_args)?;
     let prompts = input::prompts(
@@ -590,13 +647,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
-    #[cfg(unix)]
-    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
-    // work and exits 130 exactly like SIGTERM/SIGHUP.
-    let _signal_handle = terminal::install_signal_handler(
-        std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
-        true,
-    )?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
@@ -611,6 +661,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     if terminal::process_signal() == 0 {
         started?;
     }
+    agent.warn_unknown_tools(&args);
     let result = (|| {
         let mut last_assistant_failure: Option<String> = None;
         let mut prompt_result = |result: Result<(), Error>| match result {
@@ -625,9 +676,15 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             result => result,
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
+        let asked = !prompts.is_empty();
+        // The model would only guess at what `/undo` or `/new` does.
+        if let Some(command) = prompts.iter().find_map(|prompt| agent.terminal_only_command(prompt)) {
+            return Err(editor_completion::terminal_only(command, false).into());
+        }
         for prompt in prompts {
             // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
-            if terminal::process_signal() != 0 {
+            // Nor after the spending limit stopped one.
+            if terminal::process_signal() != 0 || agent.spend_stopped().is_some() {
                 break;
             }
             agent.finish_print_followups(&mut sink, false)?;
@@ -637,36 +694,51 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .map(|_| ()),
             )?;
         }
-        if !json_mode {
-            if let Some(session) = &agent.session {
+        if let Some(said) = agent.spend_stopped() {
+            // What the model already wrote is printed; then the reason, and its own exit code.
+            if !json_mode && let Some(session) = &agent.session {
                 let history = session.projected_messages()?;
-                if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
-                    if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
-                        return Err(message["errorMessage"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("Request {reason}"))
-                            .into());
-                    }
-                    for block in message["content"].members().filter(|b| b["type"] == "text") {
-                        println!(
-                            "{}",
-                            crate::unicode::replace_lone(
-                                block["text"].as_str().unwrap_or_default()
-                            )
-                        );
-                    }
-                } else if let Some(err) = last_assistant_failure
-                    // An extension that answers a failed turn with its own
-                    // message has the last word, as in Pi.
-                    && history.last().is_none_or(|m| m["role"] != "custom")
-                {
-                    return Err(err.into());
+                let written = history.iter().rev().take_while(|m| m["role"] != "user")
+                    .filter(|m| m["role"] == "assistant" && m["stopReason"] != "error")
+                    .find(|m| m["content"].members().any(|b| b["type"] == "text"));
+                for block in written.iter().flat_map(|m| m["content"].members()).filter(|b| b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
-            } else if let Some(err) = last_assistant_failure {
+            }
+            return Err(spend_limit::Stopped(said).into());
+        }
+        // Scripts read the exit code, so a run that ends in an error fails in JSON mode too.
+        // Pi exits 0 there. A run that recovered after a retry ends in its answer, and a
+        // saved session opened without a question has not failed now.
+        if json_mode && !asked && last_assistant_failure.is_none() {
+            return Ok(());
+        }
+        if let Some(session) = &agent.session {
+            let history = session.projected_messages()?;
+            if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
+                if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
+                    return Err(message["errorMessage"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Request {reason}"))
+                        .into());
+                }
+                if message["stopReason"] == "length" && !answered(message) {
+                    return Err(OUTPUT_LIMIT.into());
+                }
+                for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+            } else if let Some(err) = last_assistant_failure
+                // An extension that answers a failed turn with its own
+                // message has the last word, as in Pi.
+                && history.last().is_none_or(|m| m["role"] != "custom")
+            {
                 return Err(err.into());
             }
+        } else if let Some(err) = last_assistant_failure {
+            return Err(err.into());
         }
         Ok(())
     })();
@@ -681,6 +753,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         let signal = terminal::process_signal();
         if signal != 0 {
+            background_shells::manager().stop_all_reporting();
             std::process::exit(128 + signal);
         }
     }
@@ -689,6 +762,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
 
 /// Run the full `typo` CLI using the current process arguments.
 pub fn run_cli() -> ExitCode {
+    quiet_closed_pipes();
     // `std::env::args()` panics on non-UTF-8 arguments; convert explicitly so
     // a bad byte reports an error instead of exiting 101.
     match utf8_arguments(std::env::args_os().skip(1)) {
@@ -698,6 +772,25 @@ pub fn run_cli() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `println!` panics when the reader has gone (`typo cron list | head -1`). That ends the
+/// program quietly with success, as `--list-models` does; every other panic is unchanged.
+fn quiet_closed_pipes() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // ponytail: matches the standard library's message and the Unix "Broken pipe" text;
+        // another platform's wording keeps the ordinary panic.
+        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
+            text.starts_with("failed printing to std") && text.contains("Broken pipe")
+        });
+        if !closed {
+            report(info);
+        } else if std::thread::current().name() == Some("main") {
+            background_shells::manager().stop_all();
+            std::process::exit(0);
+        }
+    }));
 }
 
 /// The arguments as strings, or an error naming the first bad one by position only: echoing it
@@ -796,13 +889,27 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
+    // Background commands have their own process groups: whatever started them, they
+    // end with this process.
+    background_shells::manager().stop_all_reporting();
     match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("{e}");
-            ExitCode::FAILURE
+            if e.is::<spend_limit::Stopped>() {
+                ExitCode::from(spend_limit::EXIT_CODE)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
+}
+
+/// Said when a reply used its whole output limit and holds no answer.
+pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
+
+pub(crate) fn answered(message: &JsonValue) -> bool {
+    message["content"].members().any(|b| b["type"] == "text" && b["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
 }
 
 /// Source-order index of a diagnostic collected while parsing arguments.
@@ -841,6 +948,10 @@ pub struct Args {
     pub agent: Option<String>,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// Declare the `todo` tool although no terminal is attached (`typo mcp serve`).
+    pub(crate) todo_tool: bool,
+    /// `--spend-limit`: overrides `sessionSpendLimit` for this run.
+    pub spend_limit: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.
     pub permission_mode: Option<String>,
     pub allow_self_exec: bool,
@@ -1007,6 +1118,17 @@ const REQUIRED_VALUE_FLAGS: &[&str] = &[
     "-t",
 ];
 
+/// Is `flag` one of Typo's own that takes the next argument as its value?
+pub(crate) fn takes_a_value(flag: &str) -> bool {
+    REQUIRED_VALUE_FLAGS.contains(&flag)
+        || [
+            "--agent", "--hot-reload-policy", "--max-subagent-depth", "--mode", "--name",
+            "--permission-mode", "--reload-handoff", "--service-tier", "--spend-limit",
+            "--tui-mode", "--use-theme",
+        ]
+        .contains(&flag)
+}
+
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let raw_vec: Vec<String> = args.into_iter().collect();
@@ -1118,6 +1240,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--hot-reload-policy" => {
                 out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
             }
+            "--spend-limit" if next.is_some_and(|s| !s.starts_with('-') || s.parse::<f64>().is_ok()) => {
+                let raw = it.next().unwrap();
+                match spend_limit::parse(&raw) {
+                    Ok(_) => out.spend_limit = Some(raw),
+                    Err(why) => out.error(format!("--spend-limit: {why}")),
+                }
+            }
+            "--spend-limit" => out.error("--spend-limit requires an amount in dollars, or off".to_owned()),
             "--permission-mode" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
                 match crate::permissions::PermissionMode::parse(&raw) {
@@ -1385,6 +1515,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
         opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
         opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--spend-limit", Some("DOLLARS|off"), false, "Pause once the session has spent this much (models billed per token)"),
         opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
         opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
         opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
@@ -1425,7 +1556,7 @@ pub fn describe_cli() -> JsonValue {
             },
             "json": {
                 "flags": ["--mode", "json"],
-                "description": "Non-interactive run streaming newline-delimited JSON events to stdout.",
+                "description": "Non-interactive run streaming newline-delimited JSON events to stdout. Exits 1 when the run ends in an error, after writing every event.",
                 "subagentsEnabledByDefault": false,
                 "example": "typo --mode json --no-session --subagents 'Run two subagents in parallel'"
             },

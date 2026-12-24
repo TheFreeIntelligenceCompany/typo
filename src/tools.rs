@@ -176,6 +176,75 @@ pub fn execute(
     execute_prepared(name, &args, cancel, model, resize, shell, None)
 }
 
+/// The session's folder was renamed or deleted: a path in it is refused, as `bash` does,
+/// so that `write` does not build an empty copy of the project. Paths elsewhere still work.
+pub(crate) fn require_session_folder(cwd: &Path, path: Option<&str>) -> Result<(), Error> {
+    if cwd.as_os_str().is_empty() || cwd.is_dir() {
+        return Ok(());
+    }
+    let target = resolve_path(cwd, path.unwrap_or("."))?;
+    if target.starts_with(resolve_path(cwd, ".")?) {
+        return Err(format!(
+            "Working directory does not exist: {}\nCannot read or write files in it.",
+            cwd.display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// What a file looked like, cheaply for any size or content. `None` is no file.
+type Stamp = Option<(u64, u64, i64, i64)>;
+
+#[allow(clippy::unnecessary_wraps)]
+fn stamp(path: &Path) -> Stamp {
+    let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // The change time cannot be set back, unlike the modification time.
+        Some((meta.len(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let changed = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((meta.len(), 0, changed.as_secs() as i64, i64::from(changed.subsec_nanos())))
+    }
+}
+
+/// `write` calls the user allowed: the file, the content, and what was there when asked.
+static ALLOWED: std::sync::Mutex<Vec<(PathBuf, String, Stamp)>> = std::sync::Mutex::new(Vec::new());
+
+/// A `write` about to be shown to the user.
+pub(crate) struct AskedWrite(PathBuf, String, Stamp);
+
+impl AskedWrite {
+    /// Call before the question is built, so no later change goes unseen.
+    pub(crate) fn new(cwd: &Path, arguments: &JsonValue) -> Option<Self> {
+        let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
+        let path = resolve_path(cwd, path).ok()?;
+        let content = arguments["content"].as_str()?.to_owned();
+        // An earlier answer for this call that never ran says nothing about this one.
+        take_allowed(&path, &content);
+        // A pipe or a device holds nothing a write replaces.
+        if fs::metadata(&path).is_ok_and(|meta| !meta.is_file()) {
+            return None;
+        }
+        let before = stamp(&path);
+        Some(Self(path, content, before))
+    }
+
+    pub(crate) fn allowed(self) {
+        ALLOWED.lock().unwrap().push((self.0, self.1, self.2));
+    }
+}
+
+fn take_allowed(path: &Path, content: &str) -> Option<Stamp> {
+    let mut allowed = ALLOWED.lock().unwrap();
+    let at = allowed.iter().position(|(file, text, _)| file == path && text == content)?;
+    Some(allowed.remove(at).2)
+}
+
 /// Execute validated tool arguments.
 ///
 /// Parallel batches reserve the file mutation queue while preparing, in source
@@ -191,6 +260,9 @@ pub(crate) fn execute_prepared(
     shell: &crate::shell::Settings,
     reservation: Option<&crate::file_mutation::Reservation>,
 ) -> Result<JsonValue, Error> {
+    if matches!(name, "read" | "write" | "edit" | "ls" | "grep" | "find") {
+        require_session_folder(&shell.cwd, args["path"].as_str())?;
+    }
     if name == "edit" {
         return crate::edit::execute(&shell.cwd, args, cancel, reservation);
     }
@@ -258,6 +330,15 @@ pub(crate) fn execute_prepared(
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }
+            // The user allowed replacing what they were shown, not what is there by now.
+            // ponytail: matched by path and content; an extension that rewrites the content
+            // after the question is not checked. Pass the call id here if that matters.
+            if let Some(before) = take_allowed(&path, content)
+                && before != stamp(&path)
+                && !fs::read(&path).is_ok_and(|now| now == content.as_bytes())
+            {
+                return Err(format!("Did not write {name}: it changed after the user was asked about this write. Read it again, then write from what it contains now.").into());
+            }
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir).map_err(|error| fs_error(error, "mkdir", Some(dir)))?
             }
@@ -266,12 +347,29 @@ pub(crate) fn execute_prepared(
             }
             // Readable when it can be, so a failed overwrite can put the old content back.
             // Not for a pipe: opening one for reading too would hide that nobody reads it.
+            #[cfg(unix)]
+            let pipe = fs::metadata(&path).is_ok_and(|m| {
+                use std::os::unix::fs::FileTypeExt as _;
+                m.file_type().is_fifo()
+            });
             let open = |read: bool| {
-                fs::OpenOptions::new().create(true).write(true).read(read).truncate(false).open(&path)
+                let mut options = fs::OpenOptions::new();
+                options.create(true).write(true).read(read).truncate(false);
+                // A pipe nobody reads would otherwise hold the open for ever, past Esc.
+                #[cfg(unix)]
+                if pipe {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+                }
+                options.open(&path)
             };
             let mut file = open(fs::metadata(&path).is_ok_and(|m| m.is_file()))
                 .or_else(|_| open(false))
                 .map_err(|error| {
+                    #[cfg(unix)]
+                    if pipe && error.raw_os_error() == Some(rustix::io::Errno::NXIO.raw_os_error()) {
+                        return format!("Could not write {name}: it is a named pipe and nothing is reading it. Start the reader first, or write to a regular file.").into();
+                    }
                     let error = if path.is_dir() && error.kind() == io::ErrorKind::PermissionDenied
                     {
                         io::ErrorKind::IsADirectory.into()
@@ -280,6 +378,12 @@ pub(crate) fn execute_prepared(
                     };
                     fs_error(error, "open", Some(&path))
                 })?;
+            // With a reader there, writing waits for it as before.
+            #[cfg(unix)]
+            if pipe {
+                let flags = rustix::fs::fcntl_getfl(&file)?;
+                rustix::fs::fcntl_setfl(&file, flags - rustix::fs::OFlags::NONBLOCK)?;
+            }
             #[cfg(windows)]
             let regular =
                 winapi_util::file::typ(winapi_util::HandleRef::from_file(&file))?.is_disk();
@@ -309,6 +413,47 @@ pub(crate) fn execute_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn write_to_a_named_pipe_nobody_reads_fails_at_once_and_a_slow_reader_gets_it_all() {
+        use std::io::Read;
+
+        let dir = std::env::temp_dir().join(format!("typo-write-pipe-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("stream");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let mut settings = crate::shell::Settings::default();
+        settings.cwd.clone_from(&dir);
+        let write = |content: &str| {
+            execute(
+                "write",
+                object! {path:"stream",content:content},
+                &crate::provider::Cancellation::default(),
+                &JsonValue::Null,
+                false,
+                &settings,
+            )
+        };
+        let error = write("x").unwrap_err().to_string();
+        assert!(error.contains("nothing is reading it"), "{error}");
+        // Far more than a pipe holds, so the write has to wait for the reader.
+        let reader = fs::File::from(
+            rustix::fs::open(&fifo, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, rustix::fs::Mode::empty()).unwrap(),
+        );
+        rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::empty()).unwrap();
+        let big = "a".repeat(1 << 20);
+        let read = std::thread::scope(|scope| {
+            let done = scope.spawn(|| write(&big).map(drop).map_err(|e| e.to_string()));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut received = Vec::new();
+            (&reader).read_to_end(&mut received).unwrap();
+            done.join().unwrap().unwrap();
+            received.len()
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read, big.len());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -629,5 +774,43 @@ mod tests {
             Ok(ok) => object! {ok:ok},
             Err(error) => object! {error:error.to_string()},
         }
+    }
+}
+
+#[cfg(test)]
+mod session_folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_session_folder_is_refused_and_not_recreated() {
+        let base = std::env::temp_dir().join(format!("typo-gone-{}", std::process::id()));
+        let (work, other) = (base.join("work"), base.join("other"));
+        fs::create_dir_all(&work).unwrap();
+        let mut shell = crate::shell::Settings::default();
+        shell.cwd = work.clone();
+        let run = |name: &str, args: JsonValue| {
+            execute(name, args, &Default::default(), &JsonValue::Null, false, &shell)
+        };
+        run("write", object! {path: "new/sub/a.txt", content: "a"}).unwrap();
+        fs::rename(&work, base.join("moved")).unwrap();
+        let inside = work.join("a.txt");
+        for (name, args) in [
+            ("write", object! {path: "a.txt", content: "a"}),
+            ("write", object! {path: inside.to_str().unwrap(), content: "a"}),
+            ("read", object! {path: "a.txt"}),
+            ("edit", object! {path: "a.txt", edits: json::array![object!{oldText: "a", newText: "b"}]}),
+            ("ls", object! {}),
+            ("find", object! {pattern: "*"}),
+            ("grep", object! {pattern: "a"}),
+        ] {
+            let error = run(name, args).unwrap_err().to_string();
+            assert!(error.starts_with("Working directory does not exist: "), "{name}: {error}");
+            assert!(!work.exists(), "{name} recreated the folder");
+        }
+        let elsewhere = other.join("b.txt");
+        run("write", object! {path: elsewhere.to_str().unwrap(), content: "b"}).unwrap();
+        run("write", object! {path: "../other/c.txt", content: "c"}).unwrap();
+        assert!(other.join("c.txt").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 }

@@ -267,7 +267,11 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     }
     let text = unquote(raw.trim()).ok_or_else(|| BAD_ENDPOINT.to_owned())?;
     if text.contains("://") || text.contains('/') || text.contains(':') {
-        return parse(text).map(|endpoint| endpoint.id);
+        // `../../x` reads as an address with no host, which has no ID to save under.
+        return match parse(text) {
+            Ok(endpoint) if endpoint.id.is_empty() => Err("Use letters or numbers for the name, such as Acme Server.".into()),
+            parsed => parsed.map(|endpoint| endpoint.id),
+        };
     }
     let id = slug(text);
     if id.is_empty() || is_reserved_id(&id) {
@@ -489,7 +493,7 @@ fn canonical_host(host: &str) -> Option<(&'static str, &'static str, &'static st
     })
 }
 
-fn is_local_host(host: &str) -> bool {
+pub(crate) fn is_local_host(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost")
         || host.ends_with(".localhost")
         || host.ends_with(".local")
@@ -718,6 +722,9 @@ mod tests {
         assert!(provider_id("freepi").is_err());
         assert!(parse("freepi").is_err());
         assert!(provider_id("!!!").is_err());
+        for name in ["../../x", "./x", "/", "a/../.."] {
+            assert!(provider_id(name).map_or(true, |id| !id.is_empty()), "{name}");
+        }
         assert_eq!(parse("Firework").unwrap(), builtin("fireworks").unwrap());
         assert_eq!(provider_id("unknown").unwrap(), "unknown");
     }

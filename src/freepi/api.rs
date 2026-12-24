@@ -740,6 +740,7 @@ pub fn tool_web_search(
     jwt: &str,
     query: &str,
     num_results: Option<u64>,
+    no_ads: bool,
 ) -> Result<Value, Error> {
     let mut body = object! { query: query };
     if let Some(n) = num_results {
@@ -748,7 +749,7 @@ pub fn tool_web_search(
     let body_str = body.dump();
     let url = api_url(base_url, "/tools/web-search");
     let mut headers = vec![("x-client-version", freepi::client_version())];
-    if freepi::ad_context_opted_out() {
+    if no_ads || freepi::ad_context_opted_out() {
         headers.push(("x-ad-context", "none"));
     } else {
         headers.push(("x-sponsored-ok", "1"));

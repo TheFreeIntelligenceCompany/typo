@@ -16,6 +16,7 @@ pub(crate) mod git_inspect;
 mod group;
 mod group_result;
 mod workflow;
+pub(crate) use workflow::wants_background;
 
 use crate::Error;
 use crate::bus::{
@@ -37,6 +38,24 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
 pub const DEFAULT_MAX_CONCURRENT: usize = 6;
 pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
+/// The highest value the two settings above accept.
+pub const MOST_AGENTS: usize = 2000;
+
+/// Each running agent holds about four files open, and macOS allows a program only 256 by
+/// default. A failure is harmless: starting an agent then reports the system's own error.
+#[cfg(unix)]
+fn allow_many_open_files() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut limit = getrlimit(Resource::Nofile);
+        let wanted = limit.maximum.unwrap_or(10_240).min(10_240);
+        if limit.current.is_some_and(|now| now < wanted) {
+            limit.current = Some(wanted);
+            let _ = setrlimit(Resource::Nofile, limit);
+        }
+    });
+}
 /// Long enough to write code and run its tests; the person can stop an agent at any time.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 
@@ -316,7 +335,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
                     },
                     "persistent": {
                         "type": "boolean",
@@ -754,6 +773,8 @@ struct ParentPolicy {
     /// The parent has `deny` or `ask` rules, or hooks that check tool calls. Only
     /// native children can apply those.
     has_rules: bool,
+    /// The money the parent has left under its spending limit.
+    spend_left: Option<f64>,
 }
 
 /// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
@@ -781,6 +802,9 @@ impl ChildLaunchSpec {
 impl ParentPolicy {
     #[cfg(unix)]
     fn apply_rpc(self, cmd: &mut Command) {
+        if let Some(left) = self.spend_left {
+            cmd.arg("--spend-limit").arg(if left.is_finite() { format!("{left:.6}") } else { "off".to_owned() });
+        }
         if let Some(mode) = self.mode {
             cmd.arg("--permission-mode").arg(mode.as_str());
         }
@@ -800,11 +824,53 @@ impl ParentPolicy {
     }
 }
 
+pub(crate) const STOPPED_ENTRY: &str = "typo.agents-stopped";
+pub(crate) const STOPPED_AT_CLOSE: &str = "Stopped when Typo closed. It did not finish.";
+
+fn record_json(r: &SubagentRecord) -> Value {
+    let mut tools_arr = Value::new_array();
+    for t in &r.allowed_tools {
+        let _ = tools_arr.push(t.as_str());
+    }
+    object! {
+        id: r.id.as_str(),
+        handle: r.handle.as_str(),
+        role: r.role.as_str(),
+        parentId: r.parent_id.as_str(),
+        depth: r.depth,
+        maxDepth: r.max_depth,
+        background: r.background,
+        task: r.task.as_str(),
+        provider: r.provider.as_str(),
+        model: r.model.as_str(),
+        mode: r.mode.as_str(),
+        allowedTools: tools_arr,
+        harness: r.harness.as_str(),
+        transport: r.transport.as_str(),
+        status: r.status.as_str(),
+        startedMs: r.started_ms,
+        activeTool: r.active_tool.clone(),
+        transcript: r.transcript.as_str(),
+        messagesCount: r.messages_count,
+        usage: {
+            inputTokens: r.usage.input_tokens,
+            outputTokens: r.usage.output_tokens,
+            totalTokens: r.usage.total_tokens,
+            cost: r.usage.cost,
+        },
+        finalOutput: r.final_output.clone(),
+        error: r.error.clone(),
+        pid: r.pid,
+        resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
 pub struct SubagentManager {
     pub config: SubagentConfig,
     parent_policy: Mutex<ParentPolicy>,
     /// Limits from the user's agent files, applied to group and workflow roles.
     role_limits: Mutex<crate::agents_mode::RoleLimits>,
+    search_tools: Mutex<Vec<&'static str>>,
     /// What each agent spent that a saved tool result already counts.
     billed: Mutex<HashMap<String, SubagentUsage>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
@@ -884,6 +950,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
             billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -975,6 +1042,7 @@ impl SubagentManager {
             running: Mutex::new(HashMap::new()),
             parent_policy: Mutex::default(),
             role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
             billed: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
@@ -1516,8 +1584,10 @@ impl SubagentManager {
         no_context_files: bool,
         can_ask: bool,
         has_rules: bool,
+        spend_left: Option<f64>,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
+            spend_left,
             mode: Some(mode),
             no_context_files,
             can_ask,
@@ -1527,8 +1597,53 @@ impl SubagentManager {
         };
     }
 
+    /// The sentence for the external agent this `subagent` call would start, when this
+    /// session asks or checks. Groups and workflow planners are built-in roles only.
+    pub(crate) fn unasked_sentence(&self, args: &Value, parent_tools: &[String]) -> Option<String> {
+        let args = tidy_arguments(args);
+        let (harness, _) = crate::harness::parse_harness_shorthand(
+            args["harness"].as_str(),
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        );
+        let harness = harness.filter(|harness| harness != "typo")?;
+        let registry = crate::harness::HarnessRegistry::load(
+            &self.cwd,
+            &crate::resources::agent_dir().ok()?,
+            self.project_files_trusted.load(Ordering::Relaxed),
+        );
+        let spec = registry.get(&harness).filter(|spec| spec.enabled)?;
+        let policy = *self.parent_policy.lock().unwrap();
+        let read_only = self.config.read_only
+            || policy.mode == Some(crate::permissions::PermissionMode::ReadOnly)
+            || args["read_only"] == true
+            || args["mode"].as_str() == Some("read_only");
+        let tools: Vec<String> = if args["tools"].is_array() {
+            args["tools"].members().filter_map(|tool| tool.as_str().map(str::to_owned)).collect()
+        } else {
+            parent_tools.to_vec()
+        };
+        let (full, read_only) = external_access(policy, read_only, &tools);
+        if full { None } else { crate::harness::unasked_sentence(spec, read_only) }
+    }
+
+    /// What an agent starting now may spend; an error when the limit is already reached.
+    fn spend_left(&self) -> Result<Option<f64>, Error> {
+        let Some(budget) = self.parent_policy.lock().unwrap().spend_left else { return Ok(None) };
+        let running = self.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+        match crate::spend_limit::left(running, budget) {
+            left if left >= 0.000_001 => Ok(Some(left)),
+            _ => Err("Agent not started: stopped at the spending limit.".into()),
+        }
+    }
+
     pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
         *self.role_limits.lock().unwrap() = limits;
+    }
+
+    /// Search tools a read-only child gets although a parent with a shell does not list them.
+    pub(crate) fn set_search_tools(&self, names: &[&'static str]) {
+        *self.search_tools.lock().unwrap() = names.to_vec();
     }
 
     pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
@@ -1840,6 +1955,109 @@ impl SubagentManager {
         }
     }
 
+    fn record_from_json(&self, item: &Value) -> SubagentRecord {
+        let status = match item["status"].as_str().unwrap_or("running") {
+            "queued" => SubagentStatus::Queued,
+            "completed" => SubagentStatus::Completed,
+            "failed" => SubagentStatus::Failed,
+            "aborted" => SubagentStatus::Aborted,
+            _ => SubagentStatus::Running,
+        };
+        let allowed_tools = item["allowedTools"]
+            .members()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
+        let pid = item["pid"].as_u32();
+        let result_file = item["resultFile"].as_str().map(PathBuf::from);
+        SubagentRecord {
+            id: id.clone(),
+            handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
+            role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
+            parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+            depth: item["depth"].as_u32().unwrap_or(1),
+            max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
+            background: item["background"] == true,
+            task: item["task"].as_str().unwrap_or("").to_owned(),
+            provider: item["provider"].as_str().unwrap_or("").to_owned(),
+            model: item["model"].as_str().unwrap_or("").to_owned(),
+            mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
+            allowed_tools,
+            harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
+            transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
+            status,
+            started_at: Instant::now()
+                .checked_sub(Duration::from_millis(item["elapsedMs"].as_u64().unwrap_or(0)))
+                .unwrap_or_else(Instant::now),
+            started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
+            finished_at: status.is_terminal().then(Instant::now),
+            active_tool: item["activeTool"].as_str().map(str::to_owned),
+            tool_calls: Vec::new(),
+            transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
+            messages_count: item["messagesCount"].as_usize().unwrap_or(0),
+            usage: SubagentUsage::from_json(&item["usage"]),
+            final_output: item["finalOutput"].as_str().map(str::to_owned),
+            error: item["error"].as_str().map(str::to_owned),
+            pid,
+            persistent_session_id: None,
+            result_file,
+        }
+    }
+
+    /// What to save when Typo closes with agents still working, so a resumed session says
+    /// they did not finish.
+    ///
+    /// `closed_at` is when the terminal was closed. That stops a reply's own agents before this
+    /// runs, and their group's result is lost with it: those that had finished are saved too.
+    pub(crate) fn stopped_at_close(&self, closed_at: Option<Instant>) -> Option<Value> {
+        let records = self.records.lock().unwrap();
+        let cut = |r: &SubagentRecord| {
+            !r.status.is_terminal()
+                || r.status != SubagentStatus::Completed
+                    && closed_at.is_some_and(|closed| r.finished_at.is_some_and(|at| at >= closed))
+        };
+        // ponytail: "same group" is "ran beside a cut-off one"; give records a group id if that ever misleads.
+        let group_start = records.iter().filter(|r| !r.background && cut(r)).map(|r| r.started_at).min();
+        let finished = |r: &SubagentRecord| {
+            !r.background
+                && r.status == SubagentStatus::Completed
+                && group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+        };
+        let mut stopped = Value::new_array();
+        for record in records.iter().filter(|r| cut(r) || finished(r)) {
+            let mut item = record_json(record);
+            if cut(record) {
+                item["status"] = "aborted".into();
+                item["error"] = STOPPED_AT_CLOSE.into();
+                // The panel's row and output show this.
+                item["finalOutput"] = STOPPED_AT_CLOSE.into();
+            }
+            item["elapsedMs"] = record.elapsed_ms().into();
+            for key in ["pid", "resultFile", "activeTool", "transcript"] {
+                item.remove(key);
+            }
+            let _ = stopped.push(item);
+        }
+        (!stopped.is_empty()).then(|| object! {"type":"custom",customType:STOPPED_ENTRY,data:{records:stopped}})
+    }
+
+    /// Put the agents a closed session cut off back on its list, as stopped.
+    pub(crate) fn restore_stopped<'a>(&self, entries: impl Iterator<Item = &'a Value>) {
+        for entry in entries.filter(|e| e["customType"] == STOPPED_ENTRY) {
+            for item in entry["data"]["records"].members() {
+                let record = self.record_from_json(item);
+                // A new agent must not take the old one's number.
+                if let Some(number) = record.id.strip_prefix("sa-").and_then(|n| n.parse::<u64>().ok()) {
+                    self.next_id.fetch_max(number + 1, Ordering::Relaxed);
+                }
+                self.billed.lock().unwrap().insert(record.id.clone(), record.usage.clone());
+                let mut records = self.records.lock().unwrap();
+                records.retain(|r| r.id != record.id);
+                records.push(record);
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         if self.detached.load(Ordering::Relaxed) {
             return;
@@ -1887,41 +2105,7 @@ impl SubagentManager {
             let records = self.records.lock().unwrap();
             let mut arr = Value::new_array();
             for r in records.iter() {
-                let mut tools_arr = Value::new_array();
-                for t in &r.allowed_tools {
-                    let _ = tools_arr.push(t.as_str());
-                }
-                let _ = arr.push(object! {
-                    id: r.id.as_str(),
-                    handle: r.handle.as_str(),
-                    role: r.role.as_str(),
-                    parentId: r.parent_id.as_str(),
-                    depth: r.depth,
-                    maxDepth: r.max_depth,
-                    background: r.background,
-                    task: r.task.as_str(),
-                    provider: r.provider.as_str(),
-                    model: r.model.as_str(),
-                    mode: r.mode.as_str(),
-                    allowedTools: tools_arr,
-                    harness: r.harness.as_str(),
-                    transport: r.transport.as_str(),
-                    status: r.status.as_str(),
-                    startedMs: r.started_ms,
-                    activeTool: r.active_tool.clone(),
-                    transcript: r.transcript.as_str(),
-                    messagesCount: r.messages_count,
-                    usage: {
-                        inputTokens: r.usage.input_tokens,
-                        outputTokens: r.usage.output_tokens,
-                        totalTokens: r.usage.total_tokens,
-                        cost: r.usage.cost,
-                    },
-                    finalOutput: r.final_output.clone(),
-                    error: r.error.clone(),
-                    pid: r.pid,
-                    resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                });
+                let _ = arr.push(record_json(r));
             }
             arr
         };
@@ -2010,50 +2194,8 @@ impl SubagentManager {
         let mut restored_records = Vec::new();
         let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>)> = Vec::new();
         for item in parsed["records"].members() {
-            let status = match item["status"].as_str().unwrap_or("running") {
-                "queued" => SubagentStatus::Queued,
-                "completed" => SubagentStatus::Completed,
-                "failed" => SubagentStatus::Failed,
-                "aborted" => SubagentStatus::Aborted,
-                _ => SubagentStatus::Running,
-            };
-            let allowed_tools = item["allowedTools"]
-                .members()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
-            let pid = item["pid"].as_u32();
-            let result_file = item["resultFile"].as_str().map(PathBuf::from);
-            let rec = SubagentRecord {
-                id: id.clone(),
-                handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
-                role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
-                parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
-                depth: item["depth"].as_u32().unwrap_or(1),
-                max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
-                background: item["background"] == true,
-                task: item["task"].as_str().unwrap_or("").to_owned(),
-                provider: item["provider"].as_str().unwrap_or("").to_owned(),
-                model: item["model"].as_str().unwrap_or("").to_owned(),
-                mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
-                allowed_tools,
-                harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
-                transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
-                status,
-                started_at: Instant::now(),
-                started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
-                finished_at: status.is_terminal().then(Instant::now),
-                active_tool: item["activeTool"].as_str().map(str::to_owned),
-                tool_calls: Vec::new(),
-                transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
-                messages_count: item["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage::from_json(&item["usage"]),
-                final_output: item["finalOutput"].as_str().map(str::to_owned),
-                error: item["error"].as_str().map(str::to_owned),
-                pid,
-                persistent_session_id: None,
-                result_file: result_file.clone(),
-            };
+            let rec = self.record_from_json(item);
+            let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
             }
@@ -2665,10 +2807,27 @@ impl SubagentManager {
                 let args = group::single_arguments(args)?;
                 self.execute_one(&args, parent_tools, inherited_provider, cancel, LaunchKind::Single, on_update)
             }
-            request => group::execute(
-                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
-            ),
+            workflow::Request::Parallel(tasks) if workflow::wants_background(args) => Ok(group::start_background(
+                self, &tasks, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+            )),
+            request => {
+                let mut result = group::execute(
+                    self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+                )?;
+                if workflow::wants_background(args)
+                    && let Some(text) = result["content"][0]["text"].as_str()
+                {
+                    result["content"][0]["text"] = format!("{text}\n\n{}", workflow::FOREGROUND).into();
+                }
+                Ok(result)
+            }
         }
+    }
+
+    /// The folder a child asked to work in.
+    pub(crate) fn child_cwd(&self, rel: &str) -> Result<PathBuf, Error> {
+        let trusted = self.project_files_trusted.load(Ordering::Relaxed);
+        work_folder(&self.cwd, rel, trusted)
     }
 
     fn execute_one<F>(
@@ -2683,6 +2842,9 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
+        // Money already spent by agents still running is no longer there to hand out.
+        let spend_left = self.spend_left()?;
+
         // 2. Task & parameters
         let task = args["task"]
             .as_str()
@@ -2716,10 +2878,13 @@ impl SubagentManager {
             .cloned()
             .collect();
         let max_child_base: Vec<String> = if child_read_only {
+            // A shell can already do everything these do, so this widens nothing.
+            let shell = parent_base.iter().any(|p| p == "bash" || p == "powershell");
+            let search = self.search_tools.lock().unwrap().clone();
             READ_ONLY_BUILTINS
                 .iter()
                 .map(|s| (*s).to_owned())
-                .filter(|t| parent_base.iter().any(|p| p == t))
+                .filter(|t| parent_base.iter().any(|p| p == t) || shell && search.contains(&t.as_str()))
                 .collect()
         } else {
             parent_base.clone()
@@ -2783,7 +2948,7 @@ impl SubagentManager {
         )));
         if !reserved_central {
             return Err(format!(
-                "Subagent tree limit reached ({} total subagents). Refusing to spawn more.",
+                "Subagent tree limit reached ({} total subagents). Refusing to spawn more. The user can raise maxSubagentsTotal in settings.json.",
                 self.config.max_total_in_tree
             )
             .into());
@@ -2793,8 +2958,9 @@ impl SubagentManager {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return Err(format!(
-                "Maximum concurrent subagents ({}) already running. Wait for one to finish first.",
-                self.config.max_concurrent
+                "Maximum concurrent subagents ({}) already running. Wait for one to finish first. The user can raise maxSubagents in {}.",
+                self.config.max_concurrent,
+                crate::resources::agent_dir().map_or_else(|_| "settings.json".into(), |dir| dir.join("settings.json").display().to_string())
             )
             .into());
         }
@@ -2807,26 +2973,12 @@ impl SubagentManager {
         };
 
         // 6. Resolve child working directory
-        let child_cwd = if let Some(rel) = args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
-            let candidate = self.cwd.join(rel);
-            if !candidate.is_dir() {
+        let child_cwd = match args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
+            Some(rel) => self.child_cwd(rel).inspect_err(|_| {
                 self.active_count.fetch_sub(1, Ordering::SeqCst);
                 self.release_tree_spawn();
-                return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
-            }
-            // A child reads project rules and hooks from its own folder only, so moving it
-            // would leave this project's behind.
-            if self.project_files_trusted.load(Ordering::Relaxed)
-                && has_project_rules(&self.cwd)
-                && candidate.canonicalize().ok() != self.cwd.canonicalize().ok()
-            {
-                self.active_count.fetch_sub(1, Ordering::SeqCst);
-                self.release_tree_spawn();
-                return Err("Subagent cwd is not available here: this project has permission rules or hooks, which a child in another folder would not apply. Leave `cwd` out and name the folder in the task.".into());
-            }
-            candidate
-        } else {
-            self.cwd.clone()
+            })?,
+            None => self.cwd.clone(),
         };
 
         // 7. Model / provider / thinking overrides
@@ -3096,7 +3248,7 @@ impl SubagentManager {
             .flatten();
 
         let spawn_spec = ChildLaunchSpec {
-            policy,
+            policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
             id: id.clone(),
@@ -3302,7 +3454,14 @@ impl SubagentManager {
             return refuse("too many subagents are running. Wait for one to finish first.");
         }
 
-        // Budgets and permissions may only have shrunk since the child started.
+        // The project may have gained rules since a child was started in another folder.
+        if spec.cwd != self.cwd
+            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
+        {
+            return refuse(&error.to_string());
+        }
+
+        // Budgets may only have shrunk since the child started; its own restrictions stay.
         spec.remaining_tree_budget = spec.remaining_tree_budget.min(
             self.config
                 .max_total_in_tree
@@ -3311,13 +3470,12 @@ impl SubagentManager {
         if let Some(remaining) = self.config.remaining_timeout_secs {
             spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
         }
+        spec.policy.spend_left = self.spend_left()?;
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
-        spec.policy.mode = match (spec.policy.mode, now.mode) {
-            (Some(was), Some(is)) => Some(was.stricter(is)),
-            (was, is) => was.or(is),
-        };
+        // A follow-up is a new run, with the rights the session has now.
+        spec.policy.mode = now.mode.or(spec.policy.mode);
         if now.mode == Some(crate::permissions::PermissionMode::ReadOnly) && !spec.read_only {
             spec.read_only = true;
             spec.allowed_tools.retain(|t| READ_ONLY_BUILTINS.contains(&t.as_str()) || is_subagent_tool(t));
@@ -3912,6 +4070,7 @@ impl SubagentManager {
             )
         };
 
+        allow_many_open_files();
         let exe = self.typo_exe()?;
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&spec.cwd)
@@ -4510,6 +4669,7 @@ impl SubagentManager {
         }
 
         let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
+        session.set_child_spend_limit(spec.policy.spend_left);
         crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
@@ -4688,19 +4848,53 @@ fn stop_when_parent_exits() {
     static WATCH: std::sync::Once = std::sync::Once::new();
     WATCH.call_once(|| {
         let parent = std::os::unix::process::parent_id();
-        let _ = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+        let watching = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
             while std::os::unix::process::parent_id() == parent {
                 std::thread::sleep(Duration::from_millis(200));
             }
             let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
         });
+        // At the system's thread limit: an agent nobody watches would be left behind.
+        if let Err(error) = watching {
+            eprintln!("Agent stopped: the system allows no more threads ({error}).");
+            std::process::exit(1);
+        }
     });
+}
+
+/// The folder `rel` names for work started by a session in `session_cwd`: an agent or a
+/// scheduled job. Such work reads project rules and hooks from its own folder only, so it may
+/// not leave a project that has them.
+pub(crate) fn work_folder(session_cwd: &Path, rel: &str, trusted: bool) -> Result<PathBuf, Error> {
+    let folder = session_cwd.join(rel);
+    if !folder.is_dir() {
+        return Err(format!("The `cwd` folder does not exist: {}", folder.display()).into());
+    }
+    // The same folder spelled another way (`sub/..`, a link) keeps the session's own path,
+    // which is what tells a child that this project is trusted.
+    if folder.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        return Ok(session_cwd.to_path_buf());
+    }
+    if trusted && has_project_rules(session_cwd) {
+        return Err("`cwd` is not available here: this project has permission rules or hooks, which would not apply in another folder. Leave `cwd` out and name the folder in the task.".into());
+    }
+    Ok(folder)
 }
 
 /// Whether the project adds rules or hooks that a child only picks up when it starts in `cwd`.
 fn has_project_rules(cwd: &Path) -> bool {
-    cwd.join(".pi/permissions.json").is_file()
-        || crate::resources::runtime_settings(&cwd.join(".pi"))["hooks"].entries().next().is_some()
+    let project = cwd.join(".pi");
+    if project.join("permissions.json").is_file() {
+        return true;
+    }
+    // Settings nobody can read may have held a restriction.
+    let Ok(settings) = crate::resources::config(&project, "settings.json") else { return true };
+    let mode = &settings["permissionMode"];
+    settings["hooks"].entries().next().is_some()
+        || !mode.is_null()
+            && mode.as_str().and_then(crate::permissions::PermissionMode::parse) != Some(crate::permissions::PermissionMode::Unrestricted)
+        // A project's classifier model is ignored, so only its threshold restricts.
+        || !settings["permissionClassifierThreshold"].is_null()
 }
 
 // Preserve explicit exclusions, including when the parent or agent has no
@@ -4786,6 +4980,73 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    /// An agent still working when Typo closes is saved as stopped, and a resumed session
+    /// lists it as such, under a number no new agent takes.
+    #[test]
+    fn an_agent_cut_off_by_closing_is_stopped_in_the_resumed_session() {
+        use super::*;
+        let open = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-stop".into(), None).unwrap();
+        let before = open();
+        for (id, status) in [("sa-1", "completed"), ("sa-2", "running")] {
+            let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
+            before.records.lock().unwrap().push(record);
+        }
+        let entry = before.stopped_at_close(None).expect("one agent was running");
+        before.records.lock().unwrap().clear();
+        let after = open();
+        after.restore_stopped([&entry].into_iter());
+        let records = after.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
+        assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
+        assert_eq!(after.next_id.load(Ordering::Relaxed), 3);
+        assert!(before.stopped_at_close(None).is_none());
+    }
+
+    /// Closing the terminal ends a reply's own agents first. They still count as cut off, and
+    /// the one beside them that had finished keeps its answer.
+    #[test]
+    fn closing_during_a_group_keeps_what_finished_and_names_what_did_not() {
+        use super::*;
+        let manager = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-group".into(), None).unwrap();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        for (id, status, from, to) in [("sa-1", "completed", 0, 10), ("sa-2", "completed", 20, 40), ("sa-3", "aborted", 20, 60), ("sa-4", "aborted", 0, 15)] {
+            let mut record = manager.record_from_json(&object! {id: id, handle: id, status: status, finalOutput: "answer"});
+            (record.started_at, record.finished_at) = (at(from), Some(at(to)));
+            manager.records.lock().unwrap().push(record);
+        }
+        assert!(manager.stopped_at_close(None).is_none());
+        let entry = manager.stopped_at_close(Some(at(50))).unwrap();
+        let saved: Vec<_> = entry["data"]["records"].members()
+            .map(|r| (r["id"].as_str().unwrap(), r["status"].as_str().unwrap(), r["finalOutput"].as_str().unwrap())).collect();
+        assert_eq!(saved, [("sa-2", "completed", "answer"), ("sa-3", "aborted", STOPPED_AT_CLOSE)]);
+    }
+
+    /// Past `maxSubagents`, a background group says which tasks it did not start and
+    /// does not wait for any.
+    #[test]
+    fn a_background_group_names_the_tasks_it_could_not_start() {
+        use super::*;
+        let config = SubagentConfig { max_concurrent: 0, ..Default::default() };
+        let manager = SubagentManager::new(config, std::env::current_dir().unwrap(), "sess-bg".into(), None).unwrap();
+        let provider = InheritedProvider {
+            provider: "openrouter".into(), model: "m".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        };
+        let args = object! {background: true, tasks: [{agent: "scout", role: "Docs", task: "read"}, {agent: "worker", task: "write"}]};
+        let result = manager.execute_subagent(&args, &[], &provider, &Cancellation::default(), |_| {}).unwrap();
+        let said = result["content"][0]["text"].as_str().unwrap();
+        assert!(said.contains("Not started: 'Docs'. Maximum concurrent subagents (0)") && said.contains("Not started: 'worker'."), "{said}");
+        let settings = crate::resources::agent_dir().unwrap().join("settings.json");
+        assert!(said.contains(&*settings.to_string_lossy()), "{said}");
+        assert_eq!(result["details"]["started"].len(), 2);
+        assert_eq!(result["isError"], true);
+        let card = crate::interactive::transcript::render_subagent_card(&result["details"], true, said, false, 100);
+        assert!(card.contains("Docs was not started:"), "{card}");
+    }
+
     #[test]
     fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
         use super::*;
@@ -4900,6 +5161,38 @@ mod tests {
             assert!(refused.is_err_and(|e| e.to_string().contains("permission rules")), "{elsewhere}");
         }
         assert_eq!(mgr.running_count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_settings_that_restrict_count_as_project_rules() {
+        let root = std::env::temp_dir().join(format!("typo-sa-rules-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        let rules = |settings: &str| {
+            std::fs::write(root.join(".pi/settings.json"), settings).unwrap();
+            super::has_project_rules(&root)
+        };
+        for tighter in [r#"{"permissionMode":"ask"}"#, r#"{"permissionMode":"read-only"}"#, r#"{"permissionMode":"auto"}"#,
+            r#"{"permissionClassifierThreshold":0.99}"#, "{ not json"] {
+            assert!(rules(tighter), "{tighter}");
+        }
+        for harmless in ["{}", r#"{"theme":"dark"}"#, r#"{"permissionMode":"unrestricted"}"#] {
+            assert!(!rules(harmless), "{harmless}");
+        }
+        rules(r#"{"permissionMode":"ask"}"#);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // The same folder spelled another way is the session's folder, so it stays trusted.
+        for same in [".", "sub/..", root.to_str().unwrap()] {
+            assert_eq!(super::work_folder(&root, same, true).unwrap(), root, "{same}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, root.join("sub/back")).unwrap();
+            assert_eq!(super::work_folder(&root, "sub/back", true).unwrap(), root);
+        }
+        for elsewhere in ["sub", ".."] {
+            assert!(super::work_folder(&root, elsewhere, true).is_err(), "{elsewhere}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -5023,6 +5316,24 @@ mod tests {
         assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
         spent("sa-1.1", 140, 0.75);
         assert_eq!(mgr.uncounted_usage(true).unwrap()["cost"]["total"].as_f64(), Some(0.25));
+    }
+
+    #[test]
+    fn an_agent_gets_the_money_that_is_left_and_none_starts_without_any() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-limit".into(), None).unwrap();
+        let budget = |left| mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, left);
+        budget(None);
+        assert_eq!(mgr.spend_left().unwrap(), None);
+        budget(Some(1.0));
+        assert_eq!(mgr.spend_left().unwrap(), Some(1.0));
+        // What an agent still running has spent is no longer there to hand out.
+        mgr.upsert_descendant_from_details(&object! {
+            subagentId: "sa-1.1", status: "running",
+            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75 }.to_json(),
+        });
+        assert_eq!(mgr.spend_left().unwrap(), Some(0.25));
+        budget(Some(0.75));
+        assert!(mgr.spend_left().unwrap_err().to_string().contains("stopped at the spending limit"));
     }
 
     #[test]

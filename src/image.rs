@@ -212,6 +212,13 @@ fn resize_pixels(
     }
 }
 
+pub(crate) const UNREADABLE: &str =
+    "[Image omitted: the image could not be read; the file may be damaged or incomplete.]";
+
+pub(crate) fn readable(bytes: &[u8]) -> bool {
+    image_codec::load_from_memory(bytes).is_ok()
+}
+
 pub struct ProcessedImage<'a> {
     pub mime: &'a str,
     pub encoded: Option<String>,
@@ -254,7 +261,15 @@ pub fn process<'a>(
         }],
     };
     let Ok(decoded) = image_codec::load_from_memory(bytes) else {
-        return omitted(convert);
+        return if convert {
+            omitted(true)
+        } else {
+            ProcessedImage {
+                mime,
+                encoded: None,
+                hints: vec![UNREADABLE.into()],
+            }
+        };
     };
     let pixels = orient(decoded.into_rgba8(), exif_orientation(bytes).unwrap_or(1));
     let (normalized, normalized_mime) = if convert {

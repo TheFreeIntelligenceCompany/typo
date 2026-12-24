@@ -130,6 +130,23 @@ pub(crate) struct DiscoveredModel {
     pub(crate) name: Option<String>,
     pub(crate) context_window: Option<u64>,
     pub(crate) max_tokens: Option<u64>,
+    /// Dollars per million tokens, where the list says.
+    pub(crate) cost: Option<Value>,
+}
+
+/// OpenRouter's `pricing` (dollars per token, as text) as a catalog `cost`.
+fn openrouter_cost(pricing: &Value) -> Option<Value> {
+    let per_million = |key: &str| {
+        let value = pricing[key].as_str()?.parse::<f64>().ok().filter(|v| *v >= 0.0)?;
+        // Rounded so 0.0000006 reads as 0.6 and not 0.5999999999999999.
+        Some((value * 1e12).round() / 1e6)
+    };
+    Some(object! {
+        input: per_million("prompt")?,
+        output: per_million("completion")?,
+        cacheRead: per_million("input_cache_read").unwrap_or(0.0),
+        cacheWrite: per_million("input_cache_write").unwrap_or(0.0)
+    })
 }
 
 fn sanitize_model_id(raw: &str) -> Option<&str> {
@@ -164,6 +181,7 @@ pub(crate) fn parse_provider_models(
                         name: None,
                         context_window: item["context_window"].as_u64(),
                         max_tokens: item["max_output_tokens"].as_u64(),
+                        cost: None,
                     });
                 }
             }
@@ -182,6 +200,7 @@ pub(crate) fn parse_provider_models(
                         name: item["display_name"].as_str().map(str::to_owned),
                         context_window: item["context_window"].as_u64(),
                         max_tokens: item["max_tokens"].as_u64(),
+                        cost: None,
                     });
                 }
             }
@@ -200,6 +219,7 @@ pub(crate) fn parse_provider_models(
                         name: item["name"].as_str().map(str::to_owned),
                         context_window: item["context_length"].as_u64(),
                         max_tokens: item["top_provider"]["max_completion_tokens"].as_u64(),
+                        cost: openrouter_cost(&item["pricing"]),
                     });
                 }
             }
@@ -228,6 +248,7 @@ pub(crate) fn parse_provider_models(
                         name: item["displayName"].as_str().map(str::to_owned),
                         context_window: item["inputTokenLimit"].as_u64(),
                         max_tokens: item["outputTokenLimit"].as_u64(),
+                        cost: None,
                     });
                 }
             }
@@ -272,6 +293,7 @@ pub(crate) fn parse_provider_models(
                         .as_u64()
                         .or_else(|| item["max_tokens"].as_u64())
                         .or_else(|| item["top_provider"]["max_completion_tokens"].as_u64().filter(|&n| n > 0)),
+                    cost: None,
                 });
             }
         }
@@ -362,6 +384,12 @@ pub(crate) fn merge_discovered_models(
             {
                 existing["maxTokens"] = max_tok.into();
             }
+            if let Some(cost) = item.cost.clone()
+                && existing["cost"]["input"].as_f64().unwrap_or(0.0) == 0.0
+                && existing["cost"]["output"].as_f64().unwrap_or(0.0) == 0.0
+            {
+                existing["cost"] = cost;
+            }
             merged.push(existing);
         } else {
             let mut m = object! {
@@ -374,7 +402,7 @@ pub(crate) fn merge_discovered_models(
                 input: ["text", "image"],
                 contextWindow: item.context_window.filter(|n| *n > 0).unwrap_or(128_000),
                 maxTokens: item.max_tokens.filter(|n| *n > 0).unwrap_or(16_384),
-                cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
+                cost: item.cost.clone().unwrap_or_else(|| object! {input: 0, output: 0, cacheRead: 0, cacheWrite: 0})
             };
             if provider == "chatgpt" {
                 m["api"] = "openai-responses".into();
@@ -408,7 +436,7 @@ fn token_from_credential(credential: &Value) -> Option<(&str, bool)> {
     }
 }
 
-fn fetch_endpoint(
+pub(crate) fn fetch_endpoint(
     url: &str,
     headers: &[String],
     cancel: &Cancellation,
@@ -798,6 +826,7 @@ mod tests {
             name: None,
             context_window: None,
             max_tokens: None,
+            cost: None,
         }];
         let merged = super::merge_discovered_models(
             "openai",
@@ -995,5 +1024,13 @@ mod tests {
                     .unwrap_or("")
                     .contains("responses")
         );
+    }
+
+    #[test]
+    fn openrouter_prices_are_per_million_tokens() {
+        let body = r#"{"data":[{"id":"perplexity/sonar","pricing":{"prompt":"0.000001","completion":"0.000001"}},{"id":"auto","pricing":{"prompt":"-1","completion":"-1"}}]}"#;
+        let found = super::parse_provider_models("openrouter", body, &Default::default()).unwrap();
+        assert_eq!(found[0].cost, None);
+        assert_eq!(found[1].cost.as_ref().unwrap()["input"], 1.0);
     }
 }

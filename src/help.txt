@@ -22,13 +22,16 @@ Usage: typo [options] [@file ...] [message ...]
        typo config [-l] [--approve|--no-approve]
 
 Start an interactive conversation by running typo in a terminal. Each message
-argument starts a turn. Piped stdin and @file attachments go into the first turn.
+argument starts a turn. Piped stdin and @file attachments (text or images) go into the first turn.
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 
 On first launch choose Free Mode (possible training) or your own account.
 Use /settings to change Free Mode at startup, or /free to switch this session.
-Selecting your own model skips FreePi even when the startup setting is on.
+Selecting your own model skips FreePi even when the startup setting is on,
+except web search: after signing in to Freepi with /login, every model gets
+web_search and docs_lookup. Only the query is sent to Freepi. Turn them off
+with --exclude-tools web_search,docs_lookup.
 
 Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
@@ -58,7 +61,7 @@ Terminal media and FreePi commands
   /mcp remove <name>          Remove an MCP server
   exit, quit, :q, bye         Leave, like /quit
   /proof                      Inspect the last verified private-model response
-  /undo [list|back|N]         Restore a file checkpoint; back takes the last undo back
+  /undo [list|back [N]|N]     Restore a file checkpoint; back takes the last undo back
   /secret-shield [on|off|status|clear]  Mask recognized secrets sent to FreePi
   /spend-bonus-credits [ask|auto]       Choose when to use saved credits
   /drive                      Manage your FreePi Agent Drive
@@ -88,7 +91,7 @@ Models & speed
       --provider NAME         Choose the model provider (e.g. openrouter, openai-codex, anthropic)
       --model ID              Choose a model by ID or provider/model
       --models PATTERNS       Comma-separated model patterns for selection and cycling
-      --list-models [QUERY]   List available models, optionally matching a query
+      --list-models [QUERY]   List available models; a query lists the ones that contain it
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
       --fast                  Shorthand for --service-tier fast
       --freehand              Start in minimal Freehand mode (single shell tool, ~160-word
@@ -121,9 +124,9 @@ Subagents & peer messaging
                               Use a chain for ordered steps or a workflow
                               for planning, parallel work and review.
                               /panel agents (or /tasks) shows every agent.
-                              In it: Enter output, PgUp/PgDn scroll,
+                              In it: Enter open, PgUp/PgDn scroll,
                               M message, X stop one, Shift+X (or S) stop
-                              all, i details, F filter, Esc back one step.
+                              all, I details, F filter, Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
                               Enables subagent, wait_subagent, send_message
@@ -159,7 +162,10 @@ Tools & instructions
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
       --permission-mode MODE  Override permissionMode for this run:
-                              unrestricted, ask, auto, or read-only
+                              unrestricted (Run freely), ask (Ask me first),
+                              auto (Ask when risky), or read-only (Look only)
+      --spend-limit DOLLARS   Pause once the session has spent this much (or off);
+                              -p and --mode json stop with exit code 3
       --hot-reload-policy P   Approval policy for reload_harness / save_capability:
                               ask (default), auto (autonomous w/ circuit breaker), deny
       --auto-hot-reload       Shorthand for --hot-reload-policy auto
@@ -210,4 +216,4 @@ Environment & exit codes
   TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
   TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
   PI_OFFLINE=1 disables startup network checks.
-  Exit codes: 0 success, 1 error, 129 SIGHUP, 130 SIGINT, 143 SIGTERM.
+  Exit codes: 0 success, 1 error (also when -p or --mode json ends in one), 129 SIGHUP, 130 SIGINT, 143 SIGTERM.

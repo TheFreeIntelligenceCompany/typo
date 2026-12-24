@@ -2087,7 +2087,10 @@ eval(source.toString('utf8'));"#,
                             );
                             if let Some(selection) = selection {
                                 let message_error_event = selection.message_error_event();
-                                let result = if cancel.aborted() {
+                                // Pi's appendEntry is a plain session write, also after an abort.
+                                let appends =
+                                    matches!(selection, SessionAction::AppendEntry(_));
+                                let result = if cancel.aborted() && !appends {
                                     Err("Extension operation aborted".into())
                                 } else if let Some(select) = &mut select_session {
                                     select(selection)
@@ -2566,6 +2569,27 @@ impl Commands {
         )
     }
 
+    /// Writes `appendEntry` calls made after a handler returned that still wait in
+    /// the host. Paths that end the process without `session_shutdown` (an
+    /// in-place restart) call this first. Not cancellable.
+    pub(crate) fn flush_entries(
+        &self,
+        context: Value,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<(), Error> {
+        let Some(host) = self.host.as_ref() else {
+            return Ok(());
+        };
+        host.request_with_session_actions(
+            object! {op:"flush_entries",context:context},
+            &Cancellation::default(),
+            update,
+            Some(select_session),
+            None,
+        )?;
+        Ok(())
+    }
     pub(crate) fn lifecycle_with_session_actions(
         &self,
         event: Value,
@@ -3352,6 +3376,9 @@ impl Extensions {
                 .host
                 .as_ref()
                 .is_some_and(|host| host.late_events.lock().unwrap().contains(event))
+            // The host writes `appendEntry` calls made after a handler returned that are
+            // still waiting while it handles `session_shutdown`, so it always gets one.
+            || (event == "session_shutdown" && self.host.is_some())
     }
     pub fn emit(
         &self,

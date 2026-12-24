@@ -5996,6 +5996,8 @@ pub fn run(
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
                             };
+                            // The new process reads the session file: write waiting entries first.
+                            agent.flush_extension_entries(&sink)?;
                             let handoff_path = handoff.write_secure()?;
                             let reexec_args = crate::hot_reload::build_reexec_args(
                                 &args.raw_args,
@@ -6547,6 +6549,8 @@ pub fn run(
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
                     };
+                    // The new process reads the session file: write waiting entries first.
+                    agent.flush_extension_entries(&sink)?;
                     let handoff_path = handoff.write_secure()?;
                     let reexec_args = crate::hot_reload::build_reexec_args(
                         &args.raw_args,

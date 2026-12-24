@@ -841,6 +841,10 @@ fn scan_workflows(
 }
 
 fn read_workflow(path: &Path) -> Result<WorkflowSpec, Error> {
+    // A pipe or a device would block the read or never end it.
+    if !fs::metadata(path)?.is_file() {
+        return Err("not a regular file".into());
+    }
     let text = fs::read_to_string(path)?;
     WorkflowSpec::from_json(&json::parse(text.trim_start_matches('\u{feff}'))?)
 }

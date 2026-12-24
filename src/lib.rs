@@ -569,9 +569,39 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     let json_mode = args.mode.as_deref() == Some("json");
     let mut sink = events::Events::new(json_mode);
+    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
+    // work and exits 130 exactly like SIGTERM/SIGHUP. Installed before stdin is read:
+    // a signal there must still stop the MCP servers that are already running.
+    #[cfg(unix)]
+    let _signal_handle = if interactive {
+        None
+    } else {
+        Some(terminal::install_signal_handler(
+            std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
+            true,
+        )?)
+    };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        io::stdin().read_to_end(&mut stdin)?;
+        // Read on a thread: a signal does not interrupt a blocked read.
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = sent.send(io::stdin().read_to_end(&mut bytes).map(|_| bytes));
+        });
+        stdin = loop {
+            match received.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(bytes) => break bytes?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(error) => return Err(error.into()),
+            }
+            #[cfg(unix)]
+            if terminal::process_signal() != 0 {
+                agent.shutdown_mcp();
+                background_shells::manager().stop_all_reporting();
+                std::process::exit(128 + terminal::process_signal());
+            }
+        };
     }
     let (file_text, mut images) = input::attachments(&args.file_args)?;
     let prompts = input::prompts(
@@ -597,13 +627,6 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
-    #[cfg(unix)]
-    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
-    // work and exits 130 exactly like SIGTERM/SIGHUP.
-    let _signal_handle = terminal::install_signal_handler(
-        std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
-        true,
-    )?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),

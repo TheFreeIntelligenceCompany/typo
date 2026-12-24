@@ -158,7 +158,7 @@ typo acp --provider openrouter --model openai/gpt-4o-mini
 
 ## Stopping
 
-`-p`, `--mode json`, `--mode rpc` and `typo mcp serve` stop on SIGINT, SIGTERM and SIGHUP: the running command is stopped, background commands are stopped and named on stderr, and the exit code is 128 plus the signal number. Background commands also stop when a run or a server ends normally.
+`-p`, `--mode json`, `--mode rpc`, `typo acp` and `typo mcp serve` stop on SIGINT, SIGTERM and SIGHUP (RPC on SIGQUIT too): the running command is stopped, background commands are stopped and named on stderr, and the exit code is 128 plus the signal number. Background commands also stop when a run or a server ends normally.
 
 ## Mode 4: Inbound MCP Server (`typo mcp serve`)
 

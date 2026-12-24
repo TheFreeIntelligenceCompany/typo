@@ -129,6 +129,18 @@ fn an_interrupted_rpc_server_stops_the_running_command() {
 }
 
 #[test]
+fn a_quit_signal_to_rpc_stops_the_running_command() {
+    let home = Home::new("rpc-quit");
+    let mut child = home.typo(&["--mode", "rpc"]).stdin(Stdio::piped()).spawn().unwrap();
+    let request = json::object! {type:"bash",command:"echo $$ > fg.pid; exec sleep 60"};
+    writeln!(child.stdin.as_mut().unwrap(), "{}", request.dump()).unwrap();
+    let foreground = pid(&home.work().join("fg.pid"));
+    signal(&child, "-QUIT");
+    assert_eq!(code_after(child), Some(131));
+    assert_gone(&foreground);
+}
+
+#[test]
 fn unknown_tool_names_are_named_on_stderr_and_known_ones_are_not() {
     let home = Home::new("tools");
     let noop = home.0.join("noop.mjs");
@@ -228,4 +240,56 @@ fn a_session_that_cannot_be_written_is_named_by_path() {
     let stderr = text(&output.stderr);
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(!output.status.success() && stderr.contains(locked.to_str().unwrap()), "{stderr}");
+}
+
+#[test]
+fn a_signal_while_stdin_is_still_open_stops_the_mcp_servers() {
+    for (name, expected) in [("-TERM", 143), ("-INT", 130)] {
+        let home = Home::new(&format!("open-stdin{name}"));
+        // A server that never answers and ignores its closed stdin.
+        let server = json::object! {mcpServers:{stuck:{command:"/bin/sh",args:["-c","echo $$ > mcp.pid; exec sleep 60"]}}};
+        std::fs::write(home.0.join(".typo/agent/mcp.json"), server.dump()).unwrap();
+        let child = home.typo(&["-p"]).stdin(Stdio::piped()).spawn().unwrap();
+        let server = pid(&home.work().join("mcp.pid"));
+        std::thread::sleep(Duration::from_secs(1));
+        signal(&child, name);
+        assert_eq!(code_after(child), Some(expected));
+        assert_gone(&server);
+    }
+}
+
+#[test]
+fn files_that_are_not_sessions_or_workflows_never_hang() {
+    let home = Home::new("odd-files");
+    let pipe = home.work().join("pipe.jsonl");
+    let workflows = home.0.join(".typo/agent/workflows");
+    std::fs::create_dir_all(&workflows).unwrap();
+    for path in [&pipe, &workflows.join("stuck.json")] {
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+    std::os::unix::fs::symlink("/dev/zero", workflows.join("endless.json")).unwrap();
+    for flag in ["--session", "--fork"] {
+        let mut child = home.typo(&["-p", "hello", flag, "./pipe.jsonl"]).spawn().unwrap();
+        wait_until("typo to refuse a pipe", || child.try_wait().unwrap().is_some());
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success() && text(&output.stderr).contains("Not a session file"), "{}", text(&output.stderr));
+    }
+    let child = home.typo(&["workflow", "list"]).spawn().unwrap();
+    assert_eq!(code_after(child), Some(0));
+}
+
+#[test]
+fn a_session_with_a_byte_order_mark_opens_and_a_looping_one_is_named() {
+    let home = Home::new("session-files");
+    let work = home.work().canonicalize().unwrap();
+    let header = json::object! {"type":"session",version:3,id:"bom",cwd:work.to_str().unwrap()};
+    std::fs::write(work.join("bom.jsonl"), format!("\u{feff}{}\n", header.dump())).unwrap();
+    let noop = home.0.join("noop.mjs");
+    let opened = home.run(&["-e", noop.to_str().unwrap(), "-p", "/noop", "--session", "./bom.jsonl"]);
+    assert!(opened.status.success(), "{}", text(&opened.stderr));
+    let entry = r#"{"type":"message","id":"a","parentId":"a","message":{"role":"user","content":"x"}}"#;
+    std::fs::write(work.join("loop.jsonl"), format!("{}\n{entry}\n", header.dump())).unwrap();
+    let looped = home.run(&["-p", "hello", "--session", "./loop.jsonl"]);
+    let stderr = text(&looped.stderr);
+    assert!(!looped.status.success() && stderr.contains("loop.jsonl") && stderr.contains("/new"), "{stderr}");
 }

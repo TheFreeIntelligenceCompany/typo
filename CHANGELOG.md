@@ -3,7 +3,10 @@
 ## Unreleased
 
 - **Background commands stop when Typo exits,** also after `-p`, `--mode json`, `typo cron` runs and `typo mcp serve`, and on a signal. Typo names the stopped commands on stderr.
-- **`typo mcp serve` and `--mode rpc` stop the running command on Ctrl+C or a signal** (`mcp serve` on SIGTERM and SIGHUP too).
+- **`typo mcp serve`, `typo acp` and `--mode rpc` stop the running command on Ctrl+C or a signal.**
+- **A signal to `-p` or `--mode json` while input is still being piped in stops the MCP servers too.**
+- **A named pipe or device given as a session or left in the workflows folder is refused** instead of hanging Typo.
+- **A session file that starts with a byte order mark opens.** A session whose history loops is named, with what to do.
 - **A cron job can no longer be named `all`** (so `typo cron rm all` cannot be mistaken for one job) or hold control characters. `typo cron next` shows at most 1000 runs.
 - **A command whose output is piped into something that stops reading,** such as `typo cron list | head -1`, exits quietly.
 - **A misspelt name in `--tools` or `--exclude-tools` gets a warning.**

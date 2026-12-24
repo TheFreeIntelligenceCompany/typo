@@ -218,7 +218,8 @@ fn format_uuid(bytes: [u8; 16]) -> String {
     )
 }
 fn parse_entry(line: &[u8]) -> Option<Value> {
-    json::parse(&String::from_utf8_lossy(line))
+    // Windows editors start a file with a byte order mark.
+    json::parse(String::from_utf8_lossy(line).trim_start_matches('\u{feff}'))
         .ok()
         .filter(Value::is_object)
 }
@@ -254,7 +255,16 @@ pub fn read_header(input: &mut impl BufRead) -> Option<Value> {
     }
 }
 
+/// Refuses a pipe or a device, which would block the read or never end it.
+fn regular_file(path: &Path) -> Result<(), Error> {
+    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) {
+        return Err(format!("Not a session file: {}", path.display()).into());
+    }
+    Ok(())
+}
+
 fn header(path: &Path) -> Option<Value> {
+    regular_file(path).ok()?;
     read_header(&mut BufReader::new(File::open(path).ok()?))
 }
 
@@ -1322,6 +1332,7 @@ impl Session {
         result
     }
     pub fn read_export(path: PathBuf) -> Result<Self, Error> {
+        regular_file(&path)?;
         let raw = fs::read(&path)?;
         let upgraded = migrate(&raw)?;
         Self::from_raw(
@@ -1330,6 +1341,7 @@ impl Session {
         )
     }
     pub(crate) fn load(path: PathBuf) -> Result<Self, Error> {
+        regular_file(&path)?;
         let raw = fs::read(&path).map_err(|error| at(&path, error))?;
         if raw.is_empty() {
             // An explicitly selected empty file already exists, so initialize it under its lock.
@@ -1436,7 +1448,11 @@ impl Session {
             if !parent.is_null() && parent != false && parent.as_f64() != Some(0.0) && parent != ""
             {
                 if ancestry.iter().any(|entry| entry["id"] == *parent) {
-                    return Err("Cycle in session tree".into());
+                    return Err(format!(
+                        "Cycle in session tree: {} cannot be opened because its history loops. Start a new session with /new, or run typo without --session or -c.",
+                        path.display()
+                    )
+                    .into());
                 }
                 if skipped_corrupt > 0 {
                     eprintln!(

@@ -2368,11 +2368,11 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
     #[cfg(unix)]
     let signals = {
         use signal_hook::{
-            consts::{SIGHUP, SIGINT, SIGTERM},
+            consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM},
             iterator::Signals,
         };
         use std::sync::atomic::Ordering;
-        let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT])?;
+        let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
         let handle = signals.handle();
         let sender = s.sender.clone();
         thread::spawn(move || {

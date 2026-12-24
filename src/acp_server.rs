@@ -86,17 +86,17 @@ pub fn run_cli(raw_args: &[String]) -> Result<ExitCode, Error> {
 }
 
 pub fn run(base_args: Args) -> Result<(), Error> {
-    let stdin = io::stdin();
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(base_args, BufReader::new(stdin.lock()), stdout)
+    serve_stdio(base_args, BufReader::new(io::stdin()), stdout, true)
 }
 
 /// Core testable ACP server loop reading JSON-RPC 2.0 lines from `reader` and
 /// writing serialized frames to `writer`.
-pub(crate) fn serve_stdio<R: BufRead>(
+pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     base_args: Args,
     mut reader: R,
     writer: Box<dyn Write + Send>,
+    handle_signals: bool,
 ) -> Result<(), Error> {
     let out = Arc::new(Mutex::new(writer));
     let pending_client_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> =
@@ -108,9 +108,34 @@ pub(crate) fn serve_stdio<R: BufRead>(
         Arc::new(Mutex::new(HashMap::new()));
     let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
 
-    let mut line = String::new();
-    loop {
-        if !read_line_lossy(&mut reader, &mut line)? {
+    // Stdin is read on its own thread, so that a signal can end the loop below.
+    let (queue, requests) = mpsc::channel::<Option<io::Result<String>>>();
+    #[cfg(unix)]
+    if handle_signals {
+        stop_on_signals(queue.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = handle_signals;
+    thread::Builder::new()
+        .name("typo-acp-stdin".into())
+        .spawn(move || {
+            let mut line = String::new();
+            loop {
+                match read_line_lossy(&mut reader, &mut line) {
+                    Ok(true) if queue.send(Some(Ok(line.clone()))).is_ok() => {}
+                    Err(error) => {
+                        let _ = queue.send(Some(Err(error)));
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            let _ = queue.send(None);
+        })?;
+
+    while let Ok(Some(line)) = requests.recv() {
+        let line = line?;
+        if crate::terminal::process_signal() != 0 {
             break;
         }
         let trimmed = line.trim();
@@ -539,13 +564,15 @@ pub(crate) fn serve_stdio<R: BufRead>(
         }
     }
 
-    // Stdin EOF: abort any active turns and cleanly join workers
+    // Stdin EOF or a signal: abort any active turns and cleanly join workers
     {
         let turns = active_turns.lock().unwrap();
         for cancel in turns.values() {
             cancel.abort();
         }
     }
+    // A turn waiting on a permission reply gets none now.
+    pending_client_replies.lock().unwrap().clear();
     for handle in workers {
         let _ = handle.join();
     }
@@ -555,6 +582,32 @@ pub(crate) fn serve_stdio<R: BufRead>(
             agent.shutdown_mcp();
         }
     }
+    let signal = crate::terminal::process_signal();
+    if signal != 0 {
+        crate::background_shells::manager().stop_all_reporting();
+        std::process::exit(128 + signal);
+    }
+    Ok(())
+}
+
+/// SIGINT, SIGTERM and SIGHUP cancel the running turns, which stops their commands, and
+/// end the server. A second one exits at once.
+#[cfg(unix)]
+fn stop_on_signals(queue: mpsc::Sender<Option<io::Result<String>>>) -> Result<(), Error> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    thread::Builder::new()
+        .name("typo-acp-signals".into())
+        .spawn(move || {
+            for signal in signals.forever() {
+                if !crate::terminal::set_process_signal(signal) {
+                    crate::proc::kill_running();
+                    crate::background_shells::manager().stop_all_reporting();
+                    std::process::exit(128 + signal);
+                }
+                let _ = queue.send(None);
+            }
+        })?;
     Ok(())
 }
 
@@ -1387,6 +1440,7 @@ mod tests {
             args,
             BufReader::new(input.as_bytes()),
             Box::new(SharedBuf(buf.clone())),
+            false,
         )
         .unwrap();
 

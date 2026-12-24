@@ -7219,9 +7219,7 @@ impl Agent {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
-                self.permissions
-                    .session_allowed_tools
-                    .insert(tool_name.to_owned());
+                self.permissions.allow_for_session(tool_name);
                 Ok(None)
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A cost under $0.001 shows as `<$0.001`; `/cost` and `/usage` start with the cost, also when it is nothing.
+- "Allow all file changes until you exit" covers both writing and editing files.
+- Agent counts keep finished, stopped and failed apart, in the panel and in the closing message.
+- Session Info no longer adds up a message total, and says when the assistant count includes tool steps.
 - The key form for a known provider says "Typo checks the key before saving it. If nothing answers, it is saved unchecked."
 - A provider added without a key reads "added, no key saved".
 - **Each permission mode has one name,** also in editors: Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.

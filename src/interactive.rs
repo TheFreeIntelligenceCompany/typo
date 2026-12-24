@@ -497,6 +497,8 @@ pub(crate) struct SessionInfo<'a> {
     pub report: &'a crate::usage::Report,
     pub cost: f64,
     pub selected: Option<&'a str>,
+    /// `/usage` and `/cost` were asked: the cost comes first, also when it is nothing.
+    pub cost_first: bool,
 }
 
 /// `/session` as Pi shows it: bold section headings, dim labels, plain values.
@@ -527,7 +529,40 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     use std::fmt::Write as _;
     let stats = info.stats;
     let mut out = String::new();
+    let report = info.report;
+    let mut cost = String::new();
+    if info.cost_first || info.cost > 0. || report.misses > 0 {
+        writeln!(cost, "\nCost\nTotal: {}", crate::usage::money(info.cost)).unwrap();
+        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
+            for row in &report.models {
+                writeln!(
+                    cost,
+                    "  {}: {} ({} tokens)",
+                    printable(&row.name),
+                    crate::usage::money(row.cost),
+                    crate::usage::format_tokens(row.tokens)
+                )
+                .unwrap();
+            }
+        }
+        if report.misses > 0 {
+            let label = if report.misses == 1 { "miss" } else { "misses" };
+            let detail = format!(
+                "{} tokens, {} {label}",
+                format_count(report.missed_tokens),
+                report.misses
+            );
+            if report.missed_cost >= 0.0001 {
+                writeln!(cost, "Cache Re-billed: {} ({detail})", crate::usage::money(report.missed_cost)).unwrap();
+            } else {
+                writeln!(cost, "Cache Re-billed: {detail}").unwrap();
+            }
+        }
+    }
     writeln!(out, "Session Info\n").unwrap();
+    if info.cost_first {
+        writeln!(out, "{}", cost.trim_start_matches('\n')).unwrap();
+    }
     if let Some(name) = info.name {
         writeln!(out, "Name: {}", printable(name)).unwrap();
     }
@@ -545,10 +580,11 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
     .unwrap();
     writeln!(
         out,
-        "Messages\nTotal: {}\nUser: {}\nAssistant: {}\nTools: {} calls, {} results",
-        stats["totalMessages"],
+        "Messages\nUser: {}\nAssistant: {}{}\nTools: {} calls, {} results",
         stats["userMessages"],
         stats["assistantMessages"],
+        // More than the replies on screen, once a reply runs a tool.
+        if stats["toolCalls"].as_u64().unwrap_or(0) > 0 { " (each tool step counts)" } else { "" },
         stats["toolCalls"],
         stats["toolResults"]
     )
@@ -592,34 +628,8 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
         )
         .unwrap();
     }
-    let report = info.report;
-    if info.cost > 0. || report.misses > 0 {
-        writeln!(out, "\nCost\nTotal: ${:.3}", info.cost).unwrap();
-        if report.models.len() != 1 || info.selected != report.models.first().map(|r| r.name.as_str()) {
-            for row in &report.models {
-                writeln!(
-                    out,
-                    "  {}: ${:.3} ({} tokens)",
-                    printable(&row.name),
-                    row.cost,
-                    crate::usage::format_tokens(row.tokens)
-                )
-                .unwrap();
-            }
-        }
-        if report.misses > 0 {
-            let label = if report.misses == 1 { "miss" } else { "misses" };
-            let detail = format!(
-                "{} tokens, {} {label}",
-                format_count(report.missed_tokens),
-                report.misses
-            );
-            if report.missed_cost >= 0.0001 {
-                writeln!(out, "Cache Re-billed: ${:.3} ({detail})", report.missed_cost).unwrap();
-            } else {
-                writeln!(out, "Cache Re-billed: {detail}").unwrap();
-            }
-        }
+    if !info.cost_first {
+        out.push_str(&cost);
     }
     out
 }
@@ -2735,7 +2745,7 @@ fn command(
                 }
                 emit_notice(fullscreen, msg);
             } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {
-                let known = agent.permissions.session_allowed_tools.remove(tool);
+                let known = agent.permissions.forget_for_session(tool);
                 emit_notice(
                     fullscreen,
                     if known {
@@ -2964,6 +2974,7 @@ fn command(
                     report: &report,
                     cost,
                     selected: selected.as_deref(),
+                    cost_first: name == "/usage",
                 })
             );
         }
@@ -6562,7 +6573,7 @@ mod command_words_tests {
             let stats = json::object! {assistantMessages:replies};
             super::session_info_block(&super::SessionInfo {
                 stats: &stats, name: None, cache_mode: "streaming", cache_status: &status,
-                report: &report, cost: 0.0, selected: None,
+                report: &report, cost: 0.0, selected: None, cost_first: false,
             })
         };
         assert!(!text(0).contains("Cache Warming") && text(1).contains("Cache Warming"));

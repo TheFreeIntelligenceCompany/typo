@@ -647,10 +647,10 @@ impl Footer {
             .as_ref()
             .is_some_and(|m| m.provider == crate::timp::ID);
         if is_timp {
-            if totals.cost < 0.01 {
+            if totals.cost < 0.01 && !(totals.cost > 0.0 && totals.cost < 0.001) {
                 stats.push(format!("Cost: ${:.4} USDC", totals.cost));
             } else {
-                stats.push(format!("Cost: ${:.3} USDC", totals.cost));
+                stats.push(format!("Cost: {} USDC", crate::usage::money(totals.cost)));
             }
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());

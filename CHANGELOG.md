@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.31
+
 - New `typo extension new NAME` writes a working starter extension with a tool, a slash command and a tool-call check.
 - New `typo extension list` and `typo extension check` show what each extension registers, or why it fails to load. `/extensions` shows the same for a running session.
 - Extensions now receive `tool_execution_update` events, so they can follow a running command.

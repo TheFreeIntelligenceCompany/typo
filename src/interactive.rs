@@ -408,6 +408,9 @@ pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
             .collect();
         return Some(format!("\x1b[0m{}", lines.join("\n")));
     }
+    if let Some(rows) = transcript::rewrap_barred(text, width) {
+        return Some(format!("\x1b[0m{rows}"));
+    }
     // The echo of a `!command` wraps inside its margin too.
     let shown = crate::transcript_search::strip_terminal_sequences(text);
     shown
@@ -2127,9 +2130,11 @@ fn command(
                 Some(path) => format!("Could not export to {}: {e}", printable(path)),
                 None => format!("Could not export: {e}"),
             })?;
+            // Alone on its line with no period, so it copies whole.
+            let file = std::path::absolute(&file).unwrap_or(file);
             emit_notice(
                 fullscreen,
-                format!("Session exported to: {}.", printable(&file.to_string_lossy())),
+                format!("Session exported to:\n{}", printable(&file.to_string_lossy())),
             );
         }
         #[cfg(any(unix, windows))]
@@ -2799,7 +2804,7 @@ fn command(
                 )?;
             }
             let result = compacted?;
-            emit_notice(fullscreen, transcript::compacted_notice(&result));
+            crate::editor::pin_notice(&transcript::compacted_notice(&result));
             agent.show_compaction_cost(&result, sink)?;
         }
         "/fork" if arg.is_empty() => {

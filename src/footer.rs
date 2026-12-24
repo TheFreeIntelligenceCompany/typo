@@ -718,7 +718,7 @@ impl Footer {
         // When both do not fit, which model answers matters more than token counts.
         // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
         let model_id = self.model.as_ref().map(|m| clean(&m.id));
-        let label = model_id.as_deref().map_or("no-model", |id| match id.rsplit_once('/') {
+        let label = model_id.as_deref().map_or("no model", |id| match id.rsplit_once('/') {
             Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
             _ => id,
         });
@@ -751,7 +751,7 @@ impl Footer {
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
             let bare = context.trim_end_matches(auto);
             let mut shorter = vec![(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
-            if self.planning {
+            if self.planning || self.unprompted {
                 // The words for what Typo may do come before any count.
                 shorter.push(("", ""));
             }
@@ -1470,6 +1470,15 @@ mod tests {
         assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
         let line = &plain(&footer, 120)[1];
         assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+    }
+
+    #[test]
+    fn a_narrow_footer_drops_counts_before_the_unprompted_warning() {
+        let mut footer = sample();
+        footer.unprompted = true;
+        footer.model.as_mut().unwrap().id = "anthropic/claude-sonnet-4.5".into();
+        let line = &plain(&footer, 58)[1];
+        assert!(line.contains("runs without asking") && line.contains("claude-sonnet-4.5"), "{line}");
     }
 
     #[test]

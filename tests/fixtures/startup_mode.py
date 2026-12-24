@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     wait_for(b"Connect FreePi")
                     buf.clear()
                     os.write(m, b"\x1b")
-                    wait_for(b"no-model")
+                    wait_for(b"no model")
                     buf.clear()
                     os.write(m, b"/settings\r")
                     wait_for(b"Free Mode at startup")

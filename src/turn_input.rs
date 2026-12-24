@@ -790,6 +790,7 @@ pub(crate) fn run(
     sink.hide_thinking_live = Some(Arc::clone(&live_hide_thinking));
     hooks.hide_thinking = live_hide_thinking;
     hooks.transcript_display = agent.settings.transcript_display.clone();
+    hooks.transcript_display.lock().unwrap().pins_notices = true;
     hooks.subagents = Some(agent.subagents.clone());
     let mut source = crate::interactive::panel::Source::from_agent(agent);
     source.turn = Some(Arc::clone(&hooks.done));
@@ -1048,6 +1049,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
         match read {
             Ok(Some(text)) => {
                 let text = text.trim().to_owned();
+                // Any new input takes the exit warning off the screen, so it starts over.
+                let asked = !text.is_empty() && std::mem::take(&mut asked_to_leave);
                 let follow_up = editor.submitted_follow_up;
                 // Extensions are dispatched immediately, even with Alt+Enter:
                 // upstream sends the submission through `session.prompt`, which
@@ -1088,10 +1091,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
                         crate::background_shells::manager().running_count(),
                     );
-                    if let Some(work) = work.filter(|_| !std::mem::replace(&mut asked_to_leave, true)) {
-                        editor.show_turn_error(&crate::canvas::warning(&format!(
+                    if let Some(work) = work.filter(|_| !asked) {
+                        asked_to_leave = true;
+                        crate::editor::pin_notice(&format!(
                             "Exiting now stops {work}. Enter /quit again to exit, or keep working."
-                        )));
+                        ));
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;

@@ -235,13 +235,7 @@ fn paint(status: SubagentStatus) -> fn(&str) -> String {
 /// Why an agent failed: a provider's answer in the words the chat uses, never raw JSON.
 fn failure(r: &SubagentRecord) -> String {
     let raw = r.error.as_deref().filter(|e| !e.is_empty()).unwrap_or("No reason given.");
-    if let Some(text) = crate::interactive::transcript::no_tools(raw, &r.model) {
-        text
-    } else if raw.contains("{\"") {
-        crate::interactive::transcript::error_summary(raw, &r.provider)
-    } else {
-        raw.to_owned()
-    }
+    crate::interactive::transcript::agent_failure(raw, &r.model, &r.provider)
 }
 
 /// What it is doing now, or how it ended.
@@ -253,7 +247,15 @@ fn activity(r: &SubagentRecord) -> String {
             if now.is_empty() { "starting".to_owned() } else { now }
         }
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
-        SubagentStatus::Failed => first_line(&failure(r)),
+        SubagentStatus::Failed => {
+            let why = first_line(&failure(r));
+            // The full sentence does not fit a row, and the advice is its end.
+            if why.starts_with("This model is not available") {
+                "Model not available. Use /model.".to_owned()
+            } else {
+                why
+            }
+        }
         SubagentStatus::Aborted => match first_line(&r.transcript) {
             said if said.is_empty() => "no answer".to_owned(),
             said => said,

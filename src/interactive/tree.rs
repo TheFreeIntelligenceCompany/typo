@@ -198,6 +198,11 @@ fn rows(session: &Session) -> Vec<Row> {
             .unwrap_or("");
         let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let field = |name: &str| e[name].as_str().unwrap_or("").to_owned();
+        // A cost record is bookkeeping: hoist its children.
+        if kind == "usage" {
+            pending.extend(children.iter().rev().map(|&child| (child, child_depth, parent)));
+            continue;
+        }
         // Labels follow Pi's tree selector (getEntryDisplayText).
         let text = match kind {
             "message" => {
@@ -209,7 +214,10 @@ fn rows(session: &Session) -> Vec<Row> {
                         "user: {}",
                         crate::tasks_loop::goal_label(&session_message::user_text(msg)).unwrap_or(text)
                     ),
-                    "assistant" if !text.is_empty() => format!("assistant: {text}"),
+                    "assistant" if !text.is_empty() => format!(
+                        "assistant: {}",
+                        text.trim_start_matches(['#', ' ']).replace("**", "")
+                    ),
                     "assistant" if msg["stopReason"] == "aborted" => {
                         "assistant: (aborted)".into()
                     }

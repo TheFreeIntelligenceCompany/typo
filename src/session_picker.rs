@@ -237,6 +237,19 @@ impl Query {
     }
 }
 impl Query {
+    /// Over a whole conversation only text that is really there counts: scattered letters
+    /// match almost any long one, so those are tried on the name and first message.
+    fn session_score(&self, whole: &str, name: &str, first: &str) -> Option<i64> {
+        let there = match self {
+            Self::Words(words) => words.iter().all(|(phrase, w)| *phrase || whole.contains(w.as_str())),
+            Self::Regex(_) => true,
+        };
+        if there {
+            self.score(whole)
+        } else {
+            self.score(&format!("{name} {first}").to_lowercase())
+        }
+    }
     /// Whether `text` contains every word as typed.
     fn literal(&self, text: &str) -> bool {
         matches!(self, Self::Words(words) if words.iter().all(|(_, w)| text.contains(w.as_str())))
@@ -256,7 +269,7 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
         .iter()
         .enumerate()
         .filter(|(_, i)| !filter.named || !i.name.is_empty())
-        .filter_map(|(n, i)| Some((n, query.score(&i.search)?)))
+        .filter_map(|(n, i)| Some((n, query.session_score(&i.search, &i.name, &i.first)?)))
         .collect();
     if !filter.query.trim().is_empty() || filter.sort != 0 {
         if filter.sort != 1 {
@@ -631,10 +644,11 @@ impl ExtensionSelector {
             if shown < total {
                 let below = total - start - shown;
                 let mut more = match (start, below) {
-                    (0, 1) => "… 1 more line. PgDn shows it.".to_owned(),
-                    (0, _) => format!("… {below} more lines. PgDn shows them."),
+                    // Wrapped screen rows, not the file's lines, which the title counts.
+                    (0, 1) => "… 1 more row. PgDn shows it.".to_owned(),
+                    (0, _) => format!("… {below} more rows. PgDn shows them."),
                     (_, 0) => "The end. PgUp goes back up.".to_owned(),
-                    _ => format!("… {below} more lines, {start} above. PgUp, PgDn."),
+                    _ => format!("… {below} more rows, {start} above. PgUp, PgDn."),
                 };
                 // With no preview, what is out of sight is what is being asked about.
                 cut = self.request["previewRuns"] == true || self.request["preview"].is_null() || self.request["cutDefault"].is_null();
@@ -3201,6 +3215,16 @@ mod tests {
         let hint = model_picker_hint("Esc", 16, false);
         assert!(crate::width::visible_width(&hint) <= 16);
         assert!(hint.contains("Esc"));
+    }
+
+    #[test]
+    fn a_session_search_never_matches_scattered_letters_in_the_conversation() {
+        let query = Query::parse("pyn");
+        let talk = "say hi. happy now.";
+        assert!(query.session_score(talk, "", "say hi").is_none());
+        assert!(query.session_score("about pyn", "", "").is_some());
+        // The name and first message still match with letters skipped.
+        assert!(query.session_score(talk, "python notes", "say hi").is_some());
     }
 
     #[test]

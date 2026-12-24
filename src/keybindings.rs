@@ -771,7 +771,18 @@ impl Bindings {
         let desc_w = max_w.saturating_sub(key_w + 3).max(12);
         let write_row = |out: &mut String, key_str: &str, desc: &str| {
             // Long key names and descriptions wrap; nothing is cut.
-            let keys = crate::session_picker::wrap_with_hang(key_str, "", "", key_w);
+            // Alternatives break after their `/`, so no key name is split.
+            let mut keys: Vec<String> = Vec::new();
+            for part in key_str.split_inclusive('/') {
+                match keys.last_mut() {
+                    Some(last) if crate::width::visible_width(last) + crate::width::visible_width(part) <= key_w => {
+                        last.push_str(part)
+                    }
+                    // Its trailing `/` may use the column gap.
+                    _ if crate::width::visible_width(part.trim_end_matches('/')) <= key_w => keys.push(part.to_owned()),
+                    _ => keys.extend(crate::session_picker::wrap_with_hang(part, "", "", key_w)),
+                }
+            }
             let descs = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
             for row in 0..keys.len().max(descs.len()) {
                 let k = keys.get(row).map_or("", String::as_str);

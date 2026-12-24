@@ -226,33 +226,38 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> R
         format!("Address · {}", ep.base),
         format!("API format · {}", format_name(ep.api)),
     ];
-    let picked = select_provider(&format!("Provider options · {shown}"), &choices, "")?;
-    let _esc = crate::modal::esc_says("back");
-    match picked {
-        Some(0) => {
-            if let Some(typed) = read_name(&shown)? {
-                ep.id = endpoint::provider_id(&typed)?;
-                *name = Some(typed);
+    // Esc in a field goes back to this list; a saved value or Esc on the list leaves it.
+    loop {
+        let picked = select_provider(&format!("Provider options · {shown}"), &choices, "")?;
+        let _esc = crate::modal::esc_says("back");
+        match picked {
+            Some(0) => {
+                if let Some(typed) = read_name(&shown)? {
+                    ep.id = endpoint::provider_id(&typed)?;
+                    *name = Some(typed);
+                    return Ok(());
+                }
             }
-        }
-        Some(1) => {
-            let mut typed = String::new();
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
-                // A name the user chose outlives a corrected address.
-                let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
-                let keep = keep_format && !endpoint::names_format(&typed, &next);
-                let next = Endpoint { id, ..next };
-                *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+            Some(1) => {
+                let mut typed = String::new();
+                if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
+                    // A name the user chose outlives a corrected address.
+                    let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
+                    let keep = keep_format && !endpoint::names_format(&typed, &next);
+                    let next = Endpoint { id, ..next };
+                    *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+                    return Ok(());
+                }
             }
-        }
-        Some(2) => {
-            if let Some(api) = read_format(ep.api, &shown)? {
-                *ep = endpoint::with_api(ep, api);
+            Some(2) => {
+                if let Some(api) = read_format(ep.api, &shown)? {
+                    *ep = endpoint::with_api(ep, api);
+                    return Ok(());
+                }
             }
+            _ => return Ok(()),
         }
-        _ => {}
     }
-    Ok(())
 }
 
 fn edit_options(
@@ -763,6 +768,8 @@ fn attempt(
     let mut again = false;
     let mut prompted = false;
     let mut required = false;
+    // The key field was opened from the list of choices: Esc goes back there.
+    let mut from_list: Option<String> = None;
     let saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
@@ -835,6 +842,11 @@ fn attempt(
         if ask {
             match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
+                    if let Some(before) = from_list.take() {
+                        (raw, ask) = (before, false);
+                        issue.clear();
+                        continue;
+                    }
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {
                         (true, true) => "key and name",
@@ -858,7 +870,7 @@ fn attempt(
                     }
                     continue;
                 }
-                Answer::Submit => prompted = true,
+                Answer::Submit => (prompted, from_list) = (true, None),
             }
         }
         let normalized = endpoint::api_key(&raw)?;
@@ -946,7 +958,7 @@ fn attempt(
             }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
-                raw.clear();
+                from_list = Some(std::mem::take(&mut raw));
                 ask = true;
                 probing = false;
                 continue;

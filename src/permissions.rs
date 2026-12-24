@@ -597,7 +597,7 @@ pub struct PermissionPolicy {
     /// the process directory. Set by [`PermissionPolicy::load`].
     pub cwd: Option<PathBuf>,
     /// The mode this folder's project files ask for, which also binds a child.
-    pub(crate) project_mode: Option<PermissionMode>,
+    pub project_mode: Option<PermissionMode>,
 }
 
 impl Default for PermissionPolicy {

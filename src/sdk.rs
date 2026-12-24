@@ -422,7 +422,7 @@ impl AgentBuilder {
         }
         if let Some((mgr, parent_mode)) = injected_subagents {
             if let Some(mode) = parent_mode {
-                agent.permissions.mode = agent.permissions.mode.stricter(mode);
+                agent.permissions.inherit_mode(mode);
             }
             agent.replace_subagent_manager(mgr)?;
         } else if self.args.subagents {

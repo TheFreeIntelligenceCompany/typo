@@ -596,6 +596,8 @@ pub struct PermissionPolicy {
     /// Folder that relative tool paths and shell commands are resolved against. `None` uses
     /// the process directory. Set by [`PermissionPolicy::load`].
     pub cwd: Option<PathBuf>,
+    /// The mode this folder's project files ask for, which also binds a child.
+    pub(crate) project_mode: Option<PermissionMode>,
 }
 
 impl Default for PermissionPolicy {
@@ -613,6 +615,7 @@ impl Default for PermissionPolicy {
             ask: Vec::new(),
             session_allowed_tools: HashSet::new(),
             cwd: None,
+            project_mode: None,
         }
     }
 }
@@ -1675,7 +1678,7 @@ impl PermissionPolicy {
                 && project.is_object()
             {
                 if let Some(m) = project["mode"].as_str().and_then(PermissionMode::parse) {
-                    policy.mode = policy.mode.stricter(m);
+                    policy.require_project_mode(m);
                 }
                 for rule in project["deny"].members().filter_map(PermissionRule::from_json) {
                     policy.deny.push(rule);
@@ -1687,6 +1690,19 @@ impl PermissionPolicy {
         }
 
         policy
+    }
+
+    /// A mode the project's files ask for. It only ever tightens.
+    pub(crate) fn require_project_mode(&mut self, mode: PermissionMode) {
+        self.project_mode = Some(self.project_mode.map_or(mode, |was| was.stricter(mode)));
+        self.mode = self.mode.stricter(mode);
+    }
+
+    /// An agent has the rights of the session that starts it: that session's mode
+    /// replaces the saved one, and only this folder's project can tighten it.
+    pub(crate) fn inherit_mode(&mut self, parent: PermissionMode) {
+        self.mode = self.project_mode.map_or(parent, |project| parent.stricter(project));
+        self.mode_configured = true;
     }
 
     /// A rules file that cannot be understood may hold deny rules, so every
@@ -3509,5 +3525,37 @@ mod tests {
         assert!(is_credential_handle(&handle, Some(&agent)));
         assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod inherited_mode_tests {
+    use super::*;
+
+    #[test]
+    fn a_child_takes_its_parents_mode_and_only_the_project_tightens_it() {
+        let base = std::env::temp_dir().join(format!("typo-inherit-{}", std::process::id()));
+        let (agent, cwd) = (base.join("agent"), base.join("project"));
+        std::fs::create_dir_all(cwd.join(".pi")).unwrap();
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("permissions.json"), r#"{"deny":["bash"]}"#).unwrap();
+        use PermissionMode::{Ask, ReadOnly, Unrestricted};
+        let child = |saved: &str, parent, trusted, project_setting: Option<&str>| {
+            let mut policy = PermissionPolicy::load(&agent, &cwd, trusted, Some(saved), None, None);
+            if let Some(mode) = project_setting.and_then(PermissionMode::parse) {
+                policy.require_project_mode(mode);
+            }
+            policy.inherit_mode(parent);
+            assert_eq!(policy.deny.len(), 1, "rules stay");
+            policy.mode
+        };
+        assert_eq!(child("ask", Unrestricted, true, None), Unrestricted);
+        assert_eq!(child("unrestricted", ReadOnly, true, None), ReadOnly);
+        assert_eq!(child("ask", Unrestricted, true, Some("ask")), Ask);
+        std::fs::write(cwd.join(".pi/permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        assert_eq!(child("unrestricted", Unrestricted, true, None), ReadOnly);
+        // An untrusted project has no say.
+        assert_eq!(child("unrestricted", Unrestricted, false, None), Unrestricted);
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

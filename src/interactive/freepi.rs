@@ -402,10 +402,38 @@ fn undo_needs(place: Option<String>, trusted: bool, writable: bool) -> Option<St
     }
 }
 
+/// The folder `/trust` trusted during this run. It turns undo on at once; what the
+/// project would load still waits for a restart.
+static TRUSTED_FOR_UNDO: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+fn trusted_for_undo(agent: &Agent) -> bool {
+    agent.prompt_resources.trusted
+        || TRUSTED_FOR_UNDO.lock().is_ok_and(|dir| dir.as_ref() == Some(&agent.settings.shell.cwd))
+}
+
+/// Records what `/trust` just saved and returns what to say about it.
+pub(super) fn trust_saved(agent: &Agent, trusted: bool) -> String {
+    let was = trusted_for_undo(agent);
+    if let Ok(mut dir) = TRUSTED_FOR_UNDO.lock() {
+        *dir = trusted.then(|| agent.settings.shell.cwd.clone());
+    }
+    let saved = format!("Saved trust decision: {}.", if trusted { "trusted" } else { "untrusted" });
+    if !was && trusted && missing_for_undo(agent).is_none() {
+        format!("{saved} Undo is on from your next message. Restart typo to load what is in this folder.")
+    } else {
+        format!("{saved} Restart typo for this to take effect.")
+    }
+}
+
+fn folder_gone(agent: &Agent) -> Option<String> {
+    let cwd = &agent.settings.shell.cwd;
+    (!cwd.is_dir()).then(|| format!("This session's folder is gone: {}. It was renamed or deleted.", cwd.display()))
+}
+
 fn missing_for_undo(agent: &Agent) -> Option<String> {
     undo_needs(
         checkpoints::unavailable(&agent.settings.shell.cwd),
-        agent.prompt_resources.trusted,
+        trusted_for_undo(agent),
         agent.permissions.mode != PermissionMode::ReadOnly,
     )
 }
@@ -425,7 +453,7 @@ pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
         })
     };
     // The approval's line covers only the folder; trust and access are said here.
-    let allowed = agent.prompt_resources.trusted && agent.permissions.mode != PermissionMode::ReadOnly;
+    let allowed = trusted_for_undo(agent) && agent.permissions.mode != PermissionMode::ReadOnly;
     if let Some(needs) = missing_for_undo(agent)
         && wrote()
         && !(UNDO_TOLD.swap(true, std::sync::atomic::Ordering::SeqCst) && allowed)
@@ -459,10 +487,13 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
         return;
     };
     let cwd = &agent.settings.shell.cwd;
-    let result = checkpoints::list(cwd, session).and_then(|items| {
-        let seq = items.last().map_or(1, |last| last.seq.saturating_add(1));
-        checkpoints::capture(cwd, session, seq)
-    });
+    let result = match folder_gone(agent) {
+        Some(gone) => Err(gone.into()),
+        None => checkpoints::list(cwd, session).and_then(|items| {
+            let seq = items.last().map_or(1, |last| last.seq.saturating_add(1));
+            checkpoints::capture(cwd, session, seq)
+        }),
+    };
     // Say why once, not before every message, as in a project too large to save.
     let Ok(mut skipped) = SKIPPED.lock() else {
         return;
@@ -502,6 +533,9 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         SAID.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     let session = checkpoint_session(agent)?;
+    if let Some(gone) = folder_gone(agent) {
+        return Ok(gone);
+    }
     let cwd = &agent.settings.shell.cwd;
     let entries = checkpoints::list(cwd, session)?;
     if entries.is_empty() {

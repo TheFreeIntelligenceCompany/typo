@@ -241,7 +241,7 @@ mod session_picker {
             );
         }
         if current.is_none() {
-            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.");
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo run what is in it, and turns on /undo.");
             for (title, lines) in crate::session_picker::trust_sections(&cwd, crate::session_picker::trust_summary_lines(&cwd)) {
                 eprintln!("{title}");
                 for line in lines {

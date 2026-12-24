@@ -390,6 +390,14 @@ pub(crate) fn execute_for(
         args
     };
     let cwd = ctx.cwd;
+    // These read or save project files. Say the folder is gone before anything is paid for.
+    if matches!(
+        name,
+        "capture_screenshot" | "generate_image" | "look_at_image" | "image_to_svg" | "create_artifact"
+            | "agent_drive_save" | "agent_drive_get" | "create_video" | "resume_video"
+    ) {
+        crate::tools::require_session_folder(cwd, None)?;
+    }
     let base = freepi::base_url();
     let mut result = match name {
         "web_search" | "docs_lookup" | "freepi_stack" => {

@@ -6190,7 +6190,16 @@ pub fn run(
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
                 let shown = printable(plain.as_deref().unwrap_or(&error));
                 #[cfg(any(unix, windows))]
-                editor.show_turn_error(&shown);
+                editor.show_turn_error(&if fullscreen {
+                    crate::wrap::wrap_text_with_ansi(&shown, terminal_width().saturating_sub(2).max(1))
+                        .iter()
+                        .map(|line| format!(" {}", crate::canvas::error(line)))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    // Margin only: the terminal wraps, and errors must stay copyable whole.
+                    crate::canvas::error(&format!(" {}", shown.replace('\n', "\n ")))
+                });
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{shown}");
             }

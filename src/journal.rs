@@ -1054,6 +1054,12 @@ pub fn write_html_dashboard(summary: &JournalSummary, target: Option<&Path>) -> 
         Some(p) => p.to_path_buf(),
         None => journal_dir()?.join("latest.html"),
     };
+    // A name the user gave must not cost them another file.
+    if target.is_some()
+        && fs::read(&path).is_ok_and(|old| !old.is_empty() && !String::from_utf8_lossy(&old).contains("<title>Typo Journal"))
+    {
+        return Err(format!("{} already exists and is not a Typo journal. Choose another name.", path.display()).into());
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

@@ -12,6 +12,7 @@ mod audio_card;
 mod image_render;
 mod media;
 mod media_file;
+mod ollama;
 mod mesh;
 mod screenshot_tool;
 mod video_card;

@@ -125,7 +125,7 @@ Subagents & peer messaging
                               for planning, parallel work and review.
                               /panel agents (or /tasks) shows every agent.
                               In it: Enter output, PgUp/PgDn scroll,
-                              M message, X stop one, Shift+X (or S) stop
+                              M message, x stop one, Shift+X (or S) stop
                               all, i details, F filter, Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.

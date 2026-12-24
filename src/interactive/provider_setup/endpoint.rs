@@ -493,7 +493,7 @@ fn canonical_host(host: &str) -> Option<(&'static str, &'static str, &'static st
     })
 }
 
-fn is_local_host(host: &str) -> bool {
+pub(crate) fn is_local_host(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost")
         || host.ends_with(".localhost")
         || host.ends_with(".local")

@@ -2989,7 +2989,11 @@ fn rpc_html_export_follows_existing_and_dangling_destination_symlinks() {
             format!("{header}\n"),
         )
         .unwrap();
-        fs::write(nested.join("existing.html"), "stale").unwrap();
+        fs::write(
+            nested.join("existing.html"),
+            r#"<script id="session-data" type="application/json">eyJ</script>"#,
+        )
+        .unwrap();
         symlink("nested/existing.html", dir.join("existing-link.html")).unwrap();
         symlink("nested/new.html", dir.join("first-link.html")).unwrap();
         symlink("first-link.html", dir.join("dangling-link.html")).unwrap();

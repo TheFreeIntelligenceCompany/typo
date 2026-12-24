@@ -824,7 +824,7 @@ impl ParentPolicy {
     }
 }
 
-const STOPPED_ENTRY: &str = "typo.agents-stopped";
+pub(crate) const STOPPED_ENTRY: &str = "typo.agents-stopped";
 pub(crate) const STOPPED_AT_CLOSE: &str = "Stopped when Typo closed. It did not finish.";
 
 fn record_json(r: &SubagentRecord) -> Value {
@@ -2807,6 +2807,12 @@ impl SubagentManager {
         }
     }
 
+    /// The folder a child asked to work in.
+    fn child_cwd(&self, rel: &str) -> Result<PathBuf, Error> {
+        let trusted = self.project_files_trusted.load(Ordering::Relaxed);
+        work_folder(&self.cwd, rel, trusted)
+    }
+
     fn execute_one<F>(
         self: &Arc<Self>,
         args: &Value,
@@ -2949,26 +2955,12 @@ impl SubagentManager {
         };
 
         // 6. Resolve child working directory
-        let child_cwd = if let Some(rel) = args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
-            let candidate = self.cwd.join(rel);
-            if !candidate.is_dir() {
+        let child_cwd = match args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
+            Some(rel) => self.child_cwd(rel).inspect_err(|_| {
                 self.active_count.fetch_sub(1, Ordering::SeqCst);
                 self.release_tree_spawn();
-                return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
-            }
-            // A child reads project rules and hooks from its own folder only, so moving it
-            // would leave this project's behind.
-            if self.project_files_trusted.load(Ordering::Relaxed)
-                && has_project_rules(&self.cwd)
-                && candidate.canonicalize().ok() != self.cwd.canonicalize().ok()
-            {
-                self.active_count.fetch_sub(1, Ordering::SeqCst);
-                self.release_tree_spawn();
-                return Err("Subagent cwd is not available here: this project has permission rules or hooks, which a child in another folder would not apply. Leave `cwd` out and name the folder in the task.".into());
-            }
-            candidate
-        } else {
-            self.cwd.clone()
+            })?,
+            None => self.cwd.clone(),
         };
 
         // 7. Model / provider / thinking overrides
@@ -3442,6 +3434,13 @@ impl SubagentManager {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return refuse("too many subagents are running. Wait for one to finish first.");
+        }
+
+        // The project may have gained rules since a child was started in another folder.
+        if spec.cwd != self.cwd
+            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
+        {
+            return refuse(&error.to_string());
         }
 
         // Budgets may only have shrunk since the child started; its own restrictions stay.
@@ -4845,10 +4844,39 @@ fn stop_when_parent_exits() {
     });
 }
 
+/// The folder `rel` names for work started by a session in `session_cwd`: an agent or a
+/// scheduled job. Such work reads project rules and hooks from its own folder only, so it may
+/// not leave a project that has them.
+pub(crate) fn work_folder(session_cwd: &Path, rel: &str, trusted: bool) -> Result<PathBuf, Error> {
+    let folder = session_cwd.join(rel);
+    if !folder.is_dir() {
+        return Err(format!("The `cwd` folder does not exist: {}", folder.display()).into());
+    }
+    // The same folder spelled another way (`sub/..`, a link) keeps the session's own path,
+    // which is what tells a child that this project is trusted.
+    if folder.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        return Ok(session_cwd.to_path_buf());
+    }
+    if trusted && has_project_rules(session_cwd) {
+        return Err("`cwd` is not available here: this project has permission rules or hooks, which would not apply in another folder. Leave `cwd` out and name the folder in the task.".into());
+    }
+    Ok(folder)
+}
+
 /// Whether the project adds rules or hooks that a child only picks up when it starts in `cwd`.
 fn has_project_rules(cwd: &Path) -> bool {
-    cwd.join(".pi/permissions.json").is_file()
-        || crate::resources::runtime_settings(&cwd.join(".pi"))["hooks"].entries().next().is_some()
+    let project = cwd.join(".pi");
+    if project.join("permissions.json").is_file() {
+        return true;
+    }
+    // Settings nobody can read may have held a restriction.
+    let Ok(settings) = crate::resources::config(&project, "settings.json") else { return true };
+    let mode = &settings["permissionMode"];
+    settings["hooks"].entries().next().is_some()
+        || !mode.is_null()
+            && mode.as_str().and_then(crate::permissions::PermissionMode::parse) != Some(crate::permissions::PermissionMode::Unrestricted)
+        // A project's classifier model is ignored, so only its threshold restricts.
+        || !settings["permissionClassifierThreshold"].is_null()
 }
 
 // Preserve explicit exclusions, including when the parent or agent has no
@@ -5093,6 +5121,38 @@ mod tests {
             assert!(refused.is_err_and(|e| e.to_string().contains("permission rules")), "{elsewhere}");
         }
         assert_eq!(mgr.running_count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_settings_that_restrict_count_as_project_rules() {
+        let root = std::env::temp_dir().join(format!("typo-sa-rules-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        let rules = |settings: &str| {
+            std::fs::write(root.join(".pi/settings.json"), settings).unwrap();
+            super::has_project_rules(&root)
+        };
+        for tighter in [r#"{"permissionMode":"ask"}"#, r#"{"permissionMode":"read-only"}"#, r#"{"permissionMode":"auto"}"#,
+            r#"{"permissionClassifierThreshold":0.99}"#, "{ not json"] {
+            assert!(rules(tighter), "{tighter}");
+        }
+        for harmless in ["{}", r#"{"theme":"dark"}"#, r#"{"permissionMode":"unrestricted"}"#] {
+            assert!(!rules(harmless), "{harmless}");
+        }
+        rules(r#"{"permissionMode":"ask"}"#);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // The same folder spelled another way is the session's folder, so it stays trusted.
+        for same in [".", "sub/..", root.to_str().unwrap()] {
+            assert_eq!(super::work_folder(&root, same, true).unwrap(), root, "{same}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, root.join("sub/back")).unwrap();
+            assert_eq!(super::work_folder(&root, "sub/back", true).unwrap(), root);
+        }
+        for elsewhere in ["sub", ".."] {
+            assert!(super::work_folder(&root, elsewhere, true).is_err(), "{elsewhere}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

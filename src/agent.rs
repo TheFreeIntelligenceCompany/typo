@@ -6408,11 +6408,13 @@ impl Agent {
                 let removed = self.crons.lock().unwrap().delete(id)?;
                 format!("Deleted {removed} scheduled job(s) (`{id}`).")
             }
-            "scheduled_job" => crate::automation::tool(
-                &arguments,
-                &self.settings.shell.cwd,
-                self.permissions.mode.as_str(),
-            )?,
+            "scheduled_job" => {
+                // A job reads project rules from its own folder, like an agent.
+                if let Some(folder) = arguments["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
+                    crate::subagent::work_folder(&self.settings.shell.cwd, folder, self.prompt_resources.project_files_trusted)?;
+                }
+                crate::automation::tool(&arguments, &self.settings.shell.cwd, self.permissions.mode.as_str())?
+            }
             other => return Err(format!("Unknown tasks/loop tool {other}").into()),
         };
         Ok(object! {
@@ -7102,6 +7104,10 @@ impl Agent {
             object! { message: format!("Typo needs your permission to use {tool_name}: {escalation_reason}"), notification_type: "permission_prompt" },
             &Events::new(false),
         );
+        // Checked again by `write` itself, whoever answers: terminal, RPC or ACP.
+        let asked_write = (tool_name == "write")
+            .then(|| tools::AskedWrite::new(&self.settings.shell.cwd, arguments))
+            .flatten();
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
@@ -7115,6 +7121,11 @@ impl Agent {
                 "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run, so do not ask for permission or guess how a rule is written. Say that it did not run, and that `--permission-mode unrestricted` or a rule in `~/.typo/agent/permissions.json` allows it."
             )));
         };
+        if !matches!(choice, PromptChoice::Deny)
+            && let Some(write) = asked_write
+        {
+            write.allowed();
+        }
         if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
             self.build_approved = build_step;
         }
@@ -7808,10 +7819,14 @@ impl Agent {
                     goal.user_stopped = false;
                 }
                 // The terminal only: RPC and print transcripts stay as Pi writes them.
-                if sink.mode() == "tui"
-                    && let Some(note) = self.session.as_ref().and_then(session::Session::cut_off_note)
-                {
-                    self.append_prompt_message(&note, sink, new_messages)?;
+                if sink.mode() == "tui" {
+                    let notes = self.session.iter()
+                        .flat_map(|session| [session.cut_off_note(), session.closed_agents_note()])
+                        .flatten()
+                        .collect::<Vec<_>>();
+                    for note in notes {
+                        self.append_prompt_message(&note, sink, new_messages)?;
+                    }
                 }
                 self.user(text, images, sink, new_messages)
             }
@@ -11547,6 +11562,70 @@ mod tool_guard_tests {
         assert!(results[1].1);
         let text = results[1].0["content"][0]["text"].to_string();
         assert!(text.contains("not enabled for active agent `reader`"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_approved_write_does_not_replace_what_changed_while_the_question_was_open() {
+        use crate::permissions::{PermissionMode, PromptChoice};
+        let dir = temp("write-changed");
+        let mut agent = agent(&dir);
+        agent.permissions.mode = PermissionMode::Ask;
+        // What the user did in their editor before answering "Allow once".
+        type Meanwhile = fn(&std::path::Path);
+        let big: Meanwhile = |file| std::fs::write(file, vec![0u8; (1 << 20) + 9]).unwrap();
+        let cases: [(&str, Option<Meanwhile>, Meanwhile, bool); 5] = [
+            ("edited", Some(|f| std::fs::write(f, "old").unwrap()), |f| std::fs::write(f, "old\nmine").unwrap(), false),
+            ("appeared", None, |f| std::fs::write(f, "mine").unwrap(), false),
+            ("large", Some(big), |f| std::fs::write(f, vec![1u8; (1 << 20) + 9]).unwrap(), false),
+            ("untouched", Some(|f| std::fs::write(f, [0xff, 0]).unwrap()), |_| {}, true),
+            ("new", None, |_| {}, true),
+        ];
+        for (name, before, meanwhile, written) in cases {
+            let file = dir.join(name);
+            if let Some(before) = before {
+                before(&file);
+            }
+            let target = file.clone();
+            agent.set_permission_prompter(Some(std::sync::Arc::new(move |_, _, _, _, _| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                meanwhile(&target);
+                Ok(PromptChoice::AllowOnce)
+            })));
+            // Two calls, as a batch needs more than one.
+            let results = batch(&mut agent, json::array![
+                call(name, "write", object! {path:name,content:"model"}),
+                call("ls", "ls", object! {})
+            ]);
+            let text = results[0].0["content"][0]["text"].to_string();
+            assert_eq!(std::fs::read(&file).unwrap() == b"model", written, "{name}: {text}");
+            assert_eq!(results[0].1, !written, "{name}: {text}");
+            if !written {
+                assert!(text.contains("Read it again"), "{text}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_next_message_tells_the_model_which_agents_closing_stopped() {
+        let dir = temp("closed-agents");
+        let mut agent = agent(&dir);
+        agent.session = Some(session::Session::fresh(None, &dir, Some(&dir), None).unwrap());
+        agent.session.as_mut().unwrap().append_entry(object! {"type":"custom",customType:"typo.agents-stopped",
+            data:{records:[{id:"sa-1",role:"scout",task:"count the files"}]}}).unwrap();
+        let send = |agent: &mut Agent| {
+            let mut sink = Events::terminal(false, false, false);
+            agent.append_turn_input(crate::rpc::TurnInput::User(("go".into(), Vec::new())), &mut sink, &mut Value::new_array()).unwrap();
+        };
+        send(&mut agent);
+        send(&mut agent);
+        let told: Vec<String> = agent.session.as_ref().unwrap().branch_entries()
+            .filter(|entry| entry["type"] == "custom_message" && entry["display"] == false)
+            .map(|entry| entry["content"].to_string())
+            .collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("sa-1: count the files"), "{told:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

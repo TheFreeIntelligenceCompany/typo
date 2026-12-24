@@ -308,7 +308,7 @@ fn rows(session: &Session) -> Vec<Row> {
             label: label.into(),
             // The system prompt is bookkeeping, not a message anyone wrote.
             settings: (kind == "message" && e["message"]["role"] == "system")
-                || (kind == "custom_message" && e["customType"] == "cut-off-reply")
+                || (kind == "custom_message" && matches!(e["customType"].as_str(), Some("cut-off-reply" | "agents-stopped-note")))
                 || matches!(
                     kind,
                     "label" | "context_edit" | "custom" | "model_change" | "thinking_level_change" | "session_info"

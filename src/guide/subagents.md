@@ -10,7 +10,7 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running a
 
 ## Rights
 
-A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. The permission mode is the one the session is in when it starts the agent, also one set with `/permissions` and not saved. The project's `.pi` files and the permission rules can still make it stricter. An agent that is running keeps the mode it started with. In a project with its own `.pi/permissions.json` or hooks, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in.
+A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. The permission mode is the one the session is in when it starts the agent, also one set with `/permissions` and not saved. The project's `.pi` files and the permission rules can still make it stricter. An agent that is running keeps the mode it started with. In a project with its own rules, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in. A project has its own rules when it has `.pi/permissions.json`, or its `.pi/settings.json` has hooks, a `permissionMode` other than `unrestricted`, a `permissionClassifierThreshold`, or cannot be read.
 
 Native children start without extensions, so a JavaScript extension's `tool_call` handlers do not check their calls; use permission rules or hooks for limits that children must keep.
 

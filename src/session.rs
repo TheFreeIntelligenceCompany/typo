@@ -1629,9 +1629,14 @@ impl Session {
     pub(crate) fn cut_off_note(&self) -> Option<Value> {
         let mut attempts = self
             .branch_entries()
-            .filter(|entry| matches!(entry["type"].as_str(), Some("message" | "custom_message")))
+            // Only a request, a tool result or a note already given ends the search: `!cmd`,
+            // /undo, a model change or an extension's message is not a new request.
+            .filter(|entry| match entry["type"].as_str() {
+                Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+                Some("custom_message") => entry["customType"] == "cut-off-reply",
+                _ => false,
+            })
             .map(|entry| &entry["message"])
-            // Stops at the request, at a tool result, or at a note already given.
             .take_while(|message| message["role"] == "assistant")
             .peekable();
         let note = match attempts.peek()?["stopReason"].as_str()? {
@@ -1646,6 +1651,24 @@ impl Session {
             _ => return None,
         };
         Some(object! {customType:"cut-off-reply",display:false,content:note})
+    }
+    /// The hidden note that tells the model which agents closing Typo stopped, until a
+    /// message has carried it once.
+    pub(crate) fn closed_agents_note(&self) -> Option<Value> {
+        let lines: Vec<String> = self
+            .branch_entries()
+            .take_while(|entry| entry["customType"] != "agents-stopped-note")
+            .filter(|entry| entry["customType"] == crate::subagent::STOPPED_ENTRY)
+            .flat_map(|entry| entry["data"]["records"].members())
+            .map(|agent| {
+                let task: String = agent["task"].as_str().unwrap_or_default().chars().take(200).collect();
+                format!("- {}: {task}", agent["id"].as_str().unwrap_or_default())
+            })
+            .collect();
+        (!lines.is_empty()).then(|| {
+            let content = format!("Note from Typo, not written by the user: Typo was closed while these agents were working. They were stopped and did not finish:\n{}", lines.join("\n"));
+            object! {customType:"agents-stopped-note",display:false,content:content}
+        })
     }
     pub fn record(&mut self, msg: &Value) -> Result<(), Error> {
         self.with_writer(|writer| {
@@ -2566,6 +2589,35 @@ mod discovery_tests {
         session.record(&object! {role:"user",content:"another"}).unwrap();
         session.record(&reply("aborted", "")).unwrap();
         assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("user stopped"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_request_is_not_forgotten_when_other_entries_follow_it() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str| object! {role:"assistant",stopReason:stop,content:[{"type":"text",text:"x"}]};
+        session.record(&object! {role:"user",content:"write a story"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        // `!ls`, /undo, a tool list change, an extension's message, /model and compaction.
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        session.append_custom_message(&object! {role:"custom",customType:"undo",content:"files put back",display:false}).unwrap();
+        session.record(&object! {role:"system",content:""}).unwrap();
+        session.append_entry(object! {"type":"model_change",provider:"p",modelId:"m"}).unwrap();
+        session.append_entry(object! {"type":"thinking_level_change",thinkingLevel:"low"}).unwrap();
+        let note = session.cut_off_note().expect("the request stays stopped");
+        assert!(note["content"].as_str().unwrap().contains("user stopped"));
+        session.append_custom_message(&note).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none(), "told once");
+        // An older stop that a later request got past is never brought up.
+        session.record(&object! {role:"user",content:"one"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        session.record(&object! {role:"user",content:"two"}).unwrap();
+        session.record(&reply("stop")).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none());
         fs::remove_dir_all(&root).unwrap();
     }
 

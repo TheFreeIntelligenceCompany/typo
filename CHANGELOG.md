@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
+- **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
+- **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**
+- **After a resume, the model is told which agents stopped when Typo closed,** with your next message.
 - **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
 - **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
 - **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.

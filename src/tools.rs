@@ -193,6 +193,58 @@ pub(crate) fn require_session_folder(cwd: &Path, path: Option<&str>) -> Result<(
     Ok(())
 }
 
+/// What a file looked like, cheaply for any size or content. `None` is no file.
+type Stamp = Option<(u64, u64, i64, i64)>;
+
+#[allow(clippy::unnecessary_wraps)]
+fn stamp(path: &Path) -> Stamp {
+    let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // The change time cannot be set back, unlike the modification time.
+        Some((meta.len(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let changed = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((meta.len(), 0, changed.as_secs() as i64, i64::from(changed.subsec_nanos())))
+    }
+}
+
+/// `write` calls the user allowed: the file, the content, and what was there when asked.
+static ALLOWED: std::sync::Mutex<Vec<(PathBuf, String, Stamp)>> = std::sync::Mutex::new(Vec::new());
+
+/// A `write` about to be shown to the user.
+pub(crate) struct AskedWrite(PathBuf, String, Stamp);
+
+impl AskedWrite {
+    /// Call before the question is built, so no later change goes unseen.
+    pub(crate) fn new(cwd: &Path, arguments: &JsonValue) -> Option<Self> {
+        let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
+        let path = resolve_path(cwd, path).ok()?;
+        let content = arguments["content"].as_str()?.to_owned();
+        // An earlier answer for this call that never ran says nothing about this one.
+        take_allowed(&path, &content);
+        // A pipe or a device holds nothing a write replaces.
+        if fs::metadata(&path).is_ok_and(|meta| !meta.is_file()) {
+            return None;
+        }
+        let before = stamp(&path);
+        Some(Self(path, content, before))
+    }
+
+    pub(crate) fn allowed(self) {
+        ALLOWED.lock().unwrap().push((self.0, self.1, self.2));
+    }
+}
+
+fn take_allowed(path: &Path, content: &str) -> Option<Stamp> {
+    let mut allowed = ALLOWED.lock().unwrap();
+    let at = allowed.iter().position(|(file, text, _)| file == path && text == content)?;
+    Some(allowed.remove(at).2)
+}
+
 /// Execute validated tool arguments.
 ///
 /// Parallel batches reserve the file mutation queue while preparing, in source
@@ -277,6 +329,15 @@ pub(crate) fn execute_prepared(
             reservation.wait();
             if cancel.aborted() {
                 return Err("Operation aborted".into());
+            }
+            // The user allowed replacing what they were shown, not what is there by now.
+            // ponytail: matched by path and content; an extension that rewrites the content
+            // after the question is not checked. Pass the call id here if that matters.
+            if let Some(before) = take_allowed(&path, content)
+                && before != stamp(&path)
+                && !fs::read(&path).is_ok_and(|now| now == content.as_bytes())
+            {
+                return Err(format!("Did not write {name}: it changed after the user was asked about this write. Read it again, then write from what it contains now.").into());
             }
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir).map_err(|error| fs_error(error, "mkdir", Some(dir)))?

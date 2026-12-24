@@ -2006,15 +2006,32 @@ impl SubagentManager {
 
     /// What to save when Typo closes with agents still working, so a resumed session says
     /// they did not finish.
-    pub(crate) fn stopped_at_close(&self) -> Option<Value> {
+    ///
+    /// `closed_at` is when the terminal was closed. That stops a reply's own agents before this
+    /// runs, and their group's result is lost with it: those that had finished are saved too.
+    pub(crate) fn stopped_at_close(&self, closed_at: Option<Instant>) -> Option<Value> {
         let records = self.records.lock().unwrap();
+        let cut = |r: &SubagentRecord| {
+            !r.status.is_terminal()
+                || r.status != SubagentStatus::Completed
+                    && closed_at.is_some_and(|closed| r.finished_at.is_some_and(|at| at >= closed))
+        };
+        // ponytail: "same group" is "ran beside a cut-off one"; give records a group id if that ever misleads.
+        let group_start = records.iter().filter(|r| !r.background && cut(r)).map(|r| r.started_at).min();
+        let finished = |r: &SubagentRecord| {
+            !r.background
+                && r.status == SubagentStatus::Completed
+                && group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+        };
         let mut stopped = Value::new_array();
-        for record in records.iter().filter(|r| !r.status.is_terminal()) {
+        for record in records.iter().filter(|r| cut(r) || finished(r)) {
             let mut item = record_json(record);
-            item["status"] = "aborted".into();
-            item["error"] = STOPPED_AT_CLOSE.into();
-            // The panel's row and output show this.
-            item["finalOutput"] = STOPPED_AT_CLOSE.into();
+            if cut(record) {
+                item["status"] = "aborted".into();
+                item["error"] = STOPPED_AT_CLOSE.into();
+                // The panel's row and output show this.
+                item["finalOutput"] = STOPPED_AT_CLOSE.into();
+            }
             item["elapsedMs"] = record.elapsed_ms().into();
             for key in ["pid", "resultFile", "activeTool", "transcript"] {
                 item.remove(key);
@@ -2808,7 +2825,7 @@ impl SubagentManager {
     }
 
     /// The folder a child asked to work in.
-    fn child_cwd(&self, rel: &str) -> Result<PathBuf, Error> {
+    pub(crate) fn child_cwd(&self, rel: &str) -> Result<PathBuf, Error> {
         let trusted = self.project_files_trusted.load(Ordering::Relaxed);
         work_folder(&self.cwd, rel, trusted)
     }
@@ -4974,7 +4991,7 @@ mod tests {
             let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
             before.records.lock().unwrap().push(record);
         }
-        let entry = before.stopped_at_close().expect("one agent was running");
+        let entry = before.stopped_at_close(None).expect("one agent was running");
         before.records.lock().unwrap().clear();
         let after = open();
         after.restore_stopped([&entry].into_iter());
@@ -4983,7 +5000,27 @@ mod tests {
         assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
         assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
         assert_eq!(after.next_id.load(Ordering::Relaxed), 3);
-        assert!(before.stopped_at_close().is_none());
+        assert!(before.stopped_at_close(None).is_none());
+    }
+
+    /// Closing the terminal ends a reply's own agents first. They still count as cut off, and
+    /// the one beside them that had finished keeps its answer.
+    #[test]
+    fn closing_during_a_group_keeps_what_finished_and_names_what_did_not() {
+        use super::*;
+        let manager = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-group".into(), None).unwrap();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        for (id, status, from, to) in [("sa-1", "completed", 0, 10), ("sa-2", "completed", 20, 40), ("sa-3", "aborted", 20, 60), ("sa-4", "aborted", 0, 15)] {
+            let mut record = manager.record_from_json(&object! {id: id, handle: id, status: status, finalOutput: "answer"});
+            (record.started_at, record.finished_at) = (at(from), Some(at(to)));
+            manager.records.lock().unwrap().push(record);
+        }
+        assert!(manager.stopped_at_close(None).is_none());
+        let entry = manager.stopped_at_close(Some(at(50))).unwrap();
+        let saved: Vec<_> = entry["data"]["records"].members()
+            .map(|r| (r["id"].as_str().unwrap(), r["status"].as_str().unwrap(), r["finalOutput"].as_str().unwrap())).collect();
+        assert_eq!(saved, [("sa-2", "completed", "answer"), ("sa-3", "aborted", STOPPED_AT_CLOSE)]);
     }
 
     /// Past `maxSubagents`, a background group says which tasks it did not start and

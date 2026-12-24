@@ -40,6 +40,9 @@ fn transcript_uses_freepi(transcript: &[Value], leaf: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Saved when closing the terminal, not the user, ended a reply.
+pub(crate) const CLOSED_ENTRY: &str = "typo.closed";
+
 pub fn timestamp(ms: u64) -> String {
     // Gregorian civil date from Unix days, using 400-year eras.
     let days = ms / 86_400_000 + 719468;
@@ -1622,6 +1625,14 @@ impl Session {
             .ok_or("Missing failed assistant message")?;
         self.append_entry(object! {"type":"context_edit",targetId:id,replacement:Value::Null})
     }
+    /// Whether the newest reply was stopped after `ms` (Unix time).
+    pub(crate) fn stopped_since(&self, ms: u64) -> bool {
+        self.branch_entries()
+            .find(|entry| matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")))
+            .is_some_and(|entry| {
+                entry["message"]["stopReason"] == "aborted" && entry["timestamp"].as_str().is_some_and(|at| *at >= *timestamp(ms))
+            })
+    }
     /// The hidden note the next message carries when the last request was stopped, or
     /// its reply was lost to an error: neither attempt is replayed to the model, which
     /// would otherwise take the request up again or know nothing of what was said.
@@ -1639,7 +1650,12 @@ impl Session {
             .map(|entry| &entry["message"])
             .take_while(|message| message["role"] == "assistant")
             .peekable();
+        let closed = self
+            .branch_entries()
+            .take_while(|entry| entry["message"]["role"] != "assistant")
+            .any(|entry| entry["customType"] == CLOSED_ENTRY);
         let note = match attempts.peek()?["stopReason"].as_str()? {
+            "aborted" if closed => "Note from Typo, not written by the user: Typo was closed before the previous request finished. The user did not stop it. Do not continue it unless asked.".to_owned(),
             "aborted" => "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked.".to_owned(),
             "error" => {
                 let text = attempts
@@ -1661,12 +1677,17 @@ impl Session {
             .filter(|entry| entry["customType"] == crate::subagent::STOPPED_ENTRY)
             .flat_map(|entry| entry["data"]["records"].members())
             .map(|agent| {
-                let task: String = agent["task"].as_str().unwrap_or_default().chars().take(200).collect();
-                format!("- {}: {task}", agent["id"].as_str().unwrap_or_default())
+                let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
+                let said = if agent["status"] == "completed" {
+                    format!(" It had finished and answered: {}", short(&agent["finalOutput"], 2000))
+                } else {
+                    " It was stopped and did not finish.".into()
+                };
+                format!("- {}: {}\n {said}", agent["id"].as_str().unwrap_or_default(), short(&agent["task"], 200))
             })
             .collect();
         (!lines.is_empty()).then(|| {
-            let content = format!("Note from Typo, not written by the user: Typo was closed while these agents were working. They were stopped and did not finish:\n{}", lines.join("\n"));
+            let content = format!("Note from Typo, not written by the user: Typo was closed while these agents were working:\n{}", lines.join("\n"));
             object! {customType:"agents-stopped-note",display:false,content:content}
         })
     }
@@ -2589,6 +2610,10 @@ mod discovery_tests {
         session.record(&object! {role:"user",content:"another"}).unwrap();
         session.record(&reply("aborted", "")).unwrap();
         assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("user stopped"));
+        assert!(session.stopped_since(0) && !session.stopped_since(crate::hot_reload::now_ms() + 60_000));
+        // Closing the terminal is not the user stopping it.
+        session.append_custom(CLOSED_ENTRY, Value::Null).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("The user did not stop it"));
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -33,9 +33,15 @@ pub(crate) fn process_signal() -> i32 {
         0
     }
 }
+static SIGNALLED_AT: std::sync::OnceLock<(std::time::Instant, u64)> = std::sync::OnceLock::new();
+/// When the terminal was closed (or Typo was told to end), as an instant and in Unix ms.
+pub(crate) fn signalled_at() -> Option<(std::time::Instant, u64)> {
+    SIGNALLED_AT.get().copied()
+}
 /// Record the first termination signal; returns true only for that signal.
 #[cfg(unix)]
 pub(crate) fn set_process_signal(signal: i32) -> bool {
+    let _ = SIGNALLED_AT.set((std::time::Instant::now(), crate::hot_reload::now_ms()));
     PROCESS_SIGNAL
         .compare_exchange(
             0,

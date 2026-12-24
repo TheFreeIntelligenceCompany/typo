@@ -7101,6 +7101,13 @@ impl Agent {
                 PolicyAction::AllowNormal => {}
             }
         }
+        // Refused before anyone is asked to allow it.
+        if tool_name == "subagent"
+            && let Some(folder) = arguments["cwd"].as_str().filter(|s| !s.trim().is_empty())
+            && let Err(error) = self.subagents.child_cwd(folder)
+        {
+            return Ok(Some(error.to_string()));
+        }
         // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
         let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
             .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
@@ -7620,7 +7627,15 @@ impl Agent {
     }
     /// Typo is closing: note in the session which agents it cuts off.
     pub(crate) fn note_agents_stopped_by_close(&mut self) {
-        if let Some(entry) = self.subagents.stopped_at_close()
+        let closed = crate::terminal::signalled_at();
+        if let Some((_, ms)) = closed
+            && let Some(session) = self.session.as_mut()
+            && session.stopped_since(ms)
+            && let Err(error) = session.append_custom(crate::session::CLOSED_ENTRY, Value::Null)
+        {
+            eprintln!("Could not save that closing Typo ended the reply: {error}");
+        }
+        if let Some(entry) = self.subagents.stopped_at_close(closed.map(|(at, _)| at))
             && let Some(session) = self.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {

@@ -5,7 +5,9 @@
 - **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
 - **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**
-- **After a resume, the model is told which agents stopped when Typo closed,** with your next message.
+- **After a resume, the model is told which agents stopped when Typo closed,** with your next message, and the answers of those that had finished. A reply that closing ended is no longer called stopped by you.
+- **While planning, Typo asks before writing a file like `EXPLANATION.md`.** Only a `.md` or `.txt` file with the word "plan" in its name counts as the plan itself.
+- **Agents that may not work in the folder asked for are refused before you are asked to allow them.**
 - **Images sent over ACP (`session/prompt`) reach the model,** also as embedded resources, and `session/load` shows them again. Before, every prompt with an image failed.
 - **Two MCP servers whose names differ only by `-` and `_` can no longer take each other's place.** `typo acp` refuses the second, and `typo mcp add` refuses the name.
 - **`typo acp` tells the editor about an inline MCP server it refused or could not connect,** and a slow one no longer holds up `session/new`.

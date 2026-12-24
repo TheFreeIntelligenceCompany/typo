@@ -100,7 +100,10 @@ pub(crate) fn starts_build(tool: &str, arguments: &json::JsonValue) -> bool {
         && !arguments["path"].as_str().is_some_and(|path| {
             let path = Path::new(path);
             path.extension().is_some_and(|x| x == "md" || x == "txt")
-                && path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("plan"))
+                // The word itself: EXPLANATION.md and airplane.txt are the user's files.
+                && path.file_stem().is_some_and(|name| {
+                    name.to_string_lossy().split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("plan"))
+                })
         })
 }
 
@@ -381,7 +384,12 @@ mod typed_plan_tests {
         start["id"] = "p1".into();
         assert_eq!(early(&[&start, &change, &edit]).as_deref(), Some("p1"));
         assert!(super::starts_build("write", &json::object! {path: "/x/planner/src/plan.rs"}));
-        assert!(!super::starts_build("write", &json::object! {path: "docs/PLAN.md"}));
+        for (path, builds) in [
+            ("docs/PLAN.md", false), ("my-plan.md", false), ("plan_v2.txt", false),
+            ("EXPLANATION.md", true), ("airplane.txt", true), ("planets.md", true), ("plan/notes.md", true),
+        ] {
+            assert_eq!(super::starts_build("write", &json::object! {path: path}), builds, "{path}");
+        }
         assert_eq!(early(&[&start, &user("build it"), &edit]), None);
         // One yes covers the build until /tree goes back to before it.
         let yes = (json::JsonValue::from("p1"), json::JsonValue::from("e2"));

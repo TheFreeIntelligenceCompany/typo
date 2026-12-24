@@ -9,6 +9,7 @@ Topics:
 - `mcp`: add MCP servers (stdio or HTTP) and control how their tools are shown
 - `skills`: write or install skills, prompt templates and agents
 - `extensions`: add tools, slash commands and checks on tool calls in JavaScript or TypeScript
+- `extensions-reference`: every extension method, event and `ctx` member, with recipes
 - `secrets`: store tokens and passwords safely (read this before asking for one)
 - `subagents`: run work in parallel and the limits
 - `hooks`: run your own commands before and after tools, on prompts, and when the agent stops

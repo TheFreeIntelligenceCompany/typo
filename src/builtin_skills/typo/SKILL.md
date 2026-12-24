@@ -7,7 +7,7 @@ description: How to use, configure and improve Typo itself. Load this when asked
 
 Typo's own documentation is a set of short topic files in the `guide/` folder beside this file. They always match the running version, so read them with the read tool instead of relying on memory:
 
-- `guide/settings.md`, `models.md`, `tools.md`, `mcp.md`, `skills.md`, `secrets.md`, `subagents.md`, `hooks.md`, `extensions.md`, `schedule.md`, `statusline.md`, `permissions.md`, `automation.md`, and `index.md` for the layout of the agent folder.
+- `guide/settings.md`, `models.md`, `tools.md`, `mcp.md`, `skills.md`, `secrets.md`, `subagents.md`, `hooks.md`, `extensions.md`, `extensions-reference.md`, `schedule.md`, `statusline.md`, `permissions.md`, `automation.md`, and `index.md` for the layout of the agent folder.
 - `typo guide <topic>` prints the same text, but the `typo` on the PATH may be an older version, so prefer the files.
 - `typo --help` lists every flag.
 

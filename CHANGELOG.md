@@ -4,7 +4,7 @@
 
 - New `typo extension new NAME` writes a working starter extension with a tool, a slash command and a tool-call check.
 - New `typo extension list` and `typo extension check` show what each extension registers, or why it fails to load. `/extensions` shows the same for a running session.
-- Extensions are now documented in docs/EXTENSIONS.md and `typo guide extensions`, with examples in examples/extensions/.
+- Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 
 ## 0.1.30
 

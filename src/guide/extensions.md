@@ -13,6 +13,8 @@ typo extension new NAME --project  # .pi/extensions/NAME/index.ts (trusted proje
 typo extension check NAME          # exit 1 and the error if it does not load
 ```
 
+Try a command without a model with `typo --offline -p "/my-command"` (add `--approve` for a project extension; print what it finds with `console.log` when `ctx.hasUI` is false). Try a tool by asking for it: `typo -p "Use my_tool on README.md"`.
+
 Then the user runs `/reload`, or starts Typo. `typo extension list` shows every extension and `/extensions` what the session loaded.
 
 ## The shape
@@ -59,4 +61,4 @@ export default function (pi) {
 - An extension runs with the user's rights. Permissions do not limit what its own code does.
 - Subagents run without extensions.
 
-The full reference, with every method, event and recipe, is `docs/EXTENSIONS.md` in the Typo repository: https://github.com/TheFreeIntelligenceCompany/typo/blob/main/docs/EXTENSIONS.md
+Every method, event and `ctx` member, with recipes: `typo guide extensions-reference`.

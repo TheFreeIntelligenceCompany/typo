@@ -10781,7 +10781,9 @@ printf 'data: [DONE]\n\n'
         }
         fs::write(fixture.0.join("calls"), "").unwrap();
         let out = fixture.command().output().unwrap();
-        assert!(settled(&out));
+        assert_eq!(out.status.code(), Some(i32::from(!complete)));
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said.contains("reached its output limit before it answered"), !complete, "{said}");
         assert_eq!(fs::read_to_string(fixture.0.join("calls")).unwrap().lines().count(), 2);
         let end = last_agent_end(out.stdout);
         let messages = &end["messages"];

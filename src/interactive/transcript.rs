@@ -250,6 +250,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
     let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
+        "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
         "length" => Some("Response was truncated before completion.".into()),
         "aborted" => Some(printable(
             detail

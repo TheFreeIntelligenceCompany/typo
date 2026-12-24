@@ -670,6 +670,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                         .unwrap_or_else(|| format!("Request {reason}"))
                         .into());
                 }
+                if message["stopReason"] == "length" && !answered(message) {
+                    return Err(OUTPUT_LIMIT.into());
+                }
                 for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
@@ -822,6 +825,13 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
             }
         }
     }
+}
+
+/// Said when a reply used its whole output limit and holds no answer.
+pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
+
+pub(crate) fn answered(message: &JsonValue) -> bool {
+    message["content"].members().any(|b| b["type"] == "text" && b["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
 }
 
 /// Source-order index of a diagnostic collected while parsing arguments.

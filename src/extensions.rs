@@ -2992,7 +2992,15 @@ impl Extensions {
         for name in &args.flag_order {
             let value = match types.get(name.as_str()) {
                 None => {
-                    unknown.push(format!("--{name}"));
+                    // `--model=x` reads as an extension's flag, as in Pi.
+                    let flag = format!("--{name}");
+                    if crate::takes_a_value(&flag)
+                        && args.raw_args.iter().any(|a| a.starts_with(&format!("{flag}=")))
+                    {
+                        errors.push(format!("Error: write {flag} followed by a space and the value, not {flag}=value"));
+                    } else {
+                        unknown.push(flag);
+                    }
                     continue;
                 }
                 Some(&"boolean") => true.into(),

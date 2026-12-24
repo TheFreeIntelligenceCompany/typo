@@ -170,25 +170,32 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         return Ok(());
     };
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(cfg, BufReader::new(io::stdin()), stdout)
+    serve_stdio(cfg, BufReader::new(io::stdin()), stdout, true)
 }
 
 pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     cfg: ServeConfig,
     reader: R,
     writer: Box<dyn Write + Send>,
+    handle_signals: bool,
 ) -> Result<(), Error> {
     let out = Arc::new(Mutex::new(writer));
     let mut state = McpServerState::new(cfg)?;
     let in_flight = InFlight::default();
     let (queue, requests) = mpsc::channel();
     let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
+    #[cfg(unix)]
+    if handle_signals {
+        stop_on_signals(in_flight.clone(), queue.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = handle_signals;
     // Tool calls block this thread, so stdin is read on its own: cancellations
     // and pings have to get through while a call runs.
     std::thread::Builder::new()
         .name("typo-mcp-stdin".into())
         .spawn(move || read_requests(reader, &reader_out, &reader_in_flight, queue))?;
-    for request in requests {
+    while let Ok(Some(request)) = requests.recv() {
         let (req, cancel): (Value, Cancellation) = request?;
         if cancel.aborted() {
             continue;
@@ -204,14 +211,46 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
         }
     }
     state.shutdown();
+    let signal = crate::terminal::process_signal();
+    if signal != 0 {
+        crate::background_shells::manager().stop_all_reporting();
+        std::process::exit(128 + signal);
+    }
     Ok(())
 }
+
+/// SIGINT, SIGTERM and SIGHUP cancel the running call, which stops its command, and end
+/// the server. A second one exits at once.
+#[cfg(unix)]
+fn stop_on_signals(in_flight: InFlight, queue: mpsc::Sender<Queued>) -> Result<(), Error> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    std::thread::Builder::new()
+        .name("typo-mcp-signals".into())
+        .spawn(move || {
+            for signal in signals.forever() {
+                if !crate::terminal::set_process_signal(signal) {
+                    crate::proc::kill_running();
+                    crate::background_shells::manager().stop_all_reporting();
+                    std::process::exit(128 + signal);
+                }
+                for cancel in in_flight.lock().unwrap().values() {
+                    cancel.abort();
+                }
+                let _ = queue.send(None);
+            }
+        })?;
+    Ok(())
+}
+
+/// A request for the serving thread, or `None` when there are no more.
+type Queued = Option<Result<(Value, Cancellation), io::Error>>;
 
 fn read_requests<R: BufRead>(
     mut reader: R,
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     in_flight: &InFlight,
-    queue: mpsc::Sender<Result<(Value, Cancellation), io::Error>>,
+    queue: mpsc::Sender<Queued>,
 ) {
     let mut line = String::new();
     loop {
@@ -219,7 +258,7 @@ fn read_requests<R: BufRead>(
             Ok(false) => break,
             Ok(true) => {}
             Err(error) => {
-                let _ = queue.send(Err(error));
+                let _ = queue.send(Some(Err(error)));
                 break;
             }
         }
@@ -256,11 +295,12 @@ fn read_requests<R: BufRead>(
                 .unwrap()
                 .insert(req["id"].dump(), cancel.clone());
         }
-        if queue.send(Ok((req, cancel))).is_err() {
+        if queue.send(Some(Ok((req, cancel)))).is_err() {
             return;
         }
     }
-    drop(queue);
+    // The signal thread holds a sender too, so the end is said, not left to the last drop.
+    let _ = queue.send(None);
     std::thread::sleep(EOF_GRACE);
     for cancel in in_flight.lock().unwrap().values() {
         cancel.abort();
@@ -1252,7 +1292,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"prompts/get\",\"params\":{\"name\":\"typo_goal\",\"arguments\":{\"objective\":\"Ship MCP\"}}}\n"
         );
         let buf = Arc::new(Mutex::new(Vec::new()));
-        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone()))).unwrap();
+        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone())), false).unwrap();
 
         let raw = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         let frames: Vec<Value> = raw.lines().map(|l| json::parse(l).unwrap()).collect();

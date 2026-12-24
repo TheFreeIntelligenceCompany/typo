@@ -87,10 +87,11 @@ with tempfile.TemporaryDirectory() as tmp:
         res=run(*mode,"--session",str(gone),"--name","do not write","hello")
         assert res.returncode!=0 and b"Stored session working directory does not exist" in res.stderr and not res.stdout,(res.stdout,res.stderr)
         assert gone.read_bytes()==original
-    res=run("-p","--session","exist","hello",input=b"n\n")
-    assert res.returncode==0 and b"Aborted." in res.stdout,res.stderr
-    prior=saved.read_bytes()
+    # Unlike Pi, piped input is never read as the answer to "Fork this session?".
     res=run("-p","--session","exist","hello",input=b"yes\n")
+    assert res.returncode!=0 and b"--fork exist" in res.stderr and not res.stdout,(res.stdout,res.stderr)
+    prior=saved.read_bytes()
+    res=run("-p","--fork","exist","hello")
     assert res.returncode==0 and b"fixture answer" in res.stdout,res.stderr
     assert saved.read_bytes()==prior
     forks=[p for p in saves.glob("*.jsonl") if p not in (saved,gone,normalized)]
@@ -107,14 +108,15 @@ with tempfile.TemporaryDirectory() as tmp:
     for prefix, cwd in [("local-rank", launch), ("remote-rank", target)]:
         older = ranked_history(prefix + "-old", cwd, 100, 200)
         newer = ranked_history(prefix + "-new", cwd, 200, 100)
-        result = run("-p", "--session", prefix, "hello", input=b"yes\n")
+        flag = "--session" if cwd == launch else "--fork"
+        result = run("-p", flag, prefix, "hello")
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert "history for " + prefix + "-new" in str(request()), request()
         older.unlink()
         newer.unlink()
         exact = ranked_history(prefix, cwd, 100, 100)
         newer = ranked_history(prefix + "-new", cwd, 200, 200)
-        result = run("-p", "--session", prefix, "hello", input=b"yes\n")
+        result = run("-p", flag, prefix, "hello")
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert any(message["content"] == "history for " + prefix for message in request())
         exact.unlink()

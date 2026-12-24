@@ -381,6 +381,11 @@ fn discover(
     Ok(best.map(|(_, _, p)| p))
 }
 
+/// A file error with the path it happened at; the kind stays, for callers that test it.
+fn at(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// Upgrade historical Pi transcripts before projecting their active branch.
 fn migrate(raw: &[u8]) -> Result<Option<String>, Error> {
     let mut entries_in = raw.split(|b| *b == b'\n').filter_map(parse_entry);
@@ -1325,7 +1330,7 @@ impl Session {
         )
     }
     pub(crate) fn load(path: PathBuf) -> Result<Self, Error> {
-        let raw = fs::read(&path)?;
+        let raw = fs::read(&path).map_err(|error| at(&path, error))?;
         if raw.is_empty() {
             // An explicitly selected empty file already exists, so initialize it under its lock.
             let mut file = OpenOptions::new().write(true).open(&path)?;
@@ -1578,7 +1583,7 @@ impl Session {
     }
     fn flush(&mut self) -> Result<(), Error> {
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?
+            fs::create_dir_all(parent).map_err(|error| at(parent, error))?
         }
         let mut options = OpenOptions::new();
         // Windows cannot lock an append-only handle. Seek while holding the
@@ -1607,7 +1612,7 @@ impl Session {
                 self.pending.clear();
                 return Ok(());
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(at(&self.path, error).into()),
         };
         file.lock()?;
         if file.seek(SeekFrom::End(0))? != self.size {

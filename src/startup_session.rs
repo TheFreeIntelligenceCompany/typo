@@ -159,6 +159,13 @@ fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
             && args.fork.is_none()
         {
             use std::io::Write;
+            // A script's piped input is its prompt, never the answer. RPC keeps Pi's exchange.
+            if args.mode.as_deref() != Some("rpc") && !io::stdin().is_terminal() {
+                return Err(format!(
+                    "Session found in different project: {other}\nTypo cannot ask whether to fork it, because the input is not a terminal. To copy it into this folder, use --fork {query} instead of --session."
+                )
+                .into());
+            }
             println!("Session found in different project: {other}");
             eprint!("Fork this session into current directory? [y/N] ");
             io::stderr().flush()?;

@@ -494,6 +494,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return Ok(());
     }
+    if let Err(error) = std::env::current_dir() {
+        return Err(format!(
+            "The current folder no longer exists or cannot be read ({error}). Change to another folder and run typo again."
+        )
+        .into());
+    }
     if let Some(query) = &args.list_models {
         resources::initialize_auth_storage();
         let mut resources = resources::Resources::for_session(&std::env::current_dir()?, &args)?;
@@ -612,6 +618,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     if terminal::process_signal() == 0 {
         started?;
     }
+    agent.warn_unknown_tools(&args);
     let result = (|| {
         let mut last_assistant_failure: Option<String> = None;
         let mut prompt_result = |result: Result<(), Error>| match result {
@@ -699,6 +706,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         let signal = terminal::process_signal();
         if signal != 0 {
+            background_shells::manager().stop_all_reporting();
             std::process::exit(128 + signal);
         }
     }
@@ -707,6 +715,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
 
 /// Run the full `typo` CLI using the current process arguments.
 pub fn run_cli() -> ExitCode {
+    quiet_closed_pipes();
     // `std::env::args()` panics on non-UTF-8 arguments; convert explicitly so
     // a bad byte reports an error instead of exiting 101.
     match utf8_arguments(std::env::args_os().skip(1)) {
@@ -716,6 +725,25 @@ pub fn run_cli() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `println!` panics when the reader has gone (`typo cron list | head -1`). That ends the
+/// program quietly with success, as `--list-models` does; every other panic is unchanged.
+fn quiet_closed_pipes() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // ponytail: matches the standard library's message and the Unix "Broken pipe" text;
+        // another platform's wording keeps the ordinary panic.
+        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
+            text.starts_with("failed printing to std") && text.contains("Broken pipe")
+        });
+        if !closed {
+            report(info);
+        } else if std::thread::current().name() == Some("main") {
+            background_shells::manager().stop_all();
+            std::process::exit(0);
+        }
+    }));
 }
 
 /// The arguments as strings, or an error naming the first bad one by position only: echoing it
@@ -814,6 +842,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
+    // Background commands have their own process groups: whatever started them, they
+    // end with this process.
+    background_shells::manager().stop_all_reporting();
     match result {
         Ok(code) => code,
         Err(e) => {
@@ -1037,6 +1068,17 @@ const REQUIRED_VALUE_FLAGS: &[&str] = &[
     "--tools",
     "-t",
 ];
+
+/// Is `flag` one of Typo's own that takes the next argument as its value?
+pub(crate) fn takes_a_value(flag: &str) -> bool {
+    REQUIRED_VALUE_FLAGS.contains(&flag)
+        || [
+            "--agent", "--hot-reload-policy", "--max-subagent-depth", "--mode", "--name",
+            "--permission-mode", "--reload-handoff", "--service-tier", "--spend-limit",
+            "--tui-mode", "--use-theme",
+        ]
+        .contains(&flag)
+}
 
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {

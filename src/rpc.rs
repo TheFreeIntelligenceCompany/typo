@@ -2362,19 +2362,23 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
     s.session_hook(object! {"type":"session_start",reason:"startup"})?;
     s.discover_resources("startup")?;
     s.startup_active = false;
+    if let Some(agent) = &s.agent {
+        agent.warn_unknown_tools(&s.args);
+    }
     #[cfg(unix)]
     let signals = {
         use signal_hook::{
-            consts::{SIGHUP, SIGTERM},
+            consts::{SIGHUP, SIGINT, SIGTERM},
             iterator::Signals,
         };
         use std::sync::atomic::Ordering;
-        let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+        let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT])?;
         let handle = signals.handle();
         let sender = s.sender.clone();
         thread::spawn(move || {
             for signal in signals.forever() {
                 if output::EXIT_SIGNAL.swap(signal, Ordering::SeqCst) != 0 {
+                    crate::background_shells::manager().stop_all_reporting();
                     std::process::exit(128 + signal);
                 }
                 if sender.send(Input::Eof).is_err() {
@@ -3095,6 +3099,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
             }
             signals.close();
             drop(stdout_flags);
+            crate::background_shells::manager().stop_all_reporting();
             std::process::exit(128 + signal);
         }
         signals.close();

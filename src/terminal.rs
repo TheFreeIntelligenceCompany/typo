@@ -83,6 +83,7 @@ pub(crate) fn install_signal_handler(
                 // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
                 // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
                 crate::proc::kill_running();
+                crate::background_shells::manager().stop_all_reporting();
                 std::process::exit(130);
             }
         }

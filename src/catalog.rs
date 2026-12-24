@@ -626,7 +626,9 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
         return false;
     }
     let has_key = if kind == crate::connection::StoredKind::ApiKey {
-        if auth.has_key("key") && !auth["key"].is_string() {
+        // A key of only spaces is what would be sent, whatever the environment holds.
+        let blank = auth["key"].as_str().is_some_and(|s| !s.is_empty() && s.trim().is_empty());
+        if blank || auth.has_key("key") && !auth["key"].is_string() {
             false
         } else {
             auth["key"]

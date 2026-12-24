@@ -1682,6 +1682,37 @@ impl Agent {
         Ok(())
     }
 
+    /// Says on stderr which `--tools` and `--exclude-tools` names match no tool: a script
+    /// would otherwise believe it had switched a tool off.
+    pub(crate) fn warn_unknown_tools(&self, args: &Args) {
+        use std::io::Write as _;
+        // Tools that may not be declared in this run, but exist.
+        let known = |name: &str| {
+            tools::NAMES.contains(&name)
+                || crate::subagent::SUBAGENT_TOOL_NAMES.contains(&name)
+                || crate::workflows::TOOL_NAMES.contains(&name)
+                || crate::deferred_tools::DEFERRED.contains(&name)
+                || crate::freepi::tools::TOOL_NAMES.contains(&name)
+                || [
+                    "codemode", "tool_search", "todo", "git_inspect",
+                    crate::deferred_tools::NAME,
+                    crate::background_shells::TOOL_NAME,
+                    crate::skills::SEARCH_TOOL_NAME,
+                ]
+                .contains(&name)
+                // An MCP server's tools arrive when it connects.
+                || name.starts_with("mcp__")
+                || self.extensions.registered.contains(name)
+                || self.definitions.members().any(|d| d["function"]["name"] == name)
+        };
+        for (flag, names) in [("--tools", &args.tools), ("--exclude-tools", &args.exclude_tools)] {
+            let unknown: Vec<_> = names.iter().map(String::as_str).filter(|n| !known(n)).collect();
+            if !unknown.is_empty() {
+                let _ = writeln!(std::io::stderr(), "Warning: {flag} names no tool: {}", unknown.join(", "));
+            }
+        }
+    }
+
     pub fn set_interactive_prompt_available(&mut self, available: bool) {
         crate::freepi::set_interactive(available);
         self.interactive_prompt_available = available;

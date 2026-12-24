@@ -1,4 +1,8 @@
 //! Explicit, reversible snapshots of non-ignored project files between turns.
+//!
+//! A Git project keeps them in its own repository. A folder no Git project holds
+//! gets a private bare repository under the agent directory; nothing is added to
+//! the folder itself.
 
 use crate::Error;
 use std::{
@@ -8,7 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        LazyLock, Mutex,
+        LazyLock, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -28,6 +32,12 @@ const RESTORE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 const COUNT_BUDGET: Duration = Duration::from_secs(1);
 const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+/// How long a private repository keeps a checkpoint, or itself when unused.
+const PRIVATE_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Generated folders that a private repository does not save.
+const HEAVY: &[&str] = &["node_modules", "target", ".venv", "venv", "__pycache__", ".cache", ".next", "dist"];
+/// Folders that use a private repository, set by `repo_root`, read by `run_git_limited`.
+static PRIVATE: LazyLock<Mutex<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Debug)]
 pub(crate) struct Checkpoint {
@@ -51,7 +61,9 @@ pub(crate) struct RestorePreview {
 pub(crate) struct RestoreResult {
     pub restored: Checkpoint,
     pub pre_undo_ref: String,
-    pub removed_files: usize,
+    /// Paths put back and paths removed.
+    pub written: Vec<String>,
+    pub removed: Vec<String>,
 }
 
 pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<Checkpoint>, Error> {
@@ -65,6 +77,9 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         return Err("Checkpoint sequence already exists.".into());
     }
     let existing = list(&root, &session)?;
+    if existing.is_empty() && private_dir(&root).is_some() {
+        expire_private(&root);
+    }
     let key = (root.clone(), session.clone());
     let remember = |blocked: Blocked| {
         if let Ok(mut all) = BLOCKED.lock() {
@@ -335,10 +350,19 @@ pub(crate) fn preview(
         }
         said
     };
+    // Said with the rest, but no reason on its own to ask anything.
+    let mut not_covered = plan.not_covered.clone();
+    if private_dir(&root).is_some() {
+        let heavy = |path: &&String| {
+            path.strip_suffix('/')
+                .is_some_and(|dir| HEAVY.contains(&dir.rsplit('/').next().unwrap_or(dir)))
+        };
+        not_covered.extend(current.record.kept.iter().filter(heavy).cloned());
+    }
     let summary = [
         ("Restore", plan.writes.keys().collect::<Vec<_>>()),
         ("Remove", plan.removals.iter().collect()),
-        ("Not covered by undo, left as they are", plan.not_covered.iter().collect()),
+        ("Not covered by undo, left as they are", not_covered.iter().collect()),
     ]
     .into_iter()
     .filter(|(_, names)| !names.is_empty())
@@ -480,7 +504,7 @@ pub(crate) fn restore(
         .filter_map(|path| Some((path.clone(), file_mode(&root.join(path))?)))
         .collect();
     let mut touched = Vec::new();
-    let removed_files = match apply(&root, &plan, &mut touched) {
+    let removed = match apply(&root, &plan, &mut touched) {
         Ok(removed) => removed,
         Err(error) => {
             return Err(match roll_back(&root, &plan.expected, &modes, &touched) {
@@ -498,19 +522,20 @@ pub(crate) fn restore(
     Ok(RestoreResult {
         restored: checkpoint,
         pre_undo_ref: pre_ref,
-        removed_files,
+        written: plan.writes.into_keys().collect(),
+        removed,
     })
 }
 
-fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<usize, Error> {
-    let mut removed = 0;
+fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<Vec<String>, Error> {
+    let mut removed = Vec::new();
     for path in &plan.removals {
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
         verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
         if remove_regular_file(root, Path::new(path))? {
             touched.push(path.clone());
-            removed += 1;
+            removed.push(path.clone());
             remove_empty_parents(root, path);
         }
     }
@@ -588,9 +613,75 @@ struct TreeFile {
     executable: bool,
 }
 
+/// The folder holding a `.git`, at or above `cwd`.
+fn git_project(cwd: &Path) -> Option<&Path> {
+    cwd.ancestors().find(|dir| dir.join(".git").exists())
+}
+
+/// Why no checkpoint can be made in this folder, in words for the user.
+pub(crate) fn unavailable(cwd: &Path) -> Option<String> {
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
+    match git_project(&cwd) {
+        Some(project) if project != cwd => {
+            return Some("Undo needs Typo started in the top folder of this Git project.".into());
+        }
+        Some(_) => {}
+        None => {
+            let home = crate::path_input::home_dir().and_then(|home| home.canonicalize().ok());
+            if home.is_some_and(|home| home.starts_with(&cwd)) {
+                return Some("Undo is not available in your home folder or above it. Start Typo in a project folder.".into());
+            }
+        }
+    }
+    static GIT: OnceLock<bool> = OnceLock::new();
+    let installed = *GIT.get_or_init(|| {
+        // Without Apple's developer tools, starting the built-in `git` opens their
+        // install window. `xcode-select -p` only answers.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path).map(|dir| dir.join("git")).find(|git| git.is_file())
+        }).is_some_and(|git| git == Path::new("/usr/bin/git"))
+            && !Command::new("/usr/bin/xcode-select").arg("-p")
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .status().is_ok_and(|status| status.success())
+        {
+            return false;
+        }
+        Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    (!installed).then(|| "Undo needs Git, which is not installed. Install Git, then start Typo again.".into())
+}
+
+/// Whether this folder's checkpoints live in a private repository.
+pub(crate) fn outside_git(cwd: &Path) -> bool {
+    cwd.canonicalize().is_ok_and(|cwd| git_project(&cwd).is_none())
+}
+
+fn private_dir(root: &Path) -> Option<PathBuf> {
+    PRIVATE.lock().ok()?.get(root).cloned()
+}
+
 fn repo_root(cwd: &Path) -> Result<PathBuf, Error> {
+    let cwd = cwd.canonicalize()?;
+    if git_project(&cwd).is_none() {
+        if let Some(reason) = unavailable(&cwd) {
+            return Err(reason.into());
+        }
+        open_private(&cwd)?;
+        return Ok(cwd);
+    }
+    // The user ran `git init` here since: the project's own repository takes over.
+    if let Ok(mut private) = PRIVATE.lock() {
+        private.remove(&cwd);
+    }
     let output = run_git(
-        cwd,
+        &cwd,
         &["rev-parse".into(), "--show-toplevel".into()],
         &[],
         None,
@@ -604,6 +695,98 @@ fn repo_root(cwd: &Path) -> Result<PathBuf, Error> {
         return Err("Git worktree is unavailable.".into());
     }
     Ok(root)
+}
+
+fn private_base() -> Result<PathBuf, Error> {
+    // Unit tests leave the developer's own agent folder alone.
+    #[cfg(test)]
+    let agent = std::env::temp_dir().join(format!("typo-agent-{}", std::process::id()));
+    #[cfg(not(test))]
+    let agent = crate::resources::agent_dir()?;
+    Ok(agent.join("checkpoints"))
+}
+
+/// Create or reopen the private repository of `root`, a canonical folder.
+fn open_private(root: &Path) -> Result<(), Error> {
+    use sha2::{Digest, Sha256};
+    let base = private_base()?;
+    let name = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    let dir = base.join(name);
+    if !dir.join("HEAD").exists() {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        remove_unused_private(&base, &dir);
+        let args = ["init", "-q", "--bare", "--shared=0600", "--template="].map(str::to_owned);
+        let mut args = args.to_vec();
+        args.push(dir.to_string_lossy().into_owned());
+        run_git(root, &args, &[], None, Duration::from_secs(5))?;
+    }
+    let mut exclude: String = HEAVY.iter().map(|name| format!("{name}/\n")).collect();
+    // Typo's own folder, kept inside this one, must not be saved into itself, and
+    // undo must not rewind a conversation.
+    if let Some(agent) = base.parent().and_then(|dir| dir.canonicalize().ok())
+        && let Ok(inside) = agent.strip_prefix(root)
+    {
+        if inside.as_os_str().is_empty() {
+            exclude.push_str("/checkpoints/\n/sessions/\n");
+        } else {
+            exclude.push_str(&format!("/{}/\n", inside.display()));
+        }
+    }
+    let info = dir.join("info");
+    fs::create_dir_all(&info)?;
+    fs::write(info.join("exclude"), exclude)?;
+    // Its time says when the folder was last used.
+    fs::write(dir.join("folder"), root.as_os_str().as_encoded_bytes())?;
+    #[cfg(unix)]
+    for (path, mode) in [(info.clone(), 0o700), (info.join("exclude"), 0o600), (dir.join("folder"), 0o600)] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    if let Ok(mut private) = PRIVATE.lock() {
+        private.insert(root.to_owned(), dir);
+    }
+    Ok(())
+}
+
+/// Delete private repositories of folders not used for a month. Only a directory
+/// this module named and marked is removed.
+fn remove_unused_private(base: &Path, keep: &Path) {
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let ours = entry.file_name().to_str().is_some_and(valid_oid);
+        let unused = fs::metadata(path.join("folder"))
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|used| used.elapsed().is_ok_and(|age| age > PRIVATE_KEEP));
+        if ours && unused && path != keep {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Drop month-old checkpoints of every session and the objects only they held.
+/// Failing only leaves them for the next session.
+fn expire_private(root: &Path) {
+    let args = ["for-each-ref", "--format=%(refname) %(objectname) %(committerdate:unix)", PREFIX].map(str::to_owned);
+    let Ok(output) = run_git(root, &args, &[], None, Duration::from_secs(2)) else {
+        return;
+    };
+    let oldest = now() - PRIVATE_KEEP.as_secs() as i64;
+    for line in String::from_utf8_lossy(&output).lines() {
+        if let [reference, oid, time] = line.split(' ').collect::<Vec<_>>()[..]
+            && time.parse::<i64>().is_ok_and(|time| time < oldest)
+        {
+            delete_ref(root, reference, oid);
+        }
+    }
+    let prune = ["prune", "--expire=1.day.ago"].map(str::to_owned);
+    let _ = run_git(root, &prune, &[], None, Duration::from_secs(2));
 }
 
 fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
@@ -1576,6 +1759,14 @@ fn run_git_limited(
             "core.hooksPath=/dev/null"
         },
     ]);
+    if let Some(dir) = private_dir(root) {
+        let none = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        command.arg("--git-dir").arg(dir).arg("--work-tree").arg(root);
+        // Git reads the user's ignore and attribute files even without their config.
+        for key in ["core.excludesFile", "core.attributesFile"] {
+            command.arg("-c").arg(format!("{key}={none}"));
+        }
+    }
     command
         .args(args)
         .current_dir(root)
@@ -2223,5 +2414,112 @@ mod tests {
         fs::remove_file(root.join("a")).unwrap();
         assert!(!second.still_holds(&root));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn plain_folder() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "typo-plain-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        path.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn a_folder_without_git_is_saved_privately_and_restored() {
+        let root = plain_folder();
+        fs::write(root.join("one.txt"), "one\n").unwrap();
+        fs::write(root.join(".env"), "KEY=before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("one.txt"), "two\n").unwrap();
+        fs::write(root.join("added.txt"), "new\n").unwrap();
+        fs::write(root.join(".env"), "KEY=after\n").unwrap();
+        let said = preview(&root, "s", 1).unwrap().unwrap().summary;
+        assert!(said.contains("Not covered by undo, left as they are: .env"), "{said}");
+        let (_, result) = undo_to(&root, "s", 1).unwrap();
+        assert_eq!(result.written, ["one.txt"]);
+        assert_eq!(result.removed, ["added.txt"]);
+        assert_eq!(read(&root, "one.txt"), "one\n");
+        assert_eq!(read(&root, ".env"), "KEY=after\n");
+        assert!(!root.join("added.txt").exists());
+        undo_to(&root, "s", BEFORE_LAST_UNDO).unwrap();
+        assert_eq!(read(&root, "one.txt"), "two\n");
+        assert_eq!(read(&root, "added.txt"), "new\n");
+        assert!(!root.join(".git").exists());
+        let store = private_dir(&root).unwrap();
+        #[cfg(unix)]
+        {
+            assert_eq!(file_mode(&store), Some(0o700));
+            let mut left = vec![store.parent().unwrap().to_owned()];
+            while let Some(path) = left.pop() {
+                assert_eq!(file_mode(&path).unwrap() & 0o077, 0, "{}", path.display());
+                if path.is_dir() {
+                    left.extend(fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+                }
+            }
+        }
+        // The secret never entered the store.
+        let all = git_text(&root, &["cat-file", "--batch-all-objects", "--batch"]).unwrap();
+        assert!(!all.contains("KEY=before") && !all.contains("KEY=after"), "{all}");
+        // A later `git init` takes over, and the private copies stay out of its way.
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
+        assert!(list(&root, "s").unwrap().is_empty());
+        assert!(private_dir(&root).is_none());
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::remove_dir_all(store).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_without_git_names_nested_projects_and_heavy_folders() {
+        let root = plain_folder();
+        for dir in ["sub", "node_modules"] {
+            fs::create_dir(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("x.txt"), "before\n").unwrap();
+        }
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(root.join("sub")).status().unwrap().success());
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        for name in ["a.txt", "sub/x.txt", "node_modules/x.txt"] {
+            fs::write(root.join(name), "after\n").unwrap();
+        }
+        let said = preview(&root, "s", 1).unwrap().unwrap().summary;
+        assert!(said.contains("left as they are: node_modules/, sub/"), "{said}");
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "a.txt"), "a\n");
+        assert_eq!(read(&root, "sub/x.txt"), "after\n");
+        assert_eq!(read(&root, "node_modules/x.txt"), "after\n");
+        fs::remove_dir_all(private_dir(&root).unwrap()).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn month_old_private_copies_are_dropped() {
+        let root = plain_folder();
+        fs::write(root.join("a"), "a").unwrap();
+        let first = capture(&root, "old", 1).unwrap().unwrap();
+        let env = [("GIT_COMMITTER_DATE", "@1000000000 +0000"), ("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"), ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let args = ["commit-tree", &first.tree_sha, "-m", "old"].map(str::to_owned);
+        let old = run_git(&root, &args, &env, None, Duration::from_secs(2)).unwrap();
+        update_ref(&root, &first.reference, String::from_utf8_lossy(&old).trim()).unwrap();
+        capture(&root, "new", 1).unwrap().unwrap();
+        assert!(list(&root, "old").unwrap().is_empty());
+        assert_eq!(list(&root, "new").unwrap().len(), 1);
+        fs::remove_dir_all(private_dir(&root).unwrap()).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_home_folder_is_never_saved() {
+        let home = crate::path_input::home_dir().unwrap();
+        for folder in [home.as_path(), Path::new("/")] {
+            if folder.ancestors().any(|dir| dir.join(".git").exists()) {
+                continue;
+            }
+            assert!(unavailable(folder).unwrap().contains("home folder"));
+            assert!(capture(folder, "s", 1).unwrap_err().to_string().contains("home folder"));
+        }
     }
 }

@@ -46,6 +46,7 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 ├── models-store.json      # Cached remote model catalogs
 ├── bin/                   # Managed or user-supplied binaries (e.g., rg, fd) on tool PATH
 ├── sessions/              # Per-project Pi v3 JSONL session transcripts
+├── checkpoints/           # Private /undo copies for folders that are not Git projects
 ├── prompts/               # Global slash-command prompt templates
 ├── skills/                # Global skill directories
 ├── themes/                # Custom terminal & HTML export themes

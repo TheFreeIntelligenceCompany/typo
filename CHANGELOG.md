@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/undo` works in a folder that is not a Git project.** Typo keeps private copies under its agent directory and adds nothing to your folder.
+- **After `/undo` the model is told which files changed,** so it reads them again.
 - **Web search with your own model:** once you sign in to Freepi with `/login`, models from any provider get `web_search` and `docs_lookup`. Only the query is sent to Freepi.
 - **A new install asks once how Typo should work:** `Ask me first` or `Run freely`. Existing installs keep their mode and are not asked.
 - **Starting Claude Code, Codex, OpenCode, Gemini or another ACP agent says in the question that it can edit files without asking you,** when your session asks before changes or has rules or hooks.
@@ -19,14 +21,14 @@
 - **Every denied call says `· denied` on its header,** a denied write included, live and after `/resume`.
 - **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`.**
 - **The footer says `tools run without asking` where it fits.**
-- **`/undo` in a folder without Git answers once,** and the first file change you are asked about there says `Undo is off here`.
+- **Where `/undo` cannot work, such as your home folder,** the first file change you are asked about there says why.
 - **An agent has one name everywhere:** the one given, as it was written, otherwise `Agent N`. A stopped agent's row ends `no answer`.
 - **A background shell is called `background command 1`** in the text you read; `/shells stop 1` works.
 - **`/resume` says `Names: all` and `Ctrl+N only named`.**
 - **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
 - **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
 - **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.
-- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not a Git project or not trusted. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
+- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not trusted or where undo is not available. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
 - **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
 - **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.
 - **After you deny a call, the model may make it again when you ask for it.** It used to read the denial as a lasting ban.

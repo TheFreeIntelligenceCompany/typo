@@ -2101,10 +2101,11 @@ fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
 /// Set once someone was told that `/undo` cannot work here.
 pub(crate) static UNDO_TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Said with the first file change asked about in a folder that no Git project holds.
-fn undo_is_off(tool_name: &str, cwd: &Path) -> Option<&'static str> {
-    (matches!(tool_name, "edit" | "write") && !cwd.ancestors().any(|dir| dir.join(".git").exists()))
-        .then_some("Undo is off here: this folder is not a Git project. !git init turns it on.")
+/// Said with the first file change asked about in a folder where `/undo` cannot work.
+fn undo_is_off(tool_name: &str, cwd: &Path) -> Option<String> {
+    matches!(tool_name, "edit" | "write")
+        .then(|| crate::freepi::checkpoints::unavailable(cwd))
+        .flatten()
 }
 
 fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
@@ -2353,7 +2354,7 @@ fn approval(
         if !message.is_empty() {
             message.push('\n');
         }
-        message.push_str(note);
+        message.push_str(&note);
     }
     let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
@@ -2469,10 +2470,9 @@ mod tests {
         // Not a file that can be read: today's words.
         let args = json::object! {path:".", content:"x"};
         assert_eq!(super::approval_question(&dir, "write", &args), "Allow write to .?");
-        assert!(super::undo_is_off("write", &dir).is_some());
-        assert_eq!(super::undo_is_off("bash", &dir), None);
-        std::fs::create_dir(dir.join(".git")).unwrap();
         assert_eq!(super::undo_is_off("write", &dir), None);
+        assert_eq!(super::undo_is_off("bash", std::path::Path::new("/")), None);
+        assert!(super::undo_is_off("write", std::path::Path::new("/")).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -6,6 +6,7 @@ use crate::freepi::{
     rooms::{self, CommandOrigin, Notice},
 };
 use crate::permissions::PermissionMode;
+use json::object;
 use crate::session_picker::{select_dialog, select_dialog_with_message};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -384,24 +385,26 @@ pub(super) fn shield_command(arg: &str) -> Result<String, Error> {
     .into())
 }
 
-/// Everything /undo still needs here, in one sentence, so no fix leads to a second refusal.
-fn undo_needs(git: bool, trusted: bool, writable: bool) -> Option<String> {
+/// Everything /undo still needs here, said at once, so no fix leads to a second refusal.
+/// `place` is what the folder itself lacks.
+fn undo_needs(place: Option<String>, trusted: bool, writable: bool) -> Option<String> {
     let needs: Vec<&str> = [
-        (git, "a Git project whose root is this folder (run !git init)"),
         (trusted, "your trust in this folder (run /trust)"),
         (writable, "write access (run /permissions)"),
     ]
     .into_iter()
     .filter_map(|(met, need)| (!met).then_some(need))
     .collect();
-    let (last, rest) = needs.split_last()?;
-    let list = if rest.is_empty() { (*last).to_owned() } else { format!("{} and {last}", rest.join(", ")) };
-    Some(format!("Undo needs {list}."))
+    let needs = (!needs.is_empty()).then(|| format!("Undo needs {}.", needs.join(" and ")));
+    match (place, needs) {
+        (Some(place), Some(needs)) => Some(format!("{place} {needs}")),
+        (place, needs) => place.or(needs),
+    }
 }
 
 fn missing_for_undo(agent: &Agent) -> Option<String> {
     undo_needs(
-        agent.settings.shell.cwd.join(".git").exists(),
+        checkpoints::unavailable(&agent.settings.shell.cwd),
         agent.prompt_resources.trusted,
         agent.permissions.mode != PermissionMode::ReadOnly,
     )
@@ -421,14 +424,19 @@ pub(super) fn tell_no_undo(agent: &Agent, fullscreen: bool) {
             })
         })
     };
-    // The approval's line covers only the missing Git project; trust and access are said here.
-    let only_git = agent.prompt_resources.trusted && agent.permissions.mode != PermissionMode::ReadOnly;
+    // The approval's line covers only the folder; trust and access are said here.
+    let allowed = agent.prompt_resources.trusted && agent.permissions.mode != PermissionMode::ReadOnly;
     if let Some(needs) = missing_for_undo(agent)
         && wrote()
-        && !(UNDO_TOLD.swap(true, std::sync::atomic::Ordering::SeqCst) && only_git)
+        && !(UNDO_TOLD.swap(true, std::sync::atomic::Ordering::SeqCst) && allowed)
         && !SAID.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
-        emit_notice(fullscreen, format!("/undo can't take these changes back. {needs} Only later changes are saved."));
+        let later = if checkpoints::unavailable(&agent.settings.shell.cwd).is_none() {
+            " Only later changes are saved."
+        } else {
+            ""
+        };
+        emit_notice(fullscreen, format!("/undo can't take these changes back. {needs}{later}"));
     }
 }
 
@@ -456,35 +464,52 @@ pub(super) fn capture(agent: &Agent, fullscreen: bool) {
         checkpoints::capture(cwd, session, seq)
     });
     // Say why once, not before every message, as in a project too large to save.
-    static REPORTED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    if let Err(e) = result
-        && let Ok(mut reported) = REPORTED.lock()
-        && *reported != e.to_string()
-    {
-        *reported = e.to_string();
-        emit_notice(
-            fullscreen,
-            format!(
-                "Checkpoint skipped. {}",
-                strip_ansi_and_controls(&e.to_string(), false)
-            ),
-        );
+    let Ok(mut skipped) = SKIPPED.lock() else {
+        return;
+    };
+    let Err(e) = result else {
+        skipped.clear();
+        return;
+    };
+    let e = strip_ansi_and_controls(&e.to_string(), false);
+    let too_big = e.contains("limit") || e.contains("timed out");
+    let said = if too_big && checkpoints::outside_git(cwd) {
+        let why = if e.contains("file count") {
+            "It has more than 10,000 files.".to_owned()
+        } else if e.contains("512 MiB") {
+            "Its files add up to more than 512 MiB.".to_owned()
+        } else if let Some((_, file)) = e.split_once("size limit: ") {
+            format!("{file} is over 256 MiB.")
+        } else {
+            "Saving it takes more than 2 seconds.".to_owned()
+        };
+        format!("Undo is not available here: this folder is too big to save. {why}")
+    } else {
+        format!("Checkpoint skipped. {e}")
+    };
+    if *skipped != said {
+        emit_notice(fullscreen, said.clone());
+        *skipped = said;
     }
 }
 
-pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
-    // One message, not two: the note after a change stays quiet once /undo has answered,
-    // and an answer that follows the note does not repeat all of it.
-    let only_git = !agent.settings.shell.cwd.join(".git").exists()
-        && agent.prompt_resources.trusted
-        && agent.permissions.mode != PermissionMode::ReadOnly;
-    if missing_for_undo(agent).is_some() && SAID.swap(true, std::sync::atomic::Ordering::SeqCst) && only_git {
-        return Err("Can't undo: earlier changes were not saved. Run !git init to save later ones.".into());
+/// Why the last checkpoint could not be made, empty once one was.
+static SKIPPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
+    // One message, not two: the note after a change stays quiet once /undo has answered.
+    if missing_for_undo(agent).is_some() {
+        SAID.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     let session = checkpoint_session(agent)?;
     let cwd = &agent.settings.shell.cwd;
     let entries = checkpoints::list(cwd, session)?;
     if entries.is_empty() {
+        if let Ok(skipped) = SKIPPED.lock()
+            && !skipped.is_empty()
+        {
+            return Ok(skipped.clone());
+        }
         return Ok("Nothing to undo yet. Typo saves a checkpoint before each message you send.".into());
     }
     let time = |entry: &checkpoints::Checkpoint| {
@@ -574,24 +599,43 @@ pub(super) fn undo(agent: &Agent, arg: &str) -> Result<String, Error> {
         None => return Ok("Undo cancelled.".into()),
     };
     let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
-    if let Some(only) = only {
-        return Ok(format!(
-            "Restored only {}. /undo back brings back what this replaced.",
-            strip_ansi_and_controls(only, false)
-        ));
-    }
-    Ok(format!(
+    let only = only.map(|path| strip_ansi_and_controls(path, false));
+    let done = if let Some(only) = only {
+        format!("Restored only {only}. /undo back brings back what this replaced.")
+    } else { format!(
         "{}{} /undo back brings back what this replaced.",
         match result.restored.seq {
             checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
             seq => format!("Restored checkpoint #{seq}."),
         },
-        match result.removed_files {
+        match result.removed.len() {
             0 => String::new(),
             1 => " Removed 1 added file.".to_owned(),
             n => format!(" Removed {n} added files."),
         }
-    ))
+    ) };
+    // Without this the model goes on believing its changes are still on disk.
+    let note = object! {customType: "undo", display: false, content: undo_note(&result.written, &result.removed)};
+    Ok(match agent.receive_custom_message(note, &object! {}, false) {
+        Ok(_) => done,
+        Err(error) => format!("{done} The model was not told: {error}"),
+    })
+}
+
+fn undo_note(written: &[String], removed: &[String]) -> String {
+    const SHOWN: usize = 20;
+    let mut note = "The user ran /undo, which changed files on disk. What you read or wrote in them earlier may no longer be there: read them again before relying on it.".to_owned();
+    for (what, paths) in [("Restored", written), ("Removed", removed)] {
+        if paths.is_empty() {
+            continue;
+        }
+        let named: Vec<_> = paths.iter().take(SHOWN).map(|path| strip_ansi_and_controls(path, false)).collect();
+        note.push_str(&format!("\n{what}: {}", named.join(", ")));
+        if paths.len() > SHOWN {
+            note.push_str(&format!(", and {} more", paths.len() - SHOWN));
+        }
+    }
+    note
 }
 
 /// The start of the first message sent at or after `seconds`, which names a checkpoint
@@ -678,11 +722,22 @@ pub(super) fn before_send(
 mod undo_needs_tests {
     #[test]
     fn every_missing_thing_is_named_at_once() {
-        assert_eq!(super::undo_needs(true, true, true), None);
+        assert_eq!(super::undo_needs(None, true, true), None);
         assert_eq!(
-            super::undo_needs(false, false, true).unwrap(),
-            "Undo needs a Git project whose root is this folder (run !git init) and your trust in this folder (run /trust)."
+            super::undo_needs(None, false, false).unwrap(),
+            "Undo needs your trust in this folder (run /trust) and write access (run /permissions)."
         );
-        assert!(super::undo_needs(true, false, true).unwrap().starts_with("Undo needs your trust"));
+        assert_eq!(
+            super::undo_needs(Some("Undo is off.".into()), false, true).unwrap(),
+            "Undo is off. Undo needs your trust in this folder (run /trust)."
+        );
+    }
+
+    #[test]
+    fn the_note_for_the_model_is_capped() {
+        let many: Vec<String> = (0..25).map(|n| format!("f{n}")).collect();
+        let note = super::undo_note(&many, &[]);
+        assert!(note.ends_with("f19, and 5 more"), "{note}");
+        assert!(!note.contains("Removed"));
     }
 }

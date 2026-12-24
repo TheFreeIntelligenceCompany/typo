@@ -399,7 +399,13 @@ module.exports = pi => {
         project_config.mkdir(exist_ok=True)
         (project_config / "SYSTEM.md").write_text("trust-reload-marker")
         assert b"Reloaded" in send("/reload", b"Reloaded")
+        before_last = last_request()["messages"][-1]["content"]
         send("test current project decision")
+        # The request follows the checkpoint, which may outlast the returning prompt.
+        deadline = time.monotonic() + 10
+        while last_request()["messages"][-1]["content"] == before_last:
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
         os.write(master, b"\x1bOS/finish\r")
         assert drain_wait(proc, 5, master) == 0

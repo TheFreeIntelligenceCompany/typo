@@ -4172,10 +4172,10 @@ impl Agent {
         &self.extensions.commands
     }
     #[cfg(any(unix, windows))]
-    pub(crate) fn extension_shortcut(&mut self, index: usize, sink: &Events) -> Result<(), Error> {
+    pub(crate) fn extension_shortcut(&mut self, index: usize, cancel: &crate::provider::Cancellation, sink: &Events) -> Result<(), Error> {
         let context = self.extension_context(sink)?;
         let commands = self.extensions.commands.clone();
-        commands.shortcut(index, context, sink, &mut |selection| {
+        commands.shortcut(index, context, cancel, sink, &mut |selection| {
             self.handle_extension_action(selection, sink)
         })
     }
@@ -7899,10 +7899,11 @@ impl Agent {
         sink: &mut Events,
         new_messages: &mut Value,
     ) -> Result<(), Error> {
-        if !draft["customType"].is_string() {
-            return Ok(());
-        }
         let mut message = Self::custom_message(draft);
+        // Pi sends such a message too; it only has no renderer of its own.
+        if !message["customType"].is_string() {
+            message["customType"] = "extension".into();
+        }
         self.start_message(&message, sink)?;
         self.end_message(&mut message, sink)?;
         self.store_custom_message(&message)?;

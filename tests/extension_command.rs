@@ -151,3 +151,26 @@ fn an_untrusted_project_runs_no_code() {
     assert!(code == 0 && out["extensions"][0]["scope"] == "project", "{out}");
     assert!(ran.exists());
 }
+
+#[test]
+fn check_warns_about_what_can_never_work() {
+    let folder = Folder::new("warn");
+    let source = r#"export default (pi) => {
+  pi.on("tool_cal", async () => {});
+  pi.registerCommand("/standup", { handler: async () => {} });
+  pi.registerCommand("model", { handler: async () => {} });
+  pi.registerTool({ name: "t", description: "d", parameters: { type: "object" }, handler: async () => {} });
+};"#;
+    std::fs::write(folder.0.join("project/bad.ts"), source).unwrap();
+    let (_, out) = folder.json(&["extension", "check", "./bad.ts", "--json"]);
+    let warnings = out["extensions"][0]["warnings"].to_string();
+    for expected in ["tool_cal", "/standup", "/model is one of Typo's own", "has no execute"] {
+        assert!(warnings.contains(expected), "{expected}: {out}");
+    }
+
+    let wrong = folder.0.join("project/.typo/extensions");
+    std::fs::create_dir_all(&wrong).unwrap();
+    std::fs::write(wrong.join("x.ts"), source).unwrap();
+    let (_, out, _) = folder.typo(&["extension", "list"]);
+    assert!(out.contains("Typo does not read") && out.contains(".pi/extensions"), "{out}");
+}

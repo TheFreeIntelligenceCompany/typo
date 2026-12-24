@@ -33,6 +33,7 @@ An extension is code you have to maintain. Use the smallest thing that does the 
 | You need | Use | Why |
 |---|---|---|
 | Instructions the agent follows for a kind of task | a skill: `SKILL.md` | Plain Markdown, no code. |
+| A prompt you type often, such as `/standup` | a prompt template: a Markdown file in `~/.typo/agent/prompts/` or `.pi/prompts/` | Plain Markdown, no code. |
 | A shell command that checks, logs or blocks at tool calls, prompts or the end of a run | a [hook](CONFIGURATION.md#hooks-hooks) | Any language, a few lines of settings. |
 | Tools from a service that already has an MCP server | [`typo mcp add`](CONFIGURATION.md#mcp-servers-mcpjson) | Nothing to write. |
 | A function that combines tools you already have | a [saved code-mode tool](CONFIGURATION.md#saved-code-mode-tools) | The agent can write it during a session, and it follows your permissions. |
@@ -125,7 +126,7 @@ The file's default export is a function. It may be `async`; Typo waits for it.
 export default function (pi) { /* register things here */ }
 ```
 
-You can import Node's built-ins (`node:fs`), relative files, packages in your extension's own `node_modules`, and these without installing anything: `typebox`, `@sinclair/typebox`, `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core` (and the older `@mariozechner/` names). TypeScript types are removed when the file loads; nothing checks them.
+You can import Node's built-ins (`node:fs`), relative files, packages in your extension's own `node_modules`, and these without installing anything: `typebox`, `@sinclair/typebox`, `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core` (and the older `@mariozechner/` names). TypeScript types are removed when the file loads; nothing checks them. `enum` works too, but Node prints a warning about it.
 
 While the file is loading you can register things. Calls that act on the session, such as `sendMessage`, `appendEntry` or `setThinkingLevel`, work only inside handlers.
 
@@ -183,9 +184,9 @@ While the file is loading you can register things. Calls that act on the session
 
 | Method | Meaning |
 |---|---|
-| `pi.registerProvider(name, config)` or `pi.registerProvider(provider)` | add or change a model provider |
+| `pi.registerProvider(name, config)` or `pi.registerProvider(provider)` | add or change a model provider. `config` has `baseUrl`, `apiKey`, `api` (such as `"openai-completions"`), `headers` and `models`; a model has `id`, `name`, `contextWindow`, `maxTokens`, `input`, `reasoning` and `cost`, as in `models.json` |
 | `pi.unregisterProvider(name)` | remove it |
-| `pi.registerVirtualModel(definition)`, `pi.unregisterVirtualModel(provider, id)` | a model whose `route` picks the real model for each request |
+| `pi.registerVirtualModel(definition)`, `pi.unregisterVirtualModel(provider, id)` | a model whose `route` picks the real model for each request. `definition` is `{provider, id, name, contextWindow, maxTokens, route(request, ctx)}`; `route` returns `{model: {provider, id}, thinkingLevel}` |
 | `pi.registerMcpServer(name, config)` | `config` has `command` (stdio) or `url` (HTTP), as in `mcp.json` |
 | `pi.unregisterMcpServer(name)`, `pi.getMcpServers()` | remove or list extension servers |
 
@@ -233,7 +234,12 @@ The first handler that blocks a `tool_call` ends it. If a `tool_call` handler th
 | `agent_before_settle` | just before Typo stops | `outcome`, `context`, `entries`, `continue` | `{entries, continue}`; `continue: true` runs another turn |
 | `agent_settled` | nothing more will run | none | none |
 
-`entries` is a list of drafts to add to the session: `custom`, `custom_message`, `context_edit` or `compaction`.
+`entries` is a list of drafts to add to the session, each with a `type`:
+
+- `{type: "custom", customType, data}` saves data the model does not see.
+- `{type: "custom_message", customType, content, display, details}` adds a message the model sees.
+- `{type: "context_edit", targetId, replacement: {content}}` changes what the model sees of an earlier entry.
+- `{type: "compaction", summary, firstKeptEntryId}` replaces everything before that entry with the summary.
 
 #### Session
 
@@ -415,6 +421,32 @@ export default function (pi) {
 }
 ```
 
+### A widget and a status
+
+[`widget.ts`](../examples/extensions/widget.ts):
+
+```ts
+// Lines above the message box and a word in the status line, kept up to date.
+//   typo -e examples/extensions/widget.ts
+export default function (pi) {
+  async function show(ctx) {
+    const git = await pi.exec("git", ["status", "--porcelain"], { cwd: ctx.cwd });
+    if (git.code !== 0) return; // Not a git folder.
+    const files = git.stdout.split("\n").filter(Boolean);
+    const { theme } = ctx.ui;
+    ctx.ui.setStatus("changes", files.length ? theme.fg("warning", `${files.length} changed`) : theme.fg("success", "clean"));
+    // `undefined` instead of lines takes the block away.
+    ctx.ui.setWidget("changes", files.length ? files.slice(0, 3).map((file) => theme.fg("muted", file)) : undefined, {
+      placement: "belowEditor", // or "aboveEditor", the default
+    });
+  }
+  pi.on("session_start", async (event, ctx) => show(ctx));
+  pi.on("agent_end", async (event, ctx) => show(ctx));
+}
+```
+
+`theme.fg(color, text)` colors text for the theme in use. The colors you will want most: `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`. Also: `theme.bold(text)`.
+
 ### State in the session
 
 [`state.ts`](../examples/extensions/state.ts):
@@ -477,8 +509,11 @@ Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or l
 
 - **A file fails to load** (syntax error, missing import, no default function): Typo does not start, and prints the file and the reason. Fix it or start with `typo -ne`.
 - **A file takes longer than 30 seconds to load:** Typo stops it and names it.
-- **A handler throws:** Typo reports the file and the message and carries on. A `tool_call` handler that throws fails that call. In RPC mode the report is an `extension_error` line.
-- **A handler or tool never returns:** there is no time limit. Esc stops the turn; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process. Run `/reload` to start it again.
+- **A handler throws:** Typo reports the file and the message and carries on; in the terminal it is a notice starting with `Error:`. A `tool_call` handler that throws fails that call. In RPC mode the report is an `extension_error` line.
+- **A handler does nothing:** `typo extension check` warns about an event name that does not exist, a tool without `execute` and a command name that cannot be typed. A `tool_call` handler that returns something without `block` is reported the first time.
+- **Work after the handler returned** (a timer, a promise you did not wait for): `notify`, `setStatus`, `setWidget`, `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` still work in the terminal. Dialogs do not open and return as if cancelled, and `setEditorText` does nothing. Keep the handler running for those.
+- **Two dialogs at once:** the second cancels the first. `await` one before opening the next.
+- **A handler or tool never returns:** there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process. Run `/reload` in the terminal to start it again. If a file no longer loads, `/reload` says so and the extensions from before keep running.
 - **Node.js is missing or older than 24:** `typo extension list` and `check` say that 24 or newer is needed, as does a session that finds no `node` at all. Install it, or use `typo -ne`. If a session fails to load extensions in some other way, check `node --version`.
 - **`console.log`** and `console.error` write to standard error. Use `ctx.ui.notify` for messages to the user.
 
@@ -498,11 +533,11 @@ typo list
 typo remove ./my-extensions
 ```
 
-`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them and warns about the copy.
+`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them, and `typo extension list` warns about the copy.
 
 ## Differences from Pi
 
-- The `pi` API, event names and payloads are kept compatible with Pi 1.0.0. The tested areas and the known gaps are in [the API comparison](extension-api-surface.md). The main gaps: `navigateTree` with `summarize` needs your own `session_before_tree` summary, and the `setup` callback of `newSession` gets a read-only session manager.
+- The `pi` API, event names and payloads are kept compatible with Pi 1.0.0. The tested areas and the known gaps are in [the API comparison](extension-api-surface.md). The main gap: the `setup` callback of `newSession` gets a read-only session manager.
 - Extensions run in a separate Node.js process that Typo starts, so you need Node.js installed.
 - Built-in tools in `ctx.tools` have no `execute`; call them with `ctx.executeTool`.
 - Typo's own folder is `~/.typo/agent`. Project files stay in `.pi/`.

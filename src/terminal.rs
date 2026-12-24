@@ -1224,8 +1224,13 @@ impl Terminal {
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
-            for warning in self.bindings.shortcut_warnings() {
-                eprintln!("{warning}");
+            let warnings = self.bindings.shortcut_warnings();
+            if self.is_fullscreen() && !warnings.is_empty() {
+                crate::editor::pin_notice(&warnings.join("\n"));
+            } else {
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
             }
         }
     }

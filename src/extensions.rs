@@ -1098,6 +1098,13 @@ eval(source.toString('utf8'));"#,
                     }
                     continue;
                 }
+                if let Some(text) = frame["lateNotice"].as_str() {
+                    #[cfg(any(unix, windows))]
+                    crate::editor::pin_notice(&crate::interactive::strip_ansi_and_controls(text, true));
+                    // A new widget revision makes the editor draw again.
+                    widget_updates.lock().unwrap().0 += 1;
+                    continue;
+                }
                 if frame["widgetLayout"].is_object() {
                     let mut current = widget_updates.lock().unwrap();
                     current.0 = current.0.wrapping_add(1);
@@ -2521,6 +2528,7 @@ impl Commands {
         &self,
         index: usize,
         context: Value,
+        cancel: &Cancellation,
         sink: &crate::events::Events,
         select_session: &mut HandleSessionAction<'_>,
     ) -> Result<(), Error> {
@@ -2534,7 +2542,7 @@ impl Commands {
             .ok_or("Missing extension host")?
             .request_with_session_actions(
                 object! {op:"shortcut", key:key, context:context},
-                &sink.cancel,
+                cancel,
                 |event| sink.emit(event),
                 Some(select_session),
                 None,

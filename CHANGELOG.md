@@ -17,6 +17,13 @@
 - Text that a program started by an extension prints can no longer pass for an instruction to Typo.
 - Deny rules and approvals now also cover a tool call whose input an extension changed.
 - Error messages from extensions no longer carry control codes to the terminal.
+- An extension's question no longer takes an Enter you typed ahead as "Yes" while the agent works.
+- Esc or Ctrl+C now stops an extension's command or shortcut that does not finish. Before, Typo could not be used or closed.
+- Errors, warnings and late messages from extensions now show in the terminal, marked `Error:` or `Warning:`.
+- `typo extension check` warns about event names that do not exist, tools without `execute` and commands that can never run. `typo extension list` points out extensions in folders Typo does not read, and packages that bundle their own copy of Typo's modules.
+- After a `/reload` that fails, Typo says that the previous extensions are still running.
+- A message from `before_agent_start` without `customType` now reaches the model.
+- Shell commands that check an exit code (`$?`) or use `[ … ]` in Typo's own folder are no longer refused as if they were looking for saved keys.
 - Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 
 ## 0.1.30

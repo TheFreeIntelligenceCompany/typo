@@ -553,7 +553,7 @@ pub fn harness_tool_definitions() -> Vec<Value> {
 pub fn validate_slug(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
-        return Err("Capability `name` must be 1..=64 characters".to_owned());
+        return Err("Capability `name` must be 1 to 64 characters".to_owned());
     }
     if trimmed.starts_with('.') || trimmed.starts_with('-') || trimmed.contains("..") {
         return Err(format!("Invalid capability name `{trimmed}`"));

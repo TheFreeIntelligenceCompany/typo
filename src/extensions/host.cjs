@@ -19,6 +19,8 @@ const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
 let reportExtensions = [];
 let reportExtensionErrors = [];
+// The events of docs/EXTENSIONS.md. Pi accepts any name, so a misspelled one is only a warning.
+const EVENT_NAMES = new Set(`after_provider_response agent_before_settle agent_end agent_settled agent_start before_agent_start before_provider_headers before_provider_request cache_warming_decision context context_with_system input mcp_servers_change message_end message_start message_update model_select project_trust provider_stream_event resources_discover session_before_compact session_before_fork session_before_switch session_before_tree session_compact session_compact_failed session_info_changed session_shutdown session_start session_tree thinking_level_select tool_call tool_execution_end tool_execution_start tool_execution_update tool_result turn_end turn_start ui_prompt_end ui_prompt_start user_bash`.split(" "));
 function rememberExtensionError(path,error,line=errorLine(path,error)) {
     const message=String(error instanceof Error ? error.message : error);
     if (reportExtensionErrors.length >= 100) reportExtensionErrors.shift();
@@ -337,7 +339,7 @@ async function queryCompletion(request) {
             const args=[request.lines,request.cursorLine,request.cursorCol];
             if(!request.force || (state.provider.shouldTriggerFileCompletion?.(...args) ?? true))
                 return await completionContext.run(state,()=>state.provider.getSuggestions(...args,{signal:controller.signal,force:request.force}));
-        } catch(error) {if(!controller.signal.aborted)console.error("Autocomplete provider failed:",error);}
+        } catch(error) {if(!controller.signal.aborted)terminalNotice("Autocomplete provider failed: "+(error?.message ?? error),"error");}
         return null;
     };
     lastCompletionTask=task();
@@ -572,10 +574,19 @@ function assertActive(requestId) {
 let uiPromptDepth = 0;
 let activeUIPrompt;
 
+// Standard error is drawn over in the terminal interface, so what must be seen is a notice.
+// After its handler has returned an extension has no request to send it with; Typo then
+// shows the notice above the message box.
+function terminalNotice(message, notifyType, update) {
+    const text = notifyType === "error" ? "Error: " + message : notifyType === "warning" ? "Warning: " + message : String(message);
+    if (!update || update({type:"extension_ui_request",id:randomUUID(),method:"notify",message:text,notifyType}) === false)
+        write(JSON.stringify({lateNotice:plain(text)}) + "\n");
+}
 function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
     const error = err instanceof Error ? err.message : String(err);
     if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error});
+    else if (ctx.mode === "tui") terminalNotice(`Extension error (${path}): ${plain(error)}`,"error",update);
     else console.error("Extension error (" + path + "): " + plain(error));
 }
 
@@ -3199,6 +3210,10 @@ async function initialize(request) {
                     if (!tool || typeof tool.parameters !== "object" || tool.parameters === null || Array.isArray(tool.parameters)) {
                         throw Error(`Tool "${tool?.name}" registered by extension "${path}" must define an object parameter schema.`);
                     }
+                    if (typeof tool.name !== "string" || tool.name.length === 0)
+                        throw Error(`Tool registered by extension "${path}" must have a non-empty string name.`);
+                    if (typeof tool.execute !== "function")
+                        rememberExtensionError(path,`Tool "${tool.name}" has no execute(toolCallId, params, signal, onUpdate, ctx) function, so every call will fail.`,null);
                     registered.set(tool.name, tool);
                 }, registerMessageRenderer(type, renderer) {
                     localMessages.set(type, renderer);
@@ -3307,6 +3322,8 @@ async function initialize(request) {
                     if (typeof definition?.handler !== "function") {
                         throw Error(`Command "/${name}" registered by extension "${path}" must define handler().`);
                     }
+                    if (/^\/|\s/.test(name))
+                        rememberExtensionError(path,`Command "${name}" cannot be typed. Write the name without a slash or spaces.`,null);
                     localCommands.set(name, {...definition, name, sourceInfo});
                 }, registerShortcut(key, definition) {
                     localShortcuts.set(key.toLowerCase(), {...definition, path});
@@ -3324,6 +3341,8 @@ async function initialize(request) {
                         if (publicContext) args[1] = publicContext;
                         return handler(...args);
                     };
+                    if (!EVENT_NAMES.has(name))
+                        rememberExtensionError(path,`There is no event called "${name}", so its handler never runs. docs/EXTENSIONS.md lists the events.`,null);
                     const registration = [name, registeredHandler];
                     listeners.push(registration);
                     // During load, initialize() copies each extension's listeners
@@ -3523,8 +3542,18 @@ async function emit(event, ctx, update) {
     // until the next event. This also makes nested dispatches independent.
     const listeners = [...(hooks.get(event.type) ?? [])];
     if (event.type === "tool_call") {
-        for (const {handler} of listeners) {
-            const decision = await handler(event, ctx);
+        for (const {path,handler} of listeners) {
+            let decision;
+            try { decision = await handler(event, ctx); }
+            catch (err) {
+                // The model gets Pi's bare message; the user is told which file it came from.
+                if (ctx.mode !== "rpc") reportError(path,event.type,err,ctx,update);
+                throw err;
+            }
+            if (decision && decision.block === undefined && !(typeof decision === "object" && Object.keys(decision).length === 0) && !oddDecisions.has(path)) {
+                oddDecisions.add(path);
+                if (ctx.mode !== "rpc") reportError(path,event.type,Error("a tool_call handler returned something without `block`, so the call was not stopped. Return { block: true, reason } to stop it."),ctx,update);
+            }
             if (decision?.block) return {decision, input:event.input};
         }
         return {input:event.input};
@@ -3549,6 +3578,7 @@ async function emit(event, ctx, update) {
     return changes;
 }
 
+const oddDecisions = new Set();
 function sessionTree(data) {
     const nodes = new Map();
     for (const entry of data.entries) {
@@ -3690,8 +3720,13 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             signal.addEventListener("abort", cancel, {once:true});
             opts.signal?.addEventListener("abort", cancel, {once:true});
             if (opts.timeout) timer = setTimeout(cancel, opts.timeout);
-            if (terminal) terminalDialog({id,method,...fields,timeout:opts.timeout,externalEditor:data.externalEditor});
-            else uiRequest(method, {...fields,timeout:opts.timeout}, id);
+            const sent = terminal
+                ? terminalDialog({id,method,...fields,timeout:opts.timeout,externalEditor:data.externalEditor,busy:data.busy === true})
+                : uiRequest(method, {...fields,timeout:opts.timeout}, id);
+            if (sent === false) {
+                if (terminal) terminalNotice(`An extension wanted to ask "${plain(fields.title)}" after its handler had returned. Dialogs open only while a handler runs.`,"warning");
+                finish(fallback);
+            }
         });
     };
     return {
@@ -3790,7 +3825,10 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                     terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,bindings:componentBindings,
                     matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth})
                 : Promise.resolve()),
-            notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},
+            notify:(message,notifyType)=>{
+                if(rpc) uiRequest("notify",{message,notifyType});
+                else if(data.mode==="tui") terminalNotice(message,notifyType,update);
+            },
             select:(title,options,opts)=>uiPrompt("select",title,()=>dialog("select",{title,options},opts)),
             input:(title,placeholder,opts)=>uiPrompt("input",title,()=>dialog("input",{title,placeholder},opts)),
             confirm:(title,message,opts)=>uiPrompt("confirm",title,()=>dialog("confirm",{title,message},opts)),
@@ -4477,8 +4515,9 @@ async function handle(request) {
             if ((request.context || request.contextId) && pendingProviderRefreshes.size && !active.signal.aborted) {
                 await refreshPendingProviders(undefined, active.signal);
             }
-            const terminalDialog = dialog => { if (controllers.has(requestId)) send({terminalDialog:dialog}); };
-            const update = partial => { if (controllers.has(requestId)) send({update:partial}); };
+            // `false`: the handler has returned, so nobody reads this request any more.
+            const terminalDialog = dialog => controllers.has(requestId) && void send({terminalDialog:dialog});
+            const update = partial => controllers.has(requestId) && void send({update:partial});
             if (request.op === "prepare_loadout") {
                 send({result:prepareToolLoadout(request.declared, request.context, update)});
                 return;
@@ -4875,7 +4914,8 @@ async function handle(request) {
                 catch(err) {
                     const message = err instanceof Error ? err.message : String(err);
                     if (ctx.mode==="rpc") update({type:"extension_error",extensionPath:"command:"+request.name,event:"command",error:message});
-                    else console.error("Extension command /" + request.name + ": " + message);
+                    else if (ctx.mode==="tui") terminalNotice(`Extension command /${request.name}: ${plain(message)}`,"error",update);
+                    else console.error("Extension command /" + request.name + ": " + plain(message));
                 }
                 send({result:true}); return;
             }
@@ -4921,7 +4961,7 @@ async function handle(request) {
                 if(component) delete component.refresh;
                 if(refreshHandle) clearImmediate(refreshHandle);
             }
-            if (!Array.isArray(result?.content)) throw Error("Extension tool result must contain content");
+            if (!Array.isArray(result?.content)) throw Error(`Extension tool result must contain content: "${request.name}" must return { content: [{ type: "text", text }] }`);
             send({result});
         }
     } catch (error) {

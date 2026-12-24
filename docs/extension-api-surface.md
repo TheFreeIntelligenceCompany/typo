@@ -256,10 +256,6 @@ package's standalone `SessionManager` export is implemented and differentially
 exercised by `tests/reference/session-manager-sdk.py`; the 15-method
 `ctx.sessionManager` snapshot is intentionally unchanged. A few corners remain:
 
-- `navigateTree(..., {summarize: true})` without an extension-provided summary
-  needs the provider-backed branch summarizer. The port returns the explicit
-  `Branch summarization is unavailable for this extension navigation` error;
-  extension summaries via `session_before_tree` work.
 - `newSession({setup})` runs the callback on the new command context, but the
   host's `sessionManager` exposes the 15 read/label methods compared by the
   surface fixture rather than Pi's full mutation surface, and the port does not

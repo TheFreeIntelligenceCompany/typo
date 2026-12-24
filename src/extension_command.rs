@@ -118,6 +118,34 @@ fn skips_project(cwd: &Path, trusted: bool) -> bool {
                 .is_ok_and(|settings| settings.has_key("extensions") || settings.has_key("packages")))
 }
 
+/// Folders that look right but are not read, when they hold extensions.
+fn wrong_folders(cwd: &Path, agent: &Path) -> Vec<String> {
+    let holds_extension = |dir: &Path| {
+        std::fs::read_dir(dir).is_ok_and(|files| {
+            files.flatten().any(|file| {
+                let path = file.path();
+                path.extension().is_some_and(|end| end == "ts" || end == "js")
+                    || path.join("index.ts").is_file()
+                    || path.join("index.js").is_file()
+            })
+        })
+    };
+    let project = cwd.join(".pi/extensions");
+    let user = agent.join("extensions");
+    let mut wrong = vec![(cwd.join(".typo/extensions"), project.clone()), (cwd.join(".pi/extension"), project)];
+    if let Some(typo) = agent.parent() {
+        wrong.push((typo.join("extensions"), user.clone()));
+        if let Some(home) = typo.parent() {
+            wrong.push((home.join(".pi/agent/extensions"), user));
+        }
+    }
+    wrong
+        .iter()
+        .filter(|(dir, right)| dir != right && holds_extension(dir))
+        .map(|(dir, right)| format!("Typo does not read {}. Put extensions in {}.", clean(dir), clean(right)))
+        .collect()
+}
+
 /// With `--json`, an extension that ends or stalls the whole load is reported as JSON too.
 fn inspect(resources: &Resources, args: &typo::Args, as_json: bool) -> Result<(Value, Vec<String>), Error> {
     match Extensions::inspect(resources, args) {
@@ -134,9 +162,15 @@ fn list(trust: Option<bool>, as_json: bool) -> Result<ExitCode, Error> {
     }
     let (report, errors) = inspect(&resources, &args, as_json)?;
     let skipped = skips_project(&resources.cwd, resources.trusted);
-    let note = skipped.then(|| {
-        format!("{UNTRUSTED} Include them with `typo extension list --approve`, or run /trust in Typo and restart it.")
-    });
+    let mut notes: Vec<String> = skipped
+        .then(|| format!("{UNTRUSTED} Include them with `typo extension list --approve`, or run /trust in Typo and restart it."))
+        .into_iter()
+        .collect();
+    notes.extend(wrong_folders(&resources.cwd, &resources.agent));
+    notes.extend(crate::package_resources::extension_warnings(&resources).iter().map(|warning| {
+        strip_ansi_and_controls(&format!("{}: {}", warning["path"], warning["warning"]), false)
+    }));
+    let note = (!notes.is_empty()).then(|| notes.join("\n"));
     Ok(print(entries(&paths, &report), errors, note, as_json))
 }
 
@@ -294,9 +328,15 @@ fn entries(paths: &[Value], report: &Value) -> Vec<Value> {
                 warnings: Value::new_array(),
                 error: Value::Null
             };
+            let hidden: Vec<_> = entry["commands"]
+                .members()
+                .filter_map(Value::as_str)
+                .filter(|name| *name != "help" && crate::editor_completion::is_builtin(name))
+                .map(|name| format!("/{name} is one of Typo's own commands, so this one never runs. Give it another name."))
+                .collect();
             // A file the host did not register failed to load; otherwise it loaded and complained.
             if registered.is_some() {
-                entry["warnings"] = said.into();
+                entry["warnings"] = said.into_iter().chain(hidden).collect::<Vec<_>>().into();
             } else if !said.is_empty() {
                 entry["error"] = said.join("\n").into();
             }

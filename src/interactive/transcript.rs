@@ -1896,9 +1896,35 @@ pub(super) fn raw_tool_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Shown under a saved call that has no result: Typo closed while it waited for approval, or crashed.
+pub(super) const NOT_RUN: &str = "Not run: Typo closed before this call finished.";
+
+/// A stand-in result for each saved call that never got one anywhere in the session file, so the
+/// transcript does not show it as done. The model is told when the next request is built.
+pub(super) fn unrun_results(branch: &[&Value], transcript: &[Value]) -> Vec<(usize, Value)> {
+    let answered: std::collections::HashSet<&str> =
+        transcript.iter().filter_map(|entry| entry["message"]["toolCallId"].as_str()).collect();
+    let mut unrun = Vec::new();
+    for (at, entry) in branch.iter().enumerate() {
+        // A reply that was stopped or lost says so itself; its calls were never started.
+        if matches!(entry["message"]["stopReason"].as_str(), Some("error" | "aborted")) {
+            continue;
+        }
+        for call in entry["message"]["content"].members().filter(|part| part["type"] == "toolCall") {
+            if let Some(id) = call["id"].as_str().filter(|id| !answered.contains(id)) {
+                unrun.push((at + 1, json::object! {type:"message",message:{role:"toolResult",toolCallId:id,toolName:call["name"].clone(),isError:true,content:[{type:"text",text:NOT_RUN}]}}));
+            }
+        }
+    }
+    unrun
+}
+
 /// The header of a call the user denied: `● Write b.txt · denied`, over the same preview.
 fn denied_header(name: &str, arguments: &Value, width: usize) -> String {
-    let mark = " · denied";
+    marked_header(" · denied", name, arguments, width)
+}
+
+fn marked_header(mark: &str, name: &str, arguments: &Value, width: usize) -> String {
     let header = render_bus_tool_call(name, arguments, width.saturating_sub(mark.len()))
         .unwrap_or_else(|| generic_header(&name.into(), arguments));
     let start = header.len() - header.trim_start_matches('\n').len();
@@ -2250,6 +2276,11 @@ fn saved_with_tool_mode(
                         Some(name) if call["denied"] == true && !call["renderCall"].is_string() && name != "subagent" => {
                             denied_header(name, &block["arguments"], super::terminal_width())
                         }
+                        Some(name) if call["unrun"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            // A command may have started before Typo closed.
+                            let mark = if matches!(name, "bash" | "powershell") { " · not finished" } else { " · not run" };
+                            marked_header(mark, name, &block["arguments"], super::terminal_width())
+                        }
                         _ => header,
                     };
                     if !header.is_empty() {
@@ -2537,6 +2568,13 @@ pub(crate) enum Block {
 }
 
 /// The first and last block of a saved message, for the spacing around it.
+/// What `/compact` and an automatic compaction say when done.
+pub(super) fn compacted_notice(result: &Value) -> String {
+    let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
+    let larger = if after.as_f64() >= before.as_f64() && before.as_f64().is_some() { "; the summary did not make the context smaller." } else { "" };
+    format!("Compacted {before} tokens to approximately {after}{larger}")
+}
+
 pub(crate) fn saved_blocks(message: &Value, skip_thinking: bool) -> Option<(Block, Block)> {
     match message["role"].as_str()? {
         "user" => Some((Block::Prompt, Block::Prompt)),
@@ -2817,6 +2855,20 @@ impl Live {
         }
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
+        }
+        if kind == "compaction_end" {
+            self.finish_stream(&mut out)?;
+            let (role, text) = if event["aborted"] == true {
+                ("warning", "Compaction cancelled.".to_owned())
+            } else if let Some(error) = event["errorMessage"].as_str() {
+                ("error", printable(error))
+            } else if event["result"].is_object() {
+                ("warning", compacted_notice(&event["result"]))
+            } else {
+                return Ok(());
+            };
+            writeln!(out, "{}", crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(role, &wrapped(&text)))))?;
+            return out.flush();
         }
         match kind {
             "auto_retry_start" => {
@@ -3650,6 +3702,21 @@ mod tests {
                 assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
             }
         }
+    }
+
+    #[test]
+    fn automatic_compaction_says_how_it_ended() {
+        let ended = |event: JsonValue| {
+            let mut out = Vec::new();
+            Live::default().render(&event, false, false, &Display::default(), &mut out).unwrap();
+            shown(&out)
+        };
+        let done = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,result:{tokensBefore:21000,estimatedTokensAfter:9000}});
+        assert!(done.contains("Compacted 21000 tokens to approximately 9000"), "{done:?}");
+        let stopped = ended(object! {"type":"compaction_end",reason:"threshold",aborted:true});
+        assert!(stopped.contains("Compaction cancelled."), "{stopped:?}");
+        let failed = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,errorMessage:"Auto-compaction failed: no"});
+        assert!(failed.contains("Auto-compaction failed: no"), "{failed:?}");
     }
 
     #[test]

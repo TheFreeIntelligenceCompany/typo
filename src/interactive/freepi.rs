@@ -549,17 +549,21 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let time = |entry: &checkpoints::Checkpoint| {
         crate::session::local_datetime((entry.created_at.max(0) as u64).saturating_mul(1000))
     };
-    // Newest first, with what the last undo replaced above them.
+    // Newest first, with what the last undo replaced above them and what earlier ones did below.
     let mut shown: Vec<_> = entries.iter().rev().cloned().collect();
-    if let Some(recovery) = checkpoints::recovery(cwd, session)? {
-        shown.insert(0, recovery);
+    let mut earlier = checkpoints::recoveries(cwd, session)?;
+    if !earlier.is_empty() {
+        shown.insert(0, earlier.remove(0));
     }
+    shown.append(&mut earlier);
+    let submodules = checkpoints::submodules(cwd);
     let counts = checkpoints::change_counts(cwd, &shown);
     let labels: Vec<_> = shown
         .iter()
         .zip(counts)
         .map(|(entry, count)| {
             let changes = match count {
+                Some(0) if !submodules.is_empty() => "  no changes outside submodules".to_owned(),
                 Some(0) => "  no changes".to_owned(),
                 Some(1) => "  1 file".to_owned(),
                 Some(n) => format!("  {n} files"),
@@ -567,6 +571,9 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             };
             match entry.seq {
                 checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
+                seq if seq > checkpoints::BEFORE_LAST_UNDO => {
+                    format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
+                }
                 seq => match sent_after(agent, entry.created_at) {
                     Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
                     None => format!("#{seq}  {}{changes}", time(entry)),
@@ -574,16 +581,26 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             }
         })
         .collect();
+    let uncovered = (!submodules.is_empty()).then(|| {
+        let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
+        format!("Not covered by undo (submodules): {}", names.join(", "))
+    });
+    let back = arg.trim().strip_prefix("back").and_then(|rest| match rest.trim() {
+        "" => Some(1),
+        n => n.parse::<u32>().ok().filter(|&n| n > 0),
+    });
     let seq = match arg.trim() {
         "list" => {
             return Ok(format!(
-                "File checkpoints\n{}\nUse /undo N to review a restore, /undo back to take the last one back.",
-                labels.join("\n")
+                "File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
+                labels.join("\n"),
+                uncovered.map(|line| format!("{line}\n")).unwrap_or_default()
             ));
         }
         "" => {
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
-            let Some(selected) = select_dialog("Go back to how files were", &choices)? else {
+            let selected = select_dialog_with_message("Go back to how files were", uncovered.as_deref(), &choices, None, false)?;
+            let Some(selected) = selected else {
                 return Ok("Undo cancelled.".into());
             };
             let index = labels
@@ -592,16 +609,25 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
                 .ok_or("Unknown checkpoint.")?;
             shown[index].seq
         }
-        "back" if shown[0].seq == checkpoints::BEFORE_LAST_UNDO => checkpoints::BEFORE_LAST_UNDO,
-        "back" => return Ok("There is no undo to take back. /undo lists the checkpoints.".into()),
+        _ if back.is_some() => {
+            let seq = checkpoints::BEFORE_LAST_UNDO.saturating_add(back.unwrap_or(1) - 1);
+            if !shown.iter().any(|entry| entry.seq == seq) {
+                return Ok("There is no undo to take back. /undo lists the checkpoints.".into());
+            }
+            seq
+        }
         n => n
             .parse::<u32>()
             .ok()
-            .filter(|&n| n != checkpoints::BEFORE_LAST_UNDO)
-            .ok_or("Usage: /undo [list|back|N]")?,
+            .filter(|&n| n < checkpoints::BEFORE_LAST_UNDO)
+            .ok_or("Usage: /undo [list|back [N]|N]")?,
     };
     let Some(confirmation) = checkpoints::preview(cwd, session, seq)? else {
-        return Ok("Project files already match that checkpoint.".into());
+        let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
+        return Ok(match names.is_empty() {
+            true => "Project files already match that checkpoint.".into(),
+            false => format!("Project files already match that checkpoint. Not covered by undo, left as they are: {}", names.join(", ")),
+        });
     };
     let message = format!(
         "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
@@ -617,6 +643,7 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let chosen = select_dialog_with_message(
         &match confirmation.checkpoint.seq {
             checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
+            seq if seq > checkpoints::BEFORE_LAST_UNDO => "Take back an earlier undo?".to_owned(),
             seq => format!("Restore project files to checkpoint #{seq}?"),
         },
         Some(&message),
@@ -640,6 +667,7 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         "{}{} /undo back brings back what this replaced.",
         match result.restored.seq {
             checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
+            seq if seq > checkpoints::BEFORE_LAST_UNDO => "Took back an earlier undo.".to_owned(),
             seq => format!("Restored checkpoint #{seq}."),
         },
         match result.removed.len() {

@@ -596,9 +596,9 @@ impl Events {
             #[cfg(any(unix, windows))]
             match v["type"].as_str() {
                 Some("turn_start") => crate::working_indicator::active(true)?,
-                Some("agent_end" | "compaction_start") => {
-                    crate::working_indicator::active(false)?
-                }
+                Some("agent_end") => crate::working_indicator::active(false)?,
+                Some("compaction_start") => crate::working_indicator::compacting(true)?,
+                Some("compaction_end") => crate::working_indicator::compacting(false)?,
                 Some("auto_retry_start") => {
                     // A crowded account gets more tries than the setting: keep hiding each failure.
                     self.transcript_display.lock().unwrap().attempts = v["maxAttempts"].as_u32().unwrap_or(0);

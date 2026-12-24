@@ -2804,15 +2804,7 @@ fn command(
                 )?;
             }
             let result = compacted?;
-            let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
-            emit_notice(
-                fullscreen,
-                if after.as_f64() >= before.as_f64() && before.as_f64().is_some() {
-                    format!("Compacted {before} tokens to approximately {after}; the summary did not make the context smaller.")
-                } else {
-                    format!("Compacted {before} tokens to approximately {after}")
-                },
-            );
+            emit_notice(fullscreen, transcript::compacted_notice(&result));
             agent.show_compaction_cost(&result, sink)?;
         }
         "/fork" if arg.is_empty() => {
@@ -3045,6 +3037,12 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         .flat_map(Session::branch_entries)
         .collect();
     entries.reverse();
+    let transcript = agent.session.as_ref().map_or(&[][..], |session| &session.transcript);
+    let unrun = transcript::unrun_results(&entries, transcript);
+    // Backwards, so the places still to fill do not move.
+    for (at, result) in unrun.iter().rev() {
+        entries.insert(*at, result);
+    }
     let mut calls = Vec::new();
     let mut by_id = std::collections::HashMap::new();
     let renderers = agent.extension_commands();
@@ -3122,10 +3120,14 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             && !renderers.renders_tool(name)
             && results.get(id).is_none_or(|result| !transcript::has_card(name, result, id, images, fullscreen))
     };
-    // A replayed header says `· denied` as the live one does.
+    // A replayed header says `· denied` as the live one does, or `· not run`.
     for (id, result) in &results {
-        if transcript::denial(&transcript::raw_tool_text(result)).is_some() {
+        let said = transcript::raw_tool_text(result);
+        if transcript::denial(&said).is_some() {
             rendered[*id]["denied"] = true.into();
+        }
+        if said == transcript::NOT_RUN {
+            rendered[*id]["unrun"] = true.into();
         }
     }
     let show = |message: &Value, rendered: &Value, output: &mut Vec<(bool, String)>, last_block: &mut Option<transcript::Block>| {

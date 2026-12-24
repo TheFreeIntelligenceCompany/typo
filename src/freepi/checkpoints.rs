@@ -307,18 +307,17 @@ pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Erro
     Ok(entries)
 }
 
-/// The number that stands for the files the last undo replaced.
-pub(crate) const BEFORE_LAST_UNDO: u32 = 0;
+/// The number that stands for the files the last undo replaced; the one before it is this plus one, and so on.
+pub(crate) const BEFORE_LAST_UNDO: u32 = 1 << 31;
 
-/// What the last undo replaced, saved by `restore` under `pre-undo-*`.
-pub(crate) fn recovery(cwd: &Path, session_id: &str) -> Result<Option<Checkpoint>, Error> {
+/// What each undo replaced, newest first, saved by `restore` under `pre-undo-*`.
+pub(crate) fn recoveries(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
     let root = repo_root(cwd)?;
     let output = run_git(
         &root,
         &[
             "for-each-ref".into(),
             "--sort=-refname".into(),
-            "--count=1".into(),
             "--format=%(refname) %(objectname) %(tree) %(committerdate:unix)".into(),
             format!("{PREFIX}/{}/pre-undo-*", safe_session(session_id)).into(),
         ],
@@ -326,22 +325,26 @@ pub(crate) fn recovery(cwd: &Path, session_id: &str) -> Result<Option<Checkpoint
         None,
         Duration::from_secs(2),
     )?;
-    let line = String::from_utf8_lossy(&output);
-    Ok(match line.split_whitespace().collect::<Vec<_>>()[..] {
-        [reference, commit, tree, time] if valid_oid(commit) && valid_oid(tree) => Some(Checkpoint {
-            seq: BEFORE_LAST_UNDO,
+    Ok(String::from_utf8_lossy(&output)
+        .lines()
+        .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [reference, commit, tree, time] if valid_oid(commit) && valid_oid(tree) => Some((reference, commit, tree, time)),
+            _ => None,
+        })
+        .zip(BEFORE_LAST_UNDO..)
+        .map(|((reference, commit, tree, time), seq)| Checkpoint {
+            seq,
             commit_sha: commit.to_owned(),
             tree_sha: tree.to_owned(),
             reference: reference.to_owned(),
             created_at: time.parse().unwrap_or(0),
-        }),
-        _ => None,
-    })
+        })
+        .collect())
 }
 
 fn find(root: &Path, session_id: &str, seq: u32) -> Result<Checkpoint, Error> {
-    let found = if seq == BEFORE_LAST_UNDO {
-        recovery(root, session_id)?
+    let found = if seq >= BEFORE_LAST_UNDO {
+        recoveries(root, session_id)?.into_iter().find(|item| item.seq == seq)
     } else {
         list(root, session_id)?.into_iter().find(|item| item.seq == seq)
     };
@@ -371,6 +374,7 @@ pub(crate) fn preview(
     };
     // Said with the rest, but no reason on its own to ask anything.
     let mut not_covered = plan.not_covered.clone();
+    not_covered.extend(submodules(&root));
     if private_dir(&root).is_some() {
         let heavy = |path: &&String| {
             path.strip_suffix('/')
@@ -394,6 +398,40 @@ pub(crate) fn preview(
         current_tree_sha: current.tree_sha,
         summary,
     }))
+}
+
+/// The Git submodules of the project, checked out or not, and those inside them, as `dir/`. Undo saves
+/// nothing in them. Only their lists of files are read.
+pub(crate) fn submodules(cwd: &Path) -> Vec<String> {
+    fn within(root: &Path, prefix: &str, found: &mut Vec<String>) {
+        let args = ["ls-files", "--stage", "-z"].map(str::to_owned);
+        let Ok(files) = run_git(root, &args, &[], None, Duration::from_secs(2)) else {
+            return;
+        };
+        for entry in files.split(|byte| *byte == 0).filter(|entry| entry.starts_with(b"160000 ")) {
+            let entry = String::from_utf8_lossy(entry);
+            let Some((_, path)) = entry.split_once('\t') else { continue };
+            let name = format!("{prefix}{path}/");
+            // A conflicted one is listed once for each side.
+            if found.contains(&name) {
+                continue;
+            }
+            found.push(name.clone());
+            // Without its own `.git`, Git would list this project again.
+            let inner = root.join(path);
+            if safe_relative(path) && !inner.is_symlink() && inner.join(".git").exists() {
+                within(&inner, &name, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(root) = repo_root(cwd)
+        && private_dir(&root).is_none()
+    {
+        within(&root, "", &mut found);
+    }
+    found.sort();
+    found
 }
 
 /// How many files restoring each checkpoint would write or remove, for the list to say.
@@ -2359,7 +2397,7 @@ mod tests {
         fs::write(root.join("notes.txt"), "base\n").unwrap();
         commit_all(&root);
         capture(&root, "s", 1).unwrap().unwrap();
-        assert!(recovery(&root, "s").unwrap().is_none());
+        assert!(recoveries(&root, "s").unwrap().is_empty());
         fs::write(root.join("notes.txt"), "written by hand\n").unwrap();
         fs::write(root.join("new.txt"), "new\n").unwrap();
         let summary = preview(&root, "s", 1).unwrap().unwrap().summary;
@@ -2394,7 +2432,7 @@ mod tests {
         assert!(undo_to(&root, "s", 1).is_err());
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
         // Nothing was undone, so there is nothing for `/undo back` to bring back.
-        assert!(recovery(&root, "s").unwrap().is_none());
+        assert!(recoveries(&root, "s").unwrap().is_empty());
         assert_eq!(read(&root, "a.txt"), "after\n");
         assert_eq!(read(&root, "new.txt"), "turn\n");
         assert_eq!(read(&root, "z/locked.txt"), "after\n");
@@ -2478,6 +2516,23 @@ mod tests {
         let refs = git_text(&root, &["for-each-ref", "--format=%(refname)", PREFIX]).unwrap();
         assert_eq!(refs.lines().filter(|r| r.contains("/pre-undo-")).count(), 30);
         assert!(!refs.contains("pre-undo-1-00000000"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_undo_stays_reachable_after_the_next_one() {
+        let root = temp_repo();
+        let file = |text: &str| fs::write(root.join("tracked.txt"), text).unwrap();
+        file("one\n");
+        capture(&root, "s", 1).unwrap().unwrap();
+        file("two\n");
+        capture(&root, "s", 2).unwrap().unwrap();
+        file("latest\n");
+        undo_to(&root, "s", 2).unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        // One back is what the second undo replaced, two back what the first one did.
+        undo_to(&root, "s", BEFORE_LAST_UNDO + 1).unwrap();
+        assert_eq!(read(&root, "tracked.txt"), "latest\n");
         fs::remove_dir_all(root).unwrap();
     }
 

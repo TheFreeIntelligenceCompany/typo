@@ -124,6 +124,14 @@ with tempfile.TemporaryDirectory() as temp:
         assert (work / "one.txt").read_text() == "two\n"
         assert (work / "added.txt").read_text() == "new\n"
         assert "Restored: added.txt, one.txt" in sessions()
+        # A second restore keeps the way back to what the first one replaced.
+        (work / "one.txt").write_text("three\n")
+        run("/undo 1", "Restore project files to checkpoint #1?", "Restore files")
+        send("\x1b[B\r", "Restored checkpoint #1.")
+        run("/undo list", "Before the last undo", "Before undo (back 2)", "/undo back")
+        run("/undo back 3", "Take back an earlier undo?", "Restore files")
+        send("\x1b[B\r", "Took back an earlier undo.")
+        assert (work / "one.txt").read_text() == "two\n"
     finally:
         stop()
     # Without Git on the PATH there is nowhere to keep copies, and /undo says so.
@@ -181,8 +189,79 @@ fn trusting_later_turns_undo_on_and_each_checkpoint_names_its_request() {
     drive(TRUST_LATER);
 }
 
+const SUBMODULES: &str = r##"
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp).resolve()
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian","retry":{"enabled":false}}')
+    (agent / "models.json").write_text(json.dumps({"providers": {"local": {"baseUrl": "http://127.0.0.1:9/v1", "api": "openai-completions", "apiKey": "none", "models": [{"id": "m"}]}}}))
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    def git(cwd, *a):
+        subprocess.run(["git", "-c", "protocol.file.allow=always", "-c", "user.name=A", "-c", "user.email=a@example.com", *a], cwd=cwd, env=env, check=True, capture_output=True)
+    def repo(path):
+        path.mkdir(exist_ok=True); git(path, "init", "-q", "-b", "main")
+        (path / "f.txt").write_text("one\n"); git(path, "add", "."); git(path, "commit", "-qm", "first")
+    repo(root / "inner"); repo(root / "outer"); repo(work)
+    git(root / "outer", "submodule", "add", "-q", str(root / "inner"), "inner"); git(root / "outer", "commit", "-qm", "inner")
+    git(work, "submodule", "add", "-q", str(root / "outer"), "lib"); git(work, "submodule", "add", "-q", str(root / "inner"), "gone")
+    git(work, "submodule", "update", "-q", "--init", "--recursive"); git(work, "commit", "-qm", "submodules")
+    git(work, "submodule", "deinit", "-q", "-f", "gone")
+    start()
+    try:
+        wait("/help commands")
+        run("change one", "Could not reach")
+        time.sleep(0.5)
+        (work / "lib" / "inner" / "f.txt").write_text("two\n")
+        run("/undo list", "File checkpoints", "no changes outside submodules", "Not covered by undo (submodules): gone/, lib/, lib/inner/")
+        run("/undo 1", "already match that checkpoint", "Not covered by undo, left as they are: gone/, lib/, lib/inner/")
+        (work / "f.txt").write_text("two\n")
+        run("/undo 1", "Restore project files to checkpoint #1?", "Not covered by undo, left as they are: gone/, lib/, lib/inner/")
+        send("\x1b[B\r", "Restored checkpoint #1.")
+        assert (work / "f.txt").read_text() == "one\n"
+        assert (work / "lib" / "inner" / "f.txt").read_text() == "two\n"
+    finally:
+        stop()
+"##;
+
+#[test]
+fn undo_names_submodules_it_does_not_cover() {
+    drive(SUBMODULES);
+}
+
+/// A write that was waiting for approval when the window closed.
+const UNRUN: &str = r##"
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp).resolve()
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian","retry":{"enabled":false}}')
+    (agent / "models.json").write_text(json.dumps({"providers": {"local": {"baseUrl": "http://127.0.0.1:9/v1", "api": "openai-completions", "apiKey": "none", "models": [{"id": "m"}]}}}))
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    plan = pathlib.Path(sys.argv[2]).read_text().split("---", 2)[2].strip().replace("$ARGUMENTS", "two files")
+    stamp = "2026-01-01T00:00:00.000Z"
+    entry = lambda id, parent, message: {"type": "message", "id": id, "parentId": parent, "timestamp": stamp, "message": message}
+    lines = [
+        {"type": "session", "version": 3, "id": "11111111-1111-1111-1111-111111111111", "timestamp": stamp, "cwd": str(work)},
+        entry("aaaaaaaa", None, {"role": "user", "content": [{"type": "text", "text": plan}], "timestamp": 1}),
+        entry("bbbbbbbb", "aaaaaaaa", {"role": "assistant", "content": [{"type": "toolCall", "id": "c1", "name": "write", "arguments": {"path": "a.txt", "content": "alpha"}}], "api": "openai-completions", "provider": "local", "model": "m", "stopReason": "toolUse", "timestamp": 2}),
+    ]
+    session = root / "s.jsonl"
+    session.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    start("--session", str(session), "--provider", "local", "--model", "m")
+    try:
+        wait("Write a.txt · not run", "Not run: Typo closed before this call finished.", "planning")
+    finally:
+        stop()
+"##;
+
+#[test]
+fn a_call_without_a_result_is_shown_as_not_run_and_planning_goes_on() {
+    drive(UNRUN);
+}
+
 fn drive(script: &str) {
     let script = format!("{TERMINAL}{script}");
-    let out = Command::new("python3").args(["-c", &script, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    let out = Command::new("python3").args(["-c", &script, env!("CARGO_BIN_EXE_typo"), concat!(env!("CARGO_MANIFEST_DIR"), "/src/builtin_prompts/plan.md")]).output().unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

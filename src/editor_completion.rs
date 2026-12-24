@@ -77,7 +77,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("remote", "[off] — Connect or disconnect Telegram"),
     ("d", "Dismiss the FreePi year recap"),
     ("agents", "List configured external coding agents"),
-    ("undo", "[list|N] — Review or restore a project file checkpoint"),
+    ("undo", "[list|back|N] — Review or restore a project file checkpoint"),
     ("secret-shield", "[on|off|status|clear] — Mask recognized secrets in FreePi messages"),
     ("spend-bonus-credits", "[ask|auto] — Set how FreePi uses saved credits"),
     ("jobs", "[list|output ID|stop ID|clear] — Inspect background jobs"),

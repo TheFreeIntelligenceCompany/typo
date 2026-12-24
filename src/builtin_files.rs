@@ -54,14 +54,15 @@ pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValu
 
 /// The `/plan` message that still waits for a go-ahead.
 fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> Option<&'a json::JsonValue> {
-    // A change that was denied, blocked or failed did not start the build.
-    let mut undone = Vec::new();
+    // Only a change that worked started the build. Denied and failed calls did not, nor did one with no
+    // result: Typo closed while it waited for approval, or crashed.
+    let mut done = Vec::new();
     for entry in newest_first {
         let message = &entry["message"];
         let content = &message["content"];
         if message["role"] == "toolResult" {
-            if message["isError"] == true {
-                undone.push(&message["toolCallId"]);
+            if message["isError"] != true {
+                done.push(&message["toolCallId"]);
             }
         } else if message["role"] == "user" {
             let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()));
@@ -75,7 +76,7 @@ fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> 
         } else if message["role"] == "assistant"
             && content.members().any(|part| {
                 part["type"] == "toolCall"
-                    && !undone.contains(&&part["id"])
+                    && done.contains(&&part["id"])
                     && starts_build(part["name"].as_str().unwrap_or(""), &part["arguments"])
             })
         {
@@ -83,6 +84,12 @@ fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> 
         }
     }
     None
+}
+
+/// Whether the yes that started a build still counts: it was for the plan still waiting, and the
+/// conversation has not gone back with `/tree` to before it was given.
+pub(crate) fn approval_holds<'a>(approved: &(json::JsonValue, json::JsonValue), plan: &json::JsonValue, mut branch: impl Iterator<Item = &'a json::JsonValue>) -> bool {
+    approved.0 == *plan && branch.any(|entry| entry["id"] == approved.1)
 }
 
 /// Whether the call changes the project, which planning does not do. The one file planning may
@@ -358,7 +365,11 @@ mod typed_plan_tests {
         let change = user("yes, but in another file");
         assert!(on(&[&start, &read, &saved, &change]));
         assert!(!on(&[&start, &user("Build it.")]));
-        assert!(!on(&[&start, &call("edit", "src/lib.rs")]));
+        // A call with no result (Typo closed while it waited for approval, or crashed) built nothing.
+        assert!(on(&[&start, &call("edit", "src/lib.rs")]));
+        let built = json::object! {message: {role: "assistant", content: [{type: "toolCall", id: "c0", name: "edit", arguments: {path: "src/lib.rs"}}]}};
+        let ok = json::object! {message: {role: "toolResult", toolCallId: "c0", isError: false, content: [{type: "text", text: "done"}]}};
+        assert!(!on(&[&start, &built, &ok]));
         assert!(!on(&[&user("hello")]));
         // A change the user denied leaves the plan waiting.
         let edit = json::object! {id: "e2", message: {role: "assistant", content: [{type: "toolCall", id: "c1", name: "edit", arguments: {path: "src/lib.rs"}}]}};
@@ -372,7 +383,11 @@ mod typed_plan_tests {
         assert!(super::starts_build("write", &json::object! {path: "/x/planner/src/plan.rs"}));
         assert!(!super::starts_build("write", &json::object! {path: "docs/PLAN.md"}));
         assert_eq!(early(&[&start, &user("build it"), &edit]), None);
-        assert_eq!(early(&[&start, &edit, &user("and a test"), &edit]), None);
+        // One yes covers the build until /tree goes back to before it.
+        let yes = (json::JsonValue::from("p1"), json::JsonValue::from("e2"));
+        assert!(super::approval_holds(&yes, &start["id"], [&edit, &start].into_iter()));
+        assert!(!super::approval_holds(&yes, &start["id"], [&start].into_iter()));
+        assert_eq!(early(&[&start, &built, &ok, &user("and a test"), &edit]), None);
         for yes in ["ok, build it", "Yes, build it please", "looks good!", "Great. Go ahead", "sure", "yes please"] {
             assert!(go_ahead(yes), "{yes}");
         }

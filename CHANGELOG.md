@@ -20,6 +20,11 @@
 - **A model that cannot use tools is named,** with `/model` as the way out, instead of the server's 404.
 - **`/model` keeps the price column while you search,** and models listed by OpenRouter have prices.
 - **Plainer messages:** `/undo` in a new untrusted session, `/usage` before the first reply, a removed provider when none is left, a failed agent's reason, the agent limit's settings file, and **Free Mode at startup** without a FreePi account.
+- **`/undo` names each Git submodule as not covered,** in its list and questions, and no longer says "no changes" where only a submodule may have changed.
+- **Closing Typo while a write waits for approval no longer ends planning.** The resumed conversation shows calls that never finished as not run, and your next message tells the model.
+- **After `/tree` goes back to before you allowed a build, Typo asks again.**
+- **Automatic compaction shows `Compacting context` and says how it ended,** also when you press `Esc`.
+- **What earlier restores replaced stays reachable:** `/undo list` shows it, and `/undo back 2` goes back further.
 - **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
 - **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
 - **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.

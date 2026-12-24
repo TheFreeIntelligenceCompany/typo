@@ -264,7 +264,8 @@ pub struct Agent {
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
     /// The `/plan` message whose build the user started by allowing a change.
-    build_approved: Option<Value>,
+    /// The `/plan` message the user allowed to be built, and the entry that was last when they did.
+    build_approved: Option<(Value, Value)>,
     freepi_recovery: crate::freepi::recovery::Recovery,
     spend: std::sync::Mutex<crate::spend_limit::Run>,
     /// An agent counts only what it spends itself.
@@ -3941,8 +3942,9 @@ impl Agent {
         {
             event["errorMessage"] = failed["errorMessage"].clone();
         }
-        self.show_compaction_cost(&event["result"], sink)?;
+        let summarized = event["result"].clone();
         sink.emit(event)?;
+        self.show_compaction_cost(&summarized, sink)?;
         if let Some(failed) = failed_event {
             self.session_event_result(failed, sink)?;
         }
@@ -7104,7 +7106,9 @@ impl Agent {
             .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
             .flatten()
             // One yes covers the rest of that build.
-            .filter(|plan| self.build_approved.as_ref() != Some(plan));
+            .filter(|plan| {
+                !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
+            });
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -7180,7 +7184,7 @@ impl Agent {
             write.allowed();
         }
         if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
-            self.build_approved = build_step;
+            self.build_approved = build_step.zip(self.session.as_ref().map(|s| s.leaf_id().clone()));
         }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
@@ -7874,7 +7878,10 @@ impl Agent {
                 // The terminal only: RPC and print transcripts stay as Pi writes them.
                 if sink.mode() == "tui" {
                     let notes = self.session.iter()
-                        .flat_map(|session| [session.cut_off_note(), session.closed_agents_note()])
+                        .flat_map(|session| [
+                            session.cut_off_note().or_else(|| crate::tool_history::unrun_note(session.branch_entries())),
+                            session.closed_agents_note(),
+                        ])
                         .flatten()
                         .collect::<Vec<_>>();
                     for note in notes {

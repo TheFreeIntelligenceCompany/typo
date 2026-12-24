@@ -943,6 +943,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(unix)] // Windows has no relative path between two drives.
     #[test]
     fn a_relative_path_entry_never_supplies_the_next_binary() {
         // Cargo runs unit tests in the package root, so `Cargo.toml` stands in
@@ -959,6 +960,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     fn pathdiff_from_cwd(target: &Path) -> PathBuf {
         let cwd = std::env::current_dir().unwrap();
         let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();

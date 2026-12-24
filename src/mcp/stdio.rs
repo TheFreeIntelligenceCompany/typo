@@ -178,6 +178,20 @@ impl StdioTransport {
             format!("{error}\n{}", &log[start..]).into()
         }
     }
+    /// What a call says when the server stops under it, with the last thing it wrote to stderr.
+    pub(super) fn closed_error(&self, server: &str) -> Error {
+        let bytes = self
+            .stderr
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap_or_default();
+        let log = String::from_utf8_lossy(&bytes);
+        let mut said = format!("MCP connection closed: server \"{server}\" stopped");
+        if let Some(line) = log.trim().lines().last() {
+            let start = line.char_indices().rev().nth(499).map_or(0, |(pos, _)| pos);
+            said.push_str(&format!(": {}", &line[start..]));
+        }
+        said.into()
+    }
     pub(super) fn send(&mut self, msg: Value) -> Result<(), Error> {
         let input = self.child.stdin.as_mut().ok_or("MCP server closed stdin")?;
         writeln!(input, "{}", msg.dump())?;
@@ -230,6 +244,17 @@ impl Drop for StdioTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_stops_is_named_with_its_last_stderr_line() {
+        let config = json::object! {command:"sh",args:["-c","echo first >&2; echo last words >&2"]};
+        let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        assert!(transport.messages.recv_timeout(Duration::from_secs(30)).is_err());
+        assert_eq!(
+            transport.closed_error("files").to_string(),
+            "MCP connection closed: server \"files\" stopped: last words"
+        );
+    }
     #[test]
     fn stdio_framing_enforces_limit_before_allocating_whole_line() {
         let mut input = io::Cursor::new(b"\r\n    \nABCD\nXYZ\r\n");

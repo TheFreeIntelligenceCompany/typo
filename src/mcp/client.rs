@@ -355,7 +355,7 @@ impl Client {
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                             self.closed = true;
-                            return Err("MCP connection closed".into());
+                            return Err(transport.closed_error(&self.server_name));
                         }
                     },
                 };
@@ -825,7 +825,11 @@ impl Client {
                 }
                 Err(_) if matches!(self.transport, Transport::Stdio(_)) => {
                     self.closed = true;
-                    return Err("MCP connection closed".into());
+                    // During setup the caller adds the whole stderr tail itself.
+                    return Err(match &self.transport {
+                        Transport::Stdio(s) if self.established => s.closed_error(&self.server_name),
+                        _ => "MCP connection closed".into(),
+                    });
                 }
                 Err(_) => return Err("MCP server closed the response stream".into()),
             };
@@ -920,7 +924,8 @@ impl Client {
                     if matches!(self.transport, Transport::Stdio(_)) =>
                 {
                     self.closed = true;
-                    return Err("MCP connection closed".into());
+                    let Transport::Stdio(s) = &self.transport else { unreachable!() };
+                    return Err(s.closed_error(&self.server_name));
                 }
                 Err(_) => {
                     self.expire_tool_refresh(Instant::now());

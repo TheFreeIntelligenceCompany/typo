@@ -3,6 +3,12 @@
 ## Unreleased
 
 - **A full disk or a file size limit no longer ends the run when a large request cannot be saved to its temporary file.** The request is sent without the file, so the model sees the failed write and the run goes on.
+- **A terminal command such as `/undo` or `/new` sent over RPC, ACP or `typo mcp serve` is refused** with an error, naming the RPC command for the job where there is one, instead of going to the model as a message.
+- **RPC says why an accepted prompt failed** (for example the session could not be saved, or the extension host exited) with an assistant message before `agent_settled`.
+- **ACP permission requests name the real tool call, and `session/load` replays the whole conversation with its tool calls,** also for a session that is already open.
+- **`typo mcp serve` takes `session_id` or `sessionId` and refuses an id that is unknown or not a valid session id,** instead of starting a new conversation or writing outside the sessions folder.
+- **A failing `tool_result` extension hook is sent to RPC clients** as `extension_error`.
+- **Clearer errors:** `switch_session` names the file, a wrong `images` value on a prompt is refused, and a stopped MCP server is named with its last stderr line.
 - **Background commands stop when Typo exits,** also after `-p`, `--mode json`, `typo cron` runs and `typo mcp serve`, and on a signal. Typo names the stopped commands on stderr.
 - **`typo mcp serve`, `typo acp` and `--mode rpc` stop the running command on Ctrl+C or a signal.**
 - **A signal to `-p` or `--mode json` while input is still being piped in stops the MCP servers too.**

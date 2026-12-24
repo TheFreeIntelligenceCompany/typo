@@ -17,6 +17,38 @@ pub(crate) fn is_builtin(name: &str) -> bool {
     BUILTINS.iter().any(|(builtin, _)| *builtin == name)
 }
 
+/// The built-in command `prompt` starts with, when `commands` (what extensions, templates
+/// and skills registered) does not take the name over.
+pub(crate) fn builtin_in<'a>(prompt: &'a str, commands: &[json::JsonValue]) -> Option<&'a str> {
+    let name = prompt.strip_prefix('/')?.split(crate::ecmascript_whitespace).next()?;
+    (is_builtin(name) && !commands.iter().any(|command| command["name"] == name)).then_some(name)
+}
+
+/// The refusal for programs that drive Typo: the model would only guess at what `/undo`
+/// or `/new` does. `rpc` also names the RPC command that does the same job.
+pub(crate) fn terminal_only(name: &str, rpc: bool) -> String {
+    let command = match name {
+        "new" | "clear" => "new_session",
+        "compact" => "compact",
+        "model" => "set_model",
+        "thinking" => "set_thinking_level",
+        "name" => "set_session_name",
+        "session" | "status" => "get_session_stats",
+        "export" => "export_html",
+        "copy" => "get_last_assistant_text",
+        "resume" => "switch_session",
+        "fork" => "fork",
+        "clone" => "clone",
+        "tree" => "get_tree",
+        _ => "",
+    };
+    let mut said = format!("/{name} works only in the interactive terminal");
+    if rpc && !command.is_empty() {
+        said.push_str(&format!("; send the {command} command instead"));
+    }
+    said
+}
+
 /// The commands suggestions may name, without their other words.
 pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
     BUILTINS

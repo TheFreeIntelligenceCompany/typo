@@ -260,10 +260,13 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                 };
                 if let Some(existing) = sessions.get(sid) {
                     // A running turn holds the agent; answer from the copy taken before it.
-                    let payload = match existing.agent.try_lock() {
-                        Ok(agent) => session_metadata_payload(sid, &agent),
-                        Err(_) => existing.before_turn.0.clone(),
+                    let (payload, history) = match existing.agent.try_lock() {
+                        Ok(agent) => (session_metadata_payload(sid, &agent), history_updates(&agent)),
+                        Err(_) => (existing.before_turn.0.clone(), existing.history.clone()),
                     };
+                    for update in history {
+                        emit_session_update(&out, sid, update);
+                    }
                     if !is_notification {
                         let _ = write_frame(&out, &jsonrpc_result(id, payload));
                     }
@@ -279,9 +282,8 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                 ) {
                     Ok((loaded_sid, session_entry, response_payload)) => {
                         // Replay persisted conversation messages as ACP session/update notifications
-                        {
-                            let agent = session_entry.agent.lock().unwrap();
-                            replay_history(&loaded_sid, &agent, &out);
+                        for update in history_updates(&session_entry.agent.lock().unwrap()) {
+                            emit_session_update(&out, &loaded_sid, update);
                         }
                         sessions.insert(loaded_sid, session_entry);
                         if !is_notification {
@@ -491,6 +493,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                 // No turn is running, so this does not block.
                 if let Ok(agent) = entry.agent.lock() {
                     entry.before_turn = turn_snapshot(&sid, &agent);
+                    entry.history = history_updates(&agent);
                 }
 
                 let cancel = active_turns.lock().unwrap().get(&sid).unwrap().clone();
@@ -618,6 +621,8 @@ struct AcpSession {
     /// The stdin loop must never block on `agent`: it delivers the turn's
     /// permission replies and `session/cancel`.
     before_turn: (Value, Option<String>),
+    /// The conversation as of the running turn's start, for a `session/load` during it.
+    history: Vec<Value>,
 }
 
 fn turn_snapshot(session_id: &str, agent: &Agent) -> (Value, Option<String>) {
@@ -717,6 +722,7 @@ fn create_session(
         cwd,
         before_turn: (payload.clone(), session_title(&agent)),
         agent: Arc::new(Mutex::new(agent)),
+        history: Vec::new(),
     };
     Ok((session_id, entry, payload))
 }
@@ -727,7 +733,7 @@ fn make_acp_permission_prompter(
     pending_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
     next_req_id: Arc<AtomicU64>,
 ) -> PermissionPrompter {
-    Arc::new(move |tool_name, arguments, reason, cancel| {
+    Arc::new(move |call_id, tool_name, arguments, reason, cancel| {
         if cancel.aborted() {
             return Ok(PromptChoice::Deny);
         }
@@ -747,7 +753,7 @@ fn make_acp_permission_prompter(
             params: {
                 sessionId: session_id.as_str(),
                 toolCall: {
-                    toolCallId: format!("perm-tc-{req_num}"),
+                    toolCallId: call_id.clone(),
                     title: title.as_str(),
                     name: tool_name,
                     kind: acp_tool_kind(tool_name),
@@ -833,6 +839,7 @@ fn run_prompt_turn(
         forward_event_as_acp_update(&sid_cb, &ev, &todos_cb, &out_cb);
     });
     sink.cancel = cancel.clone();
+    sink.from_client = true;
 
     let res = agent.prompt(prompt_text, images, &mut sink);
     if cancel.aborted() {
@@ -920,19 +927,7 @@ fn forward_event_as_acp_update(
         Some("tool_execution_start") => {
             let name = ev["toolName"].as_str().unwrap_or("tool");
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
-            emit_session_update(
-                out,
-                session_id,
-                object! {
-                    sessionUpdate: "tool_call",
-                    toolCallId: call_id,
-                    title: describe_tool_call(name, &ev["args"]),
-                    name: name,
-                    kind: acp_tool_kind(name),
-                    status: "in_progress",
-                    rawInput: ev["args"].clone(),
-                },
-            );
+            emit_session_update(out, session_id, tool_call_update(call_id, name, &ev["args"]));
         }
         Some("tool_execution_update") => {
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
@@ -951,20 +946,7 @@ fn forward_event_as_acp_update(
         Some("tool_execution_end") => {
             let name = ev["toolName"].as_str().unwrap_or("tool");
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
-            let is_err = ev["isError"] == true;
-            let text = tool_result_text(&ev["result"]);
-            emit_session_update(
-                out,
-                session_id,
-                object! {
-                    sessionUpdate: "tool_call_update",
-                    toolCallId: call_id,
-                    title: name,
-                    status: if is_err { "failed" } else { "completed" },
-                    content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
-                    rawOutput: ev["result"].clone(),
-                },
-            );
+            emit_session_update(out, session_id, tool_end_update(call_id, name, ev["isError"] == true, &ev["result"]));
             // Emit native ACP `plan` update whenever the `todo` tool finishes
             if name == "todo" {
                 let entries = {
@@ -999,54 +981,78 @@ fn forward_event_as_acp_update(
     }
 }
 
-fn replay_history(
-    session_id: &str,
-    agent: &Agent,
-    out: &Arc<Mutex<Box<dyn Write + Send>>>,
-) {
+/// The `session/update`s that show the whole conversation, tool calls included.
+fn history_updates(agent: &Agent) -> Vec<Value> {
     let Some(session) = &agent.session else {
-        return;
+        return Vec::new();
     };
-    let Ok(messages) = session.projected_messages() else {
-        return;
+    let chunk = |kind: &str, text: &str| object! {
+        sessionUpdate: kind,
+        content: { "type": "text", text: text },
     };
-    for msg in messages {
+    let mut updates = Vec::new();
+    let branch: Vec<_> = session.branch_entries().collect();
+    for entry in branch.into_iter().rev().filter(|entry| entry["type"] == "message") {
+        let msg = &entry["message"];
         match msg["role"].as_str() {
             Some("user") => {
-                let text = crate::session_message::user_text(&msg);
+                let text = crate::session_message::user_text(msg);
                 if !text.is_empty() {
-                    emit_session_update(
-                        out,
-                        session_id,
-                        object! {
-                            sessionUpdate: "user_message_chunk",
-                            content: { "type": "text", text: text.as_str() },
-                        },
-                    );
+                    updates.push(chunk("user_message_chunk", &text));
                 }
             }
             Some("assistant") => {
-                let mut combined = String::new();
                 for block in msg["content"].members() {
-                    if block["type"] == "text"
-                        && let Some(t) = block["text"].as_str()
-                    {
-                        combined.push_str(t);
+                    match block["type"].as_str() {
+                        Some("text") => updates.extend(
+                            block["text"].as_str().filter(|t| !t.is_empty())
+                                .map(|t| chunk("agent_message_chunk", t)),
+                        ),
+                        Some("thinking") => updates.extend(
+                            block["thinking"].as_str().filter(|t| !t.is_empty())
+                                .map(|t| chunk("agent_thought_chunk", t)),
+                        ),
+                        Some("toolCall") => {
+                            let name = block["name"].as_str().unwrap_or("tool");
+                            updates.push(tool_call_update(block["id"].as_str().unwrap_or(""), name, &block["arguments"]));
+                        }
+                        _ => {}
                     }
                 }
-                if !combined.is_empty() {
-                    emit_session_update(
-                        out,
-                        session_id,
-                        object! {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { "type": "text", text: combined.as_str() },
-                        },
-                    );
-                }
             }
+            Some("toolResult") => updates.push(tool_end_update(
+                msg["toolCallId"].as_str().unwrap_or(""),
+                msg["toolName"].as_str().unwrap_or("tool"),
+                msg["isError"] == true,
+                &object! { content: msg["content"].clone(), details: msg["details"].clone() },
+            )),
             _ => {}
         }
+    }
+    updates
+}
+
+fn tool_call_update(call_id: &str, name: &str, args: &Value) -> Value {
+    object! {
+        sessionUpdate: "tool_call",
+        toolCallId: call_id,
+        title: describe_tool_call(name, args),
+        name: name,
+        kind: acp_tool_kind(name),
+        status: "in_progress",
+        rawInput: args.clone(),
+    }
+}
+
+fn tool_end_update(call_id: &str, name: &str, is_err: bool, result: &Value) -> Value {
+    let text = tool_result_text(result);
+    object! {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call_id,
+        title: name,
+        status: if is_err { "failed" } else { "completed" },
+        content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
+        rawOutput: result.clone(),
     }
 }
 
@@ -1356,6 +1362,38 @@ fn id_key(id: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_request_names_the_tool_call_it_asks_about() {
+        #[derive(Clone, Default)]
+        struct Written(Arc<Mutex<Vec<u8>>>);
+        impl Write for Written {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Written::default();
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(written.clone())));
+        let replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> = Default::default();
+        let prompter = make_acp_permission_prompter("s".into(), out, replies.clone(), Default::default());
+        let cancel = Cancellation::default();
+        let (stop, asked) = (cancel.clone(), written.clone());
+        let client = thread::spawn(move || {
+            while !asked.0.lock().unwrap().ends_with(b"\n") {
+                thread::yield_now();
+            }
+            stop.abort();
+        });
+        let args = object! {command: "ls"};
+        prompter(&"call-7".into(), "bash", &args, "asks", &cancel).unwrap();
+        client.join().unwrap();
+        let request = json::parse(std::str::from_utf8(&written.0.lock().unwrap()).unwrap().trim()).unwrap();
+        assert_eq!(request["params"]["toolCall"]["toolCallId"], "call-7");
+    }
 
     #[test]
     fn extract_prompt_blocks_handles_text_images_and_embedded_resources() {

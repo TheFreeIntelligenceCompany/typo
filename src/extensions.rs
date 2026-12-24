@@ -824,10 +824,17 @@ impl ModelHooks {
 
 fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Result<(), Error> {
     let mut writer = writer.lock().unwrap();
-    message.write(&mut *writer)?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    Ok(())
+    message
+        .write(&mut *writer)
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush())
+        .map_err(|error| -> Error {
+            // Say what happened rather than "Broken pipe".
+            match error.kind() {
+                std::io::ErrorKind::BrokenPipe => "Extension host exited".into(),
+                _ => error.into(),
+            }
+        })
 }
 
 pub(crate) struct Host {

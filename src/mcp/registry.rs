@@ -2514,7 +2514,7 @@ impl Registry {
                         original,
                         resources,
                     } => {
-                        if matches!(&result, Err(text) if text == "MCP connection closed") {
+                        if matches!(&result, Err(text) if text.starts_with("MCP connection closed")) {
                             self.note_disconnected(&server);
                         }
                         let result = match result {
@@ -2555,7 +2555,7 @@ impl Registry {
         pages: Option<Pages>,
         result: Result<Value, String>,
     ) -> BatchEvent {
-        if matches!(&result, Err(text) if text == "MCP connection closed") {
+        if matches!(&result, Err(text) if text.starts_with("MCP connection closed")) {
             self.note_disconnected(&server);
         }
         let Some(mut pages) = pages else {

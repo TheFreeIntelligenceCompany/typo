@@ -285,6 +285,8 @@ pub struct Agent {
     pub(crate) permissions: crate::permissions::PermissionPolicy,
     /// Optional programmatic approval hook (e.g. inbound ACP `session/request_permission`).
     pub(crate) permission_prompter: Option<PermissionPrompter>,
+    /// The tool call being checked, which a permission request names.
+    permission_call_id: Value,
     /// See [`Agent::tell_unasked`].
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
@@ -292,7 +294,8 @@ pub struct Agent {
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
-    dyn Fn(&str, &Value, &str, &provider::Cancellation) -> Result<crate::permissions::PromptChoice, Error>
+    // (tool call id, tool, arguments, why it asks, cancel)
+    dyn Fn(&Value, &str, &Value, &str, &provider::Cancellation) -> Result<crate::permissions::PromptChoice, Error>
         + Send
         + Sync,
 >;
@@ -1546,6 +1549,7 @@ impl Agent {
                 policy
             },
             permission_prompter: None,
+            permission_call_id: Value::Null,
             unasked_notice: Vec::new(),
             freehand,
         };
@@ -4039,11 +4043,9 @@ impl Agent {
     /// The built-in command `prompt` starts with, when nothing but the interactive terminal
     /// handles it: no template, skill or extension has the name, and no extension reads input.
     pub(crate) fn terminal_only_command<'a>(&self, prompt: &'a str) -> Option<&'a str> {
-        let name = prompt.strip_prefix('/')?.split(crate::ecmascript_whitespace).next()?;
-        (crate::editor_completion::is_builtin(name)
-            && !self.extensions.listens("input")
-            && !self.commands().iter().any(|command| command["name"] == name))
-        .then_some(name)
+        (!self.extensions.listens("input"))
+            .then(|| crate::editor_completion::builtin_in(prompt, &self.commands()))
+            .flatten()
     }
 
     pub fn record_bash(&mut self, message: &Value) -> Result<(), Error> {
@@ -4256,7 +4258,10 @@ impl Agent {
                     sink,
                 )
             } else if *kind != ParallelToolKind::Unavailable
-                && let Some(reason) = self.check_tool_permission(name, args, &sink.cancel, None, false)?
+                && let Some(reason) = {
+                    self.permission_call_id = call["id"].clone();
+                    self.check_tool_permission(name, args, &sink.cancel, None, false)?
+                }
             {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
@@ -5577,6 +5582,7 @@ impl Agent {
                 sink,
             );
         }
+        self.permission_call_id = request.id.clone();
         if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
@@ -5745,7 +5751,7 @@ impl Agent {
                     "Every project can then use this function."
                 };
                 if let Some(prompter) = self.permission_prompter.clone() {
-                    Some(prompter("saveTool", request, reason, &sink.cancel)?)
+                    Some(prompter(&self.permission_call_id, "saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
                     Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason)?)
                 } else {
@@ -7087,7 +7093,7 @@ impl Agent {
             &Events::new(false),
         );
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
-            prompter(tool_name, arguments, &escalation_reason, cancel)?
+            prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
         } else {
@@ -7147,6 +7153,7 @@ impl Agent {
             hook_permission = outcome.permission;
         }
         // Preserve the room state used for approval even if a hook disconnects it.
+        self.permission_call_id = call.id.clone();
         let at_approval = self.tool_room_trust(call.name);
         if let Some(reason) = self.check_tool_permission_in_room(
             call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval,
@@ -8666,6 +8673,13 @@ impl Agent {
         else {
             return Ok(None);
         };
+        // Checked after the input hooks, which may answer or rewrite the command.
+        if sink.from_client
+            && source != "extension"
+            && let Some(name) = crate::editor_completion::builtin_in(&text, &self.commands())
+        {
+            return Err(crate::editor_completion::terminal_only(name, false).into());
+        }
         let outcome = self.run_config_hooks(
             crate::hooks::Event::UserPromptSubmit,
             None,

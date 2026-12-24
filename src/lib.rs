@@ -587,6 +587,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     let json_mode = args.mode.as_deref() == Some("json");
     let mut sink = events::Events::new(json_mode);
+    sink.from_client = true;
     // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
     // work and exits 130 exactly like SIGTERM/SIGHUP. Installed before stdin is read:
     // a signal there must still stop the MCP servers that are already running.
@@ -677,7 +678,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         let asked = !prompts.is_empty();
         // The model would only guess at what `/undo` or `/new` does.
         if let Some(command) = prompts.iter().find_map(|prompt| agent.terminal_only_command(prompt)) {
-            return Err(format!("/{command} works only in the interactive terminal").into());
+            return Err(editor_completion::terminal_only(command, false).into());
         }
         for prompt in prompts {
             // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).

@@ -319,6 +319,20 @@ struct McpServerState {
     cancel: Cancellation,
 }
 
+/// `session_id`, or `sessionId` as results spell it.
+fn requested_session(args: &Value) -> Result<Option<&str>, Error> {
+    let value = if args["session_id"].is_null() { &args["sessionId"] } else { &args["session_id"] };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let id = value.as_str().ok_or("`session_id` must be a string")?.trim();
+    Ok(Some(id).filter(|id| !id.is_empty()))
+}
+
+fn no_session(id: &str) -> String {
+    format!("No saved session has the id `{id}`. Omit `session_id` to start a new conversation.")
+}
+
 impl McpServerState {
     fn new(cfg: ServeConfig) -> Result<Self, Error> {
         let resources = Resources::for_session(&cfg.cwd, &cfg.base_args)?;
@@ -537,7 +551,8 @@ impl McpServerState {
                     "type": "object",
                     properties: {
                         prompt: { "type": "string", description: "Instruction or question for Typo." },
-                        session_id: { "type": "string", description: "Optional session ID to continue an existing conversation." },
+                        session_id: { "type": "string", description: "Optional ID of a conversation to continue: the `sessionId` of an earlier result. Omit to start a new one." },
+                        sessionId: { "type": "string", description: "Same as `session_id`." },
                         model: { "type": "string", description: "Optional model override (`provider/id` or model id)." },
                         thinking: { "type": "string", description: "Optional reasoning level (`off`, `low`, `medium`, `high`, `xhigh`, `max`)." },
                         read_only: { "type": "boolean", description: "Restrict this turn to read-only tools." },
@@ -711,12 +726,15 @@ impl McpServerState {
         let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return tool_err("typo_prompt requires a non-empty `prompt` string");
         };
-        let requested_sid = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let requested_sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
 
         let sid = if let Some(existing_id) = requested_sid {
+            if let Err(e) = Session::check_id(existing_id) {
+                return tool_err(&e.to_string());
+            }
             if !self.sessions.contains_key(existing_id) {
                 match self.open_or_create_agent(Some(existing_id)) {
                     Ok((actual_id, agent)) => {
@@ -761,7 +779,15 @@ impl McpServerState {
             }
         }
 
-        let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
+        let goal_cap = args["goal_max_continuations"].as_usize().filter(|n| *n > 0);
+        // The goal wrapping would hide a terminal command from the check in `prompt`.
+        if goal_cap.is_some()
+            && let Some(name) = crate::editor_completion::builtin_in(prompt, &agent.commands())
+        {
+            return tool_err(&crate::editor_completion::terminal_only(name, false));
+        }
+
+        let effective_prompt = if let Some(max_c) = goal_cap {
             let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
             let initial = goal.initial_prompt();
             *agent.goal.lock().unwrap() = Some(goal);
@@ -805,6 +831,7 @@ impl McpServerState {
         });
 
         sink.cancel = self.cancel.clone();
+        sink.from_client = true;
 
         let outcome = agent.prompt(effective_prompt, Vec::new(), &mut sink);
         if let Err(err) = outcome
@@ -855,14 +882,16 @@ impl McpServerState {
             args.session = Some(sid.to_owned());
         }
         let session = if args.no_session {
-            Some(Session::memory(requested_sid)?)
-        } else if let Some(sid) = requested_sid {
-            if let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? {
-                Some(Session::load(path)?)
-            } else {
-                let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
-                Some(Session::fresh(Some(sid), &self.cfg.cwd, Some(&dir), None)?)
+            // Nothing is saved, so only the conversations of this server can be continued.
+            if let Some(sid) = requested_sid {
+                return Err(no_session(sid).into());
             }
+            Some(Session::memory(None)?)
+        } else if let Some(sid) = requested_sid {
+            let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? else {
+                return Err(no_session(sid).into());
+            };
+            Some(Session::load(path)?)
         } else {
             let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
             Some(Session::fresh(None, &self.cfg.cwd, Some(&dir), None)?)
@@ -895,12 +924,14 @@ impl McpServerState {
     }
 
     fn tool_typo_todo(&mut self, args: &Value) -> Value {
-        if let Some(sid) = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && let Some(agent) = self.sessions.get_mut(sid)
-        {
+        let sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
+        if let Some(sid) = sid {
+            let Some(agent) = self.sessions.get_mut(sid) else {
+                return tool_err(&format!("No open session has the id `{sid}`"));
+            };
             let outcome = {
                 let mut list = agent.todos.lock().unwrap();
                 list.execute(args).map(|(s, m)| (s, m, list.to_json()))
@@ -928,8 +959,7 @@ impl McpServerState {
         let action = args["action"].as_str().unwrap_or("list");
         match action {
             "read" => {
-                let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty())
-                else {
+                let Ok(Some(sid)) = requested_session(args) else {
                     return tool_err("typo_sessions(action=\"read\") requires `session_id`");
                 };
                 match self.read_session_messages(sid) {

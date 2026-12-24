@@ -167,7 +167,7 @@ fn resolve(text: &str) -> Result<Endpoint, Error> {
 fn read_name(current: &str) -> Result<Option<String>, Error> {
     let mut value = String::new();
     let field = Field {
-        title: "Provider name",
+        title: &format!("Name · {current}"),
         subtitle: "What to call it in Typo, such as Acme Server.",
         placeholder: current,
         action: "save",
@@ -208,14 +208,14 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
 }
 
 /// The detected format is nearly always right, so say when to touch it.
-fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
+fn read_format(current: &str, name: &str) -> Result<Option<&'static str>, Error> {
     let items: Vec<_> = FORMATS
         .iter()
         .map(|(api, name)| format!("{} {name}", if *api == current { "✓" } else { " " }))
         .collect();
-    let title = "API format\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.";
+    let title = format!("API format · {name}\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.");
     let now = FORMATS.iter().position(|(api, _)| *api == current);
-    Ok(crate::session_picker::select_provider_at(title, &items, "", now)?.map(|index| FORMATS[index].0))
+    Ok(crate::session_picker::select_provider_at(&title, &items, "", now)?.map(|index| FORMATS[index].0))
 }
 
 /// `keep_format`: the format is a saved provider's, so a new address that names none keeps it.
@@ -226,7 +226,7 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> R
         format!("Address · {}", ep.base),
         format!("API format · {}", format_name(ep.api)),
     ];
-    let picked = select_provider(&format!("Options · {shown}"), &choices, "")?;
+    let picked = select_provider(&format!("Provider options · {shown}"), &choices, "")?;
     let _esc = crate::modal::esc_says("back");
     match picked {
         Some(0) => {
@@ -246,7 +246,7 @@ fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> R
             }
         }
         Some(2) => {
-            if let Some(api) = read_format(ep.api)? {
+            if let Some(api) = read_format(ep.api, &shown)? {
                 *ep = endpoint::with_api(ep, api);
             }
         }
@@ -386,7 +386,7 @@ pub(super) fn fetch(
                 );
                 crate::modal::Modal {
                     rows: crate::modal::text(&line, crate::modal::Layout::of(&term).width, canvas::muted),
-                    hint: "Esc stop".into(),
+                    hint: "Esc cancel".into(),
                     ..crate::modal::Modal::new(title.as_str())
                 }
                 .draw(&mut term)?;
@@ -525,7 +525,7 @@ fn key_prompt(
     } else if offline {
         "Paste your key. You are offline, so it is not checked."
     } else {
-        "Paste your key. Typo tries it first. If the server does not answer, you choose what to do."
+        "Typo tries the key first. If that fails, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
@@ -633,7 +633,7 @@ fn choose(
             add(if has_key { "Change the key" } else { "Add a key" }, Key);
         }
         if !page {
-            add("Change its name, address or format", Edit);
+            add("Provider options", Edit);
         }
     }
     if !unlisted {
@@ -649,7 +649,7 @@ fn choose(
             None => add("Choose later", Save),
         }
         if action == Action::Add {
-            add("Change its name, address or format", Edit);
+            add("Provider options", Edit);
         }
     } else if action != Action::Models {
         add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
@@ -660,7 +660,8 @@ fn choose(
         };
         if matches!(actions[index], Manual(_)) {
             if let Some(id) = super::prompt_field_validated(
-                "Model ID",
+                "save",
+                &format!("Model ID · {name}"),
                 "Use the ID the provider expects.",
                 "such as qwen3:32b",
                 false,
@@ -841,7 +842,7 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm_leaving(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                    if crate::session_picker::confirm_leaving(&format!("Exit without saving {name}? The {lost} you typed will be lost."))? {
                         return Ok(false);
                     }
                     continue;

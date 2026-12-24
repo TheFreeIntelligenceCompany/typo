@@ -608,7 +608,14 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         }
         "" => {
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
-            let selected = select_dialog_with_message("Go back to how files were", uncovered.as_deref(), &choices, None, false)?;
+            let selected = {
+                // Said here once; the next screen calls it a checkpoint.
+                let mut about = "A checkpoint is how your files were before a message.".to_owned();
+                if let Some(line) = &uncovered {
+                    about = format!("{about}\n{line}");
+                }
+                select_dialog_with_message("Go back to a checkpoint", Some(&about), &choices, None, false)?
+            };
             let Some(selected) = selected else {
                 return Ok("Undo cancelled.".into());
             };

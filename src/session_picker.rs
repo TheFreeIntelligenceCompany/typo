@@ -682,7 +682,7 @@ impl ExtensionSelector {
                 w,
             )
         } else {
-            self.term.selection_hint("select", true)
+            self.term.selection_hint("choose", true)
         };
         modal.draw(&mut self.term)?;
         Ok(())
@@ -1073,7 +1073,7 @@ pub(crate) fn trust_sections(cwd: &Path, lines: Vec<String>) -> Vec<(&'static st
     let (above, here): (Vec<String>, Vec<String>) = lines.into_iter().partition(|line| {
         line.split_once(" from ").is_some_and(|(_, path)| !Path::new(path).starts_with(cwd))
     });
-    [("This folder contains:", here), ("Trusting also loads these, from folders above this one:", above)]
+    [("This folder contains:", here), ("Trusting also loads, from parent folders:", above)]
         .into_iter()
         .filter(|(_, lines)| !lines.is_empty())
         .collect()
@@ -1118,7 +1118,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let path = crate::canvas::accent(&tail_ellipsis(&clean(&cwd.to_string_lossy()), w));
         // How many choices are listed: a window around the selection on a short terminal.
         let mut shown = options.len();
-        let mut modal = Modal { hint: term.selection_hint(if current.is_some() { "save" } else { "choose" }, true), ..Modal::default() };
+        let mut modal = Modal { hint: term.selection_hint("choose", true), ..Modal::default() };
         if let Some(current) = current {
             modal.title = "Project trust".into();
             modal.rows.push(path);
@@ -1437,9 +1437,9 @@ fn initial_model_tab(
 fn model_picker_hint(cancel_key: &str, inner_width: usize, connect: bool) -> String {
     let cancel = format!("{cancel_key} cancel");
     let items: &[&str] = if connect {
-        &["←→ provider", "Enter connect", cancel.as_str()]
+        &["←→ provider", "Enter open", cancel.as_str()]
     } else {
-        &["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()]
+        &["↑↓ move", "←→ provider", "Enter choose", "Ctrl+S default", cancel.as_str()]
     };
     // Whole items go when narrow, the move keys first; Esc is last.
     let keep: &[&[usize]] = if connect { &[&[0, 1, 2], &[1, 2], &[2]] } else { &[&[0, 1, 2, 3, 4], &[0, 2, 3, 4], &[2, 3, 4], &[2, 4], &[4]] };
@@ -1854,7 +1854,7 @@ pub fn select_freepi_switch_modal(has_messages: bool, model: &str) -> Result<Opt
     loop {
         let layout = Layout::of(&term);
         let w = layout.width;
-        let mut modal = Modal { hint: term.selection_hint("select", true), ..Modal::new("Switch to FreePi Mode") };
+        let mut modal = Modal { hint: term.selection_hint("choose", true), ..Modal::new("Switch to FreePi Mode") };
         modal.rows.push(crate::canvas::accent(&clipped_ellipsis(model, w)));
         for (body, style) in [
             ("Some models use paid credits. Free models may show ads. Sessions may be used for training.", plain as fn(&str) -> String),
@@ -1968,8 +1968,13 @@ pub fn settings_menu(
             title: "Settings".into(),
             counter: position(selected, visible.len(), height),
             rows: vec![modal::search(&query, w)],
-            hint: term.selection_hint("change", true).replacen(" change   ", " change   ←→ change value   ", 1),
-            ..Modal::default()
+                        ..Modal::default()
+        };
+        // Enter opens a row with its own screen, and changes any other in place.
+        modal.hint = if visible.get(selected).is_some_and(|&(_, i)| matches!(rows[i].choices, SettingChoices::Submenu)) {
+            term.selection_hint("open", true)
+        } else {
+            term.selection_hint("change", true).replacen("move   ", "move   ←→ change value   ", 1)
         };
         modal.rows.resize(1 + layout.gap, String::new());
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
@@ -1978,10 +1983,15 @@ pub fn settings_menu(
             let pad = " ".repeat(label_col.saturating_sub(label.width()) + 2);
             let suffix = if matches!(row.choices, SettingChoices::Submenu) { " ›" } else { "" };
             // Switches read on and off; what is stored stays as it was.
+            // A permission mode shows its name beside the value that is stored.
+            let named = (row.label == "Permission mode")
+                .then(|| crate::permissions::PermissionMode::parse(&row.current))
+                .flatten()
+                .map(crate::permissions::PermissionMode::named);
             let current = match row.current.as_str() {
                 "true" => "on",
                 "false" => "off",
-                other => other,
+                other => named.as_deref().unwrap_or(other),
             };
             let value = clipped_ellipsis(current, w.saturating_sub(label_col + 4 + suffix.width()));
             modal.rows.push(if cursor == selected {
@@ -2212,7 +2222,7 @@ fn select_preference(
         let mut title_lines = title.lines();
         let mut modal = Modal {
             title: title_lines.next().unwrap_or("Choose").trim_end_matches(':').to_owned(),
-            hint: term.selection_hint("select", true),
+            hint: term.selection_hint("choose", true),
             ..Modal::default()
         };
         // Notes wrap whole, and give way to the choices on a short terminal.
@@ -3164,8 +3174,8 @@ mod tests {
     fn the_model_footer_has_one_wording_at_every_width() {
         for width in [52, 92, 200] {
             let hint = model_picker_hint("Esc", width, false);
-            assert!(hint.ends_with("Enter use   Ctrl+S default   Esc cancel"), "{hint}");
-            assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter connect   Esc cancel");
+            assert!(hint.ends_with("Enter choose   Ctrl+S default   Esc cancel"), "{hint}");
+            assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter open   Esc cancel");
         }
     }
 
@@ -3334,7 +3344,7 @@ mod trust_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(lines, [format!("· 1 skill from {}", shared.display())]);
         let sections = trust_sections(&dir.join("app"), lines);
-        assert_eq!(sections[0].0, "Trusting also loads these, from folders above this one:");
+        assert_eq!(sections[0].0, "Trusting also loads, from parent folders:");
     }
 }
 
@@ -3390,7 +3400,7 @@ mod approval_typing_tests {
             let (read, mut write) = std::io::pipe().unwrap();
             let out = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
             selector.term = Terminal::for_suite(std::fs::File::from(std::os::fd::OwnedFd::from(read)), out, 80, rows);
-            selector.request["title"] = "Allow bash to run this command?".into();
+            selector.request["title"] = "Allow Bash to run this command?".into();
             selector.request["message"] = "Ask mode is on.".into();
             selector.request["preview"] = "echo one".into();
             selector.index = 2;

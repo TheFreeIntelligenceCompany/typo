@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Each permission mode has one name:** Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
+- **Key hints use the same words everywhere:** Enter says choose, open, next, save or the action; Esc says back, cancel, close or deny; the order is arrows, Enter, other keys, Esc. Panel key letters are capitals.
+- **The current item is marked with a check mark** in the Permissions list of `/panel` too.
+- **Provider setup names the provider in every title,** and `Provider options` has one name and one key, `Tab options`.
+- **`/undo` says what a checkpoint is,** approvals say `Bash`, `/help` says Exit, and `still running` replaces `still runs`.
+- **Shorter lines** for the sound setting, the trust question and both key forms.
 - **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
 - **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**

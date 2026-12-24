@@ -14,7 +14,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         .mcp
         .iter()
         .map(|s| {
-            let mut actions = vec![Action::open("tools")];
+            let mut actions = vec![Action::open("open")];
             if s.disabled {
                 actions.push(command("Space", "turn on", "enable", s));
             } else {
@@ -42,7 +42,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         group: "Problems",
         mark: (Tone::Bad, "!"),
         title: e.rsplit('/').next().unwrap_or(e).to_owned(),
-        actions: vec![Action::open("read")],
+        actions: vec![Action::open("open")],
         ..Item::default()
     }));
     items

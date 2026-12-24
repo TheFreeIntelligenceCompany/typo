@@ -34,7 +34,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             (Tone::Good, "◎"),
             format!("Goal: {}", first(&goal.objective)),
             (Tone::Dim, format!("step {} of {}", goal.continuations_used + 1, goal.max_continuations + 1)),
-            vec![Action::open("read"), Action::new("X", "clear goal", Act::ClearGoal).ask("Clear this goal?", "Typo stops following up on it. The current turn finishes.", "clear")],
+            vec![Action::open("open"), Action::new("X", "clear goal", Act::ClearGoal).ask("Clear this goal?", "Typo stops following up on it. The current turn finishes.", "clear")],
         );
     }
     let todos = src.todos.lock().unwrap();
@@ -45,7 +45,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             (Tone::Good, "≡"),
             "Task list".into(),
             (Tone::Dim, format!("{done} of {} done", todos.items.len())),
-            vec![Action::open("read")],
+            vec![Action::open("open")],
         );
     }
     drop(todos);
@@ -57,7 +57,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             (Tone::Warn, "●"),
             format!("{} {noun}", counts.working),
             (Tone::Warn, "working".into()),
-            vec![Action::go("watch", Section::Agents, "")],
+            vec![Action::go("open", Section::Agents, "")],
         );
     }
     for shell in crate::background_shells::manager().list().into_iter().filter(|s| s.status.is_running()) {
@@ -67,7 +67,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             first(&shell.command),
             (Tone::Dim, crate::background_shells::format_runtime(shell.elapsed())),
             vec![
-                Action::open("output"),
+                Action::open("open"),
                 Action::new("X", "stop", Act::StopShell(shell.id.clone())).ask("Stop this command?", &first(&shell.command), "stop"),
             ],
         );
@@ -80,7 +80,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Dim, "$"),
             title: first(&shell.command),
             note: (Tone::Dim, shell.status.label()),
-            actions: vec![Action::open("output")],
+            actions: vec![Action::open("open")],
         });
     }
     if ran {
@@ -112,10 +112,10 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     here(
         "permissions",
         "Permissions",
-        (Tone::Plain, super::permissions::sentence(src.policy.mode).to_owned()),
+        (Tone::Plain, src.policy.mode.name().to_owned()),
         Action::go("open", Section::Permissions, src.policy.mode.as_str()),
     );
-    here("cost", "Cost", (Tone::Plain, dollars(src.cost.total + agents_cost(ctx))), Action::open("by model"));
+    here("cost", "Cost", (Tone::Plain, dollars(src.cost.total + agents_cost(ctx))), Action::open("open"));
     items
 }
 

@@ -7,16 +7,6 @@ use crate::permissions::{PermissionMode, PermissionRule};
 pub(crate) const MODES: [PermissionMode; 4] =
     [PermissionMode::Unrestricted, PermissionMode::Auto, PermissionMode::Ask, PermissionMode::ReadOnly];
 
-/// The mode in plain words, everywhere the same.
-pub(crate) fn sentence(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Unrestricted => "Run without asking",
-        PermissionMode::Ask => "Ask before edits and commands",
-        PermissionMode::Auto => "Ask only when it looks risky",
-        PermissionMode::ReadOnly => "Look only: no edits, no commands",
-    }
-}
-
 fn rule_text(rule: &PermissionRule) -> String {
     let tool = if rule.tool == "*" { "any tool" } else { &rule.tool };
     match (&rule.command, &rule.path) {
@@ -36,7 +26,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Bad, "!"),
             title: "permissions.json is broken".into(),
             note: (Tone::Bad, "tools blocked".into()),
-            actions: vec![Action::open("read"), Action::new("R", "read it again", Act::Command("/permissions reload".into()))],
+            actions: vec![Action::open("open"), Action::new("R", "read it again", Act::Command("/permissions reload".into()))],
         });
     }
     let save = Action::new("S", "keep for next time", Act::Command("/permissions save".into()));
@@ -46,13 +36,13 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         if on {
             actions.push(save.clone());
         } else {
-            actions.push(Action::new("Enter", "use this", Act::Command(format!("/permissions {}", mode.as_str()))));
+            actions.push(Action::new("Enter", "choose", Act::Command(format!("/permissions {}", mode.as_str()))));
         }
         Item {
             id: mode.as_str().into(),
             group: "What may Typo do without asking?",
-            mark: if on { (Tone::Good, "●") } else { (Tone::Dim, "○") },
-            title: sentence(mode).into(),
+            mark: if on { (Tone::Good, "✓") } else { (Tone::Dim, " ") },
+            title: mode.named(),
             note: if on { (Tone::Good, "on".into()) } else { (Tone::Dim, String::new()) },
             actions,
         }

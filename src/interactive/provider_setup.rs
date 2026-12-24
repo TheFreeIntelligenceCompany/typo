@@ -40,6 +40,7 @@ pub(super) fn prompt_field(
     allow_blank: bool,
 ) -> Result<Option<String>, Error> {
     prompt_field_validated(
+        "save",
         title,
         subtitle,
         placeholder,
@@ -49,7 +50,9 @@ pub(super) fn prompt_field(
     )
 }
 
+/// `action` is what Enter does: "next" while the form has more steps, "save" on the last.
 pub(super) fn prompt_field_validated(
+    action: &str,
     title: &str,
     subtitle: &str,
     placeholder: &str,
@@ -64,7 +67,7 @@ pub(super) fn prompt_field_validated(
         placeholder,
         secret,
         allow_blank,
-        action: "save",
+        action,
         options: false,
     };
     Ok(matches!(prompt.read(&mut value, validate)?, Answer::Submit).then_some(value))
@@ -81,7 +84,7 @@ pub(super) fn read_key(title: &str, allow_blank: bool) -> Result<Option<String>,
     } else {
         "Paste your key."
     };
-    prompt_field_validated(title, subtitle, "API key", true, allow_blank, setup::valid_key)?
+    prompt_field_validated("save", title, subtitle, "API key", true, allow_blank, setup::valid_key)?
     .map(|s| endpoint::api_key(&s).map_err(Into::into))
     .transpose()
 }
@@ -123,7 +126,7 @@ pub(super) fn read_checked_key(
 ) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
     let mut subtitle = if endpoint.is_some() {
-        "Paste your key. Typo checks it first. If there is no answer, it is saved unchecked."
+        "Typo tries the key first, and saves it if nothing answers."
     } else {
         "Paste your key."
     }
@@ -226,11 +229,7 @@ impl Field<'_> {
                 Some(note) => modal.rows.extend(modal::text(note, width, error)),
                 None => modal.rows.push(String::new()),
             }
-            let options = match self.options {
-                true if width >= 54 => "   Tab address, name and format",
-                true => "   Tab options",
-                false => "",
-            };
+            let options = if self.options { "   Tab options" } else { "" };
             modal.hint = format!("Enter {}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
             match term.key()? {
@@ -781,6 +780,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     };
     let (provider_id, provider_name) = &entries[index];
     let Some(model_id) = prompt_field_validated(
+        "next",
         &format!("Add a model · {provider_name}"),
         "Type the model ID from the provider's documentation.",
         "such as qwen3:32b",
@@ -793,6 +793,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     };
     let model_id = bare_id(&model_id).to_owned();
     let Some(ctx_str) = prompt_field_validated(
+        "save",
         &format!("Context window · {model_id}"),
         "How many tokens the model can read at once. Press Enter for 200000.",
         "200000",
@@ -1023,6 +1024,7 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
 
 fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Error> {
     let Some(id) = prompt_field_validated(
+        "next",
         "Add a coding agent",
         "A short name, with letters, digits and dashes.",
         "my-acp-agent",
@@ -1037,22 +1039,26 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
     else {
         return Ok(());
     };
-    let Some(command) = prompt_field(
+    let Some(command) = prompt_field_validated(
+        "next",
         &format!("Command · {id}"),
         "The program to run, or its full path.",
         "my-agent",
         false,
         false,
+        |_| Ok(()),
     )?
     else {
         return Ok(());
     };
-    let Some(args_raw) = prompt_field(
+    let Some(args_raw) = prompt_field_validated(
+        "next",
         &format!("Arguments · {id}"),
         "Separate them with spaces, or leave this blank.",
         "acp --stdio",
         false,
         true,
+        |_| Ok(()),
     )?
     else {
         return Ok(());
@@ -1333,7 +1339,7 @@ fn provider_menu(
         choices.push((if !provider.stored || !provider.has_key { "Add a key" } else { "Replace the key" }, Do::Key));
     }
     if provider.own_address {
-        choices.push(("Change its name, address or format", Do::Edit));
+        choices.push(("Provider options", Do::Edit));
     }
     if provider.stored {
         choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));

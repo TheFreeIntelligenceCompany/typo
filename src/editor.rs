@@ -1157,9 +1157,11 @@ impl Editor {
             let prompt = if i == 0 { crate::canvas::accent("> ") } else { "  ".to_owned() };
             rows.push(format!("{prompt}{line}"));
         }
-        let mut hint = self.term.selection_hint("submit", false);
+        let verb = if title == "Report a bug" { "next" } else { "save" };
+        let mut hint = self.term.selection_hint(verb, false);
         if !single {
-            let longer = format!("Shift+Enter new line   {hint}");
+            // Arrows, Enter, other keys, Esc.
+            let longer = hint.replacen("   ", "   Shift+Enter new line   ", 1);
             if crate::width::visible_width(&longer) <= w {
                 hint = longer;
             }

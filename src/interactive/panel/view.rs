@@ -339,7 +339,7 @@ pub(crate) fn screen(
     height: usize,
 ) -> (Vec<String>, Vec<Hit>) {
     if width < MIN.0 || height < MIN.1 {
-        let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc back to the chat")], width.max(8));
+        let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc close")], width.max(8));
         rows.resize(height, String::new());
         rows.truncate(height);
         return (rows, Vec::new());

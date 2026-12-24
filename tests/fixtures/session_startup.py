@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.write(m,b"\r")
             elif scenario != "normalized":
                 expect(b"continue in current cwd")
-                expect(b"Enter select")
+                expect(b"Enter choose")
                 if scenario=="cancel-selection":
                     os.write(m,b"jj")
                     expect("→ Cancel".encode())

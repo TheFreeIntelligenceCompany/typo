@@ -135,7 +135,7 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
                 counter: if visible.is_empty() { String::new() } else { format!("({}/{})", choice + 1, visible.len()) },
                 rows: vec![modal::search(&query, w)],
                 min_rows: layout.rows,
-                hint: terminal.selection_hint("select", true),
+                hint: terminal.selection_hint("choose", true),
                 ..Modal::default()
             };
             if layout.rows >= 8 {

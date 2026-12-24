@@ -430,7 +430,7 @@ fn select(
             }
             let layout = crate::modal::Layout::of(&term);
             let w = layout.width;
-            let hint = term.selection_hint("navigate", true);
+            let hint = term.selection_hint("open", true);
             let (hint, keys) = hint.split_once("\r\n").unwrap_or((hint.as_str(), ""));
             let keys: Vec<_> = keys
                 .split("   ")

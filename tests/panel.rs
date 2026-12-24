@@ -68,12 +68,12 @@ with tempfile.TemporaryDirectory() as temp:
         # Permissions, by mouse: open the tab, pick the third mode, click it again to use it.
         tabs = " 1 Now  2 Agents  3 Changes  4 Schedule  5 MCP  6 Skills  7 Permissions "
         send(click(tabs.index("Permissions") + 4, 1), "What may Typo do without asking?", "S keep")
-        send(click(10, 6), "Enter use this")
-        send(click(10, 6), "Permission mode: ask")
+        send(click(10, 6), "Enter choose")
+        send(click(10, 6), "Permission mode: Ask me first (ask)")
         # A skill goes into the chat.
         send("6", "greet", "Be kind.")
         send("u", "/skill:greet")
-        send(b"\x15", "ask mode")
+        send(b"\x15", "ask me first")
         # Ctrl+R keeps a draft, and Esc gives it back.
         send("half a thought", "half a thought")
         send(b"\x12", "Nothing is running")
@@ -82,13 +82,13 @@ with tempfile.TemporaryDirectory() as temp:
         fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0)); send("", "This session")
         send(b"\x1b", "half a thought")
         os.write(m, b"\x15"); send("/panel schedule \r", "Nothing is scheduled.")
-        send("q", "ask mode")
+        send("q", "ask me first")
         # `/shells` is the Now section, and stopping there asks first.
         send("/shells start sleep 60\r", "Started background command")
         send("/shells \r", "Running", "sleep 60", "X stop")
         send("x", "Stop this command?", "Enter stop   Esc cancel")
         send("\r", "Stopped sleep 60.", "Ended")
-        send("q", "ask mode")
+        send("q", "ask me first")
         os.write(m, b"/exit \r")
         end = time.monotonic() + 8
         while p.poll() is None and time.monotonic() < end:

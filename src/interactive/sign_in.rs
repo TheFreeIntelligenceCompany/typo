@@ -258,7 +258,7 @@ impl Prompt {
         rows.extend(link);
         rows.extend(roomy.then(String::new));
         rows.extend(rest);
-        let submit = if self.manual_hint.is_empty() { "" } else { "Enter submit   " };
+        let submit = if self.manual_hint.is_empty() { "" } else { "Enter save   " };
         Modal {
             rows,
             hint: format!("{submit}Tab copy link   Esc cancel"),

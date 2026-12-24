@@ -1269,7 +1269,7 @@ fn render(
         }
         if selected.is_some() {
             keys.push(("↑↓ move", 3));
-            keys.push(("Enter output", 1));
+            keys.push(("Enter open", 1));
             if max_scroll > 0 {
                 keys.push(("PgUp/PgDn scroll", 2));
             }
@@ -1285,13 +1285,13 @@ fn render(
     }
     if working {
         // Outlasts the other keys: a narrow terminal must still say how to stop.
-        keys.push(("x stop", 1));
+        keys.push(("X stop", 1));
     }
     if many {
         keys.push(("Shift+X stop all", 4));
     }
     if matches!(selected, Some(BrowserEntry::Subagent(_))) {
-        keys.push(("i details", 6));
+        keys.push(("I details", 6));
     }
     if !state.full_output {
         keys.push(("1-7 section", 7));
@@ -1605,7 +1605,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "x stop"] {
+            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1624,9 +1624,9 @@ mod tests {
 
     #[test]
     fn hints_drop_whole_keys_and_keep_escape() {
-        let keys = [("↑↓ move", 3), ("Enter output", 1), ("M message", 2), ("Esc back", 0)];
-        assert_eq!(hints(&keys, 80), "↑↓ move   Enter output   M message   Esc back");
-        assert_eq!(hints(&keys, 36), "Enter output   M message   Esc back");
+        let keys = [("↑↓ move", 3), ("Enter open", 1), ("M message", 2), ("Esc back", 0)];
+        assert_eq!(hints(&keys, 80), "↑↓ move   Enter open   M message   Esc back");
+        assert_eq!(hints(&keys, 36), "Enter open   M message   Esc back");
         assert_eq!(hints(&keys, 10), "Esc back");
     }
 

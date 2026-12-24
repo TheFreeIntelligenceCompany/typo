@@ -5,8 +5,14 @@ They come from watching first-time users (December 2026). Check a new or changed
 
 1. **Footer.** `↑↓ move   Enter <verb>   <other keys>   Esc <word>`: three spaces between items, key
    first, then a plain verb. No `·`, no "to". `Modal::draw` checks this in debug builds.
-2. **Esc tells the truth.** `Esc back` when the previous screen returns, `Esc close` when changes are
-   already saved or there is nothing to lose, `Esc cancel` when it discards, `Esc deny` on approvals.
+2. **Esc tells the truth.** `Esc back` when the previous screen returns, `Esc cancel` when it drops a
+   question or an edit, `Esc close` when it leaves a screen that only shows things (or whose changes
+   are already saved), `Esc deny` on approvals. No other word.
+   **Enter** is `choose` in a list, `open` when it leads to another screen, `next` in a form with more
+   steps, `save` on the last step, and otherwise the exact verb (`delete`, `exit`, `allow`, `undo`).
+   Hints are ordered: arrows, Enter, other keys, Esc.
+   **Permission modes** read `Run freely`, `Ask when risky`, `Ask me first` and `Look only`, with the
+   typed value beside the name where it is typed or edited: `Run freely (unrestricted)`.
 3. **Esc goes back one screen,** and what was typed there is still there.
 4. **Typing is never an answer.** A dialog that opens while the user is typing keeps the text in the
    message box and does not take Enter as a choice until an arrow key is pressed.

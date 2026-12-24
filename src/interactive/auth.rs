@@ -99,6 +99,10 @@ pub(crate) fn completion_rows(
 fn field(title: &str, secret: bool) -> Result<Option<String>, Error> {
     read_field(title, secret, false)
 }
+/// A field with more steps after it.
+fn step(title: &str) -> Result<Option<String>, Error> {
+    super::provider_setup::prompt_field_validated("next", title, "", "", false, false, |_| Ok(()))
+}
 fn read_field(title: &str, secret: bool, allow_blank: bool) -> Result<Option<String>, Error> {
     super::provider_setup::prompt_field(title, "", "", secret, allow_blank)
 }
@@ -165,6 +169,7 @@ fn byo_key_problem(provider: &str, key: &str) -> Option<&'static str> {
 fn read_byo_key(provider_label: &str, provider: &str) -> Result<Option<String>, Error> {
     let title = format!("Connect {provider_label}");
     let key = super::provider_setup::prompt_field_validated(
+        "save",
         &title,
         "Paste one API key.",
         "API key",
@@ -321,7 +326,7 @@ fn credential(
     if provider.id == crate::llama::ID {
         let default =
             std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| crate::llama::DEFAULT_URL.into());
-        let Some(entered) = read_field(&format!("llama.cpp server URL [{default}]"), false, true)?
+        let Some(entered) = super::provider_setup::prompt_field_validated("next", &format!("llama.cpp server URL [{default}]"), "", "", false, true, |_| Ok(()))?
         else {
             return Ok(None);
         };
@@ -375,10 +380,11 @@ fn credential(
             return Ok(None);
         };
         if method != 0 {
-            let Some(project) = field("Enter Google Cloud project ID", false)? else {
+            let Some(project) = step("Enter Google Cloud project ID")? else {
                 return Ok(None);
             };
-            let Some(location) = field("Enter Google Cloud location", false)? else {
+            let location = if method == 2 { step("Enter Google Cloud location")? } else { field("Enter Google Cloud location", false)? };
+            let Some(location) = location else {
                 return Ok(None);
             };
             let mut stored = object! {"type":"api_key",env:object! {GOOGLE_CLOUD_PROJECT:project,GOOGLE_CLOUD_LOCATION:location}};
@@ -422,7 +428,9 @@ fn credential(
         provider.id.as_str(),
         "cloudflare-ai-gateway" | "cloudflare-workers-ai"
     ) {
-        let Some(account) = field("Enter Cloudflare account ID", false)? else {
+        let account = "Enter Cloudflare account ID";
+        let account = if provider.id == "cloudflare-ai-gateway" { step(account)? } else { field(account, false)? };
+        let Some(account) = account else {
             return Ok(None);
         };
         stored["env"]["CLOUDFLARE_ACCOUNT_ID"] = account.into();
@@ -716,7 +724,7 @@ fn freepi_consent(term: &mut Terminal) -> Result<bool, Error> {
         rows.push(modal::choice("Accept and continue", accept, w));
         Modal {
             rows,
-            hint: term.selection_hint("select", true),
+            hint: term.selection_hint("choose", true),
             tone: modal::Tone::Caution,
             ..Modal::new("Before you use FreePi")
         }
@@ -958,9 +966,7 @@ fn login_with_method(
             &choices[0]
         } else {
             // Text that matches no provider goes to the last row, which can be an address.
-            // Opened from the message box, Esc only closes: nothing is lost.
-            let _esc = crate::modal::esc_says_unless_set("close");
-            let Some(index) = crate::session_picker::select_provider_or_new(
+                        let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,
                 &mut typed,
@@ -1122,12 +1128,14 @@ fn login_with_method(
                     .flatten();
                 crate::chatgpt_oauth::login(client)?
             } else if p.id == "github-copilot" {
-                match super::provider_setup::prompt_field(
+                match super::provider_setup::prompt_field_validated(
+                    "next",
                     "Connect GitHub Copilot",
                     "Press Enter to use github.com, or type your company's GitHub address.",
                     "github.com",
                     false,
                     true,
+                    |_| Ok(()),
                 )? {
                     Some(domain) => crate::copilot_oauth::login(&domain)?,
                     None => None,

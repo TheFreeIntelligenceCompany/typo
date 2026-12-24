@@ -490,7 +490,7 @@ impl Footer {
             service_tier: active_service_tier,
             permission_mode: Some(agent.permissions.mode)
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
-                .map(crate::permissions::PermissionMode::as_str),
+                .map(crate::permissions::PermissionMode::name),
             unprompted: agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
             planning: session.is_some_and(|session| crate::builtin_files::planning(session.branch_entries())),
             freehand: agent.freehand.enabled,
@@ -706,8 +706,8 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
-        // What changes how Typo acts: "ask mode", "planning", or both.
-        let mode = self.permission_mode.map(|mode| format!("{mode} mode"));
+        // What changes how Typo acts: "ask me first", "planning", or both.
+        let mode = self.permission_mode.map(str::to_lowercase);
         let modes = [mode, self.planning.then(|| "planning".to_owned())].into_iter().flatten().collect::<Vec<_>>();
         let modes = (!modes.is_empty()).then(|| modes.join(" "));
         if let Some(modes) = &modes {
@@ -732,7 +732,6 @@ impl Footer {
         });
         // What Typo may do without asking is said at every width, before token counts.
         const UNPROMPTED: &str = "runs without asking";
-        const UNPROMPTED_FULL: &str = "tools run without asking";
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         let label_width = crate::width::visible_width(label);
         let mut model_width = label_width + crate::width::visible_width(&thinking);
@@ -821,14 +820,7 @@ impl Footer {
             }
         }
 
-        // The fuller words where they fit beside the model and its level.
         let right_width = crate::width::visible_width(&right);
-        if let Some(rest) = left.strip_prefix(&theme.paint("muted", UNPROMPTED))
-            && left_width + UNPROMPTED_FULL.len() - UNPROMPTED.len() + 2 + right_width <= width
-        {
-            left = format!("{}{rest}", theme.paint("muted", UNPROMPTED_FULL));
-            left_width += UNPROMPTED_FULL.len() - UNPROMPTED.len();
-        }
         let stats_line = if left_width + 2 + right_width <= width {
             let padding = width - left_width - right_width;
             format!("{left}{}{right}", " ".repeat(padding))
@@ -1458,24 +1450,24 @@ mod tests {
     #[test]
     fn non_default_permission_mode_leads_the_stats_line() {
         let mut footer = sample();
-        assert!(!plain(&footer, 120)[1].contains(" mode"));
-        footer.permission_mode = Some("ask");
+        assert!(!plain(&footer, 120)[1].contains("ask me first"));
+        footer.permission_mode = Some("Ask me first");
         let line = &plain(&footer, 120)[1];
-        assert!(line.starts_with("ask mode "), "{line}");
+        assert!(line.starts_with("ask me first "), "{line}");
         // Narrow terminals cut from the end, so the badge stays.
-        assert!(plain(&footer, 20)[1].starts_with("ask mode"));
+        assert!(plain(&footer, 20)[1].starts_with("ask me first"));
         footer.planning = true;
         for width in [120, 60] {
             let line = &plain(&footer, width)[1];
-            assert!(line.starts_with("ask mode planning "), "{line}");
+            assert!(line.starts_with("ask me first planning "), "{line}");
         }
         (footer.permission_mode, footer.unprompted) = (None, true);
         footer.model.as_mut().unwrap().id = "devstral-medium-latest".into();
         let line = &plain(&footer, 60)[1];
         assert!(line.contains("without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+        // The same words at every width.
         let line = &plain(&footer, 140)[1];
-        assert!(line.starts_with("tools run without asking planning") && line.contains("devstral-medium-latest"), "{line}");
-        // The short form where the long one does not fit; the model stays.
+        assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
         let line = &plain(&footer, 120)[1];
         assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
     }

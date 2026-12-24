@@ -3,10 +3,10 @@
 A new install asks once in the terminal: `Ask me first` (`ask`) or `Run freely` (`unrestricted`). Esc asks before changes for that run and asks the question again next start.
 
 Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`):
-- `unrestricted`: run everything
-- `ask`: ask before writes, shell commands and other changes
-- `auto`: allow what a built-in classifier calls safe, ask otherwise
-- `read-only`: refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
+- `unrestricted` (Run freely): run everything
+- `ask` (Ask me first): ask before writes, shell commands and other changes
+- `auto` (Ask when risky): allow what a built-in classifier calls safe, ask otherwise
+- `read-only` (Look only): refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 
 If `settings.json` cannot be read, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given.
 

@@ -148,7 +148,7 @@ fn draw_models(
         counter: crate::session_picker::position(cursor, visible.len(), list_height(term)),
         rows: vec![crate::canvas::muted("Step 1 of 2: choose a model"), modal::search(query, w)],
         min_rows: layout.rows,
-        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        hint: term.selection_hint("choose", true).replace("cancel", "back"),
         ..Modal::default()
     };
     modal.rows.resize(2 + layout.gap, String::new());
@@ -199,7 +199,7 @@ fn draw_levels(
     let mut modal = Modal {
         title: format!("Thinking level · {}", choice.label),
         min_rows: layout.rows,
-        hint: term.selection_hint("select", true).replace("cancel", "back"),
+        hint: term.selection_hint("choose", true).replace("cancel", "back"),
         ..Modal::default()
     };
     if layout.rows > options.len() {

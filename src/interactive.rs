@@ -305,7 +305,7 @@ fn keep_mode(agent: &mut Agent, fullscreen: bool) {
     let Some(saved) = saved_mode(agent) else { return };
     if saved.stricter(agent.permissions.mode) != agent.permissions.mode {
         agent.permissions.mode = saved;
-        emit_notice(fullscreen, format!("This conversation used {} mode, so it still does. /permissions changes it.", saved.as_str()));
+        emit_notice(fullscreen, format!("This conversation used {}, so it still does. /permissions changes it.", saved.named()));
     }
 }
 
@@ -324,7 +324,6 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     }
     const ASK: &str = "Ask me first";
     const FREE: &str = "Run freely";
-    let _esc = crate::modal::esc_says("later");
     let choice = crate::session_picker::select_dialog_with_message(
         "How should Typo work?",
         Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nEsc: ask first for now, and show this again next start."),
@@ -2656,15 +2655,15 @@ fn command(
             #[cfg(any(unix, windows))]
             if trimmed.is_empty() {
                 // `status` keeps the rules and the manual as text.
-                let modes = panel::permissions::MODES.map(|mode| (mode, panel::permissions::sentence(mode)));
+                let modes = panel::permissions::MODES;
                 let labels: Vec<_> = modes
                     .iter()
-                    .map(|(mode, what)| {
+                    .map(|mode| {
                         let mark = if *mode == agent.permissions.mode { "✓" } else { " " };
-                        format!("{mark} {:<13} {what}", mode.as_str())
+                        format!("{mark} {}", mode.named())
                     })
                     .collect();
-                let current = modes.iter().position(|(mode, _)| *mode == agent.permissions.mode);
+                let current = modes.iter().position(|mode| *mode == agent.permissions.mode);
                 let Some(index) = crate::session_picker::select_provider_at(
                     "What may Typo do without asking?",
                     &labels,
@@ -2674,7 +2673,7 @@ fn command(
                 else {
                     return Ok(true);
                 };
-                trimmed = modes[index].0.as_str();
+                trimmed = modes[index].as_str();
             }
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("status") {
                 emit_notice(
@@ -2744,7 +2743,7 @@ fn command(
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!("Permission mode: {}. Lasts until you exit; /permissions save keeps it.", mode.as_str()),
+                    format!("Permission mode: {}. Lasts until you exit; /permissions save keeps it.", mode.named()),
                 );
             } else {
                 return Err(format!(
@@ -4280,7 +4279,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/changelog", "Show release notes");
     row(&mut out, "/bug", "Report a bug");
     row(&mut out, "/help", "Show this list");
-    row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
+    row(&mut out, "/permissions [mode]", "Run freely (unrestricted), Ask when risky (auto), Ask me first (ask), Look only (read-only), reload");
     row(&mut out, "/agent", "Switch the agent persona");
     row(&mut out, "/goal", "Run until an objective is verified");
     row(&mut out, "/loop", "Schedule prompts in this session");
@@ -4292,7 +4291,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/dream", "Review past sessions. On FreePi use status, apply, discard, --dry-run or --reset");
     row(&mut out, "/tools", "Choose compact, full or hidden tool output in FreePi sessions");
     row(&mut out, "/reload-app", "Restart Typo in place, keeping running agents");
-    row(&mut out, "/quit", "Leave Typo (or Ctrl+D on an empty box)");
+    row(&mut out, "/quit", "Exit Typo (or Ctrl+D on an empty box)");
     if crate::timp::enabled() {
         section(&mut out, "TIMP (TEE Inference)");
         row(&mut out, "/wallet [qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");

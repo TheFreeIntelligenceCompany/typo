@@ -142,7 +142,6 @@ impl Agent {
         #[cfg(any(unix, windows))]
         if !child && sink.mode() == "tui" && self.interactive_prompt_available {
             let more = format!("Continue, and ask again after another {}", dollars(limit));
-            let _esc = crate::modal::esc_says("stop");
             // "Stop here" is preselected: an Enter typed too early spends nothing.
             let answer = crate::session_picker::select_dialog_inner(
                 "Spending limit reached",

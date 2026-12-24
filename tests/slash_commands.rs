@@ -319,7 +319,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"128000\r")
         wait_for(b"Added proxy-m2")
 
-        # /model picker shows "Enter select" and Ctrl+U clears Search:
+        # /model picker shows "Enter choose" and Ctrl+U clears Search:
         buf.clear()
         os.write(m, b"/model\r")
         wait_for(b"Select model")
@@ -458,7 +458,7 @@ with tempfile.TemporaryDirectory() as folder:
     wait_for(b"Replace current session")
     time.sleep(0.8)
     os.write(m, b"\r")
-    wait_for(b"used read-only mode")
+    wait_for(b"used Look only (read-only)")
     p.kill()
     p.wait()
 "#;

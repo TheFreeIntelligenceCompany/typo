@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert (work / "one.txt").read_text() == "one\n"
         assert not (work / "added.txt").exists()
         # Ask mode belongs to the conversation: a turn runs in it, then it is reopened.
-        run("/permissions ask", "Permission mode: ask.")
+        run("/permissions ask", "Permission mode: Ask me first (ask).")
         run("change two", "Could not reach")
         time.sleep(0.5)
         os.write(m, b"/exit \r")
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert p.wait(timeout=3) == 0
         os.close(m)
         start("--continue")
-        wait("This conversation used ask mode, so it still does.", "ask mode")
+        wait("This conversation used Ask me first (ask), so it still does.", "ask me first")
     finally:
         stop()
 "##;

@@ -124,9 +124,9 @@ Subagents & peer messaging
                               Use a chain for ordered steps or a workflow
                               for planning, parallel work and review.
                               /panel agents (or /tasks) shows every agent.
-                              In it: Enter output, PgUp/PgDn scroll,
-                              M message, x stop one, Shift+X (or S) stop
-                              all, i details, F filter, Esc back one step.
+                              In it: Enter open, PgUp/PgDn scroll,
+                              M message, X stop one, Shift+X (or S) stop
+                              all, I details, F filter, Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
                               Enables subagent, wait_subagent, send_message
@@ -162,7 +162,8 @@ Tools & instructions
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
       --permission-mode MODE  Override permissionMode for this run:
-                              unrestricted, ask, auto, or read-only
+                              unrestricted (Run freely), ask (Ask me first),
+                              auto (Ask when risky), or read-only (Look only)
       --spend-limit DOLLARS   Pause once the session has spent this much (or off);
                               -p and --mode json stop with exit code 3
       --hot-reload-policy P   Approval policy for reload_harness / save_capability:

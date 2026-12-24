@@ -18,7 +18,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Dim, "·"),
             title: s.name.clone(),
             note: (Tone::Dim, super::now::first(&s.description)),
-            actions: vec![Action::open("read"), Action::new("U", "use in chat", Act::Draft(format!("/skill:{} ", s.name)))],
+            actions: vec![Action::open("open"), Action::new("U", "use in chat", Act::Draft(format!("/skill:{} ", s.name)))],
         })
         .collect();
     items.extend(problem_rows(&ctx.src.skill_problems));
@@ -33,7 +33,7 @@ fn problem_rows(problems: &[(String, String)]) -> impl Iterator<Item = Item> + '
         mark: (Tone::Warn, "!"),
         title: path.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         note: (Tone::Warn, message.clone()),
-        actions: vec![Action::open("read")],
+        actions: vec![Action::open("open")],
     })
 }
 

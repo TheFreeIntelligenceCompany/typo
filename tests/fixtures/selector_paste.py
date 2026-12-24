@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as temp:
         screen.type(b"\x1b")
 
         screen.type(b"/scoped-models\r")
-        screen.until(b"Enter add/remove")
+        screen.until(b"Enter toggle")
         screen.paste("test\n-two")
         screen.until(b"Search: test-two")
         screen.type(b"\x1b")

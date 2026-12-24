@@ -313,7 +313,7 @@ module.exports = pi => {
             if missing_cwd_keys is not None:
                 data.clear()
                 deadline = time.monotonic() + 5
-                while b"Enter select" not in data:
+                while b"Enter choose" not in data:
                     assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
                     data.extend(os.read(master, 8192))
                 assert b"Session cwd not found" in data and "→ Yes".encode() in data and b"No" in data, data

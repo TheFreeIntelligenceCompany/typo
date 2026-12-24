@@ -92,10 +92,10 @@ pub(crate) const PERMISSION_ARGS: [(&str, &str); 8] = [
     ("reload", "Reread rules, keep the mode in use"),
     ("save", "Keep the current mode for future runs"),
     ("forget", "<tool> — Ask again for a tool you allowed for this session"),
-    ("unrestricted", "run every tool unless a deny rule matches"),
-    ("ask", "ask before any tool that isn't read-only, unless an allow rule matches"),
-    ("auto", "a classifier approves low-risk calls and asks about the rest"),
-    ("read-only", "allow only read-only tools"),
+    ("unrestricted", "Run freely: all tools run unless a deny rule matches"),
+    ("ask", "Ask me first: before changes, unless an allow rule matches"),
+    ("auto", "Ask when risky: a classifier passes low-risk calls"),
+    ("read-only", "Look only: read-only tools and nothing else"),
 ];
 
 /// The text bare `/permissions` prints under the summary. One sentence per line,
@@ -105,7 +105,7 @@ pub(crate) fn mode_manual() -> String {
     for (mode, desc) in &PERMISSION_ARGS[4..] {
         text.push_str(&format!("\n  {mode:<13} {desc}"));
     }
-    text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except unrestricted.");
+    text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except Run freely (unrestricted).");
     text.push_str("\n/permissions save keeps the current mode for future runs.");
     text.push_str("\n/permissions reload rereads the rules and keeps the mode in use.");
     text
@@ -119,6 +119,21 @@ impl PermissionMode {
             Self::Auto => "auto",
             Self::ReadOnly => "read-only",
         }
+    }
+
+    /// The one name a person reads, on every screen.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Unrestricted => "Run freely",
+            Self::Auto => "Ask when risky",
+            Self::Ask => "Ask me first",
+            Self::ReadOnly => "Look only",
+        }
+    }
+
+    /// The name beside the value typed in commands, flags and settings.
+    pub(crate) fn named(self) -> String {
+        format!("{} ({})", self.name(), self.as_str())
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
@@ -1895,13 +1910,13 @@ impl PermissionPolicy {
         let still = if loaded.mode == mode { "still" } else { "now" };
         *self = loaded;
         let broken = self.broken.as_ref().map(|why| format!("\n{why}")).unwrap_or_default();
-        format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.as_str(), self.approvals_text())
+        format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.named(), self.approvals_text())
     }
 
     pub fn format_summary(&self) -> String {
         format!(
-            "Permissions mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
-            self.mode.as_str(),
+            "Permission mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
+            self.mode.named(),
             self.classifier_model
                 .as_deref()
                 .unwrap_or("auto (first available classifier)"),
@@ -2215,7 +2230,12 @@ fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
         if in_background(tool_name, arguments) {
             return "Allow this command to run in the background?".to_owned();
         }
-        return format!("Allow {tool_name} to run this command?");
+        let shell = match tool_name {
+            "bash" => "Bash",
+            "powershell" => "PowerShell",
+            other => other,
+        };
+        return format!("Allow {shell} to run this command?");
     }
     if let Some(label) = crate::freepi::tools::label(tool_name) {
         return format!("Allow {label}?");
@@ -2418,7 +2438,8 @@ fn approval(
         title.push('\n');
         title.push_str(sentence);
     }
-    let reason = reason.join("\n");
+    // The reason also reaches the model, so only the shown copy uses the mode's name.
+    let reason = reason.join("\n").replace("Ask mode is on:", "Ask me first is on:");
     // Agents run side by side; their questions are asked one at a time.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let waiting = Waiting::new(&title.replace('\n', " "));
@@ -2552,12 +2573,12 @@ mod tests {
         let said = policy.reloaded(PermissionPolicy::default());
         assert_eq!(
             said,
-            "Rules reloaded. Mode is still ask.\nAllowed until you exit: edit. Take one back with /permissions forget edit."
+            "Rules reloaded. Mode is still Ask me first (ask).\nAllowed until you exit: edit. Take one back with /permissions forget edit."
         );
         assert_eq!(policy.mode, PermissionMode::Ask);
         assert!(policy.format_summary().contains("Allowed until you exit: edit."));
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
-        assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now read-only."));
+        assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now Look only (read-only)."));
         assert_eq!(super::session_choice(false, "edit"), "Allow all file edits until you exit");
     }
 
@@ -2824,7 +2845,7 @@ mod tests {
             assert!(super::approval_question(std::path::Path::new("."), tool, &args).ends_with("in the background?"), "{tool}");
         }
         let foreground = json::object! {command:"sleep 120"};
-        assert_eq!(super::approval_question(std::path::Path::new("."), "bash", &foreground), "Allow bash to run this command?");
+        assert_eq!(super::approval_question(std::path::Path::new("."), "bash", &foreground), "Allow Bash to run this command?");
     }
 
     #[test]

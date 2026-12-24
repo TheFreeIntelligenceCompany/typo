@@ -5274,7 +5274,7 @@ impl Agent {
                             && matches!(&request.reply, NestedReply::Extension(_));
                         if report_shell_start {
                             let start = object! {content:[]};
-                            Self::emit_nested_update(
+                            self.emit_nested_update(
                                 &parent_id,
                                 &name,
                                 &request.id,
@@ -5472,7 +5472,7 @@ impl Agent {
                         if let Some(child) = nested.get(&index) {
                             if event.has_key("partialResult") {
                                 let partial = event.remove("partialResult");
-                                let result = Self::emit_nested_update(
+                                let result = self.emit_nested_update(
                                     &child.parent_id,
                                     &child.name,
                                     &child.id,
@@ -5497,7 +5497,7 @@ impl Agent {
                                 event["rendered"] = rendered;
                             }
                         }
-                        if let Err(error) = sink.emit(event) {
+                        if let Err(error) = self.emit_lifecycle(event, sink) {
                             failure.get_or_insert_with(|| error.to_string());
                         }
                     }
@@ -5804,6 +5804,7 @@ impl Agent {
     }
 
     fn emit_nested_update(
+        &self,
         parent: &Value,
         name: &str,
         id: &Value,
@@ -5811,9 +5812,10 @@ impl Agent {
         partial: Value,
         sink: &Events,
     ) -> Result<(), Error> {
-        sink.emit(
+        self.emit_lifecycle(
             object! {"type":"tool_execution_update",toolCallId:id.clone(),
             toolName:name,args:args.clone(),partialResult:partial,parentToolCallId:parent.clone()},
+            sink,
         )
     }
 
@@ -6219,8 +6221,19 @@ impl Agent {
             self.apply_mcp_changes(next, sink)?;
         }
         if self.mcp.contains(name) {
+            let extensions = self.extension_commands().clone();
+            let event = |partial: Value| object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial};
+            let context = if self.extensions.listens("tool_execution_update") {
+                Some(self.lifecycle_context(&event(Value::Null), sink)?)
+            } else {
+                None
+            };
             return self.mcp.call(name, arguments.clone(), &sink.cancel, |partial| {
-                sink.emit(object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial})
+                let event = event(partial);
+                if let Some(context) = &context {
+                    extensions.lifecycle(&event, context.clone(), &sink.cancel, |update| sink.emit(update))?;
+                }
+                sink.emit(event)
             });
         }
         if matches!(name, "bash" | "powershell") {
@@ -6875,9 +6888,10 @@ impl Agent {
         let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
             .unwrap_or_else(|_| Value::new_object());
         self.stream_shell_tool(name, arguments, &sink.cancel, |partial| {
-            sink.emit(
+            self.emit_lifecycle(
                 object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),
                 toolName:name,args:original_args.clone(),partialResult:partial},
+                sink,
             )
         })
     }

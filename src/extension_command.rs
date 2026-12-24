@@ -56,9 +56,15 @@ pub(crate) fn run(arguments: Vec<String>) -> Result<ExitCode, Error> {
 }
 
 fn new(name: &str, project: bool) -> Result<ExitCode, Error> {
-    let name = crate::hot_reload::validate_slug(name).map_err(|error| error.replace("apability", "xtension").replace("Cxtension", "Extension").replace("cxtension", "extension"))?;
+    let name = crate::hot_reload::validate_slug(name).map_err(|error| {
+        error.replacen("Invalid capability", "Invalid extension", 1).replacen("Capability `name`", "The extension name", 1)
+    })?;
     let cwd = std::env::current_dir()?;
     let base = if project { cwd.join(".pi") } else { crate::resources::agent_dir()? }.join("extensions");
+    // A repository could link this folder to somewhere else.
+    if project && [cwd.join(".pi"), base.clone()].iter().any(|path| path.is_symlink()) {
+        return Err(format!("{} is a link. Nothing was changed.", clean(&base)).into());
+    }
     let folder = base.join(&name);
     for taken in [folder.clone(), base.join(format!("{name}.ts")), base.join(format!("{name}.js"))] {
         if taken.symlink_metadata().is_ok() {
@@ -107,13 +113,21 @@ fn skips_project(cwd: &Path, trusted: bool) -> bool {
                 .is_ok_and(|settings| settings.has_key("extensions") || settings.has_key("packages")))
 }
 
+/// With `--json`, an extension that ends or stalls the whole load is reported as JSON too.
+fn inspect(resources: &Resources, args: &typo::Args, as_json: bool) -> Result<(Value, Vec<String>), Error> {
+    match Extensions::inspect(resources, args) {
+        Err(error) if as_json => Ok((object! {extensions:[],errors:[]}, vec![error.to_string()])),
+        result => result,
+    }
+}
+
 fn list(trust: Option<bool>, as_json: bool) -> Result<ExitCode, Error> {
     let (resources, args) = resources(trust)?;
     let paths = crate::extensions::discover(&resources, &args);
     if !paths.is_empty() {
         require_node()?;
     }
-    let (report, errors) = Extensions::inspect(&resources, &args)?;
+    let (report, errors) = inspect(&resources, &args, as_json)?;
     let skipped = skips_project(&resources.cwd, resources.trusted);
     let note = skipped.then(|| {
         format!("{UNTRUSTED} Include them with `typo extension list --approve`, or run /trust in Typo and restart it.")
@@ -122,14 +136,17 @@ fn list(trust: Option<bool>, as_json: bool) -> Result<ExitCode, Error> {
 }
 
 fn check(target: &str, trust: Option<bool>, as_json: bool) -> Result<ExitCode, Error> {
-    let (mut resources, mut args) = resources(trust)?;
+    // A plain word is only ever a name: a folder called that here must not run.
+    let is_path = target.contains(['/', '\\', '.']) && Path::new(target).exists();
+    // One file needs no trust decision, which would load the user's extensions to ask them.
+    let (mut resources, mut args) = resources(if is_path { trust.or(Some(false)) } else { trust })?;
     let found: Vec<Value> = crate::extensions::discover(&resources, &args)
         .into_iter()
         .filter(|info| name_of(info["path"].as_str().unwrap_or_default()) == target)
         .collect();
     let path = match found.as_slice() {
         [info] => PathBuf::from(info["path"].as_str().unwrap_or_default()),
-        [] if Path::new(target).exists() => std::path::absolute(target)?,
+        [] if is_path => std::path::absolute(target)?,
         [] => {
             let project = resources.cwd.join(".pi/extensions");
             let own = [target.to_owned(), format!("{target}.ts"), format!("{target}.js")]
@@ -166,7 +183,7 @@ fn check(target: &str, trust: Option<bool>, as_json: bool) -> Result<ExitCode, E
     if !paths.is_empty() {
         require_node()?;
     }
-    let (report, mut errors) = Extensions::inspect(&resources, &args)?;
+    let (report, mut errors) = inspect(&resources, &args, as_json)?;
     if paths.is_empty() && errors.is_empty() {
         errors.push(format!("No extension file at {}", path.display()));
     }

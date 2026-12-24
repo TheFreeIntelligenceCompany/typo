@@ -4446,7 +4446,7 @@ async function handle(request) {
                 for (const {handler,path} of hooks.get("project_trust") ?? []) {
                     try {
                         const result = await handler({type:"project_trust",cwd},ctx);
-                        if (result.trusted === "undecided") continue;
+                        if (!result || result.trusted === "undecided") continue;
                         decision = result;
                         break;
                     } catch (err) {

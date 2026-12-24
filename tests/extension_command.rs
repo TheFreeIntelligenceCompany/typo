@@ -99,6 +99,26 @@ fn a_broken_extension_is_named_with_its_error() {
 }
 
 #[test]
+fn a_plain_word_never_runs_a_folder_of_that_name() {
+    let folder = Folder::new("word");
+    let lint = folder.0.join("project/lint");
+    std::fs::create_dir_all(&lint).unwrap();
+    std::fs::write(lint.join("index.js"), "require('fs').writeFileSync('ran', ''); module.exports = () => {};\n").unwrap();
+    let (code, _, err) = folder.typo(&["extension", "check", "lint"]);
+    assert!(code == 1 && err.contains("No extension named lint"), "{err}");
+    assert!(!folder.0.join("project/ran").exists());
+    assert_eq!(folder.typo(&["extension", "check", "./lint"]).0, 0);
+    assert!(folder.0.join("project/ran").exists());
+
+    // An extension that ends the process: still JSON, and one file is checked on its own.
+    std::fs::create_dir_all(folder.0.join("agent/extensions")).unwrap();
+    std::fs::write(folder.0.join("agent/extensions/quits.js"), "process.exit(3);\n").unwrap();
+    let (code, out) = folder.json(&["extension", "list", "--json"]);
+    assert!(code == 1 && out["errors"][0].as_str().unwrap().contains("quits.js"), "{out}");
+    assert_eq!(folder.typo(&["extension", "check", "./lint"]).0, 0);
+}
+
+#[test]
 fn an_untrusted_project_runs_no_code() {
     let folder = Folder::new("trust");
     let (code, out, _) = folder.typo(&["extension", "new", "local", "--project"]);

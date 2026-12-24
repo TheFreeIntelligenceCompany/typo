@@ -4,6 +4,9 @@
 
 - New `typo extension new NAME` writes a working starter extension with a tool, a slash command and a tool-call check.
 - New `typo extension list` and `typo extension check` show what each extension registers, or why it fails to load. `/extensions` shows the same for a running session.
+- Extensions now receive `tool_execution_update` events, so they can follow a running command.
+- A `project_trust` handler that returns nothing no longer logs an error.
+- When an extension fails to load, Typo can now say on which line of the file.
 - Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 
 ## 0.1.30

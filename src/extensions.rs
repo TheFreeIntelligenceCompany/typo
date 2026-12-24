@@ -1970,6 +1970,7 @@ eval(source.toString('utf8'));"#,
                     && since.elapsed() > LOAD_LIMIT
                 {
                     let _ = self.child.lock().unwrap().kill();
+                    let path = crate::interactive::strip_ansi_and_controls(&path, false);
                     return Err(format!("Error: Failed to load extension \"{path}\": it did not finish loading in {} seconds.\nHint: Start without extensions using \"typo -ne\".", LOAD_LIMIT.as_secs()).into());
                 }
                 let poll_ms = 50;
@@ -2178,7 +2179,7 @@ eval(source.toString('utf8'));"#,
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => {
                         return Err(match self.loading.lock().unwrap().as_ref() {
-                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{path}\".\nHint: Start without extensions using \"typo -ne\".").into(),
+                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{}\".\nHint: Start without extensions using \"typo -ne\".", crate::interactive::strip_ansi_and_controls(path, false)).into(),
                             None => EXITED.into(),
                         });
                     }

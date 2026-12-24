@@ -167,7 +167,7 @@ While the file is loading you can register things. Calls that act on the session
 | Method | Meaning |
 |---|---|
 | `pi.sendMessage({customType, content, display, details}, {deliverAs, triggerTurn})` | add a custom message the model sees. `deliverAs`: `"steer"`, `"followUp"` or `"nextTurn"`. `triggerTurn: true` starts a turn. |
-| `pi.sendUserMessage(content, {deliverAs, expandPromptTemplates})` | send a prompt as the user |
+| `pi.sendUserMessage(content, {deliverAs, expandPromptTemplates})` | send a prompt as the user. While the agent works, `deliverAs` must be `"steer"` or `"followUp"`; without it the message is dropped. |
 | `pi.appendEntry(customType, data)` | save data in the session; the model does not see it |
 | `pi.setSessionName(name)`, `pi.getSessionName()` | the session's title |
 | `pi.setLabel(entryId, label)` | label an entry, as shown in `/tree` |
@@ -226,8 +226,8 @@ The first handler that blocks a `tool_call` ends it. If a `tool_call` handler th
 |---|---|---|---|
 | `agent_start` | a run starts | none | none |
 | `turn_start` | before each model turn | `turnIndex`, `timestamp` | none |
-| `message_start`, `message_update` | a message begins or grows | `message`; updates add `assistantMessageEvent` | none |
-| `message_end` | a message is complete | `message` | `{message}` with the same role |
+| `message_start`, `message_update` | a message begins or grows; not for one `pi.sendMessage` adds without starting a turn | `message`; updates add `assistantMessageEvent` | none |
+| `message_end` | a message is complete; same exception | `message` | `{message}` with the same role |
 | `turn_end` | a turn and its tools finished | `turnIndex`, `message`, `toolResults`, `messageEntryId`, `toolResultEntryIds`, `outcome`, `context`, `entries`, `continue` | `{entries, continue}` |
 | `agent_end` | the run's turns are over | `messages` | none |
 | `agent_before_settle` | just before Typo stops | `outcome`, `context`, `entries`, `continue` | `{entries, continue}`; `continue: true` runs another turn |
@@ -248,7 +248,7 @@ The first handler that blocks a `tool_call` ends it. If a `tool_call` handler th
 | `session_tree` | after moving | `oldLeafId`, `newLeafId`, `summaryEntry`, `fromExtension` | none |
 | `session_before_compact` | before compaction | `preparation`, `branchEntries`, `reason`, `willRetry`, `customInstructions`, `signal` | `{cancel: true}` or `{compaction: {summary, firstKeptEntryId, tokensBefore, details, usage}}` |
 | `session_compact` | after compaction | `compactionEntry`, `reason`, `willRetry`, `fromExtension` | none |
-| `session_compact_failed` | compaction failed or was stopped | `reason`, `aborted`, `willRetry`, `errorMessage` | none |
+| `session_compact_failed` | compaction failed or was stopped | `reason`, `aborted`, `willRetry`, `errorMessage`, `fromExtension` | none |
 
 #### Other
 
@@ -471,9 +471,9 @@ Typo writes the session file once the model has replied. Notes saved in a sessio
 | `typo extension list` | every extension Typo would load in this folder |
 | `/extensions` | what this session loaded, with errors |
 
-`check PATH` runs the file you name, as `-e PATH` does. Each entry has a scope: `user`, `project`, `package` or `temporary` (a path you gave). Name conflicts show as warnings. A load error carries the line when Node gives one, as in `error: line 3: ...`; a syntax error in a `.js` or `.mjs` file has none.
+`check PATH` runs the file you name, as `-e PATH` does; write `./name` for a folder in the current one, since a plain word is always an extension's name. Each entry has a scope: `user`, `project`, `package` or `temporary` (a path you gave). Name conflicts show as warnings. A load error carries the line when Node gives one, as in `error: line 3: ...`; a syntax error in a `.js` or `.mjs` file has none.
 
-Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or leave out project extensions. Both commands exit with 1 when an extension fails to load. `typo extensions` is the same command and lists when given nothing.
+Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or leave out project extensions. Both commands exit with 1 when an extension fails to load. One that ends or stalls the whole process stops the others from being listed too. `typo extensions` is the same command and lists when given nothing.
 
 - **A file fails to load** (syntax error, missing import, no default function): Typo does not start, and prints the file and the reason. Fix it or start with `typo -ne`.
 - **A file takes longer than 30 seconds to load:** Typo stops it and names it.

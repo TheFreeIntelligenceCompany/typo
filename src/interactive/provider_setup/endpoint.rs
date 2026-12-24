@@ -839,7 +839,7 @@ mod tests {
         for (url, clear) in [
             ("http://203.0.113.7:8000/v1", true), ("http://api.example.com/v1", true), ("http://[2001:db8::1]/v1", true),
             ("https://api.example.com/v1", false), ("http://localhost:1234", false), ("http://192.168.1.5:11434", false),
-            ("http://100.71.40.63:8000", false), ("http://gpu-box:8000", false), ("http://nas.lan", false), ("http://[::1]:80", false),
+            ("http://100.64.0.1:8000", false), ("http://gpu-box:8000", false), ("http://nas.lan", false), ("http://[::1]:80", false),
         ] {
             assert_eq!(super::crosses_internet_in_clear(&url::Url::parse(url).unwrap()), clear, "{url}");
         }

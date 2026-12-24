@@ -95,6 +95,9 @@ Common settings:
     "baseDelayMs": 1000,
     "maxAgentDelayMs": 60000
   },
+  "maxSubagents": 100,
+  "maxSubagentsTotal": 1000,
+  "maxRequests": {"openrouter": 20},
   "idleCompaction": true,
   "compaction": {
     "enabled": true,

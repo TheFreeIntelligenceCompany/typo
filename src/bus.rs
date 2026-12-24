@@ -926,7 +926,7 @@ pub struct InProcessBus {
 
 impl InProcessBus {
     pub fn new() -> Result<Arc<Self>, Error> {
-        Self::with_spawn_budget(24)
+        Self::with_spawn_budget(crate::subagent::DEFAULT_MAX_TOTAL_IN_TREE)
     }
 
     pub fn with_spawn_budget(budget: usize) -> Result<Arc<Self>, Error> {
@@ -1366,7 +1366,7 @@ mod unix_uds {
                 rate: RateLimiter::default(),
                 observer: None,
                 workspace_bus: None,
-                spawns_remaining: 24,
+                spawns_remaining: crate::subagent::DEFAULT_MAX_TOTAL_IN_TREE,
             }));
             let shutdown = Arc::new(AtomicBool::new(false));
             let server = Arc::new(Self {

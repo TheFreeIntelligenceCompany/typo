@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). `maxSubagents` and `maxSubagentsTotal` still change that.
+- **All sessions and agents share one line per provider.** When the provider says there are too many requests, Typo spaces them out, runs fewer at once and slowly tries more again. Sessions take turns and yours goes before its agents. `maxRequests` in `settings.json` sets a limit yourself.
+
 ## 0.1.28
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.

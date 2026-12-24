@@ -29,6 +29,8 @@ pub struct Retry {
     in_subagent: bool,
     /// Whether this session's own agents are running and using up the same limit.
     pub agents_running: bool,
+    /// Requests wait in the shared line, which spaces them out, so trying again need not.
+    pub in_line: bool,
 }
 
 impl Retry {
@@ -41,6 +43,7 @@ impl Retry {
             crowd: effective["maxRetries"].as_u32().unwrap_or(CROWD_RETRIES),
             in_subagent: std::env::var_os(crate::subagent::ENV_SUBAGENT_DEPTH).is_some(),
             agents_running: false,
+            in_line: false,
         }
     }
 
@@ -62,9 +65,10 @@ impl Retry {
         if completed >= self.tries(error) || !retryable(error) {
             return None;
         }
+        let doublings = if self.in_line && self.crowded(error) { 0 } else { completed };
         let delay = self
             .base
-            .saturating_mul(1u64.checked_shl(completed).unwrap_or(u64::MAX))
+            .saturating_mul(1u64.checked_shl(doublings).unwrap_or(u64::MAX))
             .min(self.cap);
         if !self.crowded(error) {
             return Some(delay);
@@ -116,6 +120,9 @@ mod tests {
         assert!(waits.iter().all(|wait| (8000..=24000).contains(wait)), "{waits:?}");
         assert!(waits.iter().any(|wait| *wait != waits[0]), "{waits:?}");
         assert_eq!(agent.delay(8, "429"), None);
+        // The shared line spaces the requests out, so the wait before joining it again stays short.
+        let in_line = Retry { in_line: true, ..agent.clone() };
+        assert!((1000..=3000).contains(&in_line.delay(7, "429").unwrap()));
         assert_eq!(agent.delay(3, "HTTP 503"), None);
         assert_eq!(
             Retry::load(

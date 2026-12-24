@@ -11123,9 +11123,12 @@ impl Agent {
                     return Err(AssistantFailure(shown).into());
                 }
                 self.settings.retry.agents_running = self.subagents.running_agents() > 0;
+                self.settings.retry.in_line = crate::request_line::applies(&conn);
+                let another_key = crate::request_line::another_key(&conn, &error);
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
+                    && !another_key
                     && self.settings.retry.delay(attempts, &error).is_none()
                     && let Some(rollback_note) =
                         self.freehand.rollback_last_good(&mut self.messages, &error)
@@ -11144,7 +11147,7 @@ impl Agent {
                     continue;
                 }
                 if !sink.cancel.aborted()
-                    && let Some(delay) = self.settings.retry.delay(attempts, &error)
+                    && let Some(delay) = if another_key { Some(0) } else { self.settings.retry.delay(attempts, &error) }
                 {
                     let rpc = sink.mode() == "rpc";
                     if rpc {
@@ -11155,7 +11158,7 @@ impl Agent {
                     }
                     attempts += 1;
                     sink.cancel.begin_retry();
-                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.tries(&error),delayMs:delay,errorMessage:shown.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.tries(&error).max(attempts),delayMs:delay,errorMessage:shown.as_str()})?;
                     self.omit_last_attempt(sink)?;
                     if sink.cancel.wait_for_retry(delay) {
                         if rpc {

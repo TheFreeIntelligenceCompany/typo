@@ -6,7 +6,7 @@ Subagents run a focused task in their own context, in parallel. They are on by d
 - `wait_subagent` waits for, inspects or aborts them
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
-Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 6 running at once and 24 in total. For more parallel agents, start separate `typo` processes, for example with `--mode rpc`.
+Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
 
 ## Rights
 

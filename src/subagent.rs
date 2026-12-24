@@ -36,8 +36,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
-pub const DEFAULT_MAX_CONCURRENT: usize = 6;
-pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
+pub const DEFAULT_MAX_CONCURRENT: usize = 100;
+pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 1000;
 /// The highest value the two settings above accept.
 pub const MOST_AGENTS: usize = 2000;
 

@@ -970,15 +970,9 @@ pub fn complete(
     stream: &mut crate::stream::Stream,
     sink: &crate::events::Events,
 ) -> Result<(json::JsonValue, String), Error> {
-    let result = complete_inner(
-        connection,
-        messages,
-        definitions,
-        options,
-        stream,
-        sink,
-        false,
-    );
+    let result = crate::request_line::send(connection, &sink.cancel, |connection| {
+        complete_inner(connection, messages, definitions, options, stream, sink, false)
+    });
     sink.print_run.end_request();
     result
 }

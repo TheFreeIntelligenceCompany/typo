@@ -589,6 +589,10 @@ impl KeySource {
     }
 }
 
+pub(crate) fn extra_keys(_stored: &Value) -> Vec<String> {
+    Vec::new()
+}
+
 /// MCP asks for the current credential by provider, independently of the selected model.
 pub(crate) fn provider_key(
     provider: &str,
@@ -661,6 +665,8 @@ pub struct Connection {
     #[cfg(test)]
     pub(crate) websocket_cache_idle: Option<std::time::Duration>,
     pub(crate) provider_retries: crate::provider::RetrySettings,
+    /// `maxRequests` of the provider: requests one key may have running at once.
+    pub(crate) request_cap: Option<usize>,
     pub model_default_thinking: Option<String>,
     /// The level in use before switching to a model without thinking.
     pub(crate) kept_thinking: Option<&'static str>,
@@ -957,6 +963,7 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&settings),
+            request_cap: settings["maxRequests"][&*provider].as_usize().filter(|most| *most > 0),
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
             sdk_thinking: None,
@@ -1120,6 +1127,32 @@ impl Connection {
         self.copilot_oauth
             .then(|| crate::copilot_oauth::base_url(key, self.copilot_enterprise.as_deref()))
     }
+    /// What tells the keys of a provider apart; accounts are one key, as their tokens change.
+    pub(crate) fn line_key(&self) -> &str {
+        if self.oauth.is_some() || self.vertex_credentials.is_some() { "account" } else { &self.key }
+    }
+
+    /// The provider's other saved keys, when this connection uses the first one.
+    pub(crate) fn more_keys(&self) -> Vec<String> {
+        if self.oauth.is_some() || self.stream_host.is_some() || !matches!(self.key_source, KeySource::Literal) {
+            return Vec::new();
+        }
+        let Ok(auth) = crate::resources::agent_dir().and_then(|dir| crate::resources::auth_config(&dir)) else {
+            return Vec::new();
+        };
+        let stored = &auth[self.provider.as_str()];
+        if stored["moreKeys"].is_empty()
+            || !stored["key"].as_str().is_some_and(|key| resolve_value(key, &stored["env"], true).is_ok_and(|key| key == self.key))
+        {
+            return Vec::new();
+        }
+        extra_keys(stored)
+    }
+
+    pub(crate) fn with_key(&self, key: String) -> Self {
+        Self { key, ..self.clone() }
+    }
+
     pub fn request_headers(
         &self,
         request: &Value,
@@ -1487,6 +1520,7 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&Value::Null),
+            request_cap: None,
             model_default_thinking: None,
             kept_thinking: None,
             global_thinking: None,

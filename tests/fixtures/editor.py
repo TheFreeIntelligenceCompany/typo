@@ -317,8 +317,12 @@ sys.exit(int(text == "retain"))
                 os.write(master, b"prefix" + b"\x1b[200~" + pasted.encode() + b"\x1b[201~\x02\x07")
                 # "edited prompt!" from the last turn is already on screen; wait for
                 # typo to take the terminal back from the editor before typing.
-                until(b"\x1b[?2004h")
-                until(b"edited prompt")
+                # Both can arrive at once, and `until` drops what follows its marker.
+                deadline = time.monotonic() + 5
+                while b"edited prompt" not in bytes(incoming).partition(b"\x1b[?2004h")[2]:
+                    assert time.monotonic() < deadline, bytes(incoming)
+                    time.sleep(0.005)
+                incoming.clear()
                 os.write(master, b"\x1f!\r")
                 next_answer()
                 line = (root / "request").read_text().splitlines()[-1]

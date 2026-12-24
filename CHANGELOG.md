@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/tutorial` says what each command does** and names the guide files that exist, so it no longer guesses or searches for them.
 - **An HTTP MCP server that never answers no longer holds up `/quit`, exit or `Esc`.** Typo ends the waiting request at once.
 - **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.

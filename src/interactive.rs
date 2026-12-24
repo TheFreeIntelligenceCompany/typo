@@ -3173,6 +3173,10 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
         }
+        if let Some(text) = transcript::summary_entry(entry, display.expanded, &markdown) {
+            output.push((false, text));
+            continue;
+        }
         if let Some(text) = transcript::custom_entry(
             entry,
             renderers,
@@ -5728,7 +5732,8 @@ pub fn run(
                                 || line.trim().starts_with('!')
                                 || matches!(
                                     cmd_name,
-                                    "/scoped-models"
+                                    "/compact"
+                                        | "/scoped-models"
                                         | "/tools"
                                         | "/dream"
                                         | "/hive"

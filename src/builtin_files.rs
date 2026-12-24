@@ -142,12 +142,14 @@ pub(crate) fn sync(agent_dir: &Path) -> Option<Builtin> {
     let tutorial_agent = root.join("agents/tutorial.md");
     let dream = root.join("prompts/dream.md");
     let plan = root.join("prompts/plan.md");
+    // The agent folder can be anywhere, so the tutorial is told where its guide files are.
+    let tutorial = TUTORIAL_AGENT.replace("{GUIDE_DIR}", &root.join("skills/typo/guide").to_string_lossy());
     let mut files = vec![
         (skill.clone(), SKILL),
         (browser_skill.clone(), BROWSER_SKILL),
         (timp_skill.clone(), TIMP_SKILL),
         (coordinator_agent.clone(), COORDINATOR_AGENT),
-        (tutorial_agent.clone(), TUTORIAL_AGENT),
+        (tutorial_agent.clone(), tutorial.as_str()),
         (dream.clone(), DREAM),
         (plan.clone(), PLAN),
     ];
@@ -241,6 +243,21 @@ mod tests {
         super::sync(&dir).expect("synced again");
         assert_eq!(std::fs::metadata(&built.skill).unwrap().modified().unwrap(), before, "an unchanged file is not rewritten");
         assert_ne!(std::fs::read_to_string(dir.join("builtin/skills/typo/guide/hooks.md")).unwrap(), "stale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_guide_file_the_tutorial_names_exists() {
+        let dir = std::env::temp_dir().join(format!("typo-builtin-tutorial-{}", std::process::id()));
+        let built = super::sync(&dir).expect("written");
+        let text = std::fs::read_to_string(&built.tutorial_agent).unwrap();
+        let guide = dir.join("builtin/skills/typo/guide");
+        assert!(text.contains(&format!("In `{}`", guide.display())), "{text}");
+        let named: Vec<_> = text.split('`').filter(|word| word.ends_with(".md")).collect();
+        assert!(named.len() > 5, "{named:?}");
+        for name in named {
+            assert!(guide.join(name).is_file(), "the tutorial names a missing guide file: {name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

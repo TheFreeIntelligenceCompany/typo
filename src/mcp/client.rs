@@ -52,6 +52,76 @@ mod batch_tests {
         assert!(client.request("ping", object! {}).unwrap().is_object());
     }
 
+    /// A listener that takes connections and never answers. The receiver reports
+    /// each one that the client closes, which it does when its curl has ended.
+    fn silent_listener() -> (String, std::sync::mpsc::Receiver<()>) {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let (closed, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut peer in listener.incoming().flatten() {
+                let closed = closed.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    while peer.read(&mut buf).is_ok_and(|n| n > 0) {}
+                    let _ = closed.send(());
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn cancelling_ends_a_handshake_and_a_request_the_server_never_answers() {
+        let cwd = std::env::current_dir().unwrap();
+        for handshake in [true, false] {
+            let (url, closed) = silent_listener();
+            // An authorization header keeps the stored sign-ins out of the test.
+            let config = object! {url:url,headers:{authorization:"Bearer test"},timeout:30};
+            let cancel = crate::provider::Cancellation::default();
+            let stop = cancel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(500));
+                stop.abort();
+            });
+            let began = Instant::now();
+            let error = if handshake {
+                Client::connect_with_cancel("silent", &config, None, &cwd, Some(&cancel))
+                    .err()
+                    .unwrap()
+            } else {
+                let mut client = Client {
+                    server_name: "silent".into(),
+                    instructions: String::new(),
+                    offered_tools: Vec::new(),
+                    transport: Transport::Http(Box::new(
+                        Http::new("silent", &config, None).unwrap(),
+                    )),
+                    root: workspace_root(&cwd),
+                    request_ids: Default::default(),
+                    tools_changed: false,
+                    tool_refresh: None,
+                    http_tool_refresh: None,
+                    refreshed_tools: None,
+                    timeout: Duration::from_secs(30),
+                    has_tools: false,
+                    established: true,
+                    recovering_session: false,
+                    closed: false,
+                };
+                client
+                    .request_with_cancel("ping", object! {}, Some(&cancel))
+                    .unwrap_err()
+            };
+            assert_eq!(error.to_string(), "MCP request aborted");
+            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+            closed
+                .recv_timeout(Duration::from_secs(2))
+                .expect("the curl child must be gone");
+        }
+    }
+
     #[test]
     fn a_slow_result_handler_does_not_expire_a_buffered_reply() {
         let script = concat!(
@@ -431,7 +501,7 @@ impl Client {
                             .is_some_and(|call| !call.session_recovered)
                     {
                         let call = batch.complete(id).expect("pending MCP batch request");
-                        let outcome = match self.recover_fresh_session(call.session_generation) {
+                        let outcome = match self.recover_fresh_session(call.session_generation, call.cancel.as_ref()) {
                             Ok(()) => self.start_batch_request_recovering(
                                 batch,
                                 call.index,
@@ -536,7 +606,11 @@ impl Client {
             .collect())
     }
 
-    fn send(&mut self, msg: Value) -> Result<(), Error> {
+    fn send(
+        &mut self,
+        msg: Value,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<(), Error> {
         match &mut self.transport {
             Transport::Stdio(s) => {
                 let result = s.send(msg);
@@ -545,7 +619,7 @@ impl Client {
                 }
                 result
             }
-            Transport::Http(h) => h.send(msg),
+            Transport::Http(h) => h.send(msg, cancel),
         }
     }
     fn send_batch_notification(&mut self, msg: Value) -> Result<(), Error> {
@@ -683,7 +757,7 @@ impl Client {
         if let Transport::Http(http) = &mut self.transport {
             http.set_version(result["protocolVersion"].as_str());
         }
-        self.send(object! {jsonrpc:"2.0",method:"notifications/initialized"})?;
+        self.send(object! {jsonrpc:"2.0",method:"notifications/initialized"}, cancel)?;
         Ok(result)
     }
 
@@ -723,7 +797,7 @@ impl Client {
         }
         // The server did not run this request. Retry it once on a fresh
         // session; a sibling that already recovered shares that session.
-        self.recover_fresh_session(generation)?;
+        self.recover_fresh_session(generation, cancel)?;
         let second = match progress.as_mut() {
             Some(callback) => Some(&mut **callback),
             None => None,
@@ -746,7 +820,11 @@ impl Client {
             && super::http::is_session_expired(error)
     }
 
-    fn recover_fresh_session(&mut self, expected_generation: u64) -> Result<(), Error> {
+    fn recover_fresh_session(
+        &mut self,
+        expected_generation: u64,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<(), Error> {
         if self.session_generation() != expected_generation {
             return Ok(());
         }
@@ -754,9 +832,9 @@ impl Client {
         if let Transport::Http(transport) = &mut self.transport {
             transport.begin_session_recovery();
         }
-        let mut outcome = self.initialize().map(|_| ());
+        let mut outcome = self.initialize_with_cancel(cancel).map(|_| ());
         if outcome.is_ok() && self.has_tools {
-            match self.pages("tools/list", "tools") {
+            match self.pages_with_cancel("tools/list", "tools", cancel) {
                 Ok(tools) => {
                     self.remember_offered_tools(&tools);
                     self.refreshed_tools = Some(tools);
@@ -787,7 +865,13 @@ impl Client {
         if progress.is_some() {
             params["_meta"]["progressToken"] = id.into();
         }
-        self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
+        let sent = self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params}, cancel);
+        if let Err(error) = sent
+            && !cancel.is_some_and(crate::provider::Cancellation::aborted)
+        {
+            return Err(error);
+        }
+        // An abort during the send falls through, so the server is still told.
         let mut start = Instant::now();
         loop {
             let remaining = self.timeout.checked_sub(start.elapsed());
@@ -799,7 +883,7 @@ impl Client {
                     } else {
                         "Request timed out"
                     };
-                    let _ = self.send(object!{jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
+                    let _ = self.send(object!{jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}}, None);
                 }
                 return Err(if aborted {
                     "MCP request aborted".into()
@@ -905,7 +989,7 @@ impl Client {
             if in_batch {
                 self.send_batch_notification(reply)?;
             } else {
-                self.send(reply)?;
+                self.send(reply, None)?;
             }
         }
         Ok(())
@@ -1032,7 +1116,7 @@ impl Client {
 
     fn send_tool_list_page(&mut self, params: Value, pages: Pages) -> Result<(), Error> {
         let id = self.next_request_id();
-        self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params})?;
+        self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params}, None)?;
         self.tool_refresh = Some(ToolRefresh {
             id,
             sent: Instant::now(),
@@ -1080,7 +1164,7 @@ impl Client {
             return;
         };
         let id = refresh.id;
-        let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:"Request timed out"}});
+        let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:"Request timed out"}}, None);
         self.warn_tool_refresh(format_args!(
             "MCP request timed out after {}ms",
             timeout.as_secs_f64() * 1000.0

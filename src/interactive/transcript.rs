@@ -78,6 +78,26 @@ pub(super) fn custom_entry(
     ))
 }
 
+/// A branch or compaction summary: one line until Ctrl+O expands it, as in Pi.
+pub(super) fn summary_entry(entry: &Value, expanded: bool, markdown: &super::markdown::Markdown) -> Option<String> {
+    let summary = entry["summary"].as_str().filter(|text| !text.is_empty())?;
+    let (label, title) = match entry["type"].as_str()? {
+        "branch_summary" => ("[branch]", "Branch summary".to_owned()),
+        "compaction" => ("[compaction]", match entry["tokensBefore"].as_u64() {
+            Some(tokens) => format!("Compacted from {tokens} tokens"),
+            None => "Compacted".to_owned(),
+        }),
+        _ => return None,
+    };
+    let text = if expanded {
+        let width = super::terminal_width().saturating_sub(2).max(1);
+        format!("{label}\n{title}\n\n{}", markdown.render_untransformed(&super::strip_ansi_and_controls(summary, true), width))
+    } else {
+        format!("{label}\n{}", crate::canvas::dim(&format!("{title} · Ctrl+O to expand")))
+    };
+    Some(text.split('\n').fold(String::new(), |out, line| out + "\n " + line))
+}
+
 /// Extract a clean human-readable message from provider error strings that
 /// embed raw JSON payloads (e.g. `403: {"message":"...","code":"..."}` or
 /// `OpenAI API error (400): {"error":{"message":"..."}}`), while preserving
@@ -3513,6 +3533,22 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_summary_is_collapsed_until_expanded() {
+        let markdown = super::super::markdown::Markdown::default();
+        let shown = |entry: json::JsonValue, expanded| super::summary_entry(&entry, expanded, &markdown);
+        let compaction = json::object! {type:"compaction",summary:"Kept ZEBRA",tokensBefore:21231};
+        let collapsed = shown(compaction.clone(), false).unwrap();
+        assert!(collapsed.contains("[compaction]") && collapsed.contains("Compacted from 21231 tokens"), "{collapsed}");
+        assert!(!collapsed.contains("ZEBRA"));
+        assert!(shown(compaction, true).unwrap().contains("ZEBRA"));
+        let branch = json::object! {type:"branch_summary",summary:"Other path"};
+        assert!(shown(branch.clone(), false).unwrap().contains("Branch summary"));
+        assert!(shown(branch, true).unwrap().contains("Other path"));
+        assert!(shown(json::object! {type:"branch_summary",summary:""}, false).is_none());
+        assert!(shown(json::object! {type:"message"}, false).is_none());
+    }
     use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
 

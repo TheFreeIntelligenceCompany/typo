@@ -1,5 +1,8 @@
 mod events;
-use crate::{Error, provider::config_value};
+use crate::{
+    Error,
+    provider::{Cancellation, config_value},
+};
 use events::Listener;
 use json::JsonValue as Value;
 use std::{
@@ -110,11 +113,18 @@ fn challenge_field<'a>(header: Option<&'a String>, pattern: &regex_lite::Regex) 
         .filter(|s| !s.is_empty())
 }
 
-struct Transfer(Child);
+/// The curl child is shared so a `Cancellation` can end it while its reader is blocked.
+struct Transfer(Arc<Mutex<Child>>);
+impl Transfer {
+    fn child(&self) -> std::sync::MutexGuard<'_, Child> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 impl Drop for Transfer {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let mut child = self.child();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -369,8 +379,11 @@ impl Endpoint {
         if let Some(body) = message {
             config.push_str(&format!("data-binary = {}\n", config_value(&body.dump())));
         }
-        let timeout = if method == "DELETE" {
-            self.timeout.min(Duration::from_secs(2))
+        // A goodbye must not hold up exit when the server has stopped answering.
+        let goodbye = method == "DELETE"
+            || message.is_some_and(|m| m["method"] == "notifications/cancelled");
+        let timeout = if goodbye {
+            self.timeout.min(Duration::from_secs(1))
         } else {
             self.timeout
         };
@@ -401,21 +414,19 @@ impl Endpoint {
             // curl's own complaint would be drawn over the screen; it is read on failure.
             .stderr(Stdio::piped())
             .spawn()?;
-        let mut transfer = Transfer(child);
-        transfer
-            .0
-            .stdin
-            .take()
-            .expect("curl config pipe")
-            .write_all(config.as_bytes())?;
-        let body = BufReader::new(transfer.0.stdout.take().expect("curl response pipe"));
+        let transfer = Transfer(Arc::new(Mutex::new(child)));
+        let stdin = transfer.child().stdin.take();
+        stdin.expect("curl config pipe").write_all(config.as_bytes())?;
+        let stdout = transfer.child().stdout.take();
+        let body = BufReader::new(stdout.expect("curl response pipe"));
         Ok((transfer, body))
     }
 
     /// A server that could not be reached at all, in plain words.
-    fn unanswered(&self, transfer: &mut Transfer, error: Error) -> Error {
+    fn unanswered(&self, transfer: &Transfer, error: Error) -> Error {
         let mut said = String::new();
-        if let Some(mut stderr) = transfer.0.stderr.take() {
+        let stderr = transfer.child().stderr.take();
+        if let Some(mut stderr) = stderr {
             let _ = stderr.read_to_string(&mut said);
         }
         // 6: the name has no address; 7: nothing is listening there.
@@ -440,12 +451,17 @@ impl Endpoint {
         &self,
         method: &str,
         message: Option<&Value>,
+        cancel: Option<&Cancellation>,
     ) -> Result<(Transfer, Response), Error> {
         let send = |token: Option<&str>| {
-            let (mut transfer, body) = self.start(method, message, None, token, false)?;
-            match Response::read(body) {
+            let (transfer, body) = self.start(method, message, None, token, false)?;
+            let read = {
+                let _active = cancel.map(|c| c.track(&transfer.0)).transpose()?;
+                Response::read(body)
+            };
+            match read {
                 Ok(response) => Ok((transfer, response)),
-                Err(error) => Err(self.unanswered(&mut transfer, error)),
+                Err(error) => Err(self.unanswered(&transfer, error)),
             }
         };
         if method == "DELETE" {
@@ -669,7 +685,8 @@ impl Http {
         }
     }
 
-    pub fn send(&mut self, message: Value) -> Result<(), Error> {
+    /// Aborting `cancel` ends a POST that is still waiting for the server.
+    pub fn send(&mut self, message: Value, cancel: Option<&Cancellation>) -> Result<(), Error> {
         let request = message.has_key("method") && message.has_key("id");
         if request && !self.owns_session {
             let id = message["id"].as_u64().ok_or("Missing MCP request ID")?;
@@ -684,9 +701,13 @@ impl Http {
         if request {
             self.active.take();
         }
-        let (transfer, mut response) = self.endpoint.transfer("POST", Some(&message))?;
-        self.endpoint
-            .check_post(&mut response, self.uses_auth_provider)?;
+        let (transfer, mut response) = self.endpoint.transfer("POST", Some(&message), cancel)?;
+        {
+            // An error status is explained by its body, which can stall too.
+            let _active = cancel.map(|c| c.track(&transfer.0)).transpose()?;
+            self.endpoint
+                .check_post(&mut response, self.uses_auth_provider)?;
+        }
         if !request {
             if message["method"] == "notifications/initialized" && self.listener.is_none() {
                 self.listener = Some(Listener::start(self.endpoint.clone(), None));
@@ -780,7 +801,7 @@ impl Drop for Http {
         self.listener.take();
         self.notifications.clear();
         if self.owns_session && self.endpoint.session.lock().unwrap().is_some() {
-            let _ = self.endpoint.transfer("DELETE", None);
+            let _ = self.endpoint.transfer("DELETE", None, None);
         }
     }
 }

@@ -19,6 +19,12 @@
 - Esc in provider setup goes back one screen.
 - `/tree` hides cost records and markdown marks in previews.
 - `/export` prints the full path on its own line, and wrapped reply timings keep the margin.
+- **The size `/compact` reports afterwards matches what the next request sends,** so shortened tool output no longer makes it look larger.
+- **`typo acp` tells the editor about a changed mode, model or thinking level** with `current_mode_update` and `config_option_update`, after the response.
+- **Compaction and branch summaries show in the conversation,** as one line that `Ctrl+O` expands.
+- **An agent file that lists `grep`, `find` or `ls` under `tools:` now gets them,** unless you excluded them or chose the tools yourself.
+- **`/tutorial` says what each command does** and names the guide files that exist, so it no longer guesses or searches for them.
+- **An HTTP MCP server that never answers no longer holds up `/quit`, exit or `Esc`.** Typo ends the waiting request at once.
 - **Approving a write no longer replaces what you changed while the question was open.** Nothing is written and the model is told to read the file again.
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
 - **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**

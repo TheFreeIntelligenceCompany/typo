@@ -1553,12 +1553,12 @@ fn complete_inner(
                 stream.timp_failed = true;
                 // curl's error 7 means that there was no connection, so the proxy got no request.
                 let unsent = response.as_ref().is_err_and(|error| error.to_string().starts_with("curl: (7)"));
-                // The proxy may have paid also if it sent nothing back.
-                let broke_off = response_accepted || (!saw_http_error && !unsent);
-                if broke_off || may_be_paid {
+                // Also when the proxy ended before it sent any headers: it may have paid first.
+                let sent = response_accepted || (!saw_http_error && !unsent);
+                if sent || may_be_paid {
                     stream.timp_unknown += paid.cost_unknown();
                 }
-                if broke_off {
+                if sent {
                     response = response.map_err(|error| format!("{}{error}", crate::timp::BROKE_OFF).into());
                 }
             }

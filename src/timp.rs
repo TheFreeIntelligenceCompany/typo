@@ -19,7 +19,7 @@ pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
 /// Starts every TIMP error that a repetition cannot fix, or that must not be repeated because the
 /// request may be paid. `retry` gives up when it sees this.
 pub(crate) const FINAL: &str = "TIMP: ";
-/// Starts the error of an answer that the proxy accepted and did not finish. `retry` always repeats
+/// Starts the error of a request that the proxy got and did not finish answering. `retry` always repeats
 /// it within its limits, because a repetition with the same `Idempotency-Key` costs nothing more.
 pub(crate) const BROKE_OFF: &str = "The TIMP answer broke off and may already be paid: ";
 pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";

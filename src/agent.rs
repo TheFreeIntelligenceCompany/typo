@@ -2446,6 +2446,16 @@ impl Agent {
         reason: &str,
         sink: &Events,
     ) -> Result<(), Error> {
+        // The conversation being left keeps what its agents did and it has not read yet. Reopening
+        // the same file has already read it, so nothing may be added there.
+        let reopened = next.session.as_ref().map(|s| &s.path) == self.session.as_ref().map(|s| &s.path);
+        if !reopened
+            && let Some(entry) = self.subagents.stopped_at_close(None)
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_entry(entry)
+        {
+            eprintln!("Could not save which agents were stopped: {error}");
+        }
         // Cancel and reap any background subagents belonging to the outgoing session
         // so /new, /clear, /resume, /fork, /clone, /import never leave invisible runaway workers.
         self.subagents.abort_all();

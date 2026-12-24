@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Closing Typo keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
+- Closing Typo, or leaving a conversation with `/new` or `/resume`, keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
 - While planning, writing through a link named like a plan asks first.
 - An agent file's `tools:` list now also limits which tools the model is told about.
 - Adding a second server on the same host no longer takes over the first one's name. In provider setup, Esc after a declined address goes back to that address, and Esc in the options goes back to the list they were opened from.

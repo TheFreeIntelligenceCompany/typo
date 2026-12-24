@@ -746,7 +746,8 @@ impl Footer {
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
-            let mode = mode.unwrap_or_default();
+            // Without room for both, that Typo runs without asking matters more than the plan.
+            let mode = mode.filter(|_| !self.unprompted || unprompted + planning + 2 + model_width <= width).unwrap_or_default();
             let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
             let bare = context.trim_end_matches(auto);
@@ -1485,6 +1486,11 @@ mod tests {
         (model.reasoning, model.thinking) = (true, Some("medium".into()));
         let line = &plain(&footer, 40)[1];
         assert!(line.contains("runs without asking") && line.contains("kimi-k2.6"), "{line}");
+        footer.planning = true;
+        for width in [40, 44, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.contains("runs without asking") && line.contains("kimi-k2.6"), "{width}: {line}");
+        }
     }
 
     #[test]

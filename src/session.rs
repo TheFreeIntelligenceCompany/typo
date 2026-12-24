@@ -1700,7 +1700,7 @@ impl Session {
             .map(|command| format!("- {}", short(command, 200)))
             .collect();
         let parts: Vec<String> = [
-            ("Typo was closed before you had the results of these agents", agents),
+            ("Typo closed this conversation before you had the results of these agents", agents),
             ("Closing Typo stopped these background commands, so they are no longer running", commands),
         ]
         .into_iter()

@@ -564,6 +564,12 @@ impl Footer {
         (spent.input + spent.output + spent.cache_read, spent.cost.to_bits())
     }
 
+    pub(crate) fn set_thinking(&mut self, level: &str) {
+        if let Some(model) = &mut self.model {
+            model.thinking = Some(level.to_owned());
+        }
+    }
+
     /// The total the footer shows.
     pub(crate) fn cost(&self) -> f64 {
         self.spent().1.cost

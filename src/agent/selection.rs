@@ -175,6 +175,11 @@ impl ActiveRun {
     pub(crate) fn thinking(&self) -> &'static str {
         self.connection.as_ref().map_or("off", |c| c.thinking)
     }
+    /// The level `Shift+Tab` moves to, if the model has levels.
+    pub(crate) fn next_thinking(&self) -> Option<&'static str> {
+        let connection = self.connection.as_ref()?;
+        crate::thinking::next(&connection.descriptor, connection.thinking)
+    }
     pub(crate) fn context_window(&self, session: &session::Session) -> Option<u64> {
         crate::context::model_window(
             &self.connection.as_ref()?.descriptor,

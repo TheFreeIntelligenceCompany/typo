@@ -651,10 +651,17 @@ fn sent_after(agent: &Agent, seconds: i64) -> Option<String> {
     sent.sort_by_key(|m| m["timestamp"].as_i64());
     let content = &sent.first()?["content"];
     let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()))?;
-    let line = strip_ansi_and_controls(text.lines().find(|line| !line.trim().is_empty())?, false);
+    let line = strip_ansi_and_controls(&first_typed_line(text)?, false);
     // The row's marker, number, time and quotes take about 36 columns of the dialog.
     let room = crate::modal::Layout::text_width(super::terminal_width()).saturating_sub(36).max(20);
     Some(crate::session_picker::clipped_ellipsis(line.trim(), room))
+}
+
+/// The first line of what the user typed: a `/plan` or skill message is saved expanded.
+fn first_typed_line(message: &str) -> Option<String> {
+    let typed = crate::tasks_loop::goal_label(message);
+    let typed = typed.as_deref().unwrap_or(message);
+    typed.lines().find(|line| !line.trim().is_empty()).map(str::to_owned)
 }
 
 /// Leave a declined prompt in the editor. Never send it after a failed
@@ -739,5 +746,18 @@ mod undo_needs_tests {
         let note = super::undo_note(&many, &[]);
         assert!(note.ends_with("f19, and 5 more"), "{note}");
         assert!(!note.contains("Removed"));
+    }
+}
+
+#[cfg(test)]
+mod typed_label_tests {
+    #[test]
+    fn a_checkpoint_is_named_by_what_was_typed() {
+        let skill = "<skill name=\"deploy\" location=\"/a/SKILL.md\">\nBody\n</skill>\n\nto prod";
+        assert_eq!(super::first_typed_line(skill).as_deref(), Some("/skill:deploy to prod"));
+        let template = include_str!("../builtin_prompts/plan.md");
+        let plan = template.splitn(3, "---").nth(2).unwrap().trim().replace("$ARGUMENTS", "a todo app");
+        assert_eq!(super::first_typed_line(&plan).as_deref(), Some("/plan a todo app"));
+        assert_eq!(super::first_typed_line("\nfix it\nplease").as_deref(), Some("fix it"));
     }
 }

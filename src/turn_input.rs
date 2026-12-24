@@ -43,7 +43,7 @@ pub(crate) struct Hooks {
     flush_held_text: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl Hooks {
-    fn new(
+    pub(crate) fn new(
         queue: SharedQueue,
         cancel: crate::provider::Cancellation,
         draft: Arc<Mutex<Draft>>,
@@ -246,6 +246,7 @@ impl Hooks {
         if let Some(since) = deferred.1 {
             if let Some(at) = paragraph_end(&output) {
                 let mut notice = std::mem::take(&mut deferred.0);
+                notice.extend_from_slice(LIVE_NOTE.as_bytes());
                 notice.push(b'\n');
                 output.splice(at..at, notice);
                 deferred.1 = None;
@@ -301,8 +302,9 @@ impl Hooks {
             deferred.1.get_or_insert_with(Instant::now);
             &mut deferred.0
         };
-        target.extend_from_slice(text.as_bytes());
-        if !text.ends_with('\n') {
+        for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
+            target.extend_from_slice(LIVE_NOTE.as_bytes());
+            target.extend_from_slice(line.as_bytes());
             target.push(b'\n');
         }
         *self.next_frame.lock().unwrap() = Instant::now();
@@ -444,6 +446,29 @@ impl LiveTurn {
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+    /// `Shift+Tab` during a reply: the request under way keeps its level, the next
+    /// model call gets the new one.
+    fn cycle_thinking(&self, editor: &mut Editor) {
+        let mut active = self.active.lock().unwrap();
+        let Some(level) = active.next_thinking() else {
+            drop(active);
+            self.write("Current model does not support thinking");
+            return;
+        };
+        let changed = active.set_thinking(level);
+        let model = active.selected_name();
+        drop(active);
+        let saved = changed.and_then(|_| {
+            model.map_or(Ok(()), |model| crate::interactive::save_thinking_level(&model, level, &self.commands))
+        });
+        match saved {
+            Ok(()) => {
+                editor.set_footer_thinking(level);
+                self.write(&format!("Thinking level: {level}, from the next model call."));
+            }
+            Err(error) => self.write(&error.to_string()),
         }
     }
     /// `ctx.waitForIdle()` resolves with a fresh context after the turn's
@@ -625,6 +650,12 @@ pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
     }
 }
 
+/// Invisible, on every line of a notice written into a running reply: the reply rewrites
+/// its own last lines by count, and those counts must pass over notices.
+// ponytail: fullscreen only. Inline mode leaves those rewrites to the terminal, which
+// cannot skip a line; holding notices to the end of the block would cover it.
+pub(crate) const LIVE_NOTE: &str = "\x1b]typo-live\x07";
+
 /// Live::render overwrites a partial tool result using a carriage return and
 /// erase-line, or cursor-up and erase-display. Apply those edits to the view's
 /// text and return how many previously published lines the replacement spans.
@@ -662,7 +693,9 @@ pub(crate) fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
             .rposition(|&b| b == b'\n')
             .map_or(0, |i| i + 1);
         stream.truncate(line_start);
-        for remaining in (1..=rows).rev() {
+        let mut notices = Vec::new();
+        let mut remaining = rows;
+        while remaining > 0 {
             if stream.is_empty() {
                 rewind = rewind.saturating_add(remaining);
                 break;
@@ -672,7 +705,16 @@ pub(crate) fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
                 .iter()
                 .rposition(|&b| b == b'\n')
                 .map_or(0, |i| i + 1);
-            stream.truncate(start);
+            let line = stream.split_off(start);
+            if line.windows(LIVE_NOTE.len()).any(|w| w == LIVE_NOTE.as_bytes()) {
+                notices.push(line);
+            } else {
+                remaining -= 1;
+            }
+        }
+        for line in notices.into_iter().rev() {
+            stream.extend(line);
+            stream.push(b'\n');
         }
     }
     stream.extend_from_slice(rest);
@@ -983,6 +1025,10 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     });
                     Vec::new()
                 }
+                EditorEvent::CycleThinking => {
+                    live.cycle_thinking(editor);
+                    Vec::new()
+                }
                 EditorEvent::Debug => {
                     commands.push("/debug".to_owned());
                     Vec::new()
@@ -1124,7 +1170,37 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
 
 #[cfg(test)]
 mod progress_rewrite_tests {
-    use super::apply_progress_rewrites;
+    use super::{Hooks, apply_progress_rewrites};
+
+    /// A reply that redraws its last line after a notice was written below it replaces its
+    /// own line, not the notice, within one frame or across two.
+    #[test]
+    fn a_rewritten_reply_line_leaves_the_notice_below_it() {
+        for split in [true, false] {
+            let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+            let mut viewport = crate::editor_viewport::Viewport::new(Vec::new(), crate::editor_viewport::Scrollbar::Hidden, Default::default(), true);
+            let draw = |viewport: &mut crate::editor_viewport::Viewport| {
+                let (rewind, output) = hooks.take_output(true, false);
+                viewport.rewind_output(rewind);
+                viewport.append(std::str::from_utf8(&output).unwrap());
+            };
+            hooks.stream().extend_from_slice(b"- Event\n");
+            if split {
+                draw(&mut viewport);
+            }
+            hooks.write_output("Queued: /undo.");
+            if split {
+                draw(&mut viewport);
+            }
+            hooks.stream().extend_from_slice(b"\r\x1b[1A\x1b[J- Event handling\n");
+            draw(&mut viewport);
+            let shown = viewport.recent().tail(40, 10).iter()
+                .map(|row| crate::interactive::strip_ansi_and_controls(row, false))
+                .collect::<Vec<_>>().join("\n");
+            assert_eq!(shown.matches("Event").count(), 1, "split {split}: {shown}");
+            assert!(shown.contains("Event handling") && shown.contains("Queued: /undo."), "split {split}: {shown}");
+        }
+    }
 
     #[test]
     fn replaces_progress_within_and_across_published_chunks() {

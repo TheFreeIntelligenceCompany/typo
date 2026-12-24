@@ -499,7 +499,8 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .as_str()
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
-    let bg = args["background"] == true;
+    // A chain or workflow runs in the foreground whatever was asked.
+    let bg = crate::subagent::wants_background(args) && args["chain"].is_empty() && args["workflow"].is_null();
     let harness = args["harness"]
         .as_str()
         .map(str::trim)
@@ -605,6 +606,29 @@ pub(crate) fn render_subagent_card(
     expanded: bool,
     width: usize,
 ) -> String {
+    // Several agents started in the background: one line each.
+    if details["started"].is_array() {
+        let lines: Vec<String> = details["started"]
+            .members()
+            .map(|agent| {
+                let handle = super::strip_ansi_and_controls(agent["handle"].as_str().unwrap_or("agent"), false);
+                let who = agent["subagentId"].as_str().map_or_else(
+                    || handle.clone(),
+                    |id| numbered(id, &agent_name(id, &handle, agent["role"].as_str().unwrap_or(""), "")),
+                );
+                let text = match (agent["error"].as_str(), agent["state"].as_str()) {
+                    (Some(error), _) => format!("{who} was not started: {}", super::strip_ansi_and_controls(error, false)),
+                    (None, Some("completed")) => format!("{who} finished in the background · /panel"),
+                    (None, Some("failed" | "aborted")) => format!("{who} stopped before it finished · /panel"),
+                    (None, Some("cut off")) => format!("{who}: {}", crate::subagent::STOPPED_AT_CLOSE),
+                    (None, Some("prior")) => format!("{who} was started in a prior session"),
+                    (None, _) => format!("{who} is running in the background · /panel"),
+                };
+                crate::canvas::muted(&format!("   ↳ {text}"))
+            })
+            .collect();
+        return lines.join("\n");
+    }
     let box_w = width.saturating_sub(2).clamp(36, 108);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
@@ -2308,6 +2332,20 @@ fn saved_with_tool_mode(
                             let mut live_details = message["details"].clone();
                             let mut body_text = raw_tool_text(message);
                             let mut is_err = message["isError"] == true;
+                            if let Some(records) = subagent_records
+                                && live_details["started"].is_array()
+                            {
+                                for index in 0..live_details["started"].len() {
+                                    let agent = &live_details["started"][index];
+                                    let Some(id) = agent["subagentId"].as_str() else { continue };
+                                    let state = match records.iter().find(|r| r.id == id) {
+                                        None => "prior",
+                                        Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_CLOSE) => "cut off",
+                                        Some(r) => r.status.as_str(),
+                                    };
+                                    live_details["started"][index]["state"] = state.into();
+                                }
+                            }
                             if matches!(
                                 live_details["status"].as_str(),
                                 Some("running" | "queued")
@@ -2320,6 +2358,8 @@ fn saved_with_tool_mode(
                                         body_text = out.clone();
                                     } else if !rec.transcript.is_empty() {
                                         body_text = rec.transcript.clone();
+                                    } else if let Some(error) = &rec.error {
+                                        body_text = error.clone();
                                     }
                                     is_err = matches!(
                                         rec.status,

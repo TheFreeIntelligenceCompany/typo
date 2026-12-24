@@ -16,6 +16,7 @@ pub(crate) mod git_inspect;
 mod group;
 mod group_result;
 mod workflow;
+pub(crate) use workflow::wants_background;
 
 use crate::Error;
 use crate::bus::{
@@ -334,7 +335,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
                     },
                     "persistent": {
                         "type": "boolean",
@@ -820,6 +821,47 @@ impl ParentPolicy {
         } else {
             cmd.env_remove(ENV_SUBAGENT_HAS_RULES);
         }
+    }
+}
+
+const STOPPED_ENTRY: &str = "typo.agents-stopped";
+pub(crate) const STOPPED_AT_CLOSE: &str = "Stopped when Typo closed. It did not finish.";
+
+fn record_json(r: &SubagentRecord) -> Value {
+    let mut tools_arr = Value::new_array();
+    for t in &r.allowed_tools {
+        let _ = tools_arr.push(t.as_str());
+    }
+    object! {
+        id: r.id.as_str(),
+        handle: r.handle.as_str(),
+        role: r.role.as_str(),
+        parentId: r.parent_id.as_str(),
+        depth: r.depth,
+        maxDepth: r.max_depth,
+        background: r.background,
+        task: r.task.as_str(),
+        provider: r.provider.as_str(),
+        model: r.model.as_str(),
+        mode: r.mode.as_str(),
+        allowedTools: tools_arr,
+        harness: r.harness.as_str(),
+        transport: r.transport.as_str(),
+        status: r.status.as_str(),
+        startedMs: r.started_ms,
+        activeTool: r.active_tool.clone(),
+        transcript: r.transcript.as_str(),
+        messagesCount: r.messages_count,
+        usage: {
+            inputTokens: r.usage.input_tokens,
+            outputTokens: r.usage.output_tokens,
+            totalTokens: r.usage.total_tokens,
+            cost: r.usage.cost,
+        },
+        finalOutput: r.final_output.clone(),
+        error: r.error.clone(),
+        pid: r.pid,
+        resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
@@ -1905,6 +1947,92 @@ impl SubagentManager {
         }
     }
 
+    fn record_from_json(&self, item: &Value) -> SubagentRecord {
+        let status = match item["status"].as_str().unwrap_or("running") {
+            "queued" => SubagentStatus::Queued,
+            "completed" => SubagentStatus::Completed,
+            "failed" => SubagentStatus::Failed,
+            "aborted" => SubagentStatus::Aborted,
+            _ => SubagentStatus::Running,
+        };
+        let allowed_tools = item["allowedTools"]
+            .members()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
+        let pid = item["pid"].as_u32();
+        let result_file = item["resultFile"].as_str().map(PathBuf::from);
+        SubagentRecord {
+            id: id.clone(),
+            handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
+            role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
+            parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+            depth: item["depth"].as_u32().unwrap_or(1),
+            max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
+            background: item["background"] == true,
+            task: item["task"].as_str().unwrap_or("").to_owned(),
+            provider: item["provider"].as_str().unwrap_or("").to_owned(),
+            model: item["model"].as_str().unwrap_or("").to_owned(),
+            mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
+            allowed_tools,
+            harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
+            transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
+            status,
+            started_at: Instant::now()
+                .checked_sub(Duration::from_millis(item["elapsedMs"].as_u64().unwrap_or(0)))
+                .unwrap_or_else(Instant::now),
+            started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
+            finished_at: status.is_terminal().then(Instant::now),
+            active_tool: item["activeTool"].as_str().map(str::to_owned),
+            tool_calls: Vec::new(),
+            transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
+            messages_count: item["messagesCount"].as_usize().unwrap_or(0),
+            usage: SubagentUsage::from_json(&item["usage"]),
+            final_output: item["finalOutput"].as_str().map(str::to_owned),
+            error: item["error"].as_str().map(str::to_owned),
+            pid,
+            persistent_session_id: None,
+            result_file,
+        }
+    }
+
+    /// What to save when Typo closes with agents still working, so a resumed session says
+    /// they did not finish.
+    pub(crate) fn stopped_at_close(&self) -> Option<Value> {
+        let records = self.records.lock().unwrap();
+        let mut stopped = Value::new_array();
+        for record in records.iter().filter(|r| !r.status.is_terminal()) {
+            let mut item = record_json(record);
+            item["status"] = "aborted".into();
+            item["error"] = STOPPED_AT_CLOSE.into();
+            // The panel's row and output show this.
+            item["finalOutput"] = STOPPED_AT_CLOSE.into();
+            item["elapsedMs"] = record.elapsed_ms().into();
+            for key in ["pid", "resultFile", "activeTool", "transcript"] {
+                item.remove(key);
+            }
+            let _ = stopped.push(item);
+        }
+        (!stopped.is_empty()).then(|| object! {"type":"custom",customType:STOPPED_ENTRY,data:{records:stopped}})
+    }
+
+    /// Put the agents a closed session cut off back on its list, as stopped.
+    pub(crate) fn restore_stopped<'a>(&self, entries: impl Iterator<Item = &'a Value>) {
+        for entry in entries.filter(|e| e["customType"] == STOPPED_ENTRY) {
+            for item in entry["data"]["records"].members() {
+                let record = self.record_from_json(item);
+                // A new agent must not take the old one's number.
+                if let Some(number) = record.id.strip_prefix("sa-").and_then(|n| n.parse::<u64>().ok()) {
+                    self.next_id.fetch_max(number + 1, Ordering::Relaxed);
+                }
+                self.billed.lock().unwrap().insert(record.id.clone(), record.usage.clone());
+                let mut records = self.records.lock().unwrap();
+                records.retain(|r| r.id != record.id);
+                records.push(record);
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         if self.detached.load(Ordering::Relaxed) {
             return;
@@ -1952,41 +2080,7 @@ impl SubagentManager {
             let records = self.records.lock().unwrap();
             let mut arr = Value::new_array();
             for r in records.iter() {
-                let mut tools_arr = Value::new_array();
-                for t in &r.allowed_tools {
-                    let _ = tools_arr.push(t.as_str());
-                }
-                let _ = arr.push(object! {
-                    id: r.id.as_str(),
-                    handle: r.handle.as_str(),
-                    role: r.role.as_str(),
-                    parentId: r.parent_id.as_str(),
-                    depth: r.depth,
-                    maxDepth: r.max_depth,
-                    background: r.background,
-                    task: r.task.as_str(),
-                    provider: r.provider.as_str(),
-                    model: r.model.as_str(),
-                    mode: r.mode.as_str(),
-                    allowedTools: tools_arr,
-                    harness: r.harness.as_str(),
-                    transport: r.transport.as_str(),
-                    status: r.status.as_str(),
-                    startedMs: r.started_ms,
-                    activeTool: r.active_tool.clone(),
-                    transcript: r.transcript.as_str(),
-                    messagesCount: r.messages_count,
-                    usage: {
-                        inputTokens: r.usage.input_tokens,
-                        outputTokens: r.usage.output_tokens,
-                        totalTokens: r.usage.total_tokens,
-                        cost: r.usage.cost,
-                    },
-                    finalOutput: r.final_output.clone(),
-                    error: r.error.clone(),
-                    pid: r.pid,
-                    resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                });
+                let _ = arr.push(record_json(r));
             }
             arr
         };
@@ -2075,50 +2169,8 @@ impl SubagentManager {
         let mut restored_records = Vec::new();
         let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>)> = Vec::new();
         for item in parsed["records"].members() {
-            let status = match item["status"].as_str().unwrap_or("running") {
-                "queued" => SubagentStatus::Queued,
-                "completed" => SubagentStatus::Completed,
-                "failed" => SubagentStatus::Failed,
-                "aborted" => SubagentStatus::Aborted,
-                _ => SubagentStatus::Running,
-            };
-            let allowed_tools = item["allowedTools"]
-                .members()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
-            let pid = item["pid"].as_u32();
-            let result_file = item["resultFile"].as_str().map(PathBuf::from);
-            let rec = SubagentRecord {
-                id: id.clone(),
-                handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
-                role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
-                parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
-                depth: item["depth"].as_u32().unwrap_or(1),
-                max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
-                background: item["background"] == true,
-                task: item["task"].as_str().unwrap_or("").to_owned(),
-                provider: item["provider"].as_str().unwrap_or("").to_owned(),
-                model: item["model"].as_str().unwrap_or("").to_owned(),
-                mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
-                allowed_tools,
-                harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
-                transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
-                status,
-                started_at: Instant::now(),
-                started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
-                finished_at: status.is_terminal().then(Instant::now),
-                active_tool: item["activeTool"].as_str().map(str::to_owned),
-                tool_calls: Vec::new(),
-                transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
-                messages_count: item["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage::from_json(&item["usage"]),
-                final_output: item["finalOutput"].as_str().map(str::to_owned),
-                error: item["error"].as_str().map(str::to_owned),
-                pid,
-                persistent_session_id: None,
-                result_file: result_file.clone(),
-            };
+            let rec = self.record_from_json(item);
+            let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
             }
@@ -2730,9 +2782,20 @@ impl SubagentManager {
                 let args = group::single_arguments(args)?;
                 self.execute_one(&args, parent_tools, inherited_provider, cancel, LaunchKind::Single, on_update)
             }
-            request => group::execute(
-                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
-            ),
+            workflow::Request::Parallel(tasks) if workflow::wants_background(args) => Ok(group::start_background(
+                self, &tasks, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+            )),
+            request => {
+                let mut result = group::execute(
+                    self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+                )?;
+                if workflow::wants_background(args)
+                    && let Some(text) = result["content"][0]["text"].as_str()
+                {
+                    result["content"][0]["text"] = format!("{text}\n\n{}", workflow::FOREGROUND).into();
+                }
+                Ok(result)
+            }
         }
     }
 
@@ -4857,6 +4920,51 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    /// An agent still working when Typo closes is saved as stopped, and a resumed session
+    /// lists it as such, under a number no new agent takes.
+    #[test]
+    fn an_agent_cut_off_by_closing_is_stopped_in_the_resumed_session() {
+        use super::*;
+        let open = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-stop".into(), None).unwrap();
+        let before = open();
+        for (id, status) in [("sa-1", "completed"), ("sa-2", "running")] {
+            let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
+            before.records.lock().unwrap().push(record);
+        }
+        let entry = before.stopped_at_close().expect("one agent was running");
+        before.records.lock().unwrap().clear();
+        let after = open();
+        after.restore_stopped([&entry].into_iter());
+        let records = after.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
+        assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
+        assert_eq!(after.next_id.load(Ordering::Relaxed), 3);
+        assert!(before.stopped_at_close().is_none());
+    }
+
+    /// Past `maxSubagents`, a background group says which tasks it did not start and
+    /// does not wait for any.
+    #[test]
+    fn a_background_group_names_the_tasks_it_could_not_start() {
+        use super::*;
+        let config = SubagentConfig { max_concurrent: 0, ..Default::default() };
+        let manager = SubagentManager::new(config, std::env::current_dir().unwrap(), "sess-bg".into(), None).unwrap();
+        let provider = InheritedProvider {
+            provider: "openrouter".into(), model: "m".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        };
+        let args = object! {background: true, tasks: [{agent: "scout", role: "Docs", task: "read"}, {agent: "worker", task: "write"}]};
+        let result = manager.execute_subagent(&args, &[], &provider, &Cancellation::default(), |_| {}).unwrap();
+        let said = result["content"][0]["text"].as_str().unwrap();
+        assert!(said.contains("Not started: 'Docs'. Maximum concurrent subagents (0)") && said.contains("Not started: 'worker'."), "{said}");
+        assert_eq!(result["details"]["started"].len(), 2);
+        assert_eq!(result["isError"], true);
+        let card = crate::interactive::transcript::render_subagent_card(&result["details"], true, said, false, 100);
+        assert!(card.contains("Docs was not started:"), "{card}");
+    }
+
     #[test]
     fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
         use super::*;

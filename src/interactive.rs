@@ -924,14 +924,19 @@ fn remember_thinking(agent: &mut Agent) -> Result<(), Error> {
     let key = format!("{}/{}", connection.provider, connection.model);
     let level = connection.thinking;
     connection.model_default_thinking = Some(level.to_owned());
+    save_thinking_level(&key, level, &agent.extension_commands())
+}
+
+/// Keep `level` as what the model `provider/id` starts with next time.
+pub(crate) fn save_thinking_level(key: &str, level: &str, extensions: &crate::extensions::Commands) -> Result<(), Error> {
     let settings = crate::resources::update_global_settings(|s| {
         if !s["modelThinkingLevels"].is_object() {
             s["modelThinkingLevels"] = Value::new_object();
         }
-        s["modelThinkingLevels"][key.as_str()] = level.into();
+        s["modelThinkingLevels"][key] = level.into();
         Ok(())
     })?;
-    agent.extension_commands().settings_changed(settings, &[&["modelThinkingLevels"]])
+    extensions.settings_changed(settings, &[&["modelThinkingLevels"]])
 }
 
 fn freepi_switch_notice(agent: &Agent, target: &Value) -> Option<String> {
@@ -4910,7 +4915,9 @@ pub fn run(
                 items.into_iter().find(|i| i.message_count > 0 && Some(&i.path) != current.as_ref())
             });
             let resume = earlier.map(|item| {
-                let title = if item.name.is_empty() { &item.first } else { &item.name };
+                // A `/plan` or skill message is saved expanded: name it as it was typed.
+                let typed = crate::tasks_loop::goal_label_flat(&item.first);
+                let title = if !item.name.is_empty() { &item.name } else { typed.as_ref().unwrap_or(&item.first) };
                 let title = crate::session_list::clean(title.lines().next().unwrap_or(""));
                 format!(
                     "{} {}",
@@ -6288,6 +6295,7 @@ pub fn run(
         }
     }
     agent.drain_cache_warms();
+    agent.note_agents_stopped_by_close();
     agent.session_event(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,

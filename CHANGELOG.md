@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Enter on an empty message box no longer sends a blank message while Typo works,** and each one no longer costs a reply.
+- **The transcript no longer disappears in fullscreen mode** after `Shift+Tab` or another shortcut, followed by a dialog such as `/undo`.
+- **A group of agents started with `background: true` runs in the background,** one agent per task. `chain` and `workflow` run in the foreground and say so.
+- **A resumed session says which agents stopped because Typo closed,** and lists them in `/panel agents`.
+- **`Shift+Tab` during a reply changes the thinking level** from the next model call.
+- **`/undo` and the resume hint show the `/plan` or skill command you typed.**
+- **A notice during a reply no longer makes a line of it appear twice.**
+- **A command too complex to check is no longer refused as credential access** just because it contains `...`.
 - **Background commands stop when Typo exits,** also after `-p`, `--mode json`, `typo cron` runs and `typo mcp serve`, and on a signal. Typo names the stopped commands on stderr.
 - **`typo mcp serve`, `typo acp` and `--mode rpc` stop the running command on Ctrl+C or a signal.**
 - **A signal to `-p` or `--mode json` while input is still being piped in stops the MCP servers too.**

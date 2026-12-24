@@ -2123,6 +2123,14 @@ impl Editor {
         self.widget_data = json::JsonValue::Null;
         self.widgets = Default::default();
     }
+    /// The footer of a running turn after `Shift+Tab`; the turn's end rebuilds it.
+    pub(crate) fn set_footer_thinking(&mut self, level: &str) {
+        if let Some(footer) = &mut self.footer {
+            footer.set_thinking(level);
+            self.rebuild_widgets();
+        }
+    }
+
     pub fn set_footer(&mut self, footer: crate::footer::Footer) {
         self.footer = Some(footer);
         self.rebuild_widgets();
@@ -3307,6 +3315,9 @@ impl Editor {
                                 event,
                                 EditorEvent::ToggleThinking | EditorEvent::ExpandTools
                             )));
+                    // Fullscreen keeps the view whatever the event: dropping it left a
+                    // blank screen when the handler only said something.
+                    let mut kept = false;
                     if !untouched
                         // A copy reports into the live viewport, so its notice survives repaints.
                         && !matches!(
@@ -3317,7 +3328,10 @@ impl Editor {
                         // loop then draws it at the prompt's real height.
                         && !(staged && self.term.is_fullscreen())
                     {
-                        self.viewport = None;
+                        kept = self.term.is_fullscreen() && self.viewport.is_some();
+                        if !kept {
+                            self.viewport = None;
+                        }
                     }
                     // A live viewport renders its own status. Inline, make space
                     // above the draft and include the status in its next frame.
@@ -3337,8 +3351,17 @@ impl Editor {
                         (pastes.expand(&before), pastes.expand(&after))
                     };
                     self.staging = staged;
+                    let dialogs = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
                     let changes = on_event(self, event, left, right);
                     self.staging = false;
+                    // A dialog covered the view: paint it again.
+                    if kept
+                        && crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed) != dialogs
+                        && let Some(viewport) = &mut self.viewport
+                    {
+                        viewport.mark_dirty();
+                        self.viewport_pending = true;
+                    }
                     let changes = changes?;
                     if event == EditorEvent::RoomActivity
                         && let Some(prompt) = self.room_prompt.take()
@@ -3436,8 +3459,11 @@ impl Editor {
                     ));
                     before.push('\n');
                 }
-                Key::Edit(EditKey::FollowUp)
-                    if before.trim().is_empty() && after.trim().is_empty() =>
+                // A blank message is never sent while a reply runs (it would cost a
+                // paid reply of its own), nor as a follow-up.
+                Key::Enter | Key::Edit(EditKey::FollowUp)
+                    if (self.turn.is_some() || key != Key::Enter)
+                        && pastes.expand(&format!("{before}{after}")).trim().is_empty() =>
                 {
                     continue;
                 }
@@ -4213,6 +4239,68 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
         let sent = format!("[Image #{id}] ({})", path.display());
         assert_eq!(submitted, [sent.clone(), sent]);
+    }
+
+    /// Press `keys` in the real key loop of a fresh editor, returning what it submitted.
+    #[cfg(unix)]
+    fn submit_keys(
+        editor: &mut Editor,
+        keys: &[&str],
+        on_event: impl FnMut(&mut Editor, EditorEvent, String, String) -> Result<Vec<EditorChange>, Error>,
+    ) -> Option<String> {
+        editor.suite.as_mut().unwrap().commands = keys
+            .iter()
+            .map(|key| SuiteCommand::ReadKey(key.as_bytes().to_vec()))
+            .collect();
+        editor
+            .read_with(Vec::new(), "", false, on_event, |editor| editor.term.key())
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    fn key_editor(name: &str) -> (Editor, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("typo-editor-{name}-{}", crate::freepi::new_uuid()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("keys"), []).unwrap();
+        let input = std::fs::File::open(root.join("keys")).unwrap();
+        let output = std::fs::File::create(root.join("screen")).unwrap();
+        (Editor::for_suite(Terminal::for_suite(input, output, 80, 20)), root)
+    }
+
+    /// While a reply runs, Enter and Alt+Enter on a box with nothing but spaces and line
+    /// breaks send nothing: each blank message would cost a reply of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_blank_box_is_not_sent_while_a_reply_runs() {
+        let (mut editor, root) = key_editor("blank");
+        editor.set_turn(Some(crate::turn_input::Hooks::new(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )));
+        let keys = ["\r", "\x1b\r", " ", "\r", "\x1b[13;2u", "\r", "\x1b\r", "h", "i", "\r"];
+        let sent = submit_keys(&mut editor, &keys, |_, _, _, _| Ok(Vec::new()));
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("hi"));
+    }
+
+    /// Shift+Tab only says something. In fullscreen the conversation stays in the view,
+    /// so the next command's dialog leaves it to paint again.
+    #[cfg(unix)]
+    #[test]
+    fn a_shortcut_that_only_says_something_keeps_the_fullscreen_transcript() {
+        let (mut editor, root) = key_editor("keep-view");
+        editor.term.make_fullscreen();
+        editor.set_transcript(vec![(true, "hello".to_owned())]);
+        let sent = submit_keys(&mut editor, &["\x1b[Z", "x", "\r"], |editor, event, _, _| {
+            assert!(event == EditorEvent::CycleThinking);
+            editor.show_status_replacing("Thinking level: ", "Thinking level: low");
+            Ok(Vec::new())
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("x"));
+        let shown = editor.viewport.as_ref().expect("the view was dropped").recent().tail(80, 20).join("\n");
+        assert!(shown.contains("hello") && shown.contains("Thinking level: low"), "{shown}");
     }
 
     #[test]

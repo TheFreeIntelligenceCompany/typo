@@ -346,6 +346,8 @@ impl Drop for PrintRunGuard {
 }
 
 pub struct Events {
+    /// Another program sends these prompts, so terminal commands are refused.
+    pub(crate) from_client: bool,
     enabled: bool,
     terminal: bool,
     fullscreen: bool,
@@ -378,6 +380,7 @@ pub struct Events {
 impl Events {
     pub fn new(enabled: bool) -> Self {
         Self {
+            from_client: false,
             enabled,
             terminal: false,
             fullscreen: false,

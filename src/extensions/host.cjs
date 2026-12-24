@@ -3333,7 +3333,7 @@ function promptSkillList(skills, selected) {
     ].join("\n");
 }
 
-async function emit(event, ctx) {
+async function emit(event, ctx, update) {
     // Pi's event objects have these optional fields present with an undefined
     // value even when the runtime has nothing to report. Keep the key shape so
     // Object.keys()/spread diagnostics see the same payload surface.
@@ -3371,7 +3371,10 @@ async function emit(event, ctx) {
             for (const key of ["content","details","structuredContent","isError","usage"]) {
                 if (patch[key] !== undefined) changes[key] = event[key] = patch[key];
             }
-        } catch (err) { rememberExtensionError(path,err); console.error("Extension " + path + " (tool_result): " + String(err)); }
+        } catch (err) {
+            if (update && ctx.mode === "rpc") reportError(path,event.type,err,ctx,update);
+            else { rememberExtensionError(path,err); console.error("Extension " + path + " (tool_result): " + String(err)); }
+        }
     }
     return changes;
 }
@@ -4702,7 +4705,7 @@ async function handle(request) {
             const ctx = commandContext(request.context, active.signal, update, terminalDialog);
             delete ctx.waitForIdle;
             if (request.op === "event") {
-                send({result:await emit(request.event, ctx)});
+                send({result:await emit(request.event, ctx, update)});
                 return;
             }
             const display=request.context.toolDisplay;

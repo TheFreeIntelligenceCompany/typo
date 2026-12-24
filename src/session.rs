@@ -1088,14 +1088,19 @@ impl Session {
                 )
                 .into());
             }
-            if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
-                || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            {
-                return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
-            }
+            Self::check_id(id)?;
+        }
+        Ok(())
+    }
+    /// An id becomes part of a file name, so it cannot name a path.
+    pub(crate) fn check_id(id: &str) -> Result<(), Error> {
+        if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
         }
         Ok(())
     }

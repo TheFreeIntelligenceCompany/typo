@@ -297,6 +297,9 @@ fn response(cmd: &Value, result: Result<Option<Value>, Error>) -> Value {
     r
 }
 fn input_prompt(cmd: &Value) -> Result<Prompt, Error> {
+    if !cmd["images"].is_null() && !cmd["images"].is_array() {
+        return Err("Expected images to be an array".into());
+    }
     crate::input::prompt_parts(&cmd["message"], &cmd["images"])
 }
 
@@ -1667,7 +1670,12 @@ impl Server {
             return Ok(None);
         }
         let (session, reason) = if let Some(path) = path {
-            let session = Session::open_or_create_at(path)?;
+            let session = Session::open_or_create_at(path).map_err(|error| -> Error {
+                match error.downcast_ref::<std::io::Error>() {
+                    Some(_) => format!("{path}: {error}").into(),
+                    None => error,
+                }
+            })?;
             session.workspace()?;
             (session, "resume")
         } else {
@@ -1872,6 +1880,18 @@ impl Server {
         Ok(true)
     }
     fn dispatch_prompt(&mut self, cmd: Value) -> Result<(), Error> {
+        let builtin = cmd["message"].as_str().and_then(|text| {
+            let commands: Vec<Value> = (self.extension_commands.entries.iter())
+                .chain(&self.prompt_resources.templates.commands)
+                .chain(&self.prompt_resources.skills.commands)
+                .cloned()
+                .collect();
+            crate::editor_completion::builtin_in(text, &commands)
+        });
+        if let Some(name) = builtin {
+            let said = crate::editor_completion::terminal_only(name, true);
+            return write(response(&cmd, Err(said.into())));
+        }
         let navigation_prompt = cmd["type"] == "prompt"
             && self.agent.is_none()
             && self.navigating
@@ -2081,6 +2101,18 @@ impl Server {
         }
     }
 
+    /// An accepted prompt that then failed (the session cannot be saved, the extension
+    /// host is gone): Pi's clients read that from an assistant message. It is not stored.
+    fn write_prompt_failure(&self, error: &str) -> Result<(), Error> {
+        let model = &self.state["model"];
+        let message = object! {role:"assistant",content:[],api:model["api"].clone(),
+            provider:model["provider"].clone(),model:model["id"].clone(),
+            usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,
+                cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},
+            stopReason:"error",errorMessage:error,timestamp:crate::session::millis()};
+        write(object! {"type":"message_start",message:message.clone()})?;
+        write(object! {"type":"message_end",message:message})
+    }
     fn write_preflight_collision() -> Result<(), Error> {
         write(
             object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
@@ -2854,6 +2886,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     if let Some(cmd) = s.pending_prompt.take() {
                         write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
+                        s.write_prompt_failure(error)?;
                         // An aborted preflight that was already acknowledged has
                         // no prompt response left to deliver. Its cancellation is
                         // observable through the settlement/abort response, not a
@@ -2923,6 +2956,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     if let Some(cmd) = s.pending_prompt.take() {
                         write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
+                        s.write_prompt_failure(error)?;
                         eprintln!("{error}");
                     }
                 } else if let Some(cmd) = s.pending_prompt.take() {

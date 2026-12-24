@@ -328,7 +328,12 @@ fn convert<'a>(history: &'a Value, model: &Value) -> Cow<'a, Value> {
 /// The request itself only gets "No result provided" for them, which a model reads as done.
 pub(crate) fn unrun_note<'a>(newest_first: impl Iterator<Item = &'a Value>) -> Option<Value> {
     let mut answered = Vec::new();
-    for entry in newest_first.filter(|entry| matches!(entry["type"].as_str(), Some("message" | "custom_message"))) {
+    // As in `Session::cut_off_note`: `!cmd`, /undo or an extension's message is not a new request.
+    for entry in newest_first.filter(|entry| match entry["type"].as_str() {
+        Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+        Some("custom_message") => entry["customType"] == "unrun-calls",
+        _ => false,
+    }) {
         let message = &entry["message"];
         match message["role"].as_str() {
             Some("toolResult") => answered.push(&message["toolCallId"]),
@@ -439,6 +444,11 @@ mod tests {
         let result = object! {type:"message",message:{role:"toolResult",toolCallId:"1",isError:false}};
         let said = super::unrun_note([&result, &reply].into_iter()).unwrap()["content"].to_string();
         assert!(said.contains("write b.txt") && !said.contains("a.txt"), "{said}");
+        let shell = object! {type:"message",message:{role:"bashExecution",command:"ls"}};
+        let other = object! {type:"custom_message",customType:"extension",content:"x"};
+        assert!(super::unrun_note([&other, &shell, &result, &reply].into_iter()).is_some());
+        let given = object! {type:"custom_message",customType:"unrun-calls",content:"x"};
+        assert!(super::unrun_note([&shell, &given, &result, &reply].into_iter()).is_none());
         let user = object! {type:"message",message:{role:"user",content:"hi"}};
         assert!(super::unrun_note([&user, &reply].into_iter()).is_none());
     }

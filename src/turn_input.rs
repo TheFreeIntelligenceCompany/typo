@@ -940,6 +940,7 @@ fn open_panel(
 /// Return local commands to dispatch once the agent is available.
 fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
     let mut commands = Vec::new();
+    let mut asked_to_leave = false;
     // It was open when this turn started, for example because a scheduled prompt was due.
     let mut changes = if crate::interactive::panel::kept() {
         open_panel(editor, hooks, live, None, ("", ""), &mut commands)
@@ -1081,16 +1082,19 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                 }
                 if !follow_up && crate::interactive::exit_word(&text) {
-                    // With agents or background commands running, leaving asks first:
-                    // the session does that once the reply has stopped.
-                    let agents = hooks.subagents.as_ref().map_or(0, |s| s.running_agents());
-                    if agents > 0 || crate::background_shells::manager().running_count() > 0 {
-                        crate::interactive::AGENTS_AT_EXIT.store(agents, Ordering::SeqCst);
-                        commands.push(text.clone());
+                    // With agents or background commands running, leaving asks first, and
+                    // nothing stops until the answer: stopping the reply would end its agents.
+                    let work = crate::interactive::running_work(
+                        hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
+                        crate::background_shells::manager().running_count(),
+                    );
+                    if let Some(work) = work.filter(|_| !std::mem::replace(&mut asked_to_leave, true)) {
+                        editor.show_turn_error(&crate::canvas::warning(&format!(
+                            "Exiting now stops {work}. Enter /quit again to exit, or keep working."
+                        )));
                         editor.add_history(&text);
                         hooks.clear_draft();
-                        hooks.cancel.abort();
-                        break;
+                        continue;
                     }
                     hooks.shutdown.store(true, Ordering::SeqCst);
                     hooks.cancel.abort();

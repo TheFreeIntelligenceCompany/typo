@@ -3513,7 +3513,7 @@ impl Editor {
                 }
                 Key::Delete if before.is_empty() && after.is_empty() => {
                     // With work running, Ctrl+D is /quit, which asks first.
-                    if !single_line && self.running_work().is_some() {
+                    if !single_line && self.dialog.is_none() && self.running_work().is_some() {
                         self.finish_prompt(&frame, "/quit")?;
                         return Ok(Some("/quit".into()));
                     }

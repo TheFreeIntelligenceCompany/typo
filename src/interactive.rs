@@ -1657,10 +1657,6 @@ pub(crate) fn running_work(agents: usize, shells: usize) -> Option<String> {
     }
 }
 
-/// Agents that were working when `/quit` stopped a reply to ask: those of that reply are
-/// gone by the time it asks, and still count.
-pub(crate) static AGENTS_AT_EXIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// A message that means "leave", so it is not sent to the model.
 pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
@@ -5610,8 +5606,7 @@ pub fn run(
                 }
                 if exit_word(line) {
                     // Leaving stops agents and background commands, and stopping asks first.
-                    let agents = agent.subagents.running_agents()
-                        .max(AGENTS_AT_EXIT.swap(0, std::sync::atomic::Ordering::SeqCst));
+                    let agents = agent.subagents.running_agents();
                     let shells = crate::background_shells::manager().running_count();
                     if let Some(work) = running_work(agents, shells)
                         && !crate::session_picker::confirm_leaving(&format!("Exit Typo? {work} will be stopped."))?

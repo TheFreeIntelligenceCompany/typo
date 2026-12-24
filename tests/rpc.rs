@@ -2991,7 +2991,8 @@ fn rpc_html_export_follows_existing_and_dangling_destination_symlinks() {
         .unwrap();
         fs::write(
             nested.join("existing.html"),
-            r#"<script id="session-data" type="application/json">eyJ</script>"#,
+            // An earlier export of this session: {"header":{"type":"session","id":"source"}}
+            r#"<script id="session-data" type="application/json">eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InNvdXJjZSJ9fQ==</script>"#,
         )
         .unwrap();
         symlink("nested/existing.html", dir.join("existing-link.html")).unwrap();

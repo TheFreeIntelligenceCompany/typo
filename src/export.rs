@@ -33,16 +33,28 @@ fn html_destination(path: &Path) -> Result<PathBuf, Error> {
     Err("Too many symbolic links in the HTML export destination".into())
 }
 
-/// Whether writing to `path` loses nothing: it is free, empty, an HTML export, or the
-/// JSONL export of this same session.
+/// Whether writing to `path` loses nothing: it is free, empty, or an earlier export
+/// (HTML or JSONL) of this same session.
 fn may_replace(path: &Path, session_id: &Value) -> bool {
-    let Ok(bytes) = fs::read(path) else {
-        return matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-    };
+    if let Err(error) = fs::symlink_metadata(path) {
+        return error.kind() == std::io::ErrorKind::NotFound;
+    }
+    // Reading a pipe or a device would wait forever.
+    if !fs::metadata(path).is_ok_and(|file| file.is_file()) {
+        return false;
+    }
+    let Ok(bytes) = fs::read(path) else { return false };
     // The session data every export viewer carries: base64 of `{"header":`.
-    const HTML: &[u8] = br#"<script id="session-data" type="application/json">eyJ"#;
+    const HTML: &[u8] = br#"<script id="session-data" type="application/json">"#;
     bytes.is_empty()
-        || bytes.windows(HTML.len()).any(|part| part == HTML)
+        || bytes.windows(HTML.len()).position(|part| part == HTML).is_some_and(|at| {
+            // The header comes first; a whole number of base64 groups decodes alone.
+            let data = &bytes[at + HTML.len()..];
+            let data = &data[..data.iter().position(|b| *b == b'<').unwrap_or(data.len()).min(4096)];
+            let id = format!("\"id\":{}", session_id.dump());
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                .is_ok_and(|text| text.windows(id.len()).any(|part| part == id.as_bytes()))
+        })
         || bytes.split(|b| *b == b'\n').next()
             .and_then(|line| std::str::from_utf8(line).ok())
             .and_then(|line| json::parse(line).ok())
@@ -763,7 +775,9 @@ mod may_replace_tests {
         };
         assert!(super::may_replace(&dir.join("new.html"), &id));
         assert!(may("empty", ""));
-        assert!(may("old.html", "<html><script id=\"session-data\" type=\"application/json\">eyJoZWFkZXIiOnt9</script>"));
+        let html = |data: &str| format!("<html><script id=\"session-data\" type=\"application/json\">{data}</script>");
+        assert!(may("old.html", &html("eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InMxIn19")));
+        assert!(!may("other.html", &html("eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InMyIn19")));
         assert!(may("old.jsonl", "{\"type\":\"session\",\"id\":\"s1\"}\n{}\n"));
         assert!(!may("other.jsonl", "{\"type\":\"session\",\"id\":\"s2\"}\n"));
         assert!(!may("calc.py", "print(1)\n"));

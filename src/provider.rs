@@ -1724,12 +1724,17 @@ fn curl_request(
     }
     // curl 7.x limits a single --config line. JSON escaping can double its length.
     // Keep larger bodies in a private file until curl finishes reading them.
+    // A full disk or a file size limit must not end the run: without the file the body
+    // goes inline, uncompressed, which current curl accepts at any size we send.
     let file_body = if connection.descriptor["api"] == "openai-codex-responses" {
         let compressed = zstd::bulk::compress(payload.as_bytes(), 3)?;
-        config.push_str("header = \"content-encoding: zstd\"\n");
-        Some(TempBody::write(&compressed)?)
+        let file = TempBody::write(&compressed).ok();
+        if file.is_some() {
+            config.push_str("header = \"content-encoding: zstd\"\n");
+        }
+        file
     } else if payload.len() > 32 * 1024 {
-        Some(TempBody::write(payload.as_bytes())?)
+        TempBody::write(payload.as_bytes()).ok()
     } else {
         None
     };

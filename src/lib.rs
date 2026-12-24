@@ -477,6 +477,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     if args.mode.as_deref() == Some("rpc") && !args.file_args.is_empty() {
         return Err("Error: @file arguments are not supported in RPC mode".into());
     }
+    if args.mode.as_deref() == Some("rpc") && !args.messages.is_empty() {
+        return Err("Error: RPC mode takes no message on the command line; send it as a prompt command on standard input.".into());
+    }
     session::Session::validate(&args).map_err(|error| format!("Error: {error}"))?;
     if let Some(name) = &args.name
         && normalize_session_name(name).is_none()
@@ -518,6 +521,16 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             "The current folder no longer exists or cannot be read ({error}). Change to another folder and run typo again."
         )
         .into());
+    }
+    // A missing `--skill` path is a warning, as in Pi; these two are refused.
+    for (flag, paths) in [("--prompt-template", &args.prompt_template), ("--theme", &args.theme)] {
+        for path in paths {
+            if startup_session::is_local_source(path)
+                && !path_input::resolve(&std::env::current_dir()?, &path_input::normalize(path)?)?.exists()
+            {
+                return Err(format!("Error: {flag} path does not exist: {path}").into());
+            }
+        }
     }
     if let Some(query) = &args.list_models {
         resources::initialize_auth_storage();
@@ -576,6 +589,21 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         freepi::set_session_id(id);
     }
     agent.publish_freepi_history();
+    // Only an extension that adds resources can add a theme later.
+    if let Some(name) = &args.use_theme
+        && !agent.has_theme(name)
+    {
+        agent.shutdown_mcp();
+        return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as obsidian, dark or light, or load its file with --theme.").into());
+    }
+    // The terminal lists these at start; the other modes have nowhere else to show them.
+    if !interactive || args.mode.as_deref() == Some("rpc") {
+        for diagnostic in agent.prompt_resources.skills.diagnostics() {
+            if diagnostic.message.starts_with("skill path ") {
+                eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
+            }
+        }
+    }
     let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
     freepi::set_active(freepi_active);
     freepi::set_interactive(interactive && args.mode.as_deref() != Some("rpc"));
@@ -739,6 +767,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             }
         } else if let Some(err) = last_assistant_failure {
             return Err(err.into());
+        }
+        // `-p` with nothing to ask and nothing to show is a mistake in the command line.
+        if args.print && !json_mode && !asked && agent.session.as_ref().is_none_or(|s| s.branch_entries().all(|e| e["type"] != "message")) {
+            return Err("Error: -p needs a message: put it after -p, or pipe it in.".into());
         }
         Ok(())
     })();
@@ -1271,6 +1303,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--timp" => {} // Read by `timp::enabled`.
             "--provider" if next.is_some() => out.provider = it.next().filter(|s| !s.is_empty()),
             "--model" if next.is_some() => out.model = it.next().filter(|s| !s.is_empty()),
+            "--api-key" if next == Some("") => {
+                it.next();
+                out.error("--api-key requires a value".to_owned());
+            }
             "--api-key" if next.is_some() => out.api_key = it.next(),
             "--system-prompt" if next.is_some() => out.system_prompt = it.next(),
             "--session" if next.is_some() => out.session = it.next(),

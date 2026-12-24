@@ -424,8 +424,13 @@ fn name_column(names: &std::collections::HashMap<String, String>, width: usize) 
         .map(|name| UnicodeWidthStr::width(name.as_str()))
         .max()
         .unwrap_or(0)
-        // In a narrow list the name says more than a few letters of the latest message.
-        .min(if width < 60 { width.saturating_sub(22) } else { width / 3 }.clamp(12, 30))
+        // In a narrow list the name says more than a few letters of the latest message,
+        // and a wide one has room for more of it.
+        .min(match width {
+            0..60 => width.saturating_sub(22).clamp(12, 30),
+            60..90 => (width / 3).clamp(12, 30),
+            _ => (width * 2 / 5).min(48),
+        })
 }
 
 /// What a click in the view lands on.
@@ -1378,6 +1383,12 @@ mod tests {
     use crate::subagent::SubagentUsage;
 
     use std::time::Instant;
+
+    #[test]
+    fn a_wide_panel_gives_names_more_room() {
+        let names = std::collections::HashMap::from([("sa-1".to_owned(), "n".repeat(60))]);
+        assert_eq!([50, 76, 96, 160].map(|width| name_column(&names, width)), [28, 25, 38, 48]);
+    }
 
     #[test]
     fn a_failed_agent_says_why_without_raw_json() {

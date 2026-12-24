@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A missing `--prompt-template` or `--theme` path, an unknown `--use-theme` name, an empty `--api-key`, a message after `--mode rpc`, and `-p` with nothing to ask are now errors. A missing `--skill` path is warned about in print and RPC mode.
+- "Allow all file changes until you exit" now also covers agents started after you choose it, and `/permissions forget` names both `edit` and `write`.
+- A skill whose front matter cannot be read says so, and where, instead of "description is required".
+- `/hotkeys` lists `Esc`.
+- In the regular (not full-screen) mode the `/compact` summary shows at once.
+- A group of agents with a `cwd` that is not allowed is refused before you are asked to allow it.
+- Agent rows show more of each name on wide terminals.
+- The session list says `Order: forks nested`, `newest first` or `best match`, and `Ctrl+S change order`.
+- `/usage` says when a price is not known instead of showing `$0.000`.
+
 ## 0.1.28
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.

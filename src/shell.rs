@@ -607,6 +607,7 @@ pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
         .env_remove(crate::bus::ENV_BUS_TOKEN)
         .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
         .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
+        .env_remove(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS)
         .env_remove("TYPO_SUBAGENT_DETACHED")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
 }

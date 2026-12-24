@@ -999,7 +999,8 @@ fn attempt(
                     raw.clear();
                 }
                 ep = now;
-                chosen_name = saved.provider["name"].as_str().map(str::to_owned);
+                saved_name = saved.provider["name"].as_str().map(str::to_owned);
+                chosen_name = saved_name.clone();
                 ask = false;
                 continue;
             }

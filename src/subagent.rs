@@ -2126,8 +2126,11 @@ impl SubagentManager {
         let records_json = {
             let records = self.records.lock().unwrap();
             let mut arr = Value::new_array();
+            let told = self.told.lock().unwrap();
             for r in records.iter() {
-                let _ = arr.push(record_json(r));
+                let mut item = record_json(r);
+                item["told"] = told.contains(&r.id).into();
+                let _ = arr.push(item);
             }
             arr
         };
@@ -2220,6 +2223,9 @@ impl SubagentManager {
             let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
+            }
+            if item["told"] == true {
+                self.told.lock().unwrap().insert(rec.id.clone());
             }
             // Spent before this session was opened again.
             self.billed.lock().unwrap().insert(rec.id.clone(), rec.usage.clone());
@@ -3536,6 +3542,7 @@ impl SubagentManager {
             return refuse("it is already being continued.");
         };
         self.reported_finished.lock().unwrap().remove(&id);
+        self.told.lock().unwrap().remove(&id);
         self.emit_hook(object! {"type": "subagent_update", "subagent": details});
         self.run_in_background(spec, running_child, |_| {})?;
         Ok(Some(id))

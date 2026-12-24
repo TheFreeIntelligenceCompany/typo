@@ -1936,27 +1936,28 @@ impl Agent {
         prompt.into()
     }
 
-    fn apply_active_agent_prompt(&mut self) {
+    /// The system prompt with the active agent's instructions and tools.
+    fn active_prompt(&self) -> String {
         let base = self.base_prompt();
-        let next_system = if let Some(mode) = &self.active_agent {
-            if mode.instructions.trim().is_empty() {
-                base.into_owned()
-            } else if mode.replace_system_prompt {
-                format!(
-                    "{}\n\nCurrent working directory: {}",
-                    mode.instructions.trim(),
-                    self.settings.shell.cwd.display()
-                )
-            } else {
-                format!(
-                    "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
-                    mode.name,
-                    mode.instructions.trim()
-                )
-            }
-        } else {
-            base.into_owned()
-        };
+        match &self.active_agent {
+            Some(mode) if mode.instructions.trim().is_empty() => base.into_owned(),
+            Some(mode) if mode.replace_system_prompt => format!(
+                "{}\n\nCurrent working directory: {}",
+                mode.instructions.trim(),
+                self.settings.shell.cwd.display()
+            ),
+            // On the base prompt, so `<active_agent>` is never there twice.
+            Some(mode) => format!(
+                "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
+                mode.name,
+                mode.instructions.trim()
+            ),
+            None => base.into_owned(),
+        }
+    }
+
+    fn apply_active_agent_prompt(&mut self) {
+        let next_system = self.active_prompt();
         self.estimate.replace_system(
             self.messages[0]["content"].as_str().unwrap_or_default(),
             &self.definitions,
@@ -10812,26 +10813,11 @@ impl Agent {
                     .unwrap_or((base_messages, base_definitions));
                 let agent_override_messages = if !self.freehand.enabled
                     && let Some(mode) = &self.active_agent
-                    && !mode.instructions.trim().is_empty()
+                    && (mode.tools.is_some() || !mode.instructions.trim().is_empty())
                 {
                     let mut m = messages.clone();
-                    let next_sys = if mode.replace_system_prompt {
-                        format!(
-                            "{}\n\nCurrent working directory: {}",
-                            mode.instructions.trim(),
-                            self.settings.shell.cwd.display()
-                        )
-                    } else {
-                        // Build from the immutable base system prompt so `<active_agent>` is never duplicated.
-                        let base_sys = self.base_prompt();
-                        format!(
-                            "{base_sys}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
-                            mode.name,
-                            mode.instructions.trim()
-                        )
-                    };
                     if m.is_array() && !m.is_empty() && m[0]["role"].as_str() == Some("system") {
-                        m[0]["content"] = next_sys.into();
+                        m[0]["content"] = self.active_prompt().into();
                     }
                     Some(m)
                 } else {

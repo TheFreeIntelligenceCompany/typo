@@ -63,15 +63,15 @@ with tempfile.TemporaryDirectory() as temp:
         try:
             first = until(path_hint, timeout=30)
             assert b"Atlas" in first and b"Zephyr" not in first, first
-            assert b"f8 sort" in first and b"f7 path" in first and b"Name: All  Sort: Threaded" in plain(first), first
+            assert b"f8 sort" in first and b"f7 path" in first and b"Names: all  Sort: Threaded" in plain(first), first
             os.write(master, b"\x13")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Recent" in plain(until(path_hint))
+            assert b"Names: all  Sort: Recent" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Fuzzy" in plain(until(path_hint))
+            assert b"Names: all  Sort: Fuzzy" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             path_prefix = str(sessions).encode()[:24]  # longer paths are clipped in the middle
             assert path_prefix not in first
             os.write(master, b"\x10")
@@ -80,13 +80,13 @@ with tempfile.TemporaryDirectory() as temp:
             assert path_prefix in until(path_hint)
             os.write(master, b"\x1b[18~")
             assert path_prefix not in until(path_hint)
-            assert b"f6 named" in first and b"Name: All  Sort: Threaded" in plain(first), first
+            assert b"f6 only named" in first and b"Names: all  Sort: Threaded" in plain(first), first
             os.write(master, b"\x0e")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Name: Named  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: only named  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             if cancel:
                 os.write(master, b"\x1b[B")
                 selected = re.search("→ [^ \x1b]+".encode(), plain(until(path_hint))).group()

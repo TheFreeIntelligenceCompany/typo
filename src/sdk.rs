@@ -489,6 +489,11 @@ impl AgentSession {
         self.run_prompt(text.into(), &mut sink)
     }
 
+    /// An in-process agent spends no more than its parent has left.
+    pub(crate) fn set_child_spend_limit(&mut self, left: Option<f64>) {
+        self.agent.set_child_spend_limit(left);
+    }
+
     /// Access the live [`crate::subagent::SubagentManager`] (tree state, bus
     /// messages, workspace peer bus, and cancellation controls).
     pub fn subagents(&self) -> &Arc<crate::subagent::SubagentManager> {

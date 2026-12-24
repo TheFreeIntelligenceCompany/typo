@@ -122,6 +122,26 @@ impl Price {
     }
 }
 
+/// Why a spending limit cannot apply to this model, and whether a charge could still be
+/// reported for it (a router with no listed price). `None` when it is billed per token.
+pub(crate) fn not_billed(
+    connection: &crate::connection::Connection,
+    registry: &crate::catalog::ProviderRegistrations,
+) -> Option<(String, bool)> {
+    let (provider, id) = (connection.provider.as_str(), clean(&connection.model));
+    if crate::freepi::is_freepi_provider(provider) {
+        return Some(("FreePi models are not billed per token".into(), false));
+    }
+    if using_subscription(provider, registry) {
+        return Some((format!("{id} is used through a subscription"), false));
+    }
+    match Price::of(&connection.descriptor, provider, &connection.model) {
+        Price::Paid => None,
+        Price::Unknown => Some((format!("Typo does not know the price of {id}"), true)),
+        Price::Free => Some((format!("{id} costs nothing per token"), true)),
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Footer {
     cwd: PathBuf,

@@ -149,6 +149,7 @@ mod session_picker;
 mod session_tree;
 pub mod shell;
 pub mod skills;
+mod spend_limit;
 mod startup_session;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
@@ -627,7 +628,8 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         prompt_result(agent.run_triggered_messages(&mut sink))?;
         for prompt in prompts {
             // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
-            if terminal::process_signal() != 0 {
+            // Nor after the spending limit stopped one.
+            if terminal::process_signal() != 0 || agent.spend_stopped().is_some() {
                 break;
             }
             agent.finish_print_followups(&mut sink, false)?;
@@ -636,6 +638,19 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .prompt(prompt, std::mem::take(&mut images), &mut sink)
                     .map(|_| ()),
             )?;
+        }
+        if let Some(said) = agent.spend_stopped() {
+            // What the model already wrote is printed; then the reason, and its own exit code.
+            if !json_mode && let Some(session) = &agent.session {
+                let history = session.projected_messages()?;
+                let written = history.iter().rev().take_while(|m| m["role"] != "user")
+                    .filter(|m| m["role"] == "assistant" && m["stopReason"] != "error")
+                    .find(|m| m["content"].members().any(|b| b["type"] == "text"));
+                for block in written.iter().flat_map(|m| m["content"].members()).filter(|b| b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+            }
+            return Err(spend_limit::Stopped(said).into());
         }
         if !json_mode {
             if let Some(session) = &agent.session {
@@ -800,7 +815,11 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         Ok(code) => code,
         Err(e) => {
             eprintln!("{e}");
-            ExitCode::FAILURE
+            if e.is::<spend_limit::Stopped>() {
+                ExitCode::from(spend_limit::EXIT_CODE)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
@@ -841,6 +860,8 @@ pub struct Args {
     pub agent: Option<String>,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// `--spend-limit`: overrides `sessionSpendLimit` for this run.
+    pub spend_limit: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.
     pub permission_mode: Option<String>,
     pub allow_self_exec: bool,
@@ -1118,6 +1139,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--hot-reload-policy" => {
                 out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
             }
+            "--spend-limit" if next.is_some_and(|s| !s.starts_with('-') || s.parse::<f64>().is_ok()) => {
+                let raw = it.next().unwrap();
+                match spend_limit::parse(&raw) {
+                    Ok(_) => out.spend_limit = Some(raw),
+                    Err(why) => out.error(format!("--spend-limit: {why}")),
+                }
+            }
+            "--spend-limit" => out.error("--spend-limit requires an amount in dollars, or off".to_owned()),
             "--permission-mode" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
                 match crate::permissions::PermissionMode::parse(&raw) {
@@ -1385,6 +1414,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
         opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
         opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--spend-limit", Some("DOLLARS|off"), false, "Pause once the session has spent this much (models billed per token)"),
         opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
         opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
         opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")

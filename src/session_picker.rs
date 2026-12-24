@@ -834,7 +834,7 @@ pub(crate) fn ask_over_chat(
     select_dialog_inner(title, message, options, Some(cut_default), false, None, None, true)
 }
 
-fn select_dialog_inner(
+pub(crate) fn select_dialog_inner(
     title: &str,
     message: Option<&str>,
     options: &[&str],

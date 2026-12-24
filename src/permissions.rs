@@ -301,6 +301,17 @@ pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project:
             restore(merged, "permissionClassifierThreshold");
         }
     }
+    // A project may set a lower spending limit than the user's, never a higher one or none.
+    let limit = crate::spend_limit::KEY;
+    if project.has_key(limit) {
+        let tighter = match (crate::spend_limit::from_json(&project[limit]), crate::spend_limit::from_json(&user[limit])) {
+            (Ok(Some(theirs)), Ok(chosen)) => chosen.is_none_or(|chosen| theirs <= chosen),
+            _ => false,
+        };
+        if !tighter {
+            restore(merged, limit);
+        }
+    }
     for key in ["permissionClassifierModel", "defaultClassifierModel"] {
         if project.has_key(key) {
             restore(merged, key);

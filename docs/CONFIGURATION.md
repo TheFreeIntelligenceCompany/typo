@@ -83,6 +83,7 @@ Common settings:
   "fullscreenBottomMargin": 1,
   "showResponseStats": true,
   "permissionMode": "unrestricted",
+  "sessionSpendLimit": 5,
   "defaultClassifierModel": "typesafe/jev-latest",
   "shellPath": "/bin/zsh",
   "shellCommandPrefix": "",
@@ -156,6 +157,18 @@ Supported fields under `contextBudget` (and per-model overrides):
 - `taskRetention`: `"off"` | `"deterministic"` (default; prioritizes error/stack-trace outputs when debugging and head samples for log aggregation) | `"classifier"` (optional abstaining System-1 hook seeing metadata only)
 - `classifierModel`: optional `provider/id` for `"classifier"` retention
 - `telemetry`: `true` emits metadata-only `context_budget` events (profile source, endpoint class, token/byte counts; never raw prompts or tool bodies).
+
+## Spending limit (`sessionSpendLimit`)
+
+There is no limit unless you set one. To set one, open `/settings` and choose **Spending limit per session**, put `"sessionSpendLimit": 5` in `settings.json`, or pass `--spend-limit 5` for one run. Amounts are dollars, such as `5` or `0.50`; `off` or an empty value removes the limit. A project's `.pi/settings.json` can set a lower limit than yours, never a higher one or none.
+
+- **What counts** is everything the session has spent, the same total as the footer and `/panel` Cost: replies, agents, tools and summaries. A resumed session keeps what it spent earlier.
+- **When it is checked:** before each model request and before an agent starts, never in the middle of an answer. One request can therefore go past the limit.
+- **At the limit** Typo asks. `Continue, and ask again after another $5.00` allows that much more; `Stop here` or `Esc` ends the turn, and the conversation stays usable. Your next message asks again.
+- **`-p` and `--mode json`** print the reason on stderr and exit with code 3, keeping the output already written. **RPC and ACP** end the turn with an error message; no question is asked.
+- **Agents** of Typo get the money that is left as their own limit and stop with `stopped at the spending limit`. Agents running side by side can each use that amount. External agents (Claude Code, Codex, ACP) cannot be limited while they run: Typo only refuses to start one once the limit is reached.
+- **Summaries Typo starts itself** (automatic and idle compaction) wait while you are over the limit. `/compact` still works.
+- **Models the limit cannot apply to:** FreePi models, subscriptions, free models and models whose price Typo does not know. Typo says so once.
 
 ## Provider setup and credential storage
 

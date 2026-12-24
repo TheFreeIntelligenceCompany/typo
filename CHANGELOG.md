@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **You can set a spending limit per session,** in `/settings`, with `sessionSpendLimit` or `--spend-limit 5`. Typo pauses and asks when it is reached; `-p` and JSON runs stop with exit code 3. There is no limit unless you set one.
 - **`/panel` Cost shows one line for agents** instead of three.
 - **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.

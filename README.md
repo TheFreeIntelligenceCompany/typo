@@ -52,6 +52,7 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 - **First-class decision models & 3-layer permissions:** Native `classify` tool and `typo classify` batch JSONL CLI powered by System-1 classifiers (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp-classify`), plus `/permissions` (`unrestricted`, `ask`, `auto`, `read-only`) combining deterministic rules (`permissions.json`), hard safety floors, and fail-closed System-1 auto-approval.
 - [Idle compaction](docs/CONFIGURATION.md#idle-compaction) saves a local work log and reduces large terminal sessions before a known prompt cache expiry. It is on by default and can be disabled in `/settings`.
 - **Tree-structured JSONL sessions:** Persistent branching, `/fork`, `/clone`, `/tree`, automatic & manual context compaction, and self-contained HTML transcript export.
+- **Optional spending limit:** set **Spending limit per session** in `/settings`, or pass `--spend-limit 5`. Typo pauses and asks when a session has spent that much. There is no limit unless you set one ([details](docs/CONFIGURATION.md#spending-limit-sessionspendlimit)).
 - **Minimal Freehand mode (`--freehand` / `/freehand`):** Inspired by Microsoft Research's *Freehand* (`arXiv:2612.02442`) — toggles Typo into a minimal harness with a ~160-word runtime-only prompt, a single shell tool (`bash`/`powershell`), self-managed editable `<session>.freehand.json` context with automatic rollback on API rejection, and a one-line per-turn `[harness]` token/cost meter.
 
 ---

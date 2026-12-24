@@ -1,5 +1,6 @@
 mod hosted_skills;
 mod selection;
+mod spend;
 use crate::{
     Error, connection::Connection, events::Events, provider, resources, session, session_message,
     skills, system_prompt, templates, tools,
@@ -261,6 +262,9 @@ pub struct Agent {
     /// The `/plan` message whose build the user started by allowing a change.
     build_approved: Option<Value>,
     freepi_recovery: crate::freepi::recovery::Recovery,
+    spend: std::sync::Mutex<crate::spend_limit::Run>,
+    /// An agent counts only what it spends itself.
+    spend_baseline: f64,
     guides: hosted_skills::State,
     second_task_hint: crate::freepi::second_task_hint::SecondTaskHint,
     /// Set by `Agent::reload` so the next turn refreshes `system` sections in the active session.
@@ -296,6 +300,8 @@ pub(crate) fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
 }
 
 pub struct AgentSettings {
+    /// `sessionSpendLimit` or `--spend-limit`, in dollars.
+    pub(crate) spend_limit: Option<f64>,
     pub shell: crate::shell::Settings,
     #[cfg(any(unix, windows))]
     pub external_editor: String,
@@ -389,6 +395,11 @@ impl AgentSettings {
         let double_escape_action = match resources.setting("doubleEscapeAction").as_str() {
             Some(value @ ("fork" | "none")) => value.to_owned(),
             _ => "tree".to_owned(),
+        };
+        let spend_limit = match &args.spend_limit {
+            Some(text) => crate::spend_limit::parse(text)?,
+            None => crate::spend_limit::from_json(resources.setting(crate::spend_limit::KEY))
+                .map_err(|why| format!("settings.json {}: {why}", crate::spend_limit::KEY))?,
         };
         let tree_filter_mode = match resources.setting("treeFilterMode").as_str() {
             Some(value @ ("no-tools" | "user-only" | "labeled-only" | "all")) => value.to_owned(),
@@ -537,6 +548,7 @@ impl AgentSettings {
                 .as_ref()
                 .map(|h| h.transcript_display.clone())
                 .unwrap_or_default(),
+            spend_limit,
             idle_compaction: resources.user_settings["idleCompaction"] != false,
             free_mode_at_startup: resources.user_settings["freeModeAtStartup"] != false,
             cache_warming_mode: match resources.user_settings["cacheWarming"].as_str() {
@@ -1471,6 +1483,8 @@ impl Agent {
             interactive_prompt_available: false,
             build_approved: None,
             freepi_recovery: Default::default(),
+            spend: Default::default(),
+            spend_baseline: 0.0,
             guides: Default::default(),
             second_task_hint: crate::freepi::second_task_hint::SecondTaskHint::new(
                 resources.agent.clone(),
@@ -1509,6 +1523,9 @@ impl Agent {
             permission_prompter: None,
             freehand,
         };
+        if subagent_cfg.is_child() {
+            agent.spend_baseline = agent.session_spent();
+        }
         agent.sync_delegation_policy();
         if agent.freehand.enabled {
             agent.freehand.save_transcript(&agent.messages, true);
@@ -1939,6 +1956,7 @@ impl Agent {
                 || self.permissions.broken.is_some()
                 || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
                 || self.extensions.listens("tool_call"),
+            self.spend_left_for_agents(),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
@@ -3283,7 +3301,7 @@ impl Agent {
         }
     }
     pub(crate) fn compact_idle(&mut self, sink: &Events) -> Result<Option<String>, Error> {
-        if sink.cancel.aborted() {
+        if sink.cancel.aborted() || self.over_spend_limit() {
             return Ok(None);
         }
         let mut started = false;
@@ -3728,7 +3746,7 @@ impl Agent {
         will_retry: bool,
         streaming: bool,
     ) -> Result<bool, Error> {
-        if self.freehand.enabled {
+        if self.freehand.enabled || self.over_spend_limit() {
             return Ok(false);
         }
         self.check_freepi_limits(sink)?;
@@ -10246,6 +10264,8 @@ impl Agent {
         let mut retried_reasoning_only = false;
         let mut offered_free_model = false;
         let mut continued_fusion = false;
+        self.new_spend_run();
+        self.tell_spend_gap(sink)?;
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
@@ -10340,7 +10360,13 @@ impl Agent {
             let publish_start = |message: &Value, sink: &Events| self.start_message(message, sink);
             let start = provider::MessageStart::new(&initial, &publish_start);
             let mut stream = crate::stream::Stream::default();
-            let response = if let Some(error) = route_error {
+            let spent_out = if route_error.is_none() { self.check_spend_limit(sink).err() } else { None };
+            let at_limit = spent_out.is_some();
+            let response = if let Some(said) = spent_out {
+                self.cache_warmer.cancel("spending limit reached");
+                self.pause_goal_for_deny();
+                (Err(said.into()), 0)
+            } else if let Some(error) = route_error {
                 (Err(error), 0)
             } else {
                 let observer = self.extensions.observe_provider(
@@ -10598,6 +10624,15 @@ impl Agent {
             // session entry and `message_end` event keep the raw model output.
             if stop == "toolUse" {
                 self.prepare_history_arguments(&mut assistant);
+                if reply["tool_calls"].members().any(|call| {
+                    let name = call["function"]["name"].as_str().unwrap_or_default();
+                    crate::subagent::is_subagent_tool(name)
+                        || matches!(name, "codemode" | "workflow" | "delegate_external_agent")
+                }) {
+                    // Asked here, before an agent starts; a refusal leaves it nothing to spend.
+                    let _ = self.check_spend_limit(sink);
+                    self.sync_delegation_policy();
+                }
             }
             new_messages.push(assistant.clone())?;
             if transport_failed && matches!(stop.as_str(), "aborted" | "error") {
@@ -10610,6 +10645,11 @@ impl Agent {
                     .unwrap_or("Request failed")
                     .to_owned();
                 let error = raw_error.take().unwrap_or_else(|| shown.clone());
+                // Nothing was asked of the provider: no retry, no recovery.
+                if at_limit {
+                    self.end_agent_run(new_messages, false, sink)?;
+                    return Err(AssistantFailure(shown).into());
+                }
                 if !offered_free_model && !sink.cancel.aborted()
                     && crate::freepi::is_freepi_provider(&conn.provider)
                     && conn.provider != crate::freepi::PRIVATE_PROVIDER_ID

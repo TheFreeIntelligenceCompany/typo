@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Compaction and branch summaries show in the conversation,** as one line that `Ctrl+O` expands.
 - **An agent file that lists `grep`, `find` or `ls` under `tools:` now gets them,** unless you excluded them or chose the tools yourself.
 - **`/tutorial` says what each command does** and names the guide files that exist, so it no longer guesses or searches for them.
 - **An HTTP MCP server that never answers no longer holds up `/quit`, exit or `Esc`.** Typo ends the waiting request at once.

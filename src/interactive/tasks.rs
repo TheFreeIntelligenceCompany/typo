@@ -127,7 +127,8 @@ fn given_name(r: &SubagentRecord) -> Option<String> {
 }
 
 fn given(id: &str, handle: &str) -> Option<String> {
-    let text = clean(&handle.replace(['-', '_'], " "));
+    // As it was given: the same word in the call, the question, the panel and the result.
+    let text = clean(handle);
     (!id_like(id, handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
 }
 
@@ -242,7 +243,7 @@ fn activity(r: &SubagentRecord) -> String {
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
         SubagentStatus::Failed => first_line(r.error.as_deref().unwrap_or("")),
         SubagentStatus::Aborted => match first_line(&r.transcript) {
-            said if said.is_empty() => "before it answered".to_owned(),
+            said if said.is_empty() => "no answer".to_owned(),
             said => said,
         },
     }
@@ -1500,7 +1501,7 @@ mod tests {
         snap.records.push(second);
         let entries = visible_entries(&snap, TaskFilter::All);
         let titles: Vec<String> = entries.iter().map(BrowserEntry::title).collect();
-        assert_eq!(titles, ["1 · researcher 1", "1.1 · leaf grep", "2 · blue haiku", "10 · Write a haiku about red"]);
+        assert_eq!(titles, ["1 · researcher-1", "1.1 · leaf-grep", "2 · blue-haiku", "10 · Write a haiku about red"]);
     }
 
     #[test]
@@ -1580,7 +1581,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
+            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1686,9 +1687,9 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         state.select(&entries, 0);
         for (key, title) in [
-            (Key::Text('x'), "Stop 1 · researcher 1?"),
+            (Key::Text('x'), "Stop 1 · researcher-1?"),
             (Key::Text('X'), "Stop all 1 working agent?"),
-            (Key::Text('m'), "Message to 1 · researcher 1"),
+            (Key::Text('m'), "Message to 1 · researcher-1"),
         ] {
             assert!(!handle_key(&mut state, &snap, &entries, key, (80, 24)));
             assert_eq!(dialog_box(&state, &snap, 60).expect("dialog").title, title);

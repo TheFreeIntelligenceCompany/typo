@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(m, b"\x15"); send("/panel schedule \r", "Nothing is scheduled.")
         send("q", "ask mode")
         # `/shells` is the Now section, and stopping there asks first.
-        send("/shells start sleep 60\r", "Started background shell")
+        send("/shells start sleep 60\r", "Started background command")
         send("/shells \r", "Running", "sleep 60", "X stop")
         send("x", "Stop this command?", "Enter stop   Esc cancel")
         send("\r", "Stopped sleep 60.", "Ended")

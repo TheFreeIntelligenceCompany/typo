@@ -325,7 +325,7 @@ fn response_stats_line_for_width(
     }
     let running_shells = crate::background_shells::manager().running_count();
     if running_shells > 0 {
-        let noun = if running_shells == 1 { "shell" } else { "shells" };
+        let noun = if running_shells == 1 { "background command" } else { "background commands" };
         parts.push(format!("{running_shells} {noun} still running"));
     }
     if parts.is_empty() {
@@ -491,7 +491,9 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
         false,
     );
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+    // `Helper A` beside `helper-a` is a second name, not a role.
+    let plain = |text: &str| text.to_lowercase().replace(['-', '_'], " ");
+    let label = if !role.is_empty() && plain(&role) != plain(&handle) {
         format!("{handle} · {role}")
     } else {
         handle
@@ -522,22 +524,29 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
-/// The panel's name for an agent, else its role, else the kind of agent.
+/// The name the agent was given, else `Agent N`.
 fn agent_name(id: &str, handle: &str, title: &str, kind: &str) -> String {
-    let clean = |text: &str| super::strip_ansi_and_controls(text, false);
     // A single agent's handle repeats its kind when nothing else was asked for.
     let handle = if handle == kind { "" } else { handle };
-    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| {
-        let shared = [title, kind].into_iter().find(|name| !name.is_empty() && !name.starts_with("sa-"));
-        clean(shared.unwrap_or("agent"))
+    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| match id.strip_prefix("sa-") {
+        Some(number) => format!("Agent {}", super::strip_ansi_and_controls(number, false)),
+        None => "Agent".to_owned(),
     })
+}
+
+/// `sa-1` in a call reads as `Agent 1`; a name stays as it is.
+fn called(target: &str) -> String {
+    match target.strip_prefix("sa-") {
+        Some(number) => format!("Agent {number}"),
+        None => target.to_owned(),
+    }
 }
 
 /// `3 · sleeper 1`, with the panel's number for the agent when it has one.
 fn numbered(id: &str, name: &str) -> String {
     match id.strip_prefix("sa-") {
-        Some(number) => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
-        None => name.to_owned(),
+        Some(number) if name != format!("Agent {number}") => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
+        _ => name.to_owned(),
     }
 }
 
@@ -645,7 +654,7 @@ pub(crate) fn render_subagent_card(
     } else if status == "launched" {
         "bg (prior session)".to_owned()
     } else if denied.is_some() {
-        "did not run".to_owned()
+        "denied".to_owned()
     } else {
         let tokens = (tokens > 0).then(|| format!("{}t", format_compact_tokens(tokens)));
         elapsed
@@ -923,7 +932,7 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|s| super::strip_ansi_and_controls(s, false));
+                .map(|s| called(&super::strip_ansi_and_controls(s, false)));
             let label = match (action, target.as_deref()) {
                 ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
                 ("abort", None) => " ● Stop all agents".to_owned(),
@@ -937,10 +946,10 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             ))
         }
         "send_message" => {
-            let to = super::strip_ansi_and_controls(
+            let to = called(&super::strip_ansi_and_controls(
                 args["to"].as_str().unwrap_or("peer"),
                 false,
-            );
+            ));
             let topic = super::strip_ansi_and_controls(
                 args["topic"].as_str().unwrap_or(""),
                 false,
@@ -1731,7 +1740,10 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
         detail = ["action", "command", "id"]
             .iter()
             .filter(|key| **key != "action" || arguments["action"] != "start")
-            .filter_map(|key| arguments[*key].as_str())
+            .filter_map(|key| arguments[*key].as_str().map(|text| match text.strip_prefix("sh-") {
+                Some(number) if *key == "id" => format!("command {number}"),
+                _ => text.to_owned(),
+            }))
             .map(|text| {
                 // Say that more runs than the one line shown.
                 let more = match text.lines().count().saturating_sub(1) {
@@ -1829,6 +1841,16 @@ pub(super) fn raw_tool_text(result: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The header of a call the user denied: `● Write b.txt · denied`, over the same preview.
+fn denied_header(name: &str, arguments: &Value, width: usize) -> String {
+    let mark = " · denied";
+    let header = render_bus_tool_call(name, arguments, width.saturating_sub(mark.len()))
+        .unwrap_or_else(|| generic_header(&name.into(), arguments));
+    let start = header.len() - header.trim_start_matches('\n').len();
+    let end = header[start..].find('\n').map_or(header.len(), |at| start + at);
+    format!("{}{}{}", &header[..end], crate::canvas::error(mark), &header[end..])
 }
 
 /// What the user sees after denying a call; the stored result is worded for the model.
@@ -2171,6 +2193,12 @@ fn saved_with_tool_mode(
                                 })
                                 .unwrap_or_else(|| generic_header(&block["name"], &block["arguments"]))
                         });
+                    let header = match block["name"].as_str() {
+                        Some(name) if call["denied"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            denied_header(name, &block["arguments"], super::terminal_width())
+                        }
+                        _ => header,
+                    };
                     if !header.is_empty() {
                         // A blank row before the first of a run of calls.
                         if !after_call && !lines.is_empty() {
@@ -2503,6 +2531,8 @@ pub(crate) struct Live {
     open_calls: std::collections::HashMap<String, (String, Value)>,
     /// The call whose own header is the last thing printed: its result needs no header again.
     under: Option<String>,
+    /// How many notices the editor had printed when `under`'s header went out.
+    under_seen: usize,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
     /// The last block printed in this run.
@@ -2543,6 +2573,32 @@ impl Live {
             Some(_) => writeln!(out),
             None => Ok(()),
         }
+    }
+
+    /// Before a result: name its call again if something came between, and mark a denied one.
+    /// A denied header that is still the last thing on screen is rewritten in place.
+    fn result_call(&self, id: &str, name: &str, args: &Value, result: &Value, out: &mut impl Write) -> io::Result<()> {
+        let width = super::terminal_width();
+        let Some(header) = render_bus_tool_call(name, args, width)
+            .or_else(|| Some(generic_header(&name.into(), args)))
+        else {
+            return Ok(());
+        };
+        let under = self.under.as_deref() == Some(id);
+        let header = if denial(&raw_tool_text(result)).is_some() {
+            if under && self.under_seen == super::tool_rows::interruptions() {
+                let rows = header.trim_start_matches('\n').lines().count();
+                write!(out, "\r\x1b[{rows}A\x1b[J")?;
+                denied_header(name, args, width)
+            } else {
+                denied_header(name, args, width).trim_start_matches('\n').lines().next().unwrap_or_default().to_owned()
+            }
+        } else if under {
+            return Ok(());
+        } else {
+            result_header(&header)
+        };
+        writeln!(out, "{}", crate::width::normalize_terminal_text(&header))
     }
 
     /// Show a call in the row of its tool. False when the call gets a card instead.
@@ -2653,6 +2709,7 @@ impl Live {
         // A progress line is erased again, so it changes nothing.
         if out.wrote && kind != "tool_execution_update" {
             self.under = (kind == "tool_execution_start").then(|| event["toolCallId"].as_str().unwrap_or("").to_owned());
+            self.under_seen = super::tool_rows::interruptions();
         }
         result
     }
@@ -2763,11 +2820,10 @@ impl Live {
             }
             if kind == "tool_execution_end"
                 && let Some(args) = self.tool_args.remove(id)
-                && self.under.as_deref() != Some(id)
                 && let Some(name) = event["toolName"].as_str().filter(|name| *name != "subagent")
-                && let Some(header) = render_bus_tool_call(name, &args, super::terminal_width())
+                && render_bus_tool_call(name, &args, super::terminal_width()).is_some()
             {
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
+                self.result_call(id, name, &args, &event["result"], &mut out)?;
             }
             return super::render(event, out);
         }
@@ -3239,7 +3295,10 @@ impl Live {
                         })
                 };
                 if !output.is_empty() {
-                    if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
+                    let denied = denial(&raw_tool_text(&event["result"])).is_some();
+                    if started && !compact_freepi && name != "subagent" && (parallel_label.is_none() || denied) {
+                        self.result_call(id, name, &args, &event["result"], &mut out)?;
+                    } else if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
                         let header = render_bus_tool_call(name, &args, super::terminal_width())
                             .unwrap_or_else(|| generic_header(&event["toolName"], &args));
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
@@ -3499,6 +3558,29 @@ mod tests {
         let shown = super::generic_result(&result, false, true, &super::Images::default(), false, 40);
         let shown = crate::interactive::strip_ansi_and_controls(&shown, true);
         assert!(shown.lines().count() > 1 && shown.lines().all(|row| row.starts_with("     ")), "{shown}");
+    }
+
+    #[test]
+    fn a_denied_write_says_so_on_its_header() {
+        let start = object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"b.txt",content:"x"}};
+        let other = object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}};
+        let end = object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",isError:true,
+            result:{content:[{"type":"text",text:"The user denied this `write` call, so it did not run."}]}};
+        for fullscreen in [false, true] {
+            for between in [false, true] {
+                let mut live = Live::default();
+                let mut out = Vec::new();
+                for event in [Some(&start), between.then_some(&other), Some(&end)].into_iter().flatten() {
+                    live.render(event, fullscreen, false, &Display::default(), &mut out).unwrap();
+                }
+                let screen = shown(&out);
+                let header = screen[..screen.find("You denied this").unwrap()].rfind('●').unwrap();
+                assert!(screen[header..].starts_with("● Write b.txt · denied"), "{screen}");
+                // The preview is there once, so it does not read as a second write.
+                assert_eq!(screen.matches("     x").count(), 1, "{screen}");
+                assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
+            }
+        }
     }
 
     #[test]
@@ -3792,7 +3874,7 @@ mod renderer_text_tests {
             {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
         ]};
         let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
-        assert!(card.contains("✓ 1 · worker · 0:06 · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
+        assert!(card.contains("✓ Agent 1 · 0:06 · alpha") && card.contains("✗ Agent 2 · boom"), "{card}");
         assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
@@ -3909,8 +3991,8 @@ mod renderer_text_tests {
         )
         .expect("wait_subagent result");
         assert!(rendered.contains("2 done"), "{rendered:?}");
-        assert!(rendered.contains("1 · snake game · 1:26"), "{rendered:?}");
-        assert!(rendered.contains("2 · memory game · 1:12"), "{rendered:?}");
+        assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
+        assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
         assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
         assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");

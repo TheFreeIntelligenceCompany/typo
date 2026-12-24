@@ -371,6 +371,13 @@ pub(crate) fn compact_result(
             format!("{count} lines")
         }
     };
+    // The same mark as every other view of a denied call.
+    if is_error && output.starts_with("The user denied this ") {
+        let verb = match name { "write" => "Write", "edit" => "Edit", "bash" => "Bash", "read" => "Read", other => other };
+        let room = width.saturating_sub(11).max(1);
+        let raw = crate::session_picker::clipped_ellipsis(&format!("✗ {verb} {summary}"), room);
+        return format!("{raw} · denied");
+    }
     let glyph = if is_error { "✗" } else { "✓" };
     let raw = if summary.is_empty() {
         format!("{glyph} {verb} {name} · {body}")
@@ -431,6 +438,9 @@ mod tests {
             "{failure}"
         );
         assert!(!failure.contains("secondary detail"), "{failure}");
+        let denied = json::object! {content:[{type:"text",text:"The user denied this `write` call, so it did not run."}]};
+        let denied = compact_result("write", &json::object! {path:"b.txt"}, &denied, true, 80);
+        assert!(denied.starts_with("✗ Write ") && denied.ends_with(" · denied"), "{denied}");
     }
 
     #[test]

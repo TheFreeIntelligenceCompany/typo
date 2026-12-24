@@ -5683,7 +5683,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter("saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval("saveTool", request, reason)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason)?)
                 } else {
                     None
                 }
@@ -6879,7 +6879,7 @@ impl Agent {
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(tool_name, arguments, &escalation_reason)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
         } else {
             return Ok(Some(format!(
                 "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."

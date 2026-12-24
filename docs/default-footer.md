@@ -39,7 +39,7 @@ modes.
   Warning is above 70%, error above 90%. On a narrow footer the short form
   drops ` (auto-compact)` before it gives up the model name.
 - Permission mode, in front: `ask mode` (or `auto`, `read-only`), or
-  `runs without asking` for `unrestricted`, which is the first thing dropped
+  `tools run without asking` (or `runs without asking` when narrow) for `unrestricted`, which is the first thing dropped
   when the line does not fit.
 - Right side: model id, ` • <thinking>` for reasoning models, and
   ` → <physical model> • <level>` when a virtual model routed elsewhere.

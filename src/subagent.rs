@@ -771,16 +771,10 @@ fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (
 }
 
 impl ChildLaunchSpec {
-    /// Named as its row is: the given name, else the role.
+    /// The one name people see: the given name or title, else `Agent N`.
     fn shown_name(&self) -> String {
-        let who = format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id));
-        if !self.handle.starts_with("sa-") && self.handle.replace('-', " ") != who.to_lowercase() {
-            format!("{who} · {}", self.handle.replace('-', " "))
-        } else if !self.role.starts_with("sa-") && !self.role.starts_with("agent") {
-            format!("{who} · {}", self.role)
-        } else {
-            who
-        }
+        crate::interactive::tasks::agent_name(&self.id, &self.handle, &self.role)
+            .unwrap_or_else(|| format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id)))
     }
 }
 
@@ -3711,6 +3705,7 @@ impl SubagentManager {
             asking.store(true, Ordering::Relaxed);
             let choice = crate::permissions::prompt_child_approval(
                 &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+                &spec.cwd,
                 tool,
                 args,
                 "",
@@ -4189,6 +4184,7 @@ impl SubagentManager {
                     let choice = if spec.policy.can_ask && !cancel.aborted() {
                         crate::permissions::prompt_child_approval(
                             &crate::interactive::strip_ansi_and_controls(&who, false),
+                            &spec.cwd,
                             tool,
                             &event["args"],
                             event["reason"].as_str().unwrap_or(""),
@@ -4423,7 +4419,7 @@ impl SubagentManager {
         }
         if !shells_ended.is_empty() {
             final_text.push_str(&format!(
-                "\n\nBackground shells ended with this agent, which cannot leave one running: {}",
+                "\n\nBackground commands ended with this agent, which cannot leave one running: {}",
                 shells_ended.join(", ")
             ));
         }

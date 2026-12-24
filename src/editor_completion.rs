@@ -91,7 +91,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),
     ("wf", "Alias for /workflow"),
     ("codemode", "[list|show|global|delete] — Tools saved by Code Mode scripts"),
-    ("shells", "[start <cmd>|stop <id>] — Inspect or stop background shells"),
+    ("shells", "[start <cmd>|stop <id>] — Inspect or stop background commands"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),
     ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),

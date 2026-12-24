@@ -2022,7 +2022,44 @@ fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
     Some((question, lines))
 }
 
-fn approval_question(tool_name: &str, arguments: &Value) -> String {
+/// `Create a.txt? (12 lines)` or `Replace a.txt? (12 lines, now 40)`: the lines it has,
+/// then the lines it will have. `None` when the file cannot be read.
+fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
+    let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
+    let content = arguments["content"].as_str()?;
+    let lines = |n: usize| format!("{n} {}", if n == 1 { "line" } else { "lines" });
+    let new = content.lines().count();
+    let target = crate::tools::resolve_path(cwd, path).ok()?;
+    let shown = visible_controls(path);
+    match std::fs::metadata(&target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(format!("Create {shown}? ({})", lines(new)))
+        }
+        // Only an ordinary file of a modest size: a pipe or a huge file is not read to ask a question.
+        Ok(meta) if meta.is_file() && meta.len() <= 10 << 20 => {
+            let old = std::fs::read(&target).ok()?;
+            let old = String::from_utf8_lossy(&old).lines().count();
+            Some(format!("Replace {shown}? ({}, now {new})", lines(old)))
+        }
+        _ => None,
+    }
+}
+
+/// Set once someone was told that `/undo` cannot work here.
+pub(crate) static UNDO_TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Said with the first file change asked about in a folder that no Git project holds.
+fn undo_is_off(tool_name: &str, cwd: &Path) -> Option<&'static str> {
+    (matches!(tool_name, "edit" | "write") && !cwd.ancestors().any(|dir| dir.join(".git").exists()))
+        .then_some("Undo is off here: this folder is not a Git project. !git init turns it on.")
+}
+
+fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
+    if tool_name == "write"
+        && let Some(question) = write_question(cwd, arguments)
+    {
+        return question;
+    }
     if tool_name == "subagent"
         && let Some((question, _)) = delegation(arguments)
     {
@@ -2138,23 +2175,25 @@ pub enum PromptChoice {
 }
 
 pub(crate) fn prompt_user_approval(
+    cwd: &Path,
     tool_name: &str,
     arguments: &Value,
     reason: &str,
 ) -> Result<PromptChoice, Error> {
-    approval(None, tool_name, arguments, reason, &|| false)
+    approval(None, cwd, tool_name, arguments, reason, &|| false)
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
 /// means that agent's session only.
 pub(crate) fn prompt_child_approval(
     agent: &str,
+    cwd: &Path,
     tool_name: &str,
     arguments: &Value,
     reason: &str,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), tool_name, arguments, reason, stopped)
+    approval(Some(agent), cwd, tool_name, arguments, reason, stopped)
 }
 
 /// Questions waiting for the panel to let them through, in the order they were asked.
@@ -2204,13 +2243,14 @@ pub(crate) fn answer_next_question() {
 #[cfg(any(unix, windows))]
 fn approval(
     agent: Option<&str>,
+    cwd: &Path,
     tool_name: &str,
     arguments: &Value,
     reason: &str,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
     use std::sync::atomic::Ordering::SeqCst;
-    let question = approval_question(tool_name, arguments);
+    let question = approval_question(cwd, tool_name, arguments);
     let title = match agent {
         Some(agent) => format!("{agent} asks. {question}"),
         None => question,
@@ -2244,6 +2284,14 @@ fn approval(
         diff: tool_name == "edit",
     });
     let mut message = reason.replace('`', "");
+    if let Some(note) = undo_is_off(tool_name, cwd)
+        && !UNDO_TOLD.swap(true, SeqCst)
+    {
+        if !message.is_empty() {
+            message.push('\n');
+        }
+        message.push_str(note);
+    }
     let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
     if in_background(tool_name, arguments) {
@@ -2280,6 +2328,7 @@ fn session_choice(agent: bool, tool: &str) -> String {
 #[cfg(not(any(unix, windows)))]
 fn approval(
     _agent: Option<&str>,
+    _cwd: &Path,
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,
@@ -2305,6 +2354,24 @@ mod tests {
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
         assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now read-only."));
         assert_eq!(super::session_choice(false, "edit"), "Allow all file edits until you exit");
+    }
+
+    #[test]
+    fn a_write_question_says_whether_the_file_is_new() {
+        let dir = std::env::temp_dir().join(format!("typo-write-question-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = json::object! {path:"nums.txt", content:"1\n2\n3\n"};
+        assert_eq!(super::approval_question(&dir, "write", &args), "Create nums.txt? (3 lines)");
+        std::fs::write(dir.join("nums.txt"), "a\n").unwrap();
+        assert_eq!(super::approval_question(&dir, "write", &args), "Replace nums.txt? (1 line, now 3)");
+        // Not a file that can be read: today's words.
+        let args = json::object! {path:".", content:"x"};
+        assert_eq!(super::approval_question(&dir, "write", &args), "Allow write to .?");
+        assert!(super::undo_is_off("write", &dir).is_some());
+        assert_eq!(super::undo_is_off("bash", &dir), None);
+        std::fs::create_dir(dir.join(".git")).unwrap();
+        assert_eq!(super::undo_is_off("write", &dir), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2499,13 +2566,13 @@ mod tests {
             {agent:"worker", task:"Run echo alpha\nand return it."},
             {agent:"scout", task:"Find the\rparser"},
         ]};
-        assert_eq!(approval_question("subagent", &args), "Start 2 agents?");
+        assert_eq!(approval_question(std::path::Path::new("."), "subagent", &args), "Start 2 agents?");
         assert_eq!(
             approval_preview("subagent", &args).unwrap(),
             "1. worker · Run echo alpha and return it.\n2. scout · Find the parser"
         );
         let one = json::object! {task:"Count lines", harness:"claude-code", cwd:"/tmp", background:true};
-        assert_eq!(approval_question("subagent", &one), "Start 1 agent?");
+        assert_eq!(approval_question(std::path::Path::new("."), "subagent", &one), "Start 1 agent?");
         assert_eq!(
             approval_preview("subagent", &one).unwrap(),
             "1. (harness claude-code, cwd /tmp, in the background) Count lines"
@@ -2522,10 +2589,10 @@ mod tests {
             ("bash", json::object! {command:"sleep 120", background:true}),
             ("background_shell", json::object! {command:"sleep 120"}),
         ] {
-            assert!(super::approval_question(tool, &args).ends_with("in the background?"), "{tool}");
+            assert!(super::approval_question(std::path::Path::new("."), tool, &args).ends_with("in the background?"), "{tool}");
         }
         let foreground = json::object! {command:"sleep 120"};
-        assert_eq!(super::approval_question("bash", &foreground), "Allow bash to run this command?");
+        assert_eq!(super::approval_question(std::path::Path::new("."), "bash", &foreground), "Allow bash to run this command?");
     }
 
     #[test]

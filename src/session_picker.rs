@@ -901,7 +901,7 @@ fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
     } else {
         (accent("◉ Current folder"), muted(" | ○ All"))
     };
-    let name = format!("   {}{}", muted("Name: "), accent(if named { "Named" } else { "All" }));
+    let name = format!("   {}{}", muted("Names: "), accent(if named { "only named" } else { "all" }));
     let sort = format!("   {}{}", muted("Sort: "), accent(sort));
     [
         format!("{folder}{every}{name}{sort}"),
@@ -2579,7 +2579,7 @@ pub fn select(
             ("Tab".to_owned(), "folders"),
             (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
             (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
-            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "named"),
+            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "only named"),
             (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
         ];
         if active.is_some() {
@@ -3215,8 +3215,8 @@ mod trust_tests {
         assert_eq!(key_lines(&keys, 30, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path"]);
         assert_eq!(key_lines(&keys, 30, 1), ["Tab folders   Ctrl+S sort"]);
         let mut four = keys.to_vec();
-        four.push(("Ctrl+N".to_owned(), "named"));
-        assert_eq!(key_lines(&four, 45, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path   Ctrl+N named"]);
+        four.push(("Ctrl+N".to_owned(), "only named"));
+        assert_eq!(key_lines(&four, 45, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path   Ctrl+N only named"]);
         for width in [42, 92] {
             assert!(resume_header(false, "Threaded", false, width.max(52)).contains("Threaded"));
         }

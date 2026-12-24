@@ -706,6 +706,7 @@ impl Footer {
         });
         // What Typo may do without asking is said at every width, before token counts.
         const UNPROMPTED: &str = "runs without asking";
+        const UNPROMPTED_FULL: &str = "tools run without asking";
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         let label_width = crate::width::visible_width(label);
         let mut model_width = label_width + crate::width::visible_width(&thinking);
@@ -794,7 +795,14 @@ impl Footer {
             }
         }
 
+        // The fuller words where they fit beside the model and its level.
         let right_width = crate::width::visible_width(&right);
+        if let Some(rest) = left.strip_prefix(&theme.paint("muted", UNPROMPTED))
+            && left_width + UNPROMPTED_FULL.len() - UNPROMPTED.len() + 2 + right_width <= width
+        {
+            left = format!("{}{rest}", theme.paint("muted", UNPROMPTED_FULL));
+            left_width += UNPROMPTED_FULL.len() - UNPROMPTED.len();
+        }
         let stats_line = if left_width + 2 + right_width <= width {
             let padding = width - left_width - right_width;
             format!("{left}{}{right}", " ".repeat(padding))
@@ -1431,7 +1439,12 @@ mod tests {
         (footer.permission_mode, footer.unprompted) = (None, true);
         footer.model.as_mut().unwrap().id = "devstral-medium-latest".into();
         let line = &plain(&footer, 60)[1];
-        assert!(line.starts_with("runs without asking planning"), "{line}");
+        assert!(line.contains("without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+        let line = &plain(&footer, 140)[1];
+        assert!(line.starts_with("tools run without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+        // The short form where the long one does not fit; the model stays.
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
     }
 
     #[test]

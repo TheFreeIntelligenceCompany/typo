@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`/model` says `default` at every width that has room for it,** before the model's name.
+- **`/panel` keeps `1-7 section` at 80 columns,** and the trust question shows the end of a long path.
+- **Changing a new provider's API format keeps the key you typed,** and the list opens on the format in use.
+- **A misspelt provider name puts the provider first,** above `Not in the list?`.
 - **A long question from an extension scrolls with PgUp and PgDn,** and says how much is out of sight.
 - **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
 - **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.

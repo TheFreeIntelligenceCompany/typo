@@ -38,6 +38,13 @@ with tempfile.TemporaryDirectory() as folder:
 
     try:
         expect(b"\x1b[7m \x1b[0m")
+        # A misspelt name puts the provider first, not "Not in the list?".
+        send("/login\r")
+        expect(b"Search:")
+        send("antrhopic")
+        expect("→ Anthropic / Claude".encode())
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
         send("/provider custom\r")
         expect(b"Add a provider")
         send(f"127.0.0.1:{port}\r")

@@ -632,7 +632,21 @@ impl Viewport {
     /// without their colours, in the new theme's text colour, rather than dropped.
     pub fn uncolour_notes(&mut self) {
         for (_, note) in &mut self.notes {
-            *note = crate::transcript_search::strip_terminal_sequences(note);
+            // The mark says how the notice is laid out, so it is not a colour to lose.
+            #[cfg(any(unix, windows))]
+            let mark = [crate::interactive::HELP_MARK, crate::interactive::NOTE_MARK, crate::interactive::TIP_MARK]
+                .into_iter()
+                .find(|mark| note.contains(mark));
+            #[cfg(not(any(unix, windows)))]
+            let mark: Option<&str> = None;
+            let text = crate::transcript_search::strip_terminal_sequences(note);
+            *note = match mark {
+                Some(mark) => {
+                    let body = text.trim_start_matches('\n');
+                    format!("{}{mark}{body}", &text[..text.len() - body.len()])
+                }
+                None => text,
+            };
         }
         self.keep_notes = true;
     }
@@ -2416,6 +2430,17 @@ mod help_reflow_tests {
         let shown: Vec<_> = viewport.rows.iter().map(|row| row.content.text(&stored).to_owned()).collect();
         let expected: Vec<_> = display_rows(&help, 60).iter().map(|row| row.text(&help).to_owned()).collect();
         assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn a_notice_keeps_its_margin_after_a_theme_change() {
+        let mut view = Viewport::new(Vec::new(), Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        view.append_note(&format!("\n{}\x1b[2mNew session started.\x1b[0m\n", crate::interactive::NOTE_MARK));
+        view.uncolour_notes();
+        view.replace_messages(Vec::new());
+        view.reflow(60);
+        let rows = view.rows.iter().map(|row| crate::transcript_search::strip_terminal_sequences(row.content.text(&view.messages[row.message].1))).collect::<Vec<_>>();
+        assert!(rows.iter().any(|row| row == " New session started."), "{rows:?}");
     }
 }
 

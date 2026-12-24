@@ -1126,7 +1126,14 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                     modal.rows.extend(modal::text(title, w, crate::canvas::bold_accent));
                 }
                 for line in lines {
-                    let text = clipped_ellipsis(&line, w.saturating_sub(2));
+                    let room = w.saturating_sub(2);
+                    // A long path loses its start: its end says which folder it is.
+                    let text = match line.split_once(" from ") {
+                        Some((what, path)) if line.width() > room => {
+                            format!("{what} from {}", tail_ellipsis(path, room.saturating_sub(what.width() + 6).max(8)))
+                        }
+                        _ => clipped_ellipsis(&line, room),
+                    };
                     let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
                     modal.rows.push(format!("  {styled}"));
                 }
@@ -1608,7 +1615,7 @@ pub fn select_model(
             let hint = if elsewhere > 0 {
                 format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
             } else {
-                "No matching models. Ctrl+U clears the search. ← connects a provider.".to_owned()
+                "No models match. Ctrl+U clears the search.\n← connects a provider.".to_owned()
             };
             modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
         } else {
@@ -1693,6 +1700,8 @@ pub fn select_model(
                 }
                 if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
+                } else if name_w >= "default".len() && item.display_name.starts_with("default · ") {
+                    line.push_str("  default");
                 }
                 let mark = match current {
                     Some(used) if used == i => "✓ ",
@@ -1947,7 +1956,7 @@ pub fn settings_menu(
             modal.rows.push(String::new());
         }
         let active = visible.get(selected).map(|(_, i)| *i);
-        let description = active.map_or("No matching settings. Ctrl+U clears the search.", |i| rows[i].description);
+        let description = active.map_or("No settings match. Ctrl+U clears the search.", |i| rows[i].description);
         modal.rows.extend(modal::text(description, w, crate::canvas::muted).into_iter().take(2));
         modal.min_rows = layout.rows;
         {
@@ -2128,6 +2137,14 @@ fn select_preference(
         rows.extend(near.into_iter().map(|(i, _)| (i, 0)));
         if guessed && !rows.iter().any(|r| r.0 + 1 == labels.len()) {
             rows.push((labels.len() - 1, 0));
+        }
+        // Letters scattered over its search words must not put "Not in the list?" first.
+        if new
+            && let Some(at) = rows.iter().position(|r| r.0 + 1 == labels.len())
+            && !filter.literal(&search[labels.len() - 1])
+        {
+            let add = rows.remove(at);
+            rows.push(add);
         }
         // An address never names a listed provider by its letters.
         let unknown = new && (rows.is_empty() || is_address(typed)) && !typed.is_empty();
@@ -2969,7 +2986,7 @@ mod tests {
     #[test]
     fn model_picker_badges_and_default_markers_are_not_searchable() {
         let mut item = model("fireworks", "Fireworks", "ultra", "Fast Chat");
-        item.display_name = "Fast Chat 🔥 $2 · default".into();
+        item.display_name = "default · Fast Chat 🔥 $2".into();
         let items = [item];
         for query in ["default", "$2", "🔥"] {
             assert!(

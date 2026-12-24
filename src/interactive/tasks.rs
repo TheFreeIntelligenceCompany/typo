@@ -1281,7 +1281,7 @@ fn render(
         keys.push(("i details", 6));
     }
     if !state.full_output {
-        keys.push(("1-7 or ←→ section", 7));
+        keys.push(("1-7 section", 7));
     }
     keys.push((if state.full_output { "Esc back" } else { "Esc close" }, 0));
 

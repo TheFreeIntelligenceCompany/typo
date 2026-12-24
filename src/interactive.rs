@@ -1407,12 +1407,13 @@ fn select_model(
                     };
                     (
                         format!("{prefix}{defense_prefix}{picker_id}"),
-                        format!("{name}{cost_tag}{default_tag}"),
+                        if default_tag.is_empty() { format!("{name}{cost_tag}") } else { format!("default · {name}{cost_tag}") },
                     )
                 } else if name.is_empty() || name == id {
                     (format!("{id}{default_tag}"), String::new())
                 } else {
-                    (id.to_owned(), format!("{name}{default_tag}"))
+                    // First, so a narrow list cuts the name and not this.
+                    (id.to_owned(), if default_tag.is_empty() { name.to_owned() } else { format!("default · {name}") })
                 };
                 crate::session_picker::ModelPickerItem {
                     provider_key,

@@ -488,7 +488,7 @@ impl Panel {
             keys.push(("/ find".into(), 4));
         }
         if !self.full {
-            keys.push(("1-7 or ←→ section".into(), 6));
+            keys.push(("1-7 section".into(), 6));
         }
         keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc close" }.into(), 0));
         keys

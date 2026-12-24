@@ -214,7 +214,8 @@ fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
         .map(|(api, name)| format!("{} {name}", if *api == current { "✓" } else { " " }))
         .collect();
     let title = "API format\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.";
-    Ok(select_provider(title, &items, "")?.map(|index| FORMATS[index].0))
+    let now = FORMATS.iter().position(|(api, _)| *api == current);
+    Ok(crate::session_picker::select_provider_at(title, &items, "", now)?.map(|index| FORMATS[index].0))
 }
 
 /// `keep_format`: the format is a saved provider's, so a new address that names none keeps it.
@@ -263,13 +264,18 @@ fn edit_options(
 ) -> Result<(), Error> {
     let previous = ep.clone();
     options(ep, name, false)?;
-    if ep.base != previous.base {
+    // A key typed for one server never goes to another. A new format only moves the path.
+    if !same_server(&ep.base, &previous.base) {
         raw.clear();
     }
     if ep.id != previous.id {
         *saved = Saved::read(dir, &ep.id)?;
     }
     Ok(())
+}
+
+fn same_server(a: &str, b: &str) -> bool {
+    a == b || matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a.has_host() && a.origin() == b.origin())
 }
 
 /// Whether a `models.json` provider sets headers: its own, a model's or an override's.
@@ -1080,6 +1086,14 @@ mod address_tests {
 
 #[cfg(test)]
 mod spelling_tests {
+    #[test]
+    fn a_typed_key_stays_only_with_its_server() {
+        assert!(super::same_server("https://api.acme.com/v1", "https://api.acme.com"));
+        for other in ["http://api.acme.com/v1", "https://api.acme.com:8443/v1", "https://acme.com/v1", "acme"] {
+            assert!(!super::same_server("https://api.acme.com/v1", other), "{other}");
+        }
+    }
+
     #[test]
     fn a_name_with_a_missing_letter_is_suggested() {
         assert_eq!(super::near_name("antropic"), Some("Anthropic"));

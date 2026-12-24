@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -187,7 +188,11 @@ def http():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     BASE = "http://127.0.0.1:%d" % server.server_port
     (STATE / "port").write_text(str(server.server_port))
-    server.serve_forever()
+    # A test that panics or is killed never stops this server, so it stops itself.
+    parent = os.getppid()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    while os.getppid() == parent:
+        time.sleep(0.2)
 
 
 if __name__ == "__main__":

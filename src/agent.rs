@@ -1910,6 +1910,7 @@ impl Agent {
         };
         self.active_agent = next.clone();
         self.apply_active_agent_prompt();
+        self.sync_read_only_tools()?;
         Ok(next)
     }
 
@@ -2041,26 +2042,35 @@ impl Agent {
         })
     }
 
-    /// Read-only mode blocks the shell, so it needs the search tools to look around; they
-    /// go again when the mode changes back.
+    /// Read-only mode blocks the shell, so it needs the search tools to look around, and an
+    /// agent file may list them in `tools:`. They go again when neither applies. Tools the
+    /// user chose or excluded are already out of `search_tools_allowed`.
     pub(crate) fn sync_read_only_tools(&mut self) -> Result<(), Error> {
         let read_only = self.permissions.mode == crate::permissions::PermissionMode::ReadOnly;
-        if !read_only && self.search_tools_added.is_empty() {
+        let listed = self.active_agent.as_ref().and_then(|m| m.tools.as_deref()).unwrap_or_default();
+        let wanted: Vec<&'static str> = self
+            .search_tools_allowed
+            .iter()
+            .copied()
+            .filter(|name| read_only || listed.iter().any(|tool| tool == name))
+            .collect();
+        if wanted.is_empty() && self.search_tools_added.is_empty() {
             return Ok(());
         }
         let mut next = self.definitions.clone();
-        if read_only {
-            for &name in &self.search_tools_allowed {
-                if !next.members().any(|d| d["function"]["name"] == name) {
-                    next.push(tools::definitions(&[name]).array_remove(0))?;
-                    self.search_tools_added.push(name);
-                }
-            }
-        } else if let Value::Array(definitions) = &mut next {
+        if let Value::Array(definitions) = &mut next {
             definitions.retain(|d| {
-                !self.search_tools_added.iter().any(|name| d["function"]["name"] == *name)
+                !self.search_tools_added.iter().any(|name| {
+                    !wanted.contains(name) && d["function"]["name"] == *name
+                })
             });
-            self.search_tools_added.clear();
+        }
+        self.search_tools_added.retain(|name| wanted.contains(name));
+        for name in wanted {
+            if !next.members().any(|d| d["function"]["name"] == name) {
+                next.push(tools::definitions(&[name]).array_remove(0))?;
+                self.search_tools_added.push(name);
+            }
         }
         if next != self.definitions {
             let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
@@ -11607,6 +11617,42 @@ mod tool_guard_tests {
             .parallel_tool_batch(&calls, "", &Events::new(false), false)
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn an_agent_gets_the_search_tools_it_lists_and_no_others() {
+        let dir = temp("agent-search-tools");
+        let has = |agent: &Agent| {
+            ["grep", "find", "ls"]
+                .into_iter()
+                .filter(|name| agent.active_parent_tool_names().iter().any(|t| t == name))
+                .collect::<Vec<_>>()
+        };
+        let mut plain = agent(&dir);
+        allow_only(&mut plain, &["read", "grep", "ls"]);
+        plain.sync_read_only_tools().unwrap();
+        assert_eq!(has(&plain), ["grep", "ls"]);
+        plain.active_agent = None;
+        plain.sync_read_only_tools().unwrap();
+        assert!(has(&plain).is_empty());
+        // What the user excluded or chose, also how a parent limits its agents, is final.
+        let base = || Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            no_session: true,
+            ..Args::default()
+        };
+        for (args, expected) in [
+            (Args { exclude_tools: vec!["grep".into()], ..base() }, vec!["find", "ls"]),
+            (Args { no_builtin_tools: true, ..base() }, vec![]),
+            (Args { tool_allowlist: true, tools: vec!["read".into()], ..base() }, vec![]),
+        ] {
+            let mut limited = Agent::load(&args, None).unwrap();
+            allow_only(&mut limited, &["read", "grep", "find", "ls"]);
+            limited.sync_read_only_tools().unwrap();
+            assert_eq!(has(&limited), expected);
+        }
     }
 
     #[test]

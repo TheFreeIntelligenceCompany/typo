@@ -45,6 +45,8 @@ System prompt instructions for this agent go here.
 
 All frontmatter keys except `name` and `description` are optional (`mode: read_only|coding` and `max_subagent_depth` are also supported; `replace_system_prompt: true` gives the agent a clean standalone system prompt instead of appending to Typo's default prompt). Switch interactively with `/agent <name>` (hot-reloads `agents/*.md` from disk and starts a clean fresh session; pass `--compact` to carry a factual-only summary or `--keep` to switch in place) or `/tutorial [topic|off]` (CLI: `--tutorial` or `--agent <name>`), or let `subagent(agent: "<name>", task: "...")` delegate to one.
 
+`tools:` limits the agent to the tools it lists. `grep`, `find` and `ls` are added when listed, unless you excluded them with `--exclude-tools` or `--no-builtin-tools`, or chose the tools with `--tools` or `defaultTools`.
+
 Other resources:
 - Prompt templates: Markdown files in `prompts/` become `/name` commands.
 - Extensions: JavaScript or TypeScript in `extensions/` (needs Node.js 24 or newer). Load one for a run with `-e PATH`.

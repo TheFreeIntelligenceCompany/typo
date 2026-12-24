@@ -91,7 +91,7 @@ Models & speed
       --provider NAME         Choose the model provider (e.g. openrouter, openai-codex, anthropic)
       --model ID              Choose a model by ID or provider/model
       --models PATTERNS       Comma-separated model patterns for selection and cycling
-      --list-models [QUERY]   List available models, optionally matching a query
+      --list-models [QUERY]   List available models; a query lists the ones that contain it
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
       --fast                  Shorthand for --service-tier fast
       --freehand              Start in minimal Freehand mode (single shell tool, ~160-word
@@ -215,4 +215,4 @@ Environment & exit codes
   TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
   TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
   PI_OFFLINE=1 disables startup network checks.
-  Exit codes: 0 success, 1 error, 129 SIGHUP, 130 SIGINT, 143 SIGTERM.
+  Exit codes: 0 success, 1 error (also when -p or --mode json ends in one), 129 SIGHUP, 130 SIGINT, 143 SIGTERM.

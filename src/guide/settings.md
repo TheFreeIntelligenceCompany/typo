@@ -26,7 +26,7 @@ Common keys:
 - `freeModeAtStartup` defaults to true globally. **Free Mode at startup** allows automatic FreePi selection when no personal default is set. Explicit models and restored sessions take priority. Use `/free` to switch a live session.
 - `retry`, `compaction`, `images`: objects of related options.
 
-Other files in the folder: `models.json` (custom providers), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.
+Other files in the folder: `models.json` (custom providers, `typo guide models`), `mcp.json` (`typo guide mcp`), `permissions.json`, `keybindings.json`, and the `skills/`, `prompts/`, `agents/`, `extensions/` and `themes/` folders.
 
 - `journal`: periodic & on-demand session summaries (`{"enabled": true, "intervalMinutes": 15, "model": "openrouter/anthropic/claude-haiku-4.5"}`). Periodic journals are off by default. Enable with `/journal on` (every 15 minutes). They can use billable tokens on the active provider and cover only that provider in the current saved session. The local idle checkpoint works independently. Manage interactively via `/journal [now|on|off|15m|model <p/m>|html]` or CLI `typo journal [--since 15m|1h|24h] [--html]`.
 - `sound`: subtle interface audio cues (`"off"`, `"on"`, or `"max"`). Defaults to `"on"` on macOS (startup, turn end, error, cancel, attention) and `"off"` on other platforms. Silent in non-interactive runs (`-p`, RPC, JSON) and under `CI`. Toggle interactively with `/sound [on|off|max]` (bare `/sound` toggles on/off) or override with `TYPO_SOUND`.

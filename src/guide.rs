@@ -6,6 +6,7 @@ use std::process::ExitCode;
 const TOPICS: &[(&str, &str)] = &[
     ("index", include_str!("guide/index.md")),
     ("settings", include_str!("guide/settings.md")),
+    ("models", include_str!("guide/models.md")),
     ("tools", include_str!("guide/tools.md")),
     ("mcp", include_str!("guide/mcp.md")),
     ("skills", include_str!("guide/skills.md")),

@@ -10355,6 +10355,7 @@ impl Agent {
         let mut attempts = 0;
         let mut overflow_attempted = false;
         let mut retried_reasoning_only = false;
+        let mut think_less = false;
         let mut offered_free_model = false;
         let mut continued_fusion = false;
         self.new_spend_run();
@@ -10394,7 +10395,7 @@ impl Agent {
             }
             let selected = self.selected()?.clone();
             let virtual_model = selected.descriptor["api"] == "pi-virtual";
-            let (conn, route_error) = if virtual_model {
+            let (mut conn, route_error) = if virtual_model {
                 match self.route_virtual_request(
                     &selected,
                     failed_route
@@ -10408,6 +10409,10 @@ impl Agent {
             } else {
                 (selected, None)
             };
+            // The last reply spent its whole limit on thinking: this one gets less of it.
+            if std::mem::take(&mut think_less) && !matches!(conn.thinking, "off" | "minimal" | "low") {
+                conn.thinking = crate::thinking::clamp(&conn.descriptor, "low");
+            }
             failed_route = None;
             if virtual_model
                 && route_error.is_none()
@@ -10980,6 +10985,7 @@ impl Agent {
                     // Preserve the truncated turn in the transcript. Give the model one
                     // chance to act without replaying a partial answer or tool call.
                     retried_reasoning_only = true;
+                    think_less = true;
                     pending.push(crate::rpc::TurnInput::Custom(Self::custom_message(&object! {
                         customType: "output-limit-recovery",
                         display: false,

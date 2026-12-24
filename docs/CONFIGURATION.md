@@ -190,7 +190,7 @@ If you remove the provider your default model is on, `settings.json` records `re
 
 ## Custom Providers (`models.json`)
 
-`models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command.
+`models.json` supports `//` line comments and trailing commas. Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command. Without the `$` a name is sent as it is written; `typo auth check --provider <id>` and a refused key both point that out. `typo guide models` has a short version of this section.
 
 ```json
 {

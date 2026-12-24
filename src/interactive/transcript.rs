@@ -179,7 +179,11 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
         }
         _ => return None,
     };
-    Some(text)
+    // Why the key was refused, when Typo knows.
+    match raw.lines().find(|line| line.contains(crate::connection::LOOKS_LIKE_A_NAME)) {
+        Some(hint) => Some(format!("{text} {hint}")),
+        None => Some(text),
+    }
 }
 
 /// [`plain_error`] for a saved reply, which names the provider that was asked and
@@ -246,6 +250,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
     let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
+        "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
         "length" => Some("Response was truncated before completion.".into()),
         "aborted" => Some(printable(
             detail
@@ -4216,6 +4221,10 @@ mod saved_blocks_tests {
         assert_eq!(
             plain_error("401: {\"error\":\"bad key\"}", Some(&groq)).unwrap(),
             "Groq refused your key. Replace it in /provider."
+        );
+        assert_eq!(
+            plain_error("401: {}\nThe API key looks like a variable name. Did you mean $GROQ_API_KEY?", Some(&groq)).unwrap(),
+            "Groq refused your key. Replace it in /provider. The API key looks like a variable name. Did you mean $GROQ_API_KEY?"
         );
         assert_eq!(
             plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),

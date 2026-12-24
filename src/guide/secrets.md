@@ -31,7 +31,7 @@ Ask the user to copy the value first, then run the command. Do not read the clip
   typo secret run GITHUB_TOKEN -- gh api user
   typo secret run GH_TOKEN=GITHUB_TOKEN -- gh api user
   ```
-- In `mcp.json` and `models.json`, write `${GITHUB_TOKEN}`. The environment is checked first, then the vault.
+- In `mcp.json` and `models.json`, write `${GITHUB_TOKEN}`, with the `$`. The environment is checked first, then the vault.
 - `typo secret list` shows names and lengths only. `typo secret rm NAME` deletes one.
 
 Do not run `typo secret get`, print a secret, or write one to a file. If a tool needs a secret in a file, generate the file with `typo secret run` and a script that writes it with owner-only permissions, and tell the user where it is.

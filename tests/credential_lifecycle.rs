@@ -570,3 +570,23 @@ fn legacy_migration_spreads_strings_and_arrays_like_javascript() {
     // `Object.entries(null)` throws before the rename.
     assert_eq!(migrate("null", "{}"), (object! {}, None));
 }
+
+#[test]
+fn a_key_that_is_a_variable_name_without_its_dollar_is_pointed_out() {
+    let p = Profile::new("forgotten-dollar");
+    let config = |key: &str| {
+        p.write("models.json", &object! {providers:{acme:{baseUrl:"http://127.0.0.1:1/v1",api:"openai-completions",apiKey:key,models:[{id:"m"}]}}}.dump());
+    };
+    config("ACME_API_KEY");
+    let found = p.check(&["--provider", "acme"], 0);
+    assert_eq!(found["status"], "ready");
+    assert_eq!(found["warning"], "The API key looks like a variable name. Did you mean $ACME_API_KEY?");
+    // Any name that is set counts; a key that is no name is never repeated.
+    config("ACME_LOGIN");
+    assert!(p.check(&["--provider", "acme"], 0)["warning"].is_null());
+    assert!(p.check_with(&["--provider", "acme"], &[("ACME_LOGIN", "x")], 0)["warning"].is_string());
+    for key in ["$ACME_API_KEY", "sk-real_KEY", "none"] {
+        config(key);
+        assert!(p.check_with(&["--provider", "acme"], &[("ACME_API_KEY", "x")], 0)["warning"].is_null(), "{key}");
+    }
+}

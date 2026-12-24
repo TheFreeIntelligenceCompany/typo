@@ -308,6 +308,36 @@ fn keep_mode(agent: &mut Agent, fullscreen: bool) {
     }
 }
 
+/// A new install is asked once how to work. Esc, or a reload while unanswered, asks before
+/// changes for this run and leaves the question for the next start.
+#[cfg(any(unix, windows))]
+fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
+    use crate::permissions::PermissionMode;
+    let dir = crate::resources::agent_dir()?;
+    if !crate::permissions::asks_mode_at_start(&dir, agent.args.permission_mode.as_deref(), &agent.permissions) {
+        return Ok(());
+    }
+    agent.permissions.mode = PermissionMode::Ask;
+    if reloaded {
+        return Ok(());
+    }
+    const ASK: &str = "Ask me first";
+    const FREE: &str = "Run freely";
+    let _esc = crate::modal::esc_says("later");
+    let choice = crate::session_picker::select_dialog_with_message(
+        "How should Typo work?",
+        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nEsc: ask first for now, and show this again next start."),
+        &[ASK, FREE],
+        None,
+        false,
+    )?;
+    let Some(choice) = choice else { return Ok(()) };
+    let mode = if choice == FREE { PermissionMode::Unrestricted } else { PermissionMode::Ask };
+    agent.permissions.mode = mode;
+    agent.permissions.mode_configured = true;
+    crate::permissions::choose_first_mode(mode)
+}
+
 fn has_models(agent: &Agent) -> bool {
     crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
 }
@@ -3357,12 +3387,13 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     inputs.insert(k.to_owned(), v.to_owned());
                 }
             }
+            let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
             let run = cancellable(cancel, || {
                 agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
             });
             match run {
                 Ok(run) => format!(
-                    "{}\n  Tip: run `/workflow status {}` for full step outputs.",
+                    "{said}{}\n  Tip: run `/workflow status {}` for full step outputs.",
                     run.format_report(),
                     run.run_id
                 ),
@@ -4762,6 +4793,10 @@ pub fn run(
         );
         editor.set_search_styles(refreshed.search_styles());
         editor.set_border_color(crate::canvas::border_pair());
+    }
+    #[cfg(any(unix, windows))]
+    if let Err(error) = ask_how_to_work(&mut agent, handoff_notice.is_some()) {
+        eprintln!("{}", printable(&error.to_string()));
     }
     #[cfg(any(unix, windows))]
     if fullscreen && prompts.is_empty() && !agent.has_conversation_turns() {

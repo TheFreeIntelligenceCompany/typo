@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A new install asks once how Typo should work:** `Ask me first` or `Run freely`. Existing installs keep their mode and are not asked.
+- **Starting Claude Code, Codex, OpenCode, Gemini or another ACP agent says in the question that it can edit files without asking you,** when your session asks before changes or has rules or hooks.
 - **`/panel` Cost shows one line for agents** instead of three.
 - **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.

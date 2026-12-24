@@ -199,6 +199,26 @@ pub(crate) struct HarnessLaunchContext<'a> {
     pub asking: Arc<AtomicBool>,
 }
 
+/// What to say before an external agent is started by a session that asks or checks: what
+/// this agent will do without asking, or `None` when it only reads or has to ask.
+pub(crate) fn unasked_sentence(spec: &HarnessSpec, read_only: bool) -> Option<String> {
+    if read_only {
+        return None;
+    }
+    let reads = only_reads(&spec.permission_mode);
+    let does = match spec.protocol {
+        // Codex keeps its read-only sandbox even with the bypass set.
+        HarnessProtocol::CodexExecJson if reads => return None,
+        _ if spec.unsafe_bypass_permissions => "edit files and run commands",
+        _ if reads => return None,
+        // Claude Code's `default` asks, and with no one to answer it does not edit.
+        HarnessProtocol::ClaudeStreamJson if spec.permission_mode == "default" => return None,
+        _ => "edit files",
+    };
+    let name = spec.display_name.split(" (").next().unwrap_or_default();
+    Some(format!("{name} can {does} here{}", crate::permissions::UNASKED))
+}
+
 /// OpenCode runs commands without asking unless told otherwise. Laid over the user's own
 /// settings when the session is not unrestricted, so it only ever adds questions: an
 /// "allow" here would undo a limit they set.
@@ -785,5 +805,39 @@ mod tests {
             "project harnesses.json must NEVER enable unsafeBypassPermissions"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod unasked_tests {
+    use super::*;
+
+    #[test]
+    fn each_level_says_what_the_agent_does_without_asking() {
+        let presets = HarnessRegistry::builtin_presets();
+        let said = |id: &str, mode: &str, bypass: bool, read_only: bool| {
+            let mut spec = presets[id].clone();
+            spec.permission_mode = mode.to_owned();
+            spec.unsafe_bypass_permissions = bypass;
+            unasked_sentence(&spec, read_only)
+        };
+        let edits = |name: &str| Some(format!("{name} can edit files here without asking you."));
+        assert_eq!(said("claude", INHERIT, false, false), edits("Claude Code"));
+        assert_eq!(said("codex", INHERIT, false, false), edits("OpenAI Codex"));
+        assert_eq!(said("opencode", INHERIT, false, false), edits("OpenCode"));
+        assert_eq!(said("gemini", INHERIT, false, false), edits("Gemini CLI"));
+        for id in ["claude", "codex", "opencode", "gemini"] {
+            assert_eq!(said(id, INHERIT, false, true), None, "{id} read-only");
+            assert_eq!(said(id, "plan", false, false), None, "{id} plan");
+        }
+        // Claude Code's own "default" asks; the other protocols allow edits under it.
+        assert_eq!(said("claude", "default", false, false), None);
+        assert_eq!(said("gemini", "default", false, false), edits("Gemini CLI"));
+        assert_eq!(
+            said("claude", INHERIT, true, false),
+            Some("Claude Code can edit files and run commands here without asking you.".to_owned())
+        );
+        // Codex keeps its read-only sandbox even with the bypass set.
+        assert_eq!(said("codex", "read-only", true, false), None);
     }
 }

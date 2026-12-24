@@ -552,8 +552,15 @@ impl ExtensionSelector {
         if !title_fits && self.approval {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
-            if message.is_empty() && self.request["preview"].is_null() || room > 4 {
-                let mut rows = modal::text(&title, w, plain);
+            // The lines under the question (what an external agent may do) are always drawn;
+            // the question itself is already on the border when it fits there.
+            let under = title.split_once('\n');
+            let body = match under {
+                Some((head, rest)) if head.width() + modal.counter.width() + 1 <= w.saturating_sub(2) => rest,
+                _ => title.as_str(),
+            };
+            if message.is_empty() && self.request["preview"].is_null() || under.is_some() || room > 4 {
+                let mut rows = modal::text(body, w, plain);
                 let most = room.saturating_sub(4).max(1);
                 title_cut = rows.len() > most;
                 if title_cut {

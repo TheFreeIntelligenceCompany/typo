@@ -1527,6 +1527,36 @@ impl SubagentManager {
         };
     }
 
+    /// The sentence for the external agent this `subagent` call would start, when this
+    /// session asks or checks. Groups and workflow planners are built-in roles only.
+    pub(crate) fn unasked_sentence(&self, args: &Value, parent_tools: &[String]) -> Option<String> {
+        let args = tidy_arguments(args);
+        let (harness, _) = crate::harness::parse_harness_shorthand(
+            args["harness"].as_str(),
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        );
+        let harness = harness.filter(|harness| harness != "typo")?;
+        let registry = crate::harness::HarnessRegistry::load(
+            &self.cwd,
+            &crate::resources::agent_dir().ok()?,
+            self.project_files_trusted.load(Ordering::Relaxed),
+        );
+        let spec = registry.get(&harness).filter(|spec| spec.enabled)?;
+        let policy = *self.parent_policy.lock().unwrap();
+        let read_only = self.config.read_only
+            || policy.mode == Some(crate::permissions::PermissionMode::ReadOnly)
+            || args["read_only"] == true
+            || args["mode"].as_str() == Some("read_only");
+        let tools: Vec<String> = if args["tools"].is_array() {
+            args["tools"].members().filter_map(|tool| tool.as_str().map(str::to_owned)).collect()
+        } else {
+            parent_tools.to_vec()
+        };
+        let (full, read_only) = external_access(policy, read_only, &tools);
+        if full { None } else { crate::harness::unasked_sentence(spec, read_only) }
+    }
+
     pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
         *self.role_limits.lock().unwrap() = limits;
     }

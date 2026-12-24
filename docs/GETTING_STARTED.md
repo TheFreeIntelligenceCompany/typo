@@ -269,7 +269,7 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 - **Response speed & timestamps:** Completed responses show `tok/s · duration · finish date/time` (toggle via `/settings` → `Show response stats`).
 - **Verified autonomous goals & recurring loops:** Start a checklist-verified run with `/goal <objective>`, inspect tasks with `/todo`, or schedule recurring in-session checks with `/loop 5m check git status and CI`.
 - **Scripted System-1 decision models:** Pipe bulk lines or JSONL through `typo classify --questions '<json>'` or call the `classify` tool directly.
-- **Tool safety layers:** Run `/permissions` to choose a mode from a list, or name it: `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
+- **Tool safety layers:** On a new install Typo asks once how to work, `Ask me first` or `Run freely`. Later, run `/permissions` to choose a mode from a list, or name it: `/permissions auto` (rules + System-1 classifier auto-approve), `/permissions ask`, `/permissions read-only`, or `/permissions unrestricted`.
 
 ## 9. Try the Offline Examples
 

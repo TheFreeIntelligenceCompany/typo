@@ -277,6 +277,8 @@ pub struct Agent {
     pub(crate) permissions: crate::permissions::PermissionPolicy,
     /// Optional programmatic approval hook (e.g. inbound ACP `session/request_permission`).
     pub(crate) permission_prompter: Option<PermissionPrompter>,
+    /// See [`Agent::tell_unasked`].
+    unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
     pub(crate) freehand: crate::freehand::FreehandState,
 }
@@ -1507,6 +1509,7 @@ impl Agent {
                 policy
             },
             permission_prompter: None,
+            unasked_notice: Vec::new(),
             freehand,
         };
         agent.sync_delegation_policy();
@@ -4308,6 +4311,7 @@ impl Agent {
                     continue;
                 };
                 if *kind == ParallelToolKind::Subagent {
+                    self.tell_unasked(sink);
                     self.sync_delegation_policy();
                     let subagents = self.subagents.clone();
                     let parent_tools = self.active_parent_tool_names();
@@ -4321,71 +4325,8 @@ impl Agent {
                     if name == "subagent" {
                         self.subagents.set_role_limits(self.prompt_resources.agents.role_limits());
                     }
-                    if name == "subagent"
-                        && let Some(agent_name) = args["agent"]
-                            .as_str()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        && let Some(mode) = self.prompt_resources.agents.find(agent_name)
-                    {
-                        if args["role"].is_null()
-                            || args["role"].as_str().unwrap_or("").trim().is_empty()
-                        {
-                            args["role"] = mode.name.as_str().into();
-                        }
-                        if args["harness"].is_null()
-                            && let Some(harness) = &mode.harness
-                        {
-                            args["harness"] = harness.as_str().into();
-                        }
-                        if args["provider"].is_null()
-                            && let Some(provider) = &mode.provider
-                        {
-                            args["provider"] = provider.as_str().into();
-                        }
-                        if args["model"].is_null()
-                            && let Some(model) = &mode.model
-                        {
-                            args["model"] = model.as_str().into();
-                        }
-                        if args["thinking"].is_null()
-                            && let Some(thinking) = &mode.thinking
-                        {
-                            args["thinking"] = thinking.as_str().into();
-                        }
-                        if args["service_tier"].is_null()
-                            && let Some(tier) = &mode.service_tier
-                        {
-                            args["service_tier"] = tier.as_str().into();
-                        }
-                        if args["mode"].is_null()
-                            && args["read_only"].is_null()
-                            && let Some(ro) = mode.read_only
-                        {
-                            args["read_only"] = ro.into();
-                        }
-                        if args["tools"].is_null()
-                            && let Some(tools) = &mode.tools
-                        {
-                            let mut arr = Value::new_array();
-                            for t in tools {
-                                let _ = arr.push(t.as_str());
-                            }
-                            args["tools"] = arr;
-                        }
-                        if !mode.instructions.trim().is_empty()
-                            && let Some(task) = args["task"].as_str()
-                        {
-                            let hydrated = format!(
-                                "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
-                                mode.name,
-                                mode.instructions.trim(),
-                                task
-                            );
-                            args["task"] = hydrated.into();
-                        }
-                        // A named local mode takes precedence over built-in role defaults.
-                        args.remove("agent");
+                    if name == "subagent" {
+                        self.apply_agent_mode(&mut args);
                     }
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
@@ -5876,7 +5817,11 @@ impl Agent {
                 return Err(reason.into());
             }
             let task = crate::interactive::strip_ansi_and_controls(input["task"].as_str().unwrap_or_default(), true);
-            let title = format!("Delegate to {} using its local account?", input["harness"].as_str().unwrap_or_default());
+            let mut title = format!("Delegate to {} using its local account?", input["harness"].as_str().unwrap_or_default());
+            // The question above did not come up: say it in this one.
+            for sentence in std::mem::take(&mut self.unasked_notice) {
+                title = format!("{title} {sentence}");
+            }
             let details = format!("{}\n{}", input["cwd"].as_str().unwrap_or("Current project"), task);
             if crate::session_picker::select_dialog_with_message(
                 &title, Some(&crate::interactive::strip_ansi_and_controls(&details, true)),
@@ -6181,6 +6126,7 @@ impl Agent {
                     .as_str()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                self.tell_unasked(sink);
                 let run = self.run_workflow_spec(&saved.spec, &inputs, resume, &sink.cancel)?;
                 let mut text = run.format_report();
                 for s in &run.steps {
@@ -6757,6 +6703,124 @@ impl Agent {
         room_policy::trust_for_tool(name, stored, connected)
     }
 
+    /// Fill in what a named agent file sets and the call left empty.
+    fn apply_agent_mode(&self, args: &mut Value) {
+        if let Some(agent_name) = args["agent"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && let Some(mode) = self.prompt_resources.agents.find(agent_name)
+        {
+            if args["role"].is_null()
+                || args["role"].as_str().unwrap_or("").trim().is_empty()
+            {
+                args["role"] = mode.name.as_str().into();
+            }
+            if args["harness"].is_null()
+                && let Some(harness) = &mode.harness
+            {
+                args["harness"] = harness.as_str().into();
+            }
+            if args["provider"].is_null()
+                && let Some(provider) = &mode.provider
+            {
+                args["provider"] = provider.as_str().into();
+            }
+            if args["model"].is_null()
+                && let Some(model) = &mode.model
+            {
+                args["model"] = model.as_str().into();
+            }
+            if args["thinking"].is_null()
+                && let Some(thinking) = &mode.thinking
+            {
+                args["thinking"] = thinking.as_str().into();
+            }
+            if args["service_tier"].is_null()
+                && let Some(tier) = &mode.service_tier
+            {
+                args["service_tier"] = tier.as_str().into();
+            }
+            if args["mode"].is_null()
+                && args["read_only"].is_null()
+                && let Some(ro) = mode.read_only
+            {
+                args["read_only"] = ro.into();
+            }
+            if args["tools"].is_null()
+                && let Some(tools) = &mode.tools
+            {
+                let mut arr = Value::new_array();
+                for t in tools {
+                    let _ = arr.push(t.as_str());
+                }
+                args["tools"] = arr;
+            }
+            if !mode.instructions.trim().is_empty()
+                && let Some(task) = args["task"].as_str()
+            {
+                let hydrated = format!(
+                    "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
+                    mode.name,
+                    mode.instructions.trim(),
+                    task
+                );
+                args["task"] = hydrated.into();
+            }
+            // A named local mode takes precedence over built-in role defaults.
+            args.remove("agent");
+        }
+    }
+
+    /// What the external agents this call starts may do without asking, when this session
+    /// asks or checks. One sentence per kind of agent.
+    fn unasked_agents(&mut self, tool_name: &str, arguments: &Value) -> Vec<String> {
+        match tool_name {
+            "subagent" => {
+                self.sync_delegation_policy();
+                let mut args = crate::subagent::tidy_arguments(arguments);
+                self.apply_agent_mode(&mut args);
+                self.subagents.unasked_sentence(&args, &self.active_parent_tool_names()).into_iter().collect()
+            }
+            "workflow_run" => {
+                let saved = arguments["name"].as_str().and_then(|name| {
+                    crate::workflows::load_workflow(
+                        name.trim(),
+                        &resources::agent_dir().ok()?,
+                        &self.settings.shell.cwd,
+                        self.prompt_resources.trusted,
+                    )
+                    .ok()
+                });
+                saved.map(|saved| self.unasked_in_workflow(&saved.spec)).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn unasked_in_workflow(&self, spec: &crate::workflows::WorkflowSpec) -> Vec<String> {
+        self.sync_delegation_policy();
+        let tools = self.active_parent_tool_names();
+        let mut said: Vec<String> = spec
+            .steps
+            .iter()
+            .filter_map(|step| {
+                let args = crate::workflows::step_arguments(step, String::new(), &self.prompt_resources.agents);
+                self.subagents.unasked_sentence(&args, &tools)
+            })
+            .collect();
+        said.sort_unstable();
+        said.dedup();
+        said
+    }
+
+    /// Say it in the conversation for an agent that starts without a question.
+    fn tell_unasked(&mut self, sink: &Events) {
+        for sentence in std::mem::take(&mut self.unasked_notice) {
+            Self::warn_user(sink, &format!(" {sentence}"));
+        }
+    }
+
     fn check_tool_permission(
         &mut self,
         tool_name: &str,
@@ -6778,6 +6842,27 @@ impl Agent {
         hook: Option<crate::hooks::Permission>,
         nested: bool,
         room: Option<crate::freepi::room_policy::RoomTrust>,
+    ) -> Result<Option<String>, Error> {
+        let said = self.unasked_agents(tool_name, arguments);
+        let mut asked = false;
+        let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked)?;
+        if blocked.is_none() && !asked && self.interactive_prompt_available {
+            self.unasked_notice = said;
+        }
+        Ok(blocked)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decide_tool_permission(
+        &mut self,
+        tool_name: &str,
+        arguments: &Value,
+        cancel: &provider::Cancellation,
+        hook: Option<crate::hooks::Permission>,
+        nested: bool,
+        room: Option<crate::freepi::room_policy::RoomTrust>,
+        said: &[String],
+        asked: &mut bool,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
@@ -6870,6 +6955,8 @@ impl Agent {
                 }
             }
         };
+        *asked = true;
+        let escalation_reason = said.iter().cloned().chain([escalation_reason]).collect::<Vec<_>>().join("\n");
         self.run_config_hooks(
             crate::hooks::Event::Notification,
             Some("permission_prompt"),

@@ -228,6 +228,14 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
 
 pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
     let launch_cwd = std::env::current_dir()?;
+    // Before anything is saved: only now can a brand new install be told apart.
+    if args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal())
+        && std::env::var_os("TYPO_SKIP_ONBOARDING").is_none()
+        && std::env::var_os("PI_CODING_AGENT_DIR").is_none()
+    {
+        // Best effort: an agent folder that cannot be written is reported when it is read.
+        let _ = resources::agent_dir().map(|dir| crate::permissions::mark_new_install(&dir));
+    }
     resolve_launch_paths(args, &launch_cwd)?;
     if !select(args, &launch_cwd)? {
         return Ok(None);

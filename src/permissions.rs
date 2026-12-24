@@ -43,6 +43,48 @@ pub enum PermissionMode {
     ReadOnly,
 }
 
+/// Present from a brand new install until the user picks a mode.
+const MODE_UNCHOSEN: &str = ".choose-permission-mode";
+
+/// Marks a brand new install: nothing saved, no sign-in, no sessions from an earlier run.
+/// Call before anything is written to the agent folder.
+pub(crate) fn mark_new_install(agent_dir: &Path) -> std::io::Result<()> {
+    let earlier = ["settings.json", "auth.json", "trust.json", "permissions.json", "models.json"]
+        .iter()
+        .any(|name| agent_dir.join(name).exists())
+        || std::fs::read_dir(agent_dir.join("sessions")).is_ok_and(|mut entries| entries.next().is_some());
+    if earlier {
+        return Ok(());
+    }
+    std::fs::create_dir_all(agent_dir)?;
+    std::fs::write(agent_dir.join(MODE_UNCHOSEN), "")
+}
+
+/// Whether the interactive program still has to ask how to work: on a new install, and only
+/// while no flag, settings, permissions.json or project has chosen a mode.
+pub(crate) fn asks_mode_at_start(agent_dir: &Path, flag: Option<&str>, policy: &PermissionPolicy) -> bool {
+    agent_dir.join(MODE_UNCHOSEN).exists()
+        && flag.is_none()
+        && !policy.mode_configured
+        // A project can only tighten the mode, so anything else is its choice.
+        && policy.mode == PermissionMode::Unrestricted
+        && policy.broken.is_none()
+}
+
+/// The user picked: saved like `/permissions save` saves it, and not asked again.
+pub(crate) fn choose_first_mode(mode: PermissionMode) -> Result<(), Error> {
+    crate::resources::update_global_settings(|settings| {
+        settings["permissionMode"] = mode.as_str().into();
+        Ok(())
+    })?;
+    std::fs::remove_file(crate::resources::agent_dir()?.join(MODE_UNCHOSEN))?;
+    Ok(())
+}
+
+/// How the sentence about an external agent's rights ends. It is carried in the reason of a
+/// question, and the dialog moves it up into the question itself.
+pub(crate) const UNASKED: &str = " without asking you.";
+
 /// `/permissions` arguments with their descriptions: the manual and the slash
 /// completions both read this table.
 pub(crate) const PERMISSION_ARGS: [(&str, &str); 8] = [
@@ -2251,13 +2293,20 @@ fn approval(
 ) -> Result<PromptChoice, Error> {
     use std::sync::atomic::Ordering::SeqCst;
     let question = approval_question(cwd, tool_name, arguments);
-    let title = match agent {
+    let mut title = match agent {
         Some(agent) => format!("{agent} asks. {question}"),
         None => question,
     };
+    // Part of the question, so no long preview can push it out of sight.
+    let (said, reason): (Vec<&str>, Vec<&str>) = reason.lines().partition(|line| line.ends_with(UNASKED));
+    for sentence in said {
+        title.push('\n');
+        title.push_str(sentence);
+    }
+    let reason = reason.join("\n");
     // Agents run side by side; their questions are asked one at a time.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let waiting = Waiting::new(&title);
+    let waiting = Waiting::new(&title.replace('\n', " "));
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     // Another dialog or menu has the keyboard: wait for it to close, or for the panel
     // to let this question through.
@@ -2339,6 +2388,45 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_new_install_with_no_chosen_mode_is_asked_how_to_work() {
+        use super::{PermissionPolicy, asks_mode_at_start, mark_new_install};
+        let root = std::env::temp_dir().join(format!("typo-first-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".pi")).unwrap();
+        let policy = |dir: &std::path::Path, settings: Option<&str>| {
+            PermissionPolicy::load(dir, &project, true, settings, None, None)
+        };
+
+        // A new home: no agent folder yet, or an empty one. Asked until answered.
+        let fresh = root.join("fresh");
+        mark_new_install(&fresh).unwrap();
+        assert!(asks_mode_at_start(&fresh, None, &policy(&fresh, None)));
+        std::fs::write(fresh.join("settings.json"), "{}").unwrap();
+        mark_new_install(&fresh).unwrap();
+        assert!(asks_mode_at_start(&fresh, None, &policy(&fresh, None)), "asked again after Esc");
+
+        // A mode from a flag, settings, permissions.json or a project.
+        assert!(!asks_mode_at_start(&fresh, Some("unrestricted"), &policy(&fresh, None)));
+        assert!(!asks_mode_at_start(&fresh, None, &policy(&fresh, Some("unrestricted"))));
+        std::fs::write(project.join(".pi/permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        assert!(!asks_mode_at_start(&fresh, None, &policy(&fresh, None)));
+        std::fs::remove_file(project.join(".pi/permissions.json")).unwrap();
+        std::fs::write(fresh.join("permissions.json"), r#"{"mode":"auto"}"#).unwrap();
+        assert!(!asks_mode_at_start(&fresh, None, &policy(&fresh, None)));
+
+        // Settings, a sign-in or a session from an earlier version: never asked.
+        for earlier in ["settings.json", "auth.json", "trust.json", "sessions/x"] {
+            let dir = root.join(earlier.replace('/', "-"));
+            std::fs::create_dir_all(dir.join(earlier).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(earlier), "{}").unwrap();
+            mark_new_install(&dir).unwrap();
+            assert!(!asks_mode_at_start(&dir, None, &policy(&dir, None)), "{earlier}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_reload_never_loosens_the_mode_and_names_the_approvals() {
         use super::{PermissionMode, PermissionPolicy};

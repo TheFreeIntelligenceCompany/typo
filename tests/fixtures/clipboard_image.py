@@ -70,7 +70,7 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
 
     try:
         appkit("pb.clearContents; pb.setStringForType('clipboard text', $.NSPasteboardTypeString)")
-        wait_for(lambda: "(auto-compact)" in screen(), "editor startup")
+        wait_for(lambda: "0.0%/" in screen(), "editor startup")
         pty.send(b"draft ")
         pty.send(b"\x16")
         wait_for(lambda: "draft clipboard text" in screen(), "text fallback")

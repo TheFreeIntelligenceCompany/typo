@@ -596,15 +596,19 @@ impl Events {
                 Some("agent_end" | "compaction_start") => {
                     crate::working_indicator::active(false)?
                 }
-                Some("auto_retry_start") => crate::working_indicator::retry_start(
-                    v["attempt"].as_u64().unwrap_or(0),
-                    v["maxAttempts"].as_u64().unwrap_or(0),
-                    &self.interrupt_key,
-                    &crate::interactive::transcript::retry_reason(
-                        v["errorMessage"].as_str().unwrap_or(""),
-                        self.transcript_display.lock().unwrap().endpoint.as_ref(),
-                    ),
-                )?,
+                Some("auto_retry_start") => {
+                    // A crowded account gets more tries than the setting: keep hiding each failure.
+                    self.transcript_display.lock().unwrap().attempts = v["maxAttempts"].as_u32().unwrap_or(0);
+                    crate::working_indicator::retry_start(
+                        v["attempt"].as_u64().unwrap_or(0),
+                        v["maxAttempts"].as_u64().unwrap_or(0),
+                        &self.interrupt_key,
+                        &crate::interactive::transcript::retry_reason(
+                            v["errorMessage"].as_str().unwrap_or(""),
+                            self.transcript_display.lock().unwrap().endpoint.as_ref(),
+                        ),
+                    )?
+                }
                 Some("auto_retry_end") => {
                     crate::working_indicator::retry_end(v["success"] == true)?
                 }

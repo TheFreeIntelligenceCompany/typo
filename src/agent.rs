@@ -10907,6 +10907,7 @@ impl Agent {
                     }
                     return Err(AssistantFailure(shown).into());
                 }
+                self.settings.retry.agents_running = self.subagents.running_agents() > 0;
                 if self.freehand.enabled
                     && self.freehand.edited_pending
                     && !sink.cancel.aborted()
@@ -10939,7 +10940,7 @@ impl Agent {
                     }
                     attempts += 1;
                     sink.cancel.begin_retry();
-                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.max,delayMs:delay,errorMessage:shown.as_str()})?;
+                    sink.emit(object! {"type":"auto_retry_start",attempt:attempts,maxAttempts:self.settings.retry.tries(&error),delayMs:delay,errorMessage:shown.as_str()})?;
                     self.omit_last_attempt(sink)?;
                     if sink.cancel.wait_for_retry(delay) {
                         if rpc {

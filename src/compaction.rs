@@ -163,6 +163,7 @@ fn summarize(
         let Some(retry) = retry.as_deref_mut() else {
             return Err(error.into());
         };
+        let timp_unknown = stream.timp_unknown;
         let delay = (!cancel.aborted())
             .then(|| retry.policy.delay(attempt, &error))
             .flatten();
@@ -185,6 +186,7 @@ fn summarize(
         started["type"] = "summarization_retry_attempt_start".into();
         (retry.notify)(started);
         stream = Stream::default();
+        stream.timp_unknown = timp_unknown;
     };
     if reason == "length" {
         return Err(format!(
@@ -506,6 +508,7 @@ fn summarize_segment(
                         .saturating_add(part_usage[field].as_u64().unwrap_or(0))
                         .into();
                 }
+                crate::timp::add_unknown(&mut usage, &part_usage);
                 for field in ["input", "output", "cacheRead", "cacheWrite", "total"] {
                     usage["cost"][field] = (usage["cost"][field].as_f64().unwrap_or(0.0)
                         + part_usage["cost"][field].as_f64().unwrap_or(0.0))
@@ -1098,6 +1101,9 @@ pub fn overflow_error(error: &str, provider: &str) -> bool {
     static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(r"(?i)prompt (?:is )?too long|prompt exceeds max length|request_too_large|input is too long for requested model|exceeds the context window|exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))|input token count.*exceeds the maximum|maximum prompt length is \d+|reduce the length of the messages|maximum context length is \d+ tokens|exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?|input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)|exceeds the limit of \d+|exceeds the available context size|exceed_context_size_error|greater than the context length|context window exceeds limit|exceeded model token limit|too large for model with \d+ maximum context length|prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?|model_context_window_exceeded|prompt too long; exceeded (?:max )?context length|range of input length should be|context[_ ]length[_ ]exceeded|too many tokens|token limit exceeded").unwrap()
     });
+    if crate::timp::keep_request(error) {
+        return false;
+    }
     let lower = error.to_ascii_lowercase();
     if lower.starts_with("throttling error:")
         || lower.starts_with("service unavailable:")
@@ -1607,6 +1613,14 @@ mod overflow_tests {
             "zai",
         );
         assert!(is_context_overflow(&message, Some(1048576)));
+    }
+
+    #[test]
+    fn a_timp_request_that_may_be_paid_is_not_compacted_and_sent_again() {
+        for start in [crate::timp::FINAL, crate::timp::BROKE_OFF] {
+            let message = error_message(&format!("{start}prompt is too long"), "timp");
+            assert!(!is_context_overflow(&message, Some(131_072)), "{start}");
+        }
     }
 
     // Overflow.test.ts:44

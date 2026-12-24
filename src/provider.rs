@@ -1009,6 +1009,12 @@ fn complete_inner(
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
     stream.freepi_skill_profile = None;
+    // The proxy may have a new port and token since this connection was made.
+    let timp = (connection.provider == crate::timp::ID && connection.stream_host.is_none())
+        .then(|| connection.timp_endpoint(&sink.cancel))
+        .transpose()?;
+    let timp_connection = timp.as_ref().map(|endpoint| connection.with_timp_endpoint(endpoint));
+    let connection = timp_connection.as_ref().unwrap_or(connection);
     let model = &connection.descriptor;
     // Before every transport, including custom hosts and pi-messages.
     let messages = &*crate::tool_history::repair(messages, model);
@@ -1268,8 +1274,15 @@ fn complete_inner(
     }
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));
-    let headers =
+    let mut headers =
         connection.finish_headers(&request, options.cache_session(), &key, &header_options)?;
+    let paid = timp
+        .as_ref()
+        .map(|_| crate::timp::PaidRequest::begin(options.cache_session, &request.dump()))
+        .transpose()?;
+    if let Some(paid) = &paid {
+        headers.push(format!("Idempotency-Key: {}", paid.key));
+    }
     if model["api"] == "anthropic-messages" {
         request.remove("betas");
         request["stream"] = true.into();
@@ -1347,8 +1360,9 @@ fn complete_inner(
         let mut server_delay = None;
         let mut saw_http_error = false;
         let mut response_accepted = false;
+        let mut may_be_paid = false;
         let mut response_skill_profile = None;
-        let response;
+        let mut response;
         {
             let mut read_response = |reader: &mut dyn BufRead,
                                      head: Option<(u16, String, Value)>,
@@ -1377,6 +1391,9 @@ fn complete_inner(
                         hooks
                             .on_response(status, &headers, model, &cancel)
                             .map_err(crate::model_call::hook_error)?;
+                    }
+                    if accepted && timp.is_some() {
+                        stream.timp_charge = headers["x-timp-charge"].as_str().and_then(|v| v.parse().ok());
                     }
                     if accepted && openai_nonstream {
                         let body = crate::stream::read_openai_nonstream_response(
@@ -1411,6 +1428,16 @@ fn complete_inner(
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let body = String::from_utf8_lossy(&body);
+                        if let Some(paid) = &paid {
+                            may_be_paid = headers["x-should-retry"] == "false";
+                            if status == 409 {
+                                // The key belongs to another request and can never succeed.
+                                paid.answered();
+                            }
+                            if let Some(error) = crate::timp::explain_error(status, &body, may_be_paid) {
+                                return Err(error.into());
+                            }
+                        }
                         if retry_provider_request && attempt < max_retries {
                             retry = if codex {
                                 codex_retryable_error(status, &body)
@@ -1516,6 +1543,31 @@ fn complete_inner(
             .is_ok()
             .then_some(response_skill_profile)
             .flatten();
+        if let (Some(endpoint), Some(paid)) = (&timp, &paid) {
+            crate::timp_proxy::refresh_balance(endpoint);
+            if response.is_ok() {
+                stream.timp_unknown += paid.answered();
+            } else if stream.ended_with_error() && stream.timp_charge.is_some() {
+                // This is the whole answer. A repetition would bring it again, or cost again.
+                stream.timp_unknown += paid.answered();
+                response = response.map_err(|error| {
+                    format!("{}the answer ended with an error and is paid, so Typo did not repeat it. ({error})", crate::timp::FINAL).into()
+                });
+            } else {
+                stream.timp_charge = None;
+                stream.timp_failed = true;
+                // curl's error 7 means that there was no connection, so the proxy got no request.
+                let unsent = response.as_ref().is_err_and(|error| error.to_string().starts_with("curl: (7)"));
+                // Also when the proxy ended before it sent any headers: it may have paid first.
+                let sent = response_accepted || (!saw_http_error && !unsent);
+                if sent || may_be_paid {
+                    stream.timp_unknown += paid.cost_unknown();
+                }
+                if sent {
+                    response = response.map_err(|error| format!("{}{error}", crate::timp::BROKE_OFF).into());
+                }
+            }
+        }
         if cancel.aborted() {
             return response.map_err(|_| {
                 if codex {
@@ -1749,6 +1801,10 @@ fn curl_request(
     } else {
         command.args(["--dump-header", "-", "--suppress-connect-headers"]);
     }
+    if connection.provider == crate::timp::ID && crate::timp::is_local(url) {
+        // Another computer must not see the prompt and the token on their way to this one.
+        command.args(["--noproxy", "*"]);
+    }
     command.args([
         "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-", url,
     ]);
@@ -1804,14 +1860,7 @@ fn post_with_headers<T>(
     let stdout = child.stdout.take().ok_or("Missing response pipe")?;
     let child = Arc::new(Mutex::new(child));
     let _active = cancel.track(&child)?;
-    let mut http_timeouts = connection.http_timeouts;
-    if crate::freepi::is_freepi_provider(&connection.provider)
-        && http_timeouts.idle == http_idle::DEFAULT
-    {
-        // Freepi CLI 0.6.33: 15-minute idle timeout so multi-million-token Savant 1.4
-        // prompts do not time out waiting for their first token.
-        http_timeouts.idle = 900_000;
-    }
+    let http_timeouts = connection.http_timeouts.for_provider(&connection.provider);
     let watch = match http_idle::Watch::new(
         child.clone(),
         http_timeouts,

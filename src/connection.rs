@@ -1219,6 +1219,30 @@ impl Connection {
         self.finish_headers(request, session, &key, &options)
     }
 
+    /// Where TIMP requests go: the proxy that Typo runs, or the address that the user set.
+    pub(crate) fn timp_endpoint(
+        &self,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<crate::timp_proxy::Endpoint, Error> {
+        let url = self.descriptor["baseUrl"].as_str().unwrap_or(crate::timp::DEFAULT_PROXY_URL);
+        if crate::timp::manages(url) {
+            return crate::timp_proxy::ensure(&self.key, cancel);
+        }
+        Ok(crate::timp_proxy::Endpoint { url: url.trim_end_matches('/').to_owned(), token: self.key.clone() })
+    }
+
+    pub(crate) fn with_timp_endpoint(&self, endpoint: &crate::timp_proxy::Endpoint) -> Self {
+        let mut connection = self.clone();
+        if let Some(base) = self.descriptor["baseUrl"].as_str()
+            && let Some(path) = self.url.strip_prefix(base.trim_end_matches('/'))
+        {
+            connection.url = format!("{}{path}", endpoint.url);
+        }
+        connection.descriptor["baseUrl"] = endpoint.url.as_str().into();
+        connection.key = endpoint.token.clone();
+        connection
+    }
+
     pub fn prepare_headers(
         &self,
         session: Option<&str>,

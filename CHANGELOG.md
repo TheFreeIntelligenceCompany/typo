@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web search with your own model:** once you sign in to Freepi with `/login`, models from any provider get `web_search` and `docs_lookup`. Only the query is sent to Freepi.
 - **A new install asks once how Typo should work:** `Ask me first` or `Run freely`. Existing installs keep their mode and are not asked.
 - **Starting Claude Code, Codex, OpenCode, Gemini or another ACP agent says in the question that it can edit files without asking you,** when your session asks before changes or has rules or hooks.
 - **You can set a spending limit per session,** in `/settings`, with `sessionSpendLimit` or `--spend-limit 5`. Typo pauses and asks when it is reached; `-p` and JSON runs stop with exit code 3. There is no limit unless you set one.

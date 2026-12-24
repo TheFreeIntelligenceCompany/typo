@@ -2443,6 +2443,7 @@ fn command(
             crate::freepi::private::clear_proof();
             crate::freepi::recap::shutdown(false);
             auth::login(agent, args, arg, sink)?;
+            agent.sync_provider_tools()?;
             agent.update_footer_providers()?;
         }
         #[cfg(any(unix, windows))]
@@ -2457,6 +2458,7 @@ fn command(
             crate::media_file::clear_pastes();
             crate::media::clear();
             auth::logout(agent)?;
+            agent.sync_provider_tools()?;
             agent.update_footer_providers()?;
         }
         "/model" => select_model(agent, args, fullscreen, arg, sink)?,

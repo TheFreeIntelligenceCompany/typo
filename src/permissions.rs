@@ -2131,6 +2131,9 @@ fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
         }
         return format!("Allow {tool_name} to run this command?");
     }
+    if let Some(label) = crate::freepi::tools::label(tool_name) {
+        return format!("Allow {label}?");
+    }
     match arguments["path"].as_str().or_else(|| arguments["file_path"].as_str()) {
         Some(path) => format!("Allow {tool_name} to {}?", visible_controls(path)),
         None => format!("Allow {tool_name}?"),

@@ -2022,7 +2022,7 @@ fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
     Some((question, lines))
 }
 
-/// `Create a.txt? (12 lines)` or `Replace a.txt? (12 lines, now 40)`: the lines it has,
+/// `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`: the lines it has,
 /// then the lines it will have. `None` when the file cannot be read.
 fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
     let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
@@ -2039,7 +2039,7 @@ fn write_question(cwd: &Path, arguments: &Value) -> Option<String> {
         Ok(meta) if meta.is_file() && meta.len() <= 10 << 20 => {
             let old = std::fs::read(&target).ok()?;
             let old = String::from_utf8_lossy(&old).lines().count();
-            Some(format!("Replace {shown}? ({}, now {new})", lines(old)))
+            Some(format!("Replace {shown}? ({old} → {})", lines(new)))
         }
         _ => None,
     }
@@ -2363,7 +2363,7 @@ mod tests {
         let args = json::object! {path:"nums.txt", content:"1\n2\n3\n"};
         assert_eq!(super::approval_question(&dir, "write", &args), "Create nums.txt? (3 lines)");
         std::fs::write(dir.join("nums.txt"), "a\n").unwrap();
-        assert_eq!(super::approval_question(&dir, "write", &args), "Replace nums.txt? (1 line, now 3)");
+        assert_eq!(super::approval_question(&dir, "write", &args), "Replace nums.txt? (1 → 3 lines)");
         // Not a file that can be read: today's words.
         let args = json::object! {path:".", content:"x"};
         assert_eq!(super::approval_question(&dir, "write", &args), "Allow write to .?");

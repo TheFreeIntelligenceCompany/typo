@@ -10,7 +10,7 @@
 - **A misspelt provider name puts the provider first,** above `Not in the list?`.
 - **A long question from an extension scrolls with PgUp and PgDn,** and says how much is out of sight.
 - **Every denied call says `· denied` on its header,** a denied write included, live and after `/resume`.
-- **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 lines, now 40)`.**
+- **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`.**
 - **The footer says `tools run without asking` where it fits.**
 - **`/undo` in a folder without Git answers once,** and the first file change you are asked about there says `Undo is off here`.
 - **An agent has one name everywhere:** the one given, as it was written, otherwise `Agent N`. A stopped agent's row ends `no answer`.

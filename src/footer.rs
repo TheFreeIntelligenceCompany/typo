@@ -1214,6 +1214,12 @@ mod tests {
         footer.render(width, &Markdown::with_styles(false), None)
     }
 
+    /// A real background command of one test adds a row to every footer drawn meanwhile.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn secret_shield_badge_is_limited_to_enabled_freepi_and_fits_narrow_footers() {
         struct RestoreShield(bool);
@@ -1245,6 +1251,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn text_from_outside_cannot_send_terminal_commands_through_the_footer() {
+        let _turn = one_at_a_time();
         let hostile = |name: &str| format!("{name}\x1b]0;pwned\x07\u{9d}0;c1\u{9c}\r\n\u{9b}2J");
         let mut footer = sample();
         footer.cwd = hostile("/tmp/dir").into();
@@ -1459,6 +1466,7 @@ mod tests {
 
     #[test]
     fn statuses_are_truncated_with_an_ellipsis() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         footer.session_name = None;
         let width = 20;
@@ -1511,6 +1519,7 @@ mod tests {
 
     #[test]
     fn render_padded_insets_both_edges_and_preserves_width() {
+        let _turn = one_at_a_time();
         let footer = sample();
         let theme = Markdown::with_styles(false);
         let unpadded = footer.render_padded(80, 0, &theme, None);
@@ -1551,6 +1560,7 @@ mod tests {
 
     #[test]
     fn custom_status_lines_are_shown_after_the_built_in_footer_and_clipped_to_the_width() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         let theme = Markdown::default();
         let base = footer.render(60, &theme, None).len();

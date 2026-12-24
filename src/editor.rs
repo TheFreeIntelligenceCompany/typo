@@ -959,6 +959,11 @@ pub(crate) fn pin_notice(text: &str) {
     pinned.push(crate::width::normalize_terminal_text(text).into_owned());
 }
 
+/// The reply this warning was about is over.
+pub(crate) fn unpin_exit_notice() {
+    PINNED.lock().unwrap().retain(|line| !line.starts_with("Exiting"));
+}
+
 /// The screen now shows another conversation or another point in it.
 pub(crate) fn unpin_notices() {
     PINNED.lock().unwrap().clear();
@@ -1607,6 +1612,14 @@ impl Editor {
     /// Append a status line to the transcript, like upstream `showStatus`, so a
     /// repaint cannot erase it. Inline mode prints it, where terminal scrollback
     /// already keeps it above the next prompt.
+    /// Take back a notice that no longer holds. Inline output is already in the scrollback.
+    pub(crate) fn drop_status(&mut self, marker: &str) {
+        if let Some(viewport) = &mut self.viewport {
+            viewport.drop_status(marker);
+            self.viewport_pending = true;
+        }
+    }
+
     pub(crate) fn show_status(&mut self, text: &str) {
         crate::interactive::tool_rows::interrupt();
         let Some(viewport) = &mut self.viewport else {

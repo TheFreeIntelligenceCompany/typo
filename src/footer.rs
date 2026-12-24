@@ -647,10 +647,10 @@ impl Footer {
             .as_ref()
             .is_some_and(|m| m.provider == crate::timp::ID);
         if is_timp {
-            if totals.cost < 0.01 {
+            if totals.cost < 0.01 && !(totals.cost > 0.0 && totals.cost < 0.001) {
                 stats.push(format!("Cost: ${:.4} USDC", totals.cost));
             } else {
-                stats.push(format!("Cost: ${:.3} USDC", totals.cost));
+                stats.push(format!("Cost: {} USDC", crate::usage::money(totals.cost)));
             }
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
@@ -735,18 +735,19 @@ impl Footer {
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         let label_width = crate::width::visible_width(label);
         let mut model_width = label_width + crate::width::visible_width(&thinking);
-        if self.planning
-            && self.unprompted
-            && unprompted + "planning ".len() + 2 + model_width > width
+        let planning = if self.planning { "planning ".len() } else { 0 };
+        if self.unprompted
+            && unprompted + planning + 2 + model_width > width
         {
-            // Both words for what Typo may do outrank the level.
+            // What Typo may do outranks the level.
             thinking.clear();
             model_width = label_width;
         }
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
-            let mode = mode.unwrap_or_default();
+            // Without room for both, that Typo runs without asking matters more than the plan.
+            let mode = mode.filter(|_| !self.unprompted || unprompted + planning + 2 + model_width <= width).unwrap_or_default();
             let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
             let bare = context.trim_end_matches(auto);
@@ -1479,6 +1480,17 @@ mod tests {
         footer.model.as_mut().unwrap().id = "anthropic/claude-sonnet-4.5".into();
         let line = &plain(&footer, 58)[1];
         assert!(line.contains("runs without asking") && line.contains("claude-sonnet-4.5"), "{line}");
+        // The thinking level goes before the warning does.
+        footer.model.as_mut().unwrap().id = "kimi-k2.6".into();
+        let model = footer.model.as_mut().unwrap();
+        (model.reasoning, model.thinking) = (true, Some("medium".into()));
+        let line = &plain(&footer, 40)[1];
+        assert!(line.contains("runs without asking") && line.contains("kimi-k2.6"), "{line}");
+        footer.planning = true;
+        for width in [40, 44, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.contains("runs without asking") && line.contains("kimi-k2.6"), "{width}: {line}");
+        }
     }
 
     #[test]

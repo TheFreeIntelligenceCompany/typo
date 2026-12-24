@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Closing Typo, or leaving a conversation with `/new` or `/resume`, keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
+- While planning, writing through a link named like a plan asks first.
+- An agent file's `tools:` list now also limits which tools the model is told about.
+- Adding a second server on the same host no longer takes over the first one's name. In provider setup, Esc after a declined address goes back to that address, and Esc in the options goes back to the list they were opened from.
+- `runs without asking` stays in the footer at 40 columns, and the warning after `/quit` goes away when the reply ends.
+- "Connect a provider to send your message" goes away once a provider is connected.
+- `/model` with no match says how to add a model by its ID, and where the prices are shortened the title still says they are in/out.
+- A provider added before its models load reads "Added acme. To load its models, type /provider and choose acme."
+- `/help` says how to see the rest of it, and tells `/agent`, `/agents`, `/tasks` and `/panel` apart.
+- `/resume` search counts only text that is really there (a session's own name may skip letters), and a `/plan` session is listed by what you typed.
+- The trust question leaves out skills when `--no-skills` switches them off.
+- After a resume the model is told which background commands closing Typo stopped.
+- The "How should Typo work?" question says what Esc does in one place.
+- A cost under $0.001 shows as `<$0.001`; `/cost` and `/usage` start with the cost, also when it is nothing.
+- "Allow all file changes until you exit" covers both writing and editing files.
+- Agent counts keep finished, stopped and failed apart, in the panel and in the closing message.
+- Session Info no longer adds up a message total, and says when the assistant count includes tool steps.
+- The key form for a known provider says "Typo checks the key before saving it. If nothing answers, it is saved unchecked."
+- A provider added without a key reads "added, no key saved".
 - **Each permission mode has one name,** also in editors: Run freely, Ask when risky, Ask me first and Look only, with the typed value beside it where you type or edit it. The footer says `runs without asking` at every width, or the mode's name.
 - **Key hints use the same words everywhere:** Enter says choose, open, next, save or the action; Esc says back, cancel, close or deny; the order is arrows, Enter, other keys, Esc. Panel key letters are capitals.
 - **The current item is marked with a check mark** in the Permissions list of `/panel` too.

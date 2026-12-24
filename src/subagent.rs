@@ -227,17 +227,27 @@ fn fit_parent_scope(child: &str, allowed: &mut Vec<String>, parent: &str, tools:
     !crate::freepi::subagent_would_leak(parent, child, None, None)
 }
 
-fn finished_notice(done: usize, failed: usize) -> Option<String> {
-    let failed = if failed > 0 {
-        format!(" ({failed} failed)")
-    } else {
-        String::new()
+/// `done` finished their task; a stopped or failed agent is counted on its own.
+fn finished_notice(done: usize, stopped: usize, failed: usize) -> Option<String> {
+    let total = done + stopped + failed;
+    let counts = match (done, stopped, failed) {
+        // The user stopped them all; there is nothing to announce.
+        (0, _, 0) => return None,
+        (1, 0, 0) => "Agent finished".to_owned(),
+        (_, 0, 0) => format!("All {done} agents finished"),
+        _ => [(done, "finished"), (stopped, "stopped"), (failed, "failed")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .enumerate()
+            .map(|(i, (n, word))| match i {
+                0 => format!("{n} agent{} {word}", if n == 1 { "" } else { "s" }),
+                _ => format!("{n} {word}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
     };
-    match done {
-        0 => None,
-        1 => Some(format!("Agent finished{failed} · /panel to read its work")),
-        _ => Some(format!("All {done} agents finished{failed} · /panel to read their work")),
-    }
+    let their = if total == 1 { "its" } else { "their" };
+    Some(format!("{counts} · /panel to read {their} work"))
 }
 
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
@@ -873,6 +883,8 @@ pub struct SubagentManager {
     search_tools: Mutex<Vec<&'static str>>,
     /// What each agent spent that a saved tool result already counts.
     billed: Mutex<HashMap<String, SubagentUsage>>,
+    /// Finished agents whose result the conversation already has.
+    told: Mutex<std::collections::HashSet<String>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -952,6 +964,7 @@ impl SubagentManager {
             role_limits: Mutex::default(),
             search_tools: Mutex::default(),
             billed: Mutex::default(),
+            told: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -1044,6 +1057,7 @@ impl SubagentManager {
             role_limits: Mutex::default(),
             search_tools: Mutex::default(),
             billed: Mutex::default(),
+            told: Mutex::default(),
             parent_scope: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
@@ -1690,15 +1704,17 @@ impl SubagentManager {
             return None;
         }
         let mut reported = self.reported_finished.lock().unwrap();
-        let (mut done, mut failed) = (0, 0);
+        let (mut done, mut stopped, mut failed) = (0, 0, 0);
         for record in background() {
-            // The user stopped an aborted agent; there is nothing to announce.
-            if reported.insert(record.id.clone()) && record.status != SubagentStatus::Aborted {
-                done += 1;
-                failed += usize::from(record.status == SubagentStatus::Failed);
+            if reported.insert(record.id.clone()) {
+                match record.status {
+                    SubagentStatus::Aborted => stopped += 1,
+                    SubagentStatus::Failed => failed += 1,
+                    _ => done += 1,
+                }
             }
         }
-        finished_notice(done, failed)
+        finished_notice(done, stopped, failed)
     }
 
     pub fn note_stopped_for_session_reset(&self) {
@@ -2018,10 +2034,15 @@ impl SubagentManager {
         };
         // ponytail: "same group" is "ran beside a cut-off one"; give records a group id if that ever misleads.
         let group_start = records.iter().filter(|r| !r.background && cut(r)).map(|r| r.started_at).min();
+        // A background agent's result is lost too, unless the conversation already has it.
+        let told = self.told.lock().unwrap();
         let finished = |r: &SubagentRecord| {
-            !r.background
-                && r.status == SubagentStatus::Completed
-                && group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+            r.status.is_terminal()
+                && if r.background {
+                    !told.contains(&r.id)
+                } else {
+                    group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+                }
         };
         let mut stopped = Value::new_array();
         for record in records.iter().filter(|r| cut(r) || finished(r)) {
@@ -2051,6 +2072,7 @@ impl SubagentManager {
                     self.next_id.fetch_max(number + 1, Ordering::Relaxed);
                 }
                 self.billed.lock().unwrap().insert(record.id.clone(), record.usage.clone());
+                self.told.lock().unwrap().insert(record.id.clone());
                 let mut records = self.records.lock().unwrap();
                 records.retain(|r| r.id != record.id);
                 records.push(record);
@@ -2104,8 +2126,11 @@ impl SubagentManager {
         let records_json = {
             let records = self.records.lock().unwrap();
             let mut arr = Value::new_array();
+            let told = self.told.lock().unwrap();
             for r in records.iter() {
-                let _ = arr.push(record_json(r));
+                let mut item = record_json(r);
+                item["told"] = told.contains(&r.id).into();
+                let _ = arr.push(item);
             }
             arr
         };
@@ -2198,6 +2223,9 @@ impl SubagentManager {
             let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
+            }
+            if item["told"] == true {
+                self.told.lock().unwrap().insert(rec.id.clone());
             }
             // Spent before this session was opened again.
             self.billed.lock().unwrap().insert(rec.id.clone(), rec.usage.clone());
@@ -2656,6 +2684,9 @@ impl SubagentManager {
                 && !rec.handle.eq_ignore_ascii_case(t)
             {
                 continue;
+            }
+            if rec.status.is_terminal() {
+                self.told.lock().unwrap().insert(rec.id.clone());
             }
             let mut item = rec.progress_details(None);
             if let Some(out) = &rec.final_output {
@@ -3511,6 +3542,7 @@ impl SubagentManager {
             return refuse("it is already being continued.");
         };
         self.reported_finished.lock().unwrap().remove(&id);
+        self.told.lock().unwrap().remove(&id);
         self.emit_hook(object! {"type": "subagent_update", "subagent": details});
         self.run_in_background(spec, running_child, |_| {})?;
         Ok(Some(id))
@@ -3872,7 +3904,7 @@ impl SubagentManager {
             asking.store(false, Ordering::Relaxed);
             self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
             if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
-                always.lock().unwrap().insert(tool.to_owned());
+                always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
             choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
         };
@@ -4987,19 +5019,24 @@ mod tests {
         use super::*;
         let open = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-stop".into(), None).unwrap();
         let before = open();
-        for (id, status) in [("sa-1", "completed"), ("sa-2", "running")] {
+        for (id, status) in [("sa-1", "completed"), ("sa-2", "running"), ("sa-3", "failed")] {
             let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
             before.records.lock().unwrap().push(record);
         }
+        // The conversation has the first one's answer; nobody has heard of the failed one.
+        before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::default()).unwrap();
         let entry = before.stopped_at_close(None).expect("one agent was running");
         before.records.lock().unwrap().clear();
         let after = open();
         after.restore_stopped([&entry].into_iter());
         let records = after.records.lock().unwrap();
-        assert_eq!(records.len(), 1);
+        assert_eq!(records.len(), 2);
+        assert_eq!((records[1].id.as_str(), records[1].status), ("sa-3", SubagentStatus::Failed));
         assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
         assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
-        assert_eq!(after.next_id.load(Ordering::Relaxed), 3);
+        assert_eq!(after.next_id.load(Ordering::Relaxed), 4);
+        drop(records);
+        assert!(after.stopped_at_close(None).is_none(), "saved a second time");
         assert!(before.stopped_at_close(None).is_none());
     }
 
@@ -5198,14 +5235,19 @@ mod tests {
 
     #[test]
     fn finished_background_agents_are_announced_in_plain_words() {
-        assert_eq!(super::finished_notice(0, 0), None);
+        assert_eq!(super::finished_notice(0, 0, 0), None);
+        assert_eq!(super::finished_notice(0, 2, 0), None);
         assert_eq!(
-            super::finished_notice(4, 0).unwrap(),
+            super::finished_notice(2, 1, 0).unwrap(),
+            "2 agents finished, 1 stopped · /panel to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(4, 0, 0).unwrap(),
             "All 4 agents finished · /panel to read their work"
         );
         assert_eq!(
-            super::finished_notice(1, 1).unwrap(),
-            "Agent finished (1 failed) · /panel to read its work"
+            super::finished_notice(0, 0, 1).unwrap(),
+            "1 agent failed · /panel to read its work"
         );
     }
 

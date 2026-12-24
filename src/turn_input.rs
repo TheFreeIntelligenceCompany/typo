@@ -560,7 +560,7 @@ impl LiveTurn {
     /// `Agent`, so they can answer at the moment they are submitted.
     fn local(&self, text: &str) -> bool {
         if text == "/session" || text == "/status" || text == "/usage" {
-            self.write_session_info();
+            self.write_session_info(text == "/usage");
             true
         } else if text == "/name" || text.starts_with("/name ") {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
@@ -587,7 +587,7 @@ impl LiveTurn {
             false
         }
     }
-    fn write_session_info(&self) {
+    fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
         let session = active.journal.writer.lock().unwrap();
         let file = session.path.to_string_lossy();
@@ -609,6 +609,7 @@ impl LiveTurn {
             report: &report,
             cost: stats["cost"].as_f64().unwrap_or(0.),
             selected: selected.as_deref(),
+            cost_first,
         });
         drop(session);
         drop(active);
@@ -867,6 +868,7 @@ pub(crate) fn run(
     sink.hide_thinking = agent.settings.hide_thinking;
     sink.hide_thinking_live = None;
     agent.finish_rpc_run();
+    crate::editor::unpin_exit_notice();
     editor.set_turn(None);
     hooks.finish();
     // A turn that failed before it started never reports `agent_end`.
@@ -1091,11 +1093,12 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
                         crate::background_shells::manager().running_count(),
                     );
-                    if let Some(work) = work.filter(|_| !asked) {
+                    if work.is_some() && !asked {
                         asked_to_leave = true;
-                        crate::editor::pin_notice(&format!(
-                            "Exiting now stops {work}. Enter /quit again to exit, or keep working."
-                        ));
+                        // No count: it would be wrong as soon as one of them finishes.
+                        crate::editor::pin_notice(
+                            "Exiting now stops the agents and commands still running. Enter /quit again to exit, or keep working.",
+                        );
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;

@@ -407,7 +407,7 @@ req = json.loads(json.loads(next(l for l in cfg.splitlines() if l.startswith("da
 if req["messages"][-1]["role"] == "tool":
     tools = [m for m in req["messages"] if m["role"] == "tool"]
     assert any("hello-file" in m["content"] for m in tools), tools
-    assert any("read-only" in m["content"] for m in tools), tools
+    assert any("Look only is on" in m["content"] for m in tools), tools
     msg = {"content": "readonly verified"}
     reason = "stop"
 else:

@@ -67,6 +67,9 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Address \xc2\xb7 Gate")
         send(f"\x15http://127.0.0.1:{new.server_port}/v1\r")
         expect(b"Send your Gate custom headers to")
+        # No goes back to the address, still filled in, and from there to the options.
+        send("\x1b")
+        expect(b"Address \xc2\xb7 Gate")
         send("\x1b")
         expect(b"Provider options")
         assert json.loads(models.read_text())["providers"]["gate"]["baseUrl"] == before

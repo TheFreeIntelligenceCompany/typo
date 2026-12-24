@@ -126,7 +126,7 @@ pub(super) fn read_checked_key(
 ) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
     let mut subtitle = if endpoint.is_some() {
-        "Typo tries the key first, and saves it if nothing answers."
+        "Typo checks the key before saving it.\nIf nothing answers, it is saved unchecked."
     } else {
         "Paste your key."
     }
@@ -1288,7 +1288,6 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     _ if environment.contains(&id) => "key from your environment".into(),
                     _ if unchecked => "key saved, not checked".into(),
                     _ if auth[id].is_object() => "connected".into(),
-                    _ if keyless => "added, needs no key".into(),
                     _ => "added, no key saved".into(),
                 }
             },

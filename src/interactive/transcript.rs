@@ -747,7 +747,7 @@ pub(crate) fn render_subagent_card(
     let mut label = who;
     if is_group && !role.is_empty() {
         // A group's role is its count, said as the panel says it.
-        label = format!("{label} · {}", role.replace(" completed", " done"));
+        label = format!("{label} · {}", role.replace(" completed", " finished"));
     }
     if let Some(harness) = harness {
         label = format!("{label} [{harness}]");
@@ -1339,7 +1339,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 }
                 let mut status_parts = Vec::new();
                 if completed > 0 {
-                    status_parts.push(format!("{completed} done"));
+                    status_parts.push(format!("{completed} finished"));
                 }
                 if running > 0 {
                     status_parts.push(format!("{running} working"));
@@ -4237,7 +4237,7 @@ mod renderer_text_tests {
             100,
         )
         .expect("wait_subagent result");
-        assert!(rendered.contains("2 done"), "{rendered:?}");
+        assert!(rendered.contains("2 finished"), "{rendered:?}");
         assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
         assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");

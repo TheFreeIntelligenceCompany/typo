@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Add a provider")
         send(f"127.0.0.1:{port}\r")
         expect(b"That is a web page")
-        assert b"Typo tries the key first" not in output, "asked for a key before trying the address"
+        assert b"Typo checks the key" not in output, "asked for a key before trying the address"
         send("\x1b")
         expect(b"Add a provider")
         send("\x1b")
@@ -103,6 +103,9 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Address \xc2\xb7 Vault")
         send(f"\x15http://127.0.0.1:{port}/v1\r")
         expect(b"Send your Vault key to")
+        # No goes back to the address, still filled in, and from there to the options.
+        send("\x1b")
+        expect(b"Address \xc2\xb7 Vault")
         send("\x1b")
         expect(b"Provider options")
         assert json.loads(models.read_text())["providers"]["vault"]["baseUrl"].startswith("https:")

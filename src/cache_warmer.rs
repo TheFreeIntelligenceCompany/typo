@@ -464,10 +464,11 @@ pub(crate) fn entry_text(entry: &Value) -> Option<String> {
         .as_str()
         .map(|s| format!(" ({})", crate::interactive::printable(s)))
         .unwrap_or_default();
-    let mut cost = format!(
-        "{:.6}",
-        entry["usage"]["cost"]["total"].as_f64().unwrap_or(0.)
-    );
+    let total = entry["usage"]["cost"]["total"].as_f64().unwrap_or(0.);
+    if total > 0. && total < 0.001 {
+        return Some(format!("Cache warmed{note}: {}", crate::usage::money(total)));
+    }
+    let mut cost = format!("{total:.6}");
     while cost.ends_with('0')
         && cost
             .split_once('.')

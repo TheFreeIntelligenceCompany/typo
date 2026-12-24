@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as folder:
         pending.clear()
         send("\x03")
         expect(b"\x1b[7m \x1b[0m")
-        assert b"Typo tries the key first" not in pending
+        assert b"Typo checks the key" not in pending
         assert list(json.loads((root / "models.json").read_text())["providers"]) == ["local-9"]
 
         # Esc on "Remove Groq?" stays on Groq; removing it is said on the list.

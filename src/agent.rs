@@ -1909,32 +1909,55 @@ impl Agent {
             }
         };
         self.active_agent = next.clone();
-        self.apply_active_agent_prompt();
+        // First, so the prompt lists the tools it adds.
         self.sync_read_only_tools()?;
+        self.apply_active_agent_prompt();
         Ok(next)
     }
 
-    fn apply_active_agent_prompt(&mut self) {
-        let base = self.prompt_resources.system.as_str();
-        let next_system = if let Some(mode) = &self.active_agent {
-            if mode.instructions.trim().is_empty() {
-                base.to_owned()
-            } else if mode.replace_system_prompt {
-                format!(
-                    "{}\n\nCurrent working directory: {}",
-                    mode.instructions.trim(),
-                    self.settings.shell.cwd.display()
-                )
-            } else {
-                format!(
-                    "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
-                    mode.name,
-                    mode.instructions.trim()
-                )
-            }
-        } else {
-            base.to_owned()
+    /// The system prompt, listing only the tools the active agent may use: a model told about
+    /// others writes calls to them as text.
+    fn base_prompt(&self) -> std::borrow::Cow<'_, str> {
+        let system = self.prompt_resources.system.as_str();
+        let old = &self.prompt_resources.system_message["sections"];
+        let Some(allowed) = self.active_agent.as_ref().and_then(|m| m.tools.as_deref()).filter(|_| old.has_key("tools")) else {
+            return system.into();
         };
+        let definitions = hosted_skills::scoped_tools(&self.definitions, Some(allowed));
+        let names: Vec<_> = definitions.members().filter_map(|d| d["function"]["name"].as_str()).collect();
+        let mut new = old.clone();
+        system_prompt::tool_sections(&mut new, &names, &self.extensions.prompt);
+        let mut prompt = system.to_owned();
+        for part in ["tools", "rules"] {
+            if let (Some(old), Some(new)) = (old[part].as_str(), new[part].as_str()) {
+                prompt = prompt.replacen(old, new, 1);
+            }
+        }
+        prompt.into()
+    }
+
+    /// The system prompt with the active agent's instructions and tools.
+    fn active_prompt(&self) -> String {
+        let base = self.base_prompt();
+        match &self.active_agent {
+            Some(mode) if mode.instructions.trim().is_empty() => base.into_owned(),
+            Some(mode) if mode.replace_system_prompt => format!(
+                "{}\n\nCurrent working directory: {}",
+                mode.instructions.trim(),
+                self.settings.shell.cwd.display()
+            ),
+            // On the base prompt, so `<active_agent>` is never there twice.
+            Some(mode) => format!(
+                "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
+                mode.name,
+                mode.instructions.trim()
+            ),
+            None => base.into_owned(),
+        }
+    }
+
+    fn apply_active_agent_prompt(&mut self) {
+        let next_system = self.active_prompt();
         self.estimate.replace_system(
             self.messages[0]["content"].as_str().unwrap_or_default(),
             &self.definitions,
@@ -2423,6 +2446,16 @@ impl Agent {
         reason: &str,
         sink: &Events,
     ) -> Result<(), Error> {
+        // The conversation being left keeps what its agents did and it has not read yet. Reopening
+        // the same file has already read it, so nothing may be added there.
+        let reopened = next.session.as_ref().map(|s| &s.path) == self.session.as_ref().map(|s| &s.path);
+        if !reopened
+            && let Some(entry) = self.subagents.stopped_at_close(None)
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_entry(entry)
+        {
+            eprintln!("Could not save which agents were stopped: {error}");
+        }
         // Cancel and reap any background subagents belonging to the outgoing session
         // so /new, /clear, /resume, /fork, /clone, /import never leave invisible runaway workers.
         self.subagents.abort_all();
@@ -7131,7 +7164,12 @@ impl Agent {
             return Ok(Some(error.to_string()));
         }
         // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
-        let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
+        // A link named like a plan can lead to any file.
+        let through_link = || matches!(tool_name, "edit" | "write")
+            && arguments["path"].as_str().is_some_and(|path| {
+                tools::resolve_path(&self.settings.shell.cwd, path).is_ok_and(|path| path.is_symlink())
+            });
+        let build_step = (self.interactive_prompt_available && (crate::builtin_files::starts_build(tool_name, arguments) || through_link()))
             .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
             .flatten()
             // One yes covers the rest of that build.
@@ -7219,9 +7257,7 @@ impl Agent {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
-                self.permissions
-                    .session_allowed_tools
-                    .insert(tool_name.to_owned());
+                self.permissions.allow_for_session(tool_name);
                 Ok(None)
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal
@@ -7662,6 +7698,18 @@ impl Agent {
             && let Err(error) = session.append_entry(entry)
         {
             eprintln!("Could not save which agents were stopped: {error}");
+        }
+        let running: Vec<Value> = crate::background_shells::manager()
+            .list()
+            .into_iter()
+            .filter(|shell| shell.status.is_running())
+            .map(|shell| shell.command.into())
+            .collect();
+        if !running.is_empty()
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_custom(crate::session::STOPPED_COMMANDS_ENTRY, Value::Array(running))
+        {
+            eprintln!("Could not save which commands were stopped: {error}");
         }
     }
 
@@ -10775,26 +10823,11 @@ impl Agent {
                     .unwrap_or((base_messages, base_definitions));
                 let agent_override_messages = if !self.freehand.enabled
                     && let Some(mode) = &self.active_agent
-                    && !mode.instructions.trim().is_empty()
+                    && (mode.tools.is_some() || !mode.instructions.trim().is_empty())
                 {
                     let mut m = messages.clone();
-                    let next_sys = if mode.replace_system_prompt {
-                        format!(
-                            "{}\n\nCurrent working directory: {}",
-                            mode.instructions.trim(),
-                            self.settings.shell.cwd.display()
-                        )
-                    } else {
-                        // Build from the immutable base system prompt so `<active_agent>` is never duplicated.
-                        let base_sys = self.prompt_resources.system.as_str();
-                        format!(
-                            "{base_sys}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
-                            mode.name,
-                            mode.instructions.trim()
-                        )
-                    };
                     if m.is_array() && !m.is_empty() && m[0]["role"].as_str() == Some("system") {
-                        m[0]["content"] = next_sys.into();
+                        m[0]["content"] = self.active_prompt().into();
                     }
                     Some(m)
                 } else {
@@ -11644,6 +11677,10 @@ mod tool_guard_tests {
         allow_only(&mut plain, &["read", "grep", "ls"]);
         plain.sync_read_only_tools().unwrap();
         assert_eq!(has(&plain), ["grep", "ls"]);
+        // The prompt names those tools only.
+        let prompt = plain.base_prompt().into_owned();
+        assert!(prompt.contains("\n- read: ") && prompt.contains("\n- grep: "), "{prompt}");
+        assert!(!prompt.contains("\n- bash: ") && !prompt.contains("\n- write: "), "{prompt}");
         plain.active_agent = None;
         plain.sync_read_only_tools().unwrap();
         assert!(has(&plain).is_empty());

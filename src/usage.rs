@@ -172,5 +172,22 @@ mod tests {
 
 /// A cost as every screen shows it.
 pub(crate) fn money(cost: f64) -> String {
-    format!("${cost:.3}")
+    if cost > 0.0 && cost < 0.001 {
+        "<$0.001".to_owned()
+    } else {
+        format!("${cost:.3}")
+    }
+}
+
+#[cfg(test)]
+mod money_tests {
+    #[test]
+    fn a_tiny_amount_is_not_shown_as_nothing() {
+        use super::money;
+        assert_eq!(money(0.0), "$0.000");
+        assert_eq!(money(0.0004), "<$0.001");
+        assert_eq!(money(0.0009), "<$0.001");
+        assert_eq!(money(0.001), "$0.001");
+        assert_eq!(money(1.25), "$1.250");
+    }
 }

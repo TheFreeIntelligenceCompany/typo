@@ -1848,7 +1848,7 @@ impl PermissionPolicy {
         if self.mode == PermissionMode::ReadOnly && !is_read_only_tool(tool_name) {
             return PolicyVerdict::Deny {
                 reason: format!(
-                    "Tool `{tool_name}` is blocked in `read-only` permission mode. Do not retry it; tell the user that this step needs a less restrictive permission mode."
+                    "Look only is on, so `{tool_name}` is blocked. Do not retry it; tell the user that this step needs another permission mode."
                 ),
             };
         }
@@ -1896,6 +1896,18 @@ impl PermissionPolicy {
             },
             PermissionMode::Unrestricted | PermissionMode::ReadOnly => unreachable!(),
         }
+    }
+
+    /// "Allow all" for this session: one answer covers both ways of changing a file.
+    pub(crate) fn allow_for_session(&mut self, tool: &str) {
+        for name in one_grant(tool) {
+            self.session_allowed_tools.insert(name);
+        }
+    }
+
+    /// Take an "Allow all" back. False when it was not given.
+    pub(crate) fn forget_for_session(&mut self, tool: &str) -> bool {
+        one_grant(tool).iter().fold(false, |known, name| self.session_allowed_tools.remove(name) | known)
     }
 
     /// The session approvals by name, and how to take one back.
@@ -2015,11 +2027,7 @@ pub fn evaluate_classifier_answers(response: &Value, threshold: f64) -> Classifi
         }
     } else {
         ClassifierVerdict::EscalateToAsk {
-            reason: format!(
-                "System-1 classifier flagged call for review (p(safe)={:.0}% < {:.0}% or risk={category})",
-                prob * 100.0,
-                threshold * 100.0
-            ),
+            reason: "Typo is not sure this is safe, so it is asking.".into(),
         }
     }
 }
@@ -2509,11 +2517,18 @@ fn approval(
     }
 }
 
+/// The tools that one "Allow all" answer covers.
+pub(crate) fn one_grant(tool: &str) -> Vec<String> {
+    match tool {
+        "edit" | "write" => vec!["edit".to_owned(), "write".to_owned()],
+        other => vec![other.to_owned()],
+    }
+}
+
 /// What the second choice really covers: every call of that tool, not this one file or command.
 fn session_choice(agent: bool, tool: &str) -> String {
     let what = match tool {
-        "edit" => "all file edits".to_owned(),
-        "write" => "all file writes".to_owned(),
+        "edit" | "write" => "all file changes".to_owned(),
         "bash" | "powershell" => format!("all {tool} commands"),
         "background_shell" => "all background commands".to_owned(),
         "subagent" => "starting any agent".to_owned(),
@@ -2589,7 +2604,30 @@ mod tests {
         assert!(policy.format_summary().contains("Allowed until you exit: edit."));
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
         assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now Look only (read-only)."));
-        assert_eq!(super::session_choice(false, "edit"), "Allow all file edits until you exit");
+        assert_eq!(super::session_choice(false, "edit"), "Allow all file changes until you exit");
+        assert_eq!(super::session_choice(false, "write"), "Allow all file changes until you exit");
+    }
+
+    #[test]
+    fn allowing_file_changes_covers_write_and_edit_and_nothing_else() {
+        use super::{PermissionMode, PermissionPolicy, PolicyVerdict};
+        let mut policy = PermissionPolicy {
+            mode: PermissionMode::Ask,
+            deny: vec![super::PermissionRule { tool: "edit".into(), path: Some("locked.txt".into()), command: None, reason: None }],
+            ..Default::default()
+        };
+        policy.allow_for_session("write");
+        let store = std::env::temp_dir().join("typo-one-grant");
+        let keys = store.join("auth.json").to_string_lossy().into_owned();
+        let verdict = |tool: &str, args: json::JsonValue| policy.evaluate_static_in(tool, &args, Some(&store));
+        for tool in ["write", "edit"] {
+            assert!(matches!(verdict(tool, json::object! {path:"a.txt"}), PolicyVerdict::Allow { .. }), "{tool}");
+            assert!(matches!(verdict(tool, json::object! {path:keys.as_str()}), PolicyVerdict::Deny { .. }), "{tool}");
+        }
+        assert!(matches!(verdict("edit", json::object! {path:"locked.txt"}), PolicyVerdict::Deny { .. }));
+        assert!(matches!(verdict("bash", json::object! {command:"touch a.txt"}), PolicyVerdict::Ask { .. }));
+        assert!(policy.forget_for_session("edit"));
+        assert!(policy.session_allowed_tools.is_empty());
     }
 
     #[test]

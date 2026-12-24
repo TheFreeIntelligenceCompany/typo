@@ -89,8 +89,9 @@ pub(super) fn list(cwd: &Path, prefix: &str, cancel: &AtomicBool) -> Vec<Value> 
     let mut rows = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // `.git` is only offered to someone typing it.
-        if name == ".git" && !needle.starts_with(".g") {
+        // `.git` is only offered to someone typing it. A name with control characters would
+        // run them as terminal commands once inserted.
+        if name.chars().any(char::is_control) || name == ".git" && !needle.starts_with(".g") {
             continue;
         }
         if name.to_lowercase().starts_with(&needle) {
@@ -141,6 +142,7 @@ fn attachments(cwd: &Path, raw: &str, quoted: bool, cancel: &AtomicBool) -> Vec<
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git"
+                || name.chars().any(char::is_control)
                 || Rule::ignores_iter(&path, inherited.iter().flat_map(|scope| scope.iter()))
             {
                 continue;

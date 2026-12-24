@@ -911,11 +911,21 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let writer = local_writer(dir, name)?;
-    let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
-    let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
-    let path = json_write_path(dir, name)?;
-    update_json_with_indent_locked(&lock, &path, name, read, update)
+    let save = || -> Result<Value, Error> {
+        let writer = local_writer(dir, name)?;
+        let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
+        let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
+        let path = json_write_path(dir, name)?;
+        update_json_with_indent_locked(&lock, &path, name, read, update)
+    };
+    save().map_err(|error| match error.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::PermissionDenied => format!(
+            "Could not save {}: permission denied. Check that you can write to that file and its folder.",
+            dir.join(name).display()
+        )
+        .into(),
+        _ => error,
+    })
 }
 
 /// Write a document while the caller already holds the matching `lock_json`

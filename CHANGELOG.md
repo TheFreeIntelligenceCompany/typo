@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`/model` with words no model holds opens the model list** with your words in the search. It used to switch to a look-alike model, which could be a paid one. `/provider` no longer runs a look-alike choice either.
+- **A file name with control characters is no longer offered by `@` or Tab,** and nothing in the message box can send commands to your terminal.
+- **`/resume`, `/new`, `/tree` and other commands that take no words say so** when you add some, instead of sending the line to the model.
+- **Sending a very long message is several times faster.**
+- **A provider name with no letters or numbers, such as `../..`, is refused.**
+- **In a very small window the approval box shows the command before anything else,** and only Deny works when there is no room for it.
+- **Narrowing the window in `--tui-mode regular` no longer leaves copies of the message box** when the box is away from the top of the screen.
+- **Failed saves say which file and what to do,** and so does a session that another Typo changed.
 - **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
 - **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
 - **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.

@@ -12,6 +12,7 @@
 - **A misspelt name in `--tools` or `--exclude-tools` gets a warning.**
 - **With piped input, `--session` naming another folder's session fails and says to use `--fork`.** It no longer reads your input as the answer to its question.
 - **Clearer errors:** file errors on sessions name the path, a deleted current folder is said to be gone, `--model=x` says to write `--model x`, and a key of only spaces is not `ready`. A failed save of a secret leaves no temporary file.
+- **Run many more subagents.** `maxSubagents` and `maxSubagentsTotal` in `settings.json` raise the limits of 6 at once and 24 in all. Subagents told to slow down by the provider now wait their turn, up to 8 tries, instead of failing together.
 - **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
 - **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
 - **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.

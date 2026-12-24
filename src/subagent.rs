@@ -37,6 +37,24 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
 pub const DEFAULT_MAX_CONCURRENT: usize = 6;
 pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
+/// The highest value the two settings above accept.
+pub const MOST_AGENTS: usize = 2000;
+
+/// Each running agent holds about four files open, and macOS allows a program only 256 by
+/// default. A failure is harmless: starting an agent then reports the system's own error.
+#[cfg(unix)]
+fn allow_many_open_files() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut limit = getrlimit(Resource::Nofile);
+        let wanted = limit.maximum.unwrap_or(10_240).min(10_240);
+        if limit.current.is_some_and(|now| now < wanted) {
+            limit.current = Some(wanted);
+            let _ = setrlimit(Resource::Nofile, limit);
+        }
+    });
+}
 /// Long enough to write code and run its tests; the person can stop an agent at any time.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 
@@ -2833,7 +2851,7 @@ impl SubagentManager {
         )));
         if !reserved_central {
             return Err(format!(
-                "Subagent tree limit reached ({} total subagents). Refusing to spawn more.",
+                "Subagent tree limit reached ({} total subagents). Refusing to spawn more. The user can raise maxSubagentsTotal in settings.json.",
                 self.config.max_total_in_tree
             )
             .into());
@@ -2843,7 +2861,7 @@ impl SubagentManager {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return Err(format!(
-                "Maximum concurrent subagents ({}) already running. Wait for one to finish first.",
+                "Maximum concurrent subagents ({}) already running. Wait for one to finish first. The user can raise maxSubagents in settings.json.",
                 self.config.max_concurrent
             )
             .into());
@@ -3963,6 +3981,7 @@ impl SubagentManager {
             )
         };
 
+        allow_many_open_files();
         let exe = self.typo_exe()?;
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&spec.cwd)

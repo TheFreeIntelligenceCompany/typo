@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // ponytail: a notice printed between this check and the rewrite can lose one row until the
 // next redraw; one writer for the whole transcript would remove that.
 static INTERRUPTIONS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn interruptions() -> usize {
+    INTERRUPTIONS.load(Ordering::Relaxed)
+}
 pub(crate) fn interrupt() {
     INTERRUPTIONS.fetch_add(1, Ordering::Relaxed);
 }

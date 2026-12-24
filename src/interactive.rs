@@ -3014,6 +3014,12 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             && !renderers.renders_tool(name)
             && results.get(id).is_none_or(|result| !transcript::has_card(name, result, id, images, fullscreen))
     };
+    // A replayed header says `· denied` as the live one does.
+    for (id, result) in &results {
+        if transcript::denial(&transcript::raw_tool_text(result)).is_some() {
+            rendered[*id]["denied"] = true.into();
+        }
+    }
     let show = |message: &Value, rendered: &Value, output: &mut Vec<(bool, String)>, last_block: &mut Option<transcript::Block>| {
         let Some(mut item) = transcript::saved(
             message,

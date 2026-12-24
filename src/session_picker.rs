@@ -324,6 +324,7 @@ pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic:
 static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text comes back after you answer.";
 const EARLY_NOTE: &str = "This question just opened. Press Enter again to choose.";
+const TOO_SHORT: &str = "Make the window taller to see the command";
 
 pub(crate) fn take_kept_keys() -> Vec<u8> {
     std::mem::take(&mut *KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()))
@@ -426,6 +427,9 @@ pub struct ExtensionSelector {
     index: usize,
     /// The last render had to cut what must be read before choosing to fit the terminal.
     cut: bool,
+    /// The window is too short to show any of an approval's command, so only the safe
+    /// choice is taken.
+    hidden: bool,
     /// The first row of a long preview or message in view, and how many rows PgUp and PgDn move by.
     scroll: usize,
     page: usize,
@@ -483,6 +487,7 @@ impl ExtensionSelector {
             options,
             index: initial,
             cut: false,
+            hidden: false,
             scroll: 0,
             page: 0,
             early: false,
@@ -537,16 +542,23 @@ impl ExtensionSelector {
         let title_fits = !title.contains('\n')
             && title.width() + modal.counter.width() + 1 <= w.saturating_sub(2);
         modal.title = title.lines().next().unwrap_or("Choose").to_owned();
-        // Keep room for up to three options: on a short terminal the message (an
-        // approval preview) is cut, not the choices.
-        let note = if self.typing {
+        // A row of what is being approved, and the row saying there is more of it.
+        let need = if self.approval && self.request["preview"].as_str().is_some_and(|text| !text.is_empty()) { 2 } else { 0 };
+        // Keep room for up to three options: on a short terminal the message is cut,
+        // not the choices. An approval's preview comes before both.
+        let mut note = if self.typing {
             modal::text(TYPING_NOTE, w, crate::canvas::warning)
         } else if self.early {
             modal::text(EARLY_NOTE, w, crate::canvas::warning)
         } else {
             Vec::new()
         };
-        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
+        if layout.rows <= need + note.len() {
+            note.clear();
+        }
+        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len())
+            .max(need.min(layout.rows.saturating_sub(1)))
+            .max(1);
         // A long title must not push the body or the choices off the screen.
         let mut title_cut = false;
         if !title_fits && self.approval {
@@ -633,13 +645,17 @@ impl ExtensionSelector {
             }
             modal.rows.extend(reason);
         }
+        self.hidden = need > 0 && layout.rows < 2;
         // What a cut title hid cannot be scrolled to, so Enter must not approve it.
-        self.cut = cut || title_cut;
+        self.cut = cut || title_cut || self.hidden;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
         modal.rows.truncate(layout.rows.saturating_sub(1 + note.len()));
         modal.rows.extend(note);
         if !modal.rows.is_empty() && layout.rows > modal.rows.len() + self.options.len() {
             modal.rows.push(String::new());
+        }
+        if self.hidden {
+            modal.rows = modal::text(TOO_SHORT, w, crate::canvas::warning);
         }
         let visible = layout.rows.saturating_sub(modal.rows.len()).max(1);
         let start = (self.index + 1).saturating_sub(visible);
@@ -750,6 +766,9 @@ impl ExtensionSelector {
             return Ok(None);
         }
         self.early = false;
+        if self.hidden && key == Key::Enter && self.request["cutDefault"].as_usize() != Some(self.index) {
+            return Ok(None);
+        }
         // The first arrow picks a row. A cut preview picks the safe one.
         if self.unpicked && matches!(key, Key::Up | Key::Down) {
             self.unpicked = false;
@@ -3321,6 +3340,7 @@ mod approval_typing_tests {
             options: ["Allow once", "Allow for this session", "Deny"].map(str::to_owned).to_vec(),
             index: 0,
             cut: false,
+            hidden: false,
             scroll: 0,
             page: 1,
             early: false,
@@ -3343,6 +3363,34 @@ mod approval_typing_tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn a_command_that_cannot_be_shown_cannot_be_allowed() {
+        take_kept_keys();
+        for (height, hidden) in [(4, true), (6, false), (7, false)] {
+            let (mut dialog, mut keys) = selector(false);
+            dialog.term = Terminal::for_suite(
+                std::fs::File::open("/dev/null").unwrap(),
+                std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap(),
+                80,
+                height,
+            );
+            (dialog.request["preview"], dialog.request["previewRuns"]) = ("rm -rf build".into(), true.into());
+            dialog.render().unwrap();
+            assert_eq!(dialog.hidden, hidden, "{height}");
+            let (read, write) = std::io::pipe().unwrap();
+            dialog.term = Terminal::for_suite(
+                std::fs::File::from(std::os::fd::OwnedFd::from(read)),
+                std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap(),
+                80,
+                height,
+            );
+            keys = write;
+            // Up to "Allow once", then Enter.
+            let answer = press(&mut dialog, &mut keys, b"\x1b[A\x1b[A\x1b[A\r");
+            assert_eq!(answer.as_deref(), (!hidden).then_some("Allow once"), "{height}");
+        }
     }
 
     #[test]

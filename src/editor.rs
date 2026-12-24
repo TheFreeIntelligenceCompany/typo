@@ -1135,17 +1135,17 @@ impl Editor {
         let height = layout.rows.saturating_sub(above).max(1);
         let start = (current + 1).saturating_sub(height);
         for (i, range) in ranges.iter().enumerate().skip(start).take(height) {
-            let mut line = text[range.clone()].to_owned();
-            if i == current {
-                let at = cursor.saturating_sub(range.start).min(line.len());
-                let mut end = (at + pastes.motion(&text[cursor..], false, false)).min(line.len());
-                if end == at {
-                    line.insert(at, ' ');
-                    end = at + 1;
-                }
-                line.insert_str(end, "\x1b[27m");
-                line.insert_str(at, "\x1b[7m");
-            }
+            use crate::editor_layout::drawable;
+            let source = &text[range.clone()];
+            let line = if i == current {
+                let at = cursor.saturating_sub(range.start).min(source.len());
+                let end = (at + pastes.motion(&text[cursor..], false, false)).min(source.len());
+                let under = drawable(&source[at..end]);
+                let under = if under.is_empty() { " " } else { &under };
+                format!("{}\x1b[7m{under}\x1b[27m{}", drawable(&source[..at]), drawable(&source[end..]))
+            } else {
+                drawable(source).into_owned()
+            };
             let prompt = if i == 0 { crate::canvas::accent("> ") } else { "  ".to_owned() };
             rows.push(format!("{prompt}{line}"));
         }
@@ -1693,6 +1693,7 @@ impl Editor {
         };
         let viewing = self.viewport.is_some();
         if !viewing {
+            frame.narrowed(self.term.width);
             frame.clear(&mut self.paint)?;
         }
         self.apply_turn_output(&turn, false);

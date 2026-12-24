@@ -189,11 +189,12 @@ module.exports = pi => {
                      b"Tools: 0 calls, 0 results", b"Input: 10", b"Cached: 4 (40.0%)", b"Output: 3", b"Total: 13", b"openrouter/physical-model:", b"(13 tokens)"]:
             assert part in stats, (part, stats)
         (root / "capture-command-input").touch()
-        prompts = [f"/{name} with notes" for name in ("new", "clone", "session", "fork", "tree", "resume")]
-        prompts.append("/name\nheading")
-        for prompt in prompts:
-            assert b"Received prompt" in send(prompt), prompt
-        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
+        # A command that takes no words refuses them here; only the last line is a message.
+        for name in ("new", "clone", "session", "fork", "tree", "resume"):
+            refusal = b"Usage: /resume" if name == "resume" else f'Unexpected arguments for "/{name}"'.encode()
+            assert refusal in send(f"/{name} with notes", refusal), name
+        assert b"Received prompt" in send("/name\nheading")
+        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == ["/name\nheading"]
         (root / "capture-command-input").unlink()
         assert b"Name: morning" in session_report(b" morning\x1b")
         assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")

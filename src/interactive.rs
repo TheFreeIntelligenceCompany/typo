@@ -4031,6 +4031,18 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "exit"
             | "quit"
             | "q"
+            | "resume"
+            | "new"
+            | "tree"
+            | "fork"
+            | "clone"
+            | "session"
+            | "agents"
+            | "skills"
+            | "cost"
+            | "price"
+            | "shortcuts"
+            | "keys"
     )
 }
 
@@ -4073,6 +4085,7 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
                 Some("Usage: /fast [off|fast|ultrafast|priority|flex|spark]".to_owned())
             }
         }
+        "resume" => Some("Usage: /resume, then type to search your saved sessions.".to_owned()),
         _ => Some(format!(
             "Unexpected arguments for \"{cmd_word}\". Type /help to see usage."
         )),
@@ -5761,7 +5774,10 @@ pub fn run(
                                     | "/bug"
                                     | "/llama"
                             );
-                            let message = printable(&e.to_string());
+                            let error = e.to_string();
+                            let message = printable(&agent.session.as_ref()
+                                .and_then(|session| transcript::session_save_error(&error, &session.path))
+                                .unwrap_or(error));
                             if fullscreen {
                                 if had_overlay {
                                     let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
@@ -5860,14 +5876,9 @@ pub fn run(
                                 | "quit"
                                 | "q"
                         );
-                        if rejects_extra_args_command(bare)
-                            && !trimmed.contains('\n')
-                            && trimmed != cmd_word
+                        if let Some(msg) = reject_invalid_typo_command_args(trimmed)
                             && agent.extension_commands().resolve(trimmed).is_none()
                         {
-                            let msg = format!(
-                                "Unexpected arguments for \"{cmd_word}\". Type /help to see usage."
-                            );
                             let warning = crate::canvas::warning(&msg);
                             #[cfg(any(unix, windows))]
                             if fullscreen {
@@ -6155,7 +6166,9 @@ pub fn run(
             };
             #[cfg(any(unix, windows))]
             panel::tell_kept("The turn stopped with an error. Esc shows it in the chat.");
-            let plain = transcript::plain_error(&error, endpoint(&agent).as_ref());
+            let plain = agent.session.as_ref()
+                .and_then(|session| transcript::session_save_error(&error, &session.path))
+                .or_else(|| transcript::plain_error(&error, endpoint(&agent).as_ref()));
             let lower = error.to_ascii_lowercase();
             let next_step = if plain.is_some() || [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
                 None

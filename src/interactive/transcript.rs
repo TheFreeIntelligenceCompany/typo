@@ -186,6 +186,19 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
     }
 }
 
+/// A failed save of the conversation, with what to do next. The raw text stays for scripts.
+pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option<String> {
+    if raw == "Session changed in another process" {
+        return Some("Session changed in another process. Close any other Typo using this session, then run /resume and pick it again to load the latest messages.".into());
+    }
+    // A read-only file, or a folder a new file cannot be made in.
+    let locked = |path: &std::path::Path| path.metadata().is_ok_and(|m| m.permissions().readonly());
+    let blocked = locked(session) || session.ancestors().skip(1).find(|p| p.exists()).is_some_and(|p| locked(p));
+    (raw.starts_with("Permission denied") && blocked).then(|| {
+        format!("Could not save this session to {}: permission denied. Check that you can write to that file and its folder.", session.display())
+    })
+}
+
 /// [`plain_error`] for a saved reply, which names the provider that was asked and
 /// not the one in use now. The current address is only known for the current one.
 pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {

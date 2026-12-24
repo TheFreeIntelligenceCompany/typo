@@ -431,6 +431,21 @@ use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
 
+/// A subcommand written after a flag would be sent to the model as a prompt. Only these
+/// pairs are unmistakably commands; anything else stays a prompt.
+fn misplaced_subcommand(words: &[String]) -> Option<&str> {
+    let [command, verb, ..] = words else { return None };
+    let verbs: &[&str] = match command.as_str() {
+        "cron" => &["add", "create", "list", "ls", "show", "run", "pause", "disable", "resume", "enable", "delete", "remove", "rm", "logs"],
+        "trigger" => &["add", "list", "ls", "rm", "remove", "delete", "fire", "test", "serve", "install", "uninstall", "status"],
+        "mcp" => &["list", "login", "logout", "add", "remove", "bus-bridge"],
+        "secret" => &["set", "list", "ls", "rm", "remove", "delete", "get", "run", "path"],
+        "auth" => &["check", "print-api-key", "print-bearer-token"],
+        _ => return None,
+    };
+    verbs.contains(&verb.as_str()).then_some(command.as_str())
+}
+
 fn run_args(mut args: Args) -> Result<(), Error> {
     let diagnostics = args
         .diagnostics()
@@ -440,6 +455,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     for warning in diagnostics {
         eprintln!("{warning}");
+    }
+    if let Some(command) = misplaced_subcommand(&args.messages) {
+        return Err(format!("`{command}` is a command: put it first, as in `typo {command} {}`. To send these words as a prompt, quote them as one argument.", args.messages[1]).into());
     }
     if args.version {
         println!("{}", env!("CARGO_PKG_VERSION"));
@@ -657,6 +675,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
         let asked = !prompts.is_empty();
+        // The model would only guess at what `/undo` or `/new` does.
+        if let Some(command) = prompts.iter().find_map(|prompt| agent.terminal_only_command(prompt)) {
+            return Err(format!("/{command} works only in the interactive terminal").into());
+        }
         for prompt in prompts {
             // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
             // Nor after the spending limit stopped one.

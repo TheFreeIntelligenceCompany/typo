@@ -136,7 +136,7 @@ impl Agent {
         let child = self.subagents.config.depth > 0;
         let amounts = format!(
             "this session has spent {} and the limit is {}",
-            crate::usage::money(spent),
+            dollars(spent),
             dollars(limit)
         );
         #[cfg(any(unix, windows))]
@@ -146,7 +146,7 @@ impl Agent {
             // "Stop here" is preselected: an Enter typed too early spends nothing.
             let answer = crate::session_picker::select_dialog_inner(
                 "Spending limit reached",
-                Some(&format!("This session has spent {} and the limit is {}.", crate::usage::money(spent), dollars(limit))),
+                Some(&format!("This session has spent {} and the limit is {}.", dollars(spent), dollars(limit))),
                 &[&more, STOP],
                 Some(1),
                 true,

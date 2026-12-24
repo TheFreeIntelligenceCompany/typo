@@ -227,6 +227,10 @@ pub struct Agent {
     /// `(provider, base_url, api, key)`: the key belongs to that provider only.
     inherited_custom_provider: Option<(String, String, String, String)>,
     configured_tools: Vec<String>,
+    /// Search tools read-only mode may add, and the ones it has added.
+    search_tools_allowed: Vec<&'static str>,
+    search_tools_added: Vec<&'static str>,
+    refusal_told: bool,
     definitions: Value,
     prepared_loadout: Value,
     unfiltered_tool_section: Option<Value>,
@@ -1467,6 +1471,9 @@ impl Agent {
             subagents,
             inherited_custom_provider,
             configured_tools: selected,
+            search_tools_allowed: resources.read_only_tool_names(args),
+            search_tools_added: Vec::new(),
+            refusal_told: false,
             definitions,
             missing_extensions: Vec::new(),
             prepared_loadout: Value::Null,
@@ -1546,6 +1553,7 @@ impl Agent {
             agent.spend_baseline = agent.session_spent();
         }
         agent.sync_delegation_policy();
+        agent.sync_read_only_tools()?;
         if agent.freehand.enabled {
             agent.freehand.save_transcript(&agent.messages, true);
         }
@@ -1996,7 +2004,39 @@ impl Agent {
         })
     }
 
+    /// Read-only mode blocks the shell, so it needs the search tools to look around; they
+    /// go again when the mode changes back.
+    pub(crate) fn sync_read_only_tools(&mut self) -> Result<(), Error> {
+        let read_only = self.permissions.mode == crate::permissions::PermissionMode::ReadOnly;
+        if !read_only && self.search_tools_added.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.definitions.clone();
+        if read_only {
+            for &name in &self.search_tools_allowed {
+                if !next.members().any(|d| d["function"]["name"] == name) {
+                    next.push(tools::definitions(&[name]).array_remove(0))?;
+                    self.search_tools_added.push(name);
+                }
+            }
+        } else if let Value::Array(definitions) = &mut next {
+            definitions.retain(|d| {
+                !self.search_tools_added.iter().any(|name| d["function"]["name"] == *name)
+            });
+            self.search_tools_added.clear();
+        }
+        if next != self.definitions {
+            let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+            self.estimate.replace_system(prompt, &self.definitions, prompt, &next);
+            self.definitions = next;
+            self.extensions.update_tools(&self.definitions)?;
+            self.sync_delegation_policy();
+        }
+        Ok(())
+    }
+
     pub(crate) fn sync_delegation_policy(&self) {
+        self.subagents.set_search_tools(&self.search_tools_allowed);
         self.subagents.set_parent_policy(
             self.permissions.mode,
             self.args.no_context_files,
@@ -2503,6 +2543,8 @@ impl Agent {
         self.mcp = mcp;
         self.extensions = extensions;
         self.configured_tools = configured;
+        self.search_tools_allowed = resources.read_only_tool_names(args);
+        self.search_tools_added.clear();
         self.estimate.replace_system(
             self.messages[0]["content"].as_str().unwrap_or_default(),
             &self.definitions,
@@ -2522,6 +2564,7 @@ impl Agent {
         self.prepared_loadout = Value::Null;
         self.unfiltered_tool_section = None;
         self.sections_reloaded = true;
+        self.sync_read_only_tools()?;
         self.scope = scope;
         self.settings = AgentSettings::load(&resources, args)?;
         self.set_tools_expanded(tools_expanded)?;
@@ -3993,6 +4036,16 @@ impl Agent {
             .cloned()
             .collect()
     }
+    /// The built-in command `prompt` starts with, when nothing but the interactive terminal
+    /// handles it: no template, skill or extension has the name, and no extension reads input.
+    pub(crate) fn terminal_only_command<'a>(&self, prompt: &'a str) -> Option<&'a str> {
+        let name = prompt.strip_prefix('/')?.split(crate::ecmascript_whitespace).next()?;
+        (crate::editor_completion::is_builtin(name)
+            && !self.extensions.listens("input")
+            && !self.commands().iter().any(|command| command["name"] == name))
+        .then_some(name)
+    }
+
     pub fn record_bash(&mut self, message: &Value) -> Result<(), Error> {
         if let Some(session) = self.session.as_mut() {
             session.record(message)?
@@ -7038,8 +7091,12 @@ impl Agent {
         } else if self.interactive_prompt_available {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
         } else {
+            let reason = escalation_reason.trim_end_matches('.');
+            if !std::mem::replace(&mut self.refusal_told, true) {
+                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, use --permission-mode unrestricted or add a rule to permissions.json.");
+            }
             return Ok(Some(format!(
-                "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."
+                "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run, so do not ask for permission or guess how a rule is written. Say that it did not run, and that `--permission-mode unrestricted` or a rule in `~/.typo/agent/permissions.json` allows it."
             )));
         };
         if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
@@ -8705,6 +8762,9 @@ impl Agent {
         };
         connection.preflight()?;
         let virtual_model = connection.descriptor["api"] == "pi-virtual";
+        // /permissions may have changed the mode since the last message.
+        self.sync_read_only_tools()?;
+        self.sync_delegation_policy();
         self.commit_prepared_guide(&prompt)?;
         let queued_before_compaction = self.triggered_messages.len();
         if !virtual_model && !self.check_pre_prompt_recovery(sink)? {
@@ -9924,6 +9984,7 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.selected()?.preflight()?;
+        self.sync_read_only_tools()?;
         self.apply_pending_loadout()?;
         self.run_inference(crate::rpc::TurnInput::Custom(message), &Value::Null, sink)
     }
@@ -11408,6 +11469,26 @@ mod tool_guard_tests {
             .parallel_tool_batch(&calls, "", &Events::new(false), false)
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn read_only_mode_adds_search_tools_until_the_mode_changes_back() {
+        use crate::permissions::PermissionMode;
+        let dir = temp("read-only-tools");
+        let mut agent = agent(&dir);
+        let names = |agent: &Agent| {
+            agent.definitions.members()
+                .filter_map(|d| d["function"]["name"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let before = names(&agent);
+        assert!(!before.iter().any(|n| n == "grep"));
+        agent.permissions.mode = PermissionMode::ReadOnly;
+        agent.sync_read_only_tools().unwrap();
+        assert!(["grep", "find", "ls"].iter().all(|tool| names(&agent).iter().any(|n| n == tool)));
+        agent.permissions.mode = PermissionMode::Unrestricted;
+        agent.sync_read_only_tools().unwrap();
+        assert_eq!(names(&agent), before);
     }
 
     #[test]

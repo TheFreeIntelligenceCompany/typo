@@ -305,6 +305,9 @@ impl Store {
             return Ok(Self { jobs: Vec::new() });
         }
         let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        if !(document.is_object() && (document.is_empty() || document.len() == 1 && document["jobs"].is_array())) {
+            return Err(format!("{} is not a list of jobs this version of Typo can read, so it is left alone. Fix or remove it by hand.", path.display()).into());
+        }
         let jobs: Vec<Job> = document["jobs"].members().filter_map(Job::from_json).collect();
         // Saving would drop what this version cannot read (a newer file format, a damaged entry),
         // so refuse to touch the file instead.

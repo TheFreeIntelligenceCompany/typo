@@ -26,6 +26,14 @@
 - **The question before a write or edit shows where a link leads:** `notes.txt → /real/path`.
 - **`write` to a named pipe that nobody reads fails at once** instead of freezing Typo.
 - **`edit` refuses files larger than 100 MiB** instead of reading them into memory.
+- **`edit` changes the text you named, or nothing.** Exact matches in the file decide, overlapping ones included, and a letter with a combining mark no longer counts as the letter alone.
+- **Read-only mode can search:** unless you chose the tools yourself, it adds `grep`, `find` and `ls`.
+- **An ask-mode run that nobody can answer says on stderr what it refused** and how to allow it.
+- **`/undo` and other built-in commands in `-p` and `--mode json` stop with exit code 1** instead of going to the model.
+- **A subcommand written after a flag** (`typo --offline cron list`) is no longer sent to the model; Typo asks you to put it first.
+- **`cron add` and `trigger add` leave a file of an unknown shape alone.**
+- **An extension that does not load within 30 seconds, or ends the host, is named.** Its Node process no longer stays behind when Typo is killed.
+- **Clearer errors** for missing Node.js, a broken theme file, `--export` of a folder and the spending limit.
 - **`--mode json` exits with 1 when the run ends in an error,** after writing every event, and says why on stderr. It used to exit with 0. A run that recovers after a retry still exits with 0.
 - **A model that spends its whole output limit on thinking is asked again with less thinking.** If it still gives no answer, Typo says so, and `-p` and `--mode json` exit with 1.
 - **Typo notices a forgotten `$` in an API key.** `typo auth check` (`warning` with `--json`) and a refused key ask `Did you mean $NAME?`.

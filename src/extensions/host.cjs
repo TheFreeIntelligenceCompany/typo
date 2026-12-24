@@ -3006,6 +3006,8 @@ async function initialize(request) {
         const {path} = sourceInfo;
         let registration = loadedFactories.get(path);
         if (!registration) {
+            // Typo names this file if it never finishes or ends the process.
+            write(JSON.stringify({loading:path}) + "\n");
             let markdownTransformer;
             const localCommands = new Map();
             const localMessages = new Map();
@@ -3185,6 +3187,7 @@ async function initialize(request) {
                 registration = {error:`Failed to load extension "${path}": ${detail}`};
             }
             loadedFactories.set(path, registration);
+            write(JSON.stringify({loading:null}) + "\n");
         }
         if (registration.error) {
             activeExtensions.delete(path);

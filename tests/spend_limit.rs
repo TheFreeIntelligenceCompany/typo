@@ -68,7 +68,7 @@ fn a_print_run_over_the_limit_stops_with_its_own_exit_code() {
     let out = p.print(&["--spend-limit", "0.10", "go on"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let err = text(&out.stderr);
-    assert!(err.contains("spending limit") && err.contains("$0.500") && err.contains("$0.10"), "{err}");
+    assert!(err.contains("spending limit") && err.contains("spent $0.50 ") && err.contains("$0.10"), "{err}");
     let entries = p.entries();
     let last = &entries.last().unwrap()["message"];
     assert_eq!(last["stopReason"], "error");

@@ -849,7 +849,11 @@ pub(crate) struct Host {
     hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
     /// Events whose first handler was added after load.
     late_events: Arc<Mutex<HashSet<String>>>,
+    /// The extension whose file is being loaded, and since when.
+    loading: Loading,
 }
+type Loading = Arc<Mutex<Option<(String, std::time::Instant)>>>;
+const LOAD_LIMIT: Duration = Duration::from_secs(30);
 impl Drop for Host {
     fn drop(&mut self) {
         let child = self.child.get_mut().unwrap();
@@ -941,7 +945,11 @@ impl Host {
         let mut child = crate::process_env::command("node")
             .args([
                 "-e",
-                r#"const source = Buffer.alloc(Number(process.argv.splice(1, 1)[0]));
+                // An extension stuck in a loop never sees its input close, so a second
+                // thread ends the process once Typo is gone.
+                r#"new (require('node:worker_threads').Worker)(`const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.kill(process.pid, 'SIGKILL'); }, 500);`, {eval:true}).unref();
+const source = Buffer.alloc(Number(process.argv.splice(1, 1)[0]));
 const {readSync} = require('node:fs');
 for (let offset = 0; offset < source.length;) {
     const count = readSync(0, source, offset, source.length - offset, null);
@@ -954,7 +962,11 @@ eval(source.toString('utf8'));"#,
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js, or start without extensions using \"typo -ne\".".into(),
+                _ => Error::from(error),
+            })?;
         let mut input = BufWriter::new(child.stdin.take().unwrap());
         if let Err(error) = input
             .write_all(tool_html.as_bytes())
@@ -994,6 +1006,8 @@ eval(source.toString('utf8'));"#,
         let faux = Arc::new(crate::faux::HostBridge::default());
         let faux_reader = Arc::clone(&faux);
         let faux_writer = Arc::clone(&input);
+        let loading = Loading::default();
+        let loading_updates = Arc::clone(&loading);
         std::thread::spawn(move || {
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
             let mut output = BufReader::new(stdout);
@@ -1020,6 +1034,12 @@ eval(source.toString('utf8'));"#,
                 if frame["workingStatus"].is_object() {
                     #[cfg(any(unix, windows))]
                     let _ = crate::working_indicator::configure(&frame["workingStatus"]);
+                    continue;
+                }
+                if frame.has_key("loading") {
+                    *loading_updates.lock().unwrap() = frame["loading"]
+                        .as_str()
+                        .map(|path| (path.to_owned(), std::time::Instant::now()));
                     continue;
                 }
                 if frame["subscribedEvents"].is_array() {
@@ -1256,6 +1276,7 @@ eval(source.toString('utf8'));"#,
             hook_replies,
             hook_streams,
             late_events,
+            loading,
         })
     }
     /// Whether the host's event loop still handles requests.
@@ -1933,6 +1954,13 @@ eval(source.toString('utf8'));"#,
                 {
                     self.send(&event)?;
                 }
+                if message["op"] == "initialize"
+                    && let Some((path, since)) = self.loading.lock().unwrap().as_ref()
+                    && since.elapsed() > LOAD_LIMIT
+                {
+                    let _ = self.child.lock().unwrap().kill();
+                    return Err(format!("Error: Failed to load extension \"{path}\": it did not finish loading in {} seconds.\nHint: Start without extensions using \"typo -ne\".", LOAD_LIMIT.as_secs()).into());
+                }
                 let poll_ms = 50;
                 #[cfg(any(unix, windows))]
                 let poll_ms = if custom.active() { 16 } else { poll_ms };
@@ -2138,7 +2166,10 @@ eval(source.toString('utf8'));"#,
                     }
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => {
-                        return Err("Extension host exited".into());
+                        return Err(match self.loading.lock().unwrap().as_ref() {
+                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{path}\".\nHint: Start without extensions using \"typo -ne\".").into(),
+                            None => "Extension host exited".into(),
+                        });
                     }
                 }
             }

@@ -1393,6 +1393,24 @@ impl Resources {
         names.into_iter().map(str::to_owned).collect()
     }
 
+    /// The search tools read-only mode may add: none when the user chose the tools.
+    pub(crate) fn read_only_tool_names(&self, args: &typo::Args) -> Vec<&'static str> {
+        let configured = self.setting("defaultTools");
+        let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
+        if args.tool_allowlist
+            || args.no_tools
+            || args.no_builtin_tools
+            || entries.iter().any(|entry| !entry.starts_with(['+', '-']))
+        {
+            return Vec::new();
+        }
+        let dropped = |name: &str| {
+            args.exclude_tools.iter().any(|x| x == name)
+                || entries.iter().any(|entry| entry.strip_prefix('-') == Some(name))
+        };
+        ["grep", "find", "ls"].into_iter().filter(|name| !dropped(name)).collect()
+    }
+
     pub fn load(cwd: &Path, decision: Option<bool>) -> Result<Self, Error> {
         Self::resolve(cwd, decision, false, None, false, None, None)
     }

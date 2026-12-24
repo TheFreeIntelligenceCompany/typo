@@ -6,7 +6,7 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 - `unrestricted`: run everything
 - `ask`: ask before writes, shell commands and other changes
 - `auto`: allow what a built-in classifier calls safe, ask otherwise
-- `read-only`: refuse anything that changes state
+- `read-only`: refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 
 If `settings.json` cannot be read, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given.
 

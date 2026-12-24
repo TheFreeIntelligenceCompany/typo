@@ -132,6 +132,9 @@ fn load() -> Result<Vec<Trigger>, Error> {
         return Ok(Vec::new());
     }
     let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+    if !(document.is_object() && (document.is_empty() || document.len() == 1 && document["triggers"].is_object())) {
+        return Err(format!("{} is not a list of triggers this version of Typo can read, so it is left alone. Fix or remove it by hand.", file.display()).into());
+    }
     let triggers: Vec<Trigger> = document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect();
     if triggers.len() != document["triggers"].len() {
         return Err(format!("{} holds entries this version of Typo cannot read, so it is left alone. Fix or remove them by hand.", file.display()).into());

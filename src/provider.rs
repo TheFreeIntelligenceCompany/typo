@@ -1029,7 +1029,8 @@ fn complete_inner(
     let definitions = if !crate::freepi::is_freepi_provider(&connection.provider)
         && definitions.members().any(crate::freepi::tools::hosted)
     {
-        filtered = Value::from(definitions.members().filter(|d| !crate::freepi::tools::hosted(d))
+        filtered = Value::from(definitions.members().filter(|d| !crate::freepi::tools::hosted(d)
+                || crate::freepi::tools::kept_for_other_providers(d))
             .cloned().collect::<Vec<_>>());
         &filtered
     } else {

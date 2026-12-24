@@ -12,11 +12,11 @@ Global `freeModeAtStartup` defaults to `true`. Choose **Free Mode at startup** i
 
 A thinking level you pick in the chat, with `/thinking` or `Shift+Tab`, is remembered for that model (`modelThinkingLevels` in settings), so `off` stays `off` after a restart. **Ctrl+S** in `/thinking` also makes it the default for models you have not set. Clear a remembered level in `/settings` → **Default thinking level per model**. RPC, the SDK and `--thinking` change only the current run.
 
-With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted.
+With your own provider, Typo contacts that provider and `pi.dev`, which supplies the public model catalog. It sends `pi.dev` the provider name and no key. Set `TYPO_OFFLINE=1` to skip catalog refreshes. FreePi is not contacted, unless you have signed in to Freepi and the model calls [`web_search` or `docs_lookup`](FREEPI.md#web-search-with-any-model), which send Freepi only the query.
 
 An explicit model, command-line model scope or available restored session model takes priority. A saved personal provider stays personal even if its model is unavailable. If a saved session model disappears, Typo looks for a replacement on the same provider. The startup chooser runs on ordinary interactive launches without an existing choice or configured default. Esc opens Typo without saving a choice, and Typo asks again next time. Scripted prompts, explicit models, resumed sessions and `--offline` skip the chooser.
 
-Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
+Use `/free` to switch the current session or `/model` to select a model. The active provider controls credits, hosted tools and automatic FreePi requests; [web search](FREEPI.md#web-search-with-any-model) comes with every model once you have signed in. Keyboard model cycling stays within the current mode. FreePi is ad-supported and may use conversations for training. [FreePi account and privacy details](FREEPI.md)
 
 [Typo Chromatic](../examples/chromatic/README.md) starts each FreePi login with a new private directory for `HOME`, `TYPO_AGENT_DIR` and `TMPDIR`. This keeps the Mac app separate from your CLI settings, keys and sessions. The app uses the default macOS sound input and a bundled English speech model.
 
@@ -117,7 +117,7 @@ Common settings:
 }
 ```
 
-`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included.
+`defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included. `"-web_search"` and `"-docs_lookup"` switch off [Freepi web search](FREEPI.md#web-search-with-any-model).
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to unlimited and applies only to model tool calls. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes.
 

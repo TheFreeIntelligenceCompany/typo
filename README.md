@@ -58,7 +58,7 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 ## Quick Start
 
-Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free models with FreePi** (conversations may be used for training) or **My own account or API key**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi hosted tools and background refreshes out of that session. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free models with FreePi** (conversations may be used for training) or **My own account or API key**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi hosted tools and background refreshes out of that session, except web search: once you have signed in to Freepi with `/login`, [every model can search the web and look up docs](docs/FREEPI.md#web-search-with-any-model). Only the query is sent to Freepi. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
 
 ### Install (Prebuilt Binary)
 

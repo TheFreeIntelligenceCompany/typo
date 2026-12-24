@@ -28,7 +28,10 @@ machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 
 On first launch choose Free Mode (possible training) or your own account.
 Use /settings to change Free Mode at startup, or /free to switch this session.
-Selecting your own model skips FreePi even when the startup setting is on.
+Selecting your own model skips FreePi even when the startup setting is on,
+except web search: after signing in to Freepi with /login, every model gets
+web_search and docs_lookup. Only the query is sent to Freepi. Turn them off
+with --exclude-tools web_search,docs_lookup.
 
 Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal

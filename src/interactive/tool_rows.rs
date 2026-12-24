@@ -76,7 +76,7 @@ fn describe(name: &str, args: &Value) -> (String, String) {
         _ => plain(generic_header(&name.into(), &Value::Null)),
     };
     let detail = header.strip_prefix(label.as_str()).unwrap_or(&header).trim().to_owned();
-    (label, detail)
+    (crate::freepi::tools::label(name).map_or(label, str::to_owned), detail)
 }
 
 impl ToolRows {

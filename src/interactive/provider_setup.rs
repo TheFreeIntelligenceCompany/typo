@@ -1173,8 +1173,13 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
+        let title = if crate::freepi::tools::has_web_account() {
+            title.to_owned()
+        } else {
+            format!("{title}\nSigning in to Freepi with /login adds web search to any model.")
+        };
         let title = match std::mem::take(&mut note) {
-            done if done.is_empty() => title.to_owned(),
+            done if done.is_empty() => title,
             done => format!("{title}\n{done}"),
         };
         let picked = {

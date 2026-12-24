@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web search with your own model:** once you sign in to Freepi with `/login`, models from any provider get `web_search` and `docs_lookup`. Only the query is sent to Freepi.
 - **`/panel` Cost shows one line for agents** instead of three.
 - **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.

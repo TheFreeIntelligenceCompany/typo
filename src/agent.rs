@@ -754,6 +754,7 @@ impl PromptResources {
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
         let mut definitions = tools::definitions(&enabled);
+        crate::freepi::tools::set_switched_off(&resources.setting("defaultTools"));
         crate::freepi::tools::set_active_for_skills(&mut definitions, args, freepi_active, skills.freepi_mode());
         let initialization = crate::extensions::Extensions::initialize(
             resources,
@@ -3009,6 +3010,11 @@ impl Agent {
         let mut next = self.definitions.clone();
         crate::freepi::tools::set_active_for_skills(&mut next, &self.args, active, mode);
         self.subagents.config().apply_child_tools(&self.args, &mut next)?;
+        // A personal extension's tool of the same name stays the only one.
+        if let Value::Array(tools) = &mut next {
+            tools.retain(|d| !crate::freepi::tools::hosted(d)
+                || d["function"]["name"].as_str().is_none_or(|n| !self.extensions.registered.contains(n)));
+        }
         if next != self.definitions {
             let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
             self.estimate.replace_system(prompt, &self.definitions, prompt, &next);

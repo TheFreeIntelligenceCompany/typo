@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.29
+
 - **A session may run 100 agents at once** (it was 6) and start 1000 in all (it was 24). One `tasks` call takes 100 tasks (it was 8), and they all run at once instead of four at a time. `maxSubagents` and `maxSubagentsTotal` still change that.
 - **All sessions and agents share one line per provider.** When the provider says there are too many requests, Typo spaces them out, runs fewer at once and slowly tries more again. Sessions take turns and yours goes before its agents. `maxRequests` in `settings.json` sets a limit yourself.
 - **One provider can have several API keys.** In `/provider`, choose a provider, then **Add another key**; **See or remove extra keys** lists them masked. They share the work when each key has its own request limit. When one is refused, Typo says so and tries the next.
@@ -32,8 +34,12 @@
 - A message from one agent is no longer lost while the main agent waits for another one's reply.
 - When you stop a group of agents, the model keeps the reports of those that had finished.
 - `wait_subagent` without a name returns only the results the model does not have yet, long ones shortened. It repeated every report of the session, each time.
-- While Typo works in a session, a second Typo opened on it says so and starts nothing there. It used to repeat the running command, and the first one could not save its work.
+- While Typo works in a session, a second Typo opened on it says so and starts nothing there. That also holds while a `!command` or a background agent is still running. It used to repeat the running command, and the first one could not save its work.
 - When an extension hung and Typo had to end it, the message now says that `/reload` starts the extensions again.
+- `/update`, `typo update --self` and automatic updates work for an npm install (`npm i -g free-typo-code`). They used to say that this installation cannot be updated.
+- While agents work in the background, the main agent gets their results as they finish, says what they found and goes on waiting for the rest. A message you type is answered then, not after the last agent. `wait_subagent` with `action: "wait_all"` waits for all of them.
+- Agents look around and blink each in its own time, and the eyes of neighbouring rows no longer run into each other. Numbers such as 1.1 are shown in full.
+- A call that names `agent` beside a list of tasks is no longer refused: it is used for the tasks that name none. The same single task sent as `tasks`, `chain` and `workflow` at once runs as one task.
 - A reply that breaks off in the middle of an event is asked for again instead of ending the run.
 - `-p` runs name an MCP server that does not answer in time.
 - Agents started at the same moment no longer get the same name, nor work in the same saved session.

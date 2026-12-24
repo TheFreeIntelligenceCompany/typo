@@ -403,7 +403,8 @@ struct Server {
     settled_prompts: VecDeque<SettledPrompt>,
     settled_command: Option<u64>,
     abort_responses: Vec<Value>,
-    bash: std::collections::HashMap<u64, Cancellation>,
+    /// The session stays held until a command's result is saved.
+    bash: std::collections::HashMap<u64, (Cancellation, Option<Arc<crate::session::Working>>)>,
     bash_seq: u64,
     pending_bash: Vec<Value>,
     idle_history_recorded: bool,
@@ -1475,7 +1476,7 @@ impl Server {
         cmd: Value,
         result: Result<Value, String>,
     ) -> Result<(), Error> {
-        self.bash.remove(&seq);
+        let _working = self.bash.remove(&seq);
         let result = result.map_err(Error::from).and_then(|data| {
             let message = user_bash::message(
                 cmd["command"].as_str().unwrap(),
@@ -1491,7 +1492,7 @@ impl Server {
         if self.bash.is_empty() {
             return Ok(());
         }
-        for cancel in self.bash.values() {
+        for (cancel, _) in self.bash.values() {
             cancel.abort();
         }
         // The outgoing session remains bound until cancelled shell results are saved.
@@ -1516,9 +1517,11 @@ impl Server {
             .ok_or("Expected shell command")?
             .to_owned();
         let cancel = Cancellation::default();
+        // A running turn holds the session itself.
+        let working = self.agent.as_mut().map(|agent| agent.hold()).transpose()?.flatten();
         self.bash_seq += 1;
         let seq = self.bash_seq;
-        self.bash.insert(seq, cancel.clone());
+        self.bash.insert(seq, (cancel.clone(), working));
         let tx = self.sender.clone();
         let progress = tx.clone();
         let id = cmd["id"].clone();
@@ -2232,7 +2235,7 @@ impl Server {
             return Ok(());
         }
         if cmd["type"] == "abort_bash" {
-            for cancel in self.bash.values() {
+            for (cancel, _) in self.bash.values() {
                 cancel.abort()
             }
             return write(response(&cmd, Ok(None)));
@@ -2443,7 +2446,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
             for cancel in s.active_commands.values() {
                 cancel.abort();
             }
-            for cancel in s.bash.values() {
+            for (cancel, _) in s.bash.values() {
                 cancel.abort();
             }
             if s.bash.is_empty() && s.active_commands.is_empty() {
@@ -3061,7 +3064,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                 } else {
                     eof = true;
                     s.close_command_input();
-                    for cancel in s.bash.values() {
+                    for (cancel, _) in s.bash.values() {
                         cancel.abort()
                     }
                     s.cancel.abort();

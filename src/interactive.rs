@@ -1725,6 +1725,7 @@ pub(crate) fn run_shell(
     show: impl Fn(&str) + Send + Sync + Clone + 'static,
 ) -> Result<(), Error> {
     let Some((script, exclude)) = shell_script(line) else { return Ok(()) };
+    let _working = agent.hold()?;
     let hook = if agent.listens("user_bash") {
         Some(crate::user_bash::Hook::new(
             agent.extension_commands(),

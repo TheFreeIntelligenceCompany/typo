@@ -181,7 +181,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 
 - Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.43`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
-- Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release managed update) and prompts `/reload-app` to hot-reload in place.
+- Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release update, or npm for a global npm install) and prompts `/reload` to hot-reload in place.
 
 ## Environment Variables
 

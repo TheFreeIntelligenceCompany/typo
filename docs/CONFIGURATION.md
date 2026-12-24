@@ -338,12 +338,13 @@ An interactive Typo checks GitHub for a newer release at most every 12 hours, on
 |---|---|
 | `install.sh` / `install.ps1` (managed `releases/` folder) | the verified release is installed and made current |
 | a plain copy of the program (for example in `~/.local/bin`) | the verified release replaces the file, atomically |
-| Homebrew, npm or Cargo | a notice with the upgrade command (`brew upgrade free-typo-code`, `npm i -g free-typo-code@latest`, `cargo install --locked --force free-typo-code`) |
+| npm (`npm i -g`) on macOS and Linux | npm installs the new version in the background; if it cannot, a notice names `/update` |
+| Homebrew, Cargo, or npm on Windows | a notice with the upgrade command (`brew upgrade free-typo-code`, `npm i -g free-typo-code@latest`, `cargo install --locked --force free-typo-code`) |
 | a Cargo build output (`target/debug`, `target/release`, or any directory Cargo holds a `.cargo-lock` in) | nothing |
 
 Open sessions keep running the old program until you type `/reload`, which switches to the new one and keeps your session. Downloads are checked against the release's SHA-256 manifest. The archive may take up to 15 minutes, and stops earlier if it stalls. An interrupted update of a plain copy leaves a `.typo-update-*` directory that a later update removes after an hour. Many sessions starting together do not all check: one takes a lock and the rest skip. The last check is kept in `update-state.json`.
 
-Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install or a plain copy right now. It skips a development build (any Cargo output directory), and when the update server cannot be reached it says so with curl's error.
+Set `"autoUpdate": "off"`, `"notify"` (check and say, never install) or `"install"` (the default) in `settings.json`, or set `TYPO_AUTO_UPDATE` to the same words, which wins. `typo update --self` updates a managed install, a global npm install or a plain copy right now. It skips a development build (any Cargo output directory), and when the update server cannot be reached it says so with curl's error.
 
 ## Secrets (`typo secret`) and `typo guide`
 

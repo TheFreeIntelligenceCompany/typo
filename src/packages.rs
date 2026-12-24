@@ -6,6 +6,8 @@ pub(crate) use managed_update::cleanup_on_startup;
 pub(crate) use managed_update::update_standalone;
 pub(crate) use managed_update::{detect as detect_managed, is_newer, latest_version, update_managed};
 mod self_update;
+#[cfg(unix)]
+pub(crate) use self_update::update_npm;
 mod source;
 mod transport;
 pub(crate) use source::relative;

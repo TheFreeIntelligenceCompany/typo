@@ -337,7 +337,7 @@ pub(super) fn start_background(
         let _ = started.push(row);
     }
     if running > 0 {
-        said.push("They run in the background. Use wait_subagent to await them or send_message to reach one.".into());
+        said.push("They run in the background. wait_subagent returns as soon as some finish: tell the user briefly what they found, then call it again. send_message reaches one.".into());
     }
     object! {
         isError: running == 0,

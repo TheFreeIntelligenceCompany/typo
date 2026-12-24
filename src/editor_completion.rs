@@ -203,7 +203,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("redeem", "<code> — Redeem a FreePi credit or promo code"),
     ("feedback", "<message> — Send FreePi feedback"),
     ("whats-new", "Show FreePi harness version and release notices"),
-    ("update", "Check FreePi version status and update instructions"),
+    ("update", "Install the latest Typo version"),
 ];
 
 /// A completion source supplied by an embedding application. The editor owns

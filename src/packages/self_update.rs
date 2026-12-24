@@ -63,6 +63,8 @@ pub(crate) fn update_npm(executable: &Path, latest: &str) -> Result<(), Error> {
     let output = Command::new("npm")
         .args(["install", "--global", "--no-audit", "--no-fund", "--loglevel=error", "--prefix"])
         .arg(prefix)
+        // npm 12 skips install scripts that are not allowed by name; older ones ignore this.
+        .arg("--allow-scripts=free-typo-code")
         .arg(format!("free-typo-code@{latest}"))
         .env("PATH", path)
         // The package's install script then fails when its download does, and npm restores this version.

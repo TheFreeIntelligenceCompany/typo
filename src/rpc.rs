@@ -564,12 +564,19 @@ impl Server {
         let (shutdown, start) = self.idle()?.replacement_events(Some(&session), reason);
         self.session_hook(shutdown)?;
         self.finish_outgoing_bash()?;
-        // Left running, they would also keep the session they belong to locked.
-        self.idle()?.subagents.abort_all();
         if reason == "resume" {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }
         let next = Agent::load(&self.args, Some(session))?;
+        // Left running, its agents would also keep the old session locked.
+        let old = self.idle()?;
+        if let Some(entry) = old.subagents.stopped_at_close(None)
+            && let Some(session) = old.session.as_mut()
+            && let Err(error) = session.append_entry(entry)
+        {
+            eprintln!("Could not save which agents were stopped: {error}");
+        }
+        old.subagents.abort_all();
         self.bind_preserving(Box::new(next), preserve)?;
         if reason == "resume" {
             self.args.relative_session_dir = None;

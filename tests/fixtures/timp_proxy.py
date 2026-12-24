@@ -301,8 +301,11 @@ def other_settings_get_their_own_proxy():
     with Home(FAKE_TIMP="slow") as home:
         first = home.start()
         eventually(home.posts)
-        assert home.ask(TIMP_BUDGET_USD="0.01") == 0 and len(home.starts()) == 2
-        first.communicate(timeout=30)
+        second = home.start(TIMP_BUDGET_USD="0.01")
+        eventually(lambda: len(home.posts()) == 2)
+        assert len(home.starts()) == 2
+        for child in (first, second):
+            assert "forty-two" in child.communicate(timeout=30)[0]
         home.wait_stopped()
 
 
@@ -319,9 +322,13 @@ s = HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.s
         child = subprocess.Popen([sys.executable, impostor], cwd=home.path, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             port = int(child.stdout.readline())
-            (home.timp / "timp-proxy.json").write_text(json.dumps({"pid": child.pid, "port": port, "token": "t"}))
+            # It takes the place of a proxy with the same settings.
+            home.ask()
+            home.wait_stopped()
+            record = json.loads((home.timp / "timp-proxy.json").read_text())
+            (home.timp / "timp-proxy.json").write_text(json.dumps({**record, "pid": child.pid, "port": port}))
             assert home.ask() == 0 and "forty-two" in home.output, home.output[-2000:]
-            assert not (home.path / "stolen").exists() and len(home.starts()) == 1
+            assert not (home.path / "stolen").exists() and len(home.starts()) == 2
         finally:
             child.kill()
             child.wait()

@@ -183,10 +183,13 @@ fn capture_with_snapshots(
         if !text.is_empty() {
             total_bytes += text.len();
             newlines += text.bytes().filter(|&b| b == b'\n').count();
+            // A final newline ends the last line; it does not start an empty one.
+            let body = text.strip_suffix('\n').unwrap_or(&text);
+            last_line_bytes = body.rsplit_once('\n').map_or_else(
+                || if ended_with_newline { body.len() } else { last_line_bytes + body.len() },
+                |(_, s)| s.len(),
+            );
             ended_with_newline = text.ends_with('\n');
-            last_line_bytes = text
-                .rsplit_once('\n')
-                .map_or(last_line_bytes + text.len(), |(_, s)| s.len());
         }
         let lines = newlines + usize::from(!ended_with_newline);
         // User shell commands spill by raw size, but truncate only the sanitized output.
@@ -2015,6 +2018,16 @@ mod tests {
                 .contains("[Showing last 50.0KB of line 1 (line is 1.1MB). Full output:")
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_long_last_line_keeps_its_length_when_it_ends_with_a_newline() {
+        let long = "x".repeat(60_000);
+        for input in [format!("{long}\n"), format!("short\n{long}\n")] {
+            let result = capture(&mut input.as_bytes(), Some("bash"), |_| {}).unwrap();
+            assert!(display_tool_output(&result, "").contains("(line is 58.6KB)"));
+            std::fs::remove_file(result["fullOutputPath"].as_str().unwrap()).unwrap();
+        }
     }
 
     #[test]

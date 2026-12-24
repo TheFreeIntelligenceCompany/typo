@@ -133,8 +133,9 @@ Subagents & peer messaging
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
                               Enables subagent, wait_subagent, send_message
-                              and list_peers. On by default in the terminal.
-                              In -p, JSON or RPC mode, pass --subagents
+                              and list_peers. On by default in the terminal,
+                              but not with --tools, --no-tools or
+                              --no-builtin-tools. In -p, JSON or RPC mode, pass --subagents
                               or --max-subagent-depth to enable it.
       --no-subagents          Disable task delegation and agent messaging
       --max-subagent-depth N  Max recursion depth (default 3). Enables subagents.

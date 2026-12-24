@@ -427,6 +427,57 @@ mod session_picker {
 }
 
 pub type Error = Box<dyn std::error::Error>;
+
+/// What stops part of Typo from working, said once at start: rules that refuse every tool,
+/// and `mcp.json` files that could not be used.
+pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
+    let mcp = agent.mcp_view().1.into_iter();
+    // The others come from extensions, which have already been reported.
+    let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
+    agent.permissions.broken.iter().cloned().chain(mcp).collect()
+}
+
+/// Run a read that may block on a thread: a signal does not interrupt a blocked read.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn unless_signalled<T: Send + 'static>(
+    agent: &mut agent::Agent,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Error> {
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(read());
+    });
+    loop {
+        match received.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(value) => return Ok(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(error.into()),
+        }
+        #[cfg(unix)]
+        if terminal::process_signal() != 0 {
+            agent.shutdown_mcp();
+            background_shells::manager().stop_all_reporting();
+            std::process::exit(128 + terminal::process_signal());
+        }
+    }
+}
+
+/// Said by name here; creating a session in a file only reports "File exists".
+fn session_folder_is_a_folder(flag: Option<&str>) -> Result<(), Error> {
+    let named = flag
+        .map(|dir| ("--session-dir", dir.to_owned()))
+        .into_iter()
+        .chain(["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"].into_iter().filter_map(|name| {
+            std::env::var(name).ok().map(|dir| (name, dir))
+        }))
+        .find(|(_, dir)| !dir.is_empty());
+    if let Some((name, dir)) = named
+        && std::fs::metadata(path_input::normalize(&dir)?).is_ok_and(|found| !found.is_dir())
+    {
+        return Err(format!("Error: {name}: {dir} is not a folder. Name a folder.").into());
+    }
+    Ok(())
+}
 pub use json::{JsonValue, object};
 pub use sdk::{AgentBuilder, AgentSession, CustomTool, PromptResponse, StreamEvent};
 
@@ -579,6 +630,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::shield::set_enabled(settings["freepiSecretShield"] == true);
     }
+    if !args.no_session && !args.help {
+        session_folder_is_a_folder(args.session_dir.as_deref())?;
+    }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
     };
@@ -601,6 +655,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             if diagnostic.message.starts_with("skill path ") {
                 eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
             }
+        }
+    }
+    // The terminal shows these in its transcript.
+    if !interactive {
+        for problem in start_problems(&agent) {
+            eprintln!("Warning: {problem}");
         }
     }
     let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
@@ -630,27 +690,16 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        // Read on a thread: a signal does not interrupt a blocked read.
-        let (sent, received) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        stdin = unless_signalled(&mut agent, || {
             let mut bytes = Vec::new();
-            let _ = sent.send(io::stdin().read_to_end(&mut bytes).map(|_| bytes));
-        });
-        stdin = loop {
-            match received.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(bytes) => break bytes?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(error) => return Err(error.into()),
-            }
-            #[cfg(unix)]
-            if terminal::process_signal() != 0 {
-                agent.shutdown_mcp();
-                background_shells::manager().stop_all_reporting();
-                std::process::exit(128 + terminal::process_signal());
-            }
-        };
+            io::stdin().read_to_end(&mut bytes).map(|_| bytes)
+        })??;
     }
-    let (file_text, mut images) = input::attachments(&args.file_args)?;
+    // An @file may be a pipe that nothing has written to yet.
+    let files = args.file_args.clone();
+    let (file_text, mut images) = unless_signalled(&mut agent, move || {
+        input::attachments(&files).map_err(|error| error.to_string())
+    })??;
     let prompts = input::prompts(
         String::from_utf8_lossy(&stdin).trim_matches(ecmascript_whitespace),
         &file_text,

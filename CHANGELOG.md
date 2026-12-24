@@ -35,6 +35,21 @@
 - `typo --help` and `--describe` now name TYPO_OFFLINE.
 - The usage lists in `--help` and `--describe` now include every subcommand.
 - An empty TYPO_AUTO_UPDATE no longer overrides your autoUpdate setting.
+- `/plan off` (or `cancel`, `stop`, or a bare `/plan` while planning) now leaves plan mode without sending anything to the model.
+- The `list_peers` result now shows each agent's handle instead of 'peer'.
+- A `!command` with a lot of output no longer freezes the screen or uses gigabytes of memory: the live view keeps the last 2,000 lines or 50 KB, and Esc stops it promptly.
+- The truncation notice now gives the right line size when a very long last line ends with a newline.
+- `typo mcp serve` no longer starts background commands whose output could not be read or stopped.
+- Quitting Typo now removes the temporary folder that holds your agents' conversations, also after a reload.
+- A chain that stops part way now counts all its steps and says how many did not run.
+- The message shown when agents are off now names what can turn them off and how to turn them back on.
+- The subagents guide now says which agents can start agents of their own.
+- Attaching a device such as /dev/zero or a file over 64 MiB with @ is now refused instead of using up memory.
+- Ctrl+C, SIGTERM and SIGHUP now end -p and --mode json while an attached pipe is still waiting for data.
+- A permissions.json that cannot be read is now reported at start, and the footer says tools are blocked.
+- A broken mcp.json is now reported at start in print, JSON and terminal modes.
+- A settings.json that is a list is now reported, and Typo asks before changes until it is fixed.
+- Errors about trust.json, non-UTF-8 config files and a session folder that is a file now name the file and say what is wrong.
 
 ## 0.1.29
 

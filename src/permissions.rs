@@ -1831,7 +1831,7 @@ impl PermissionPolicy {
         // A misspelled mode must not leave the session unrestricted.
         if let Some(m) = settings_mode.filter(|m| PermissionMode::parse(m).is_none()) {
             policy.broken = Some(format!(
-                "settings.json has an unknown \"permissionMode\" `{m}`. Use unrestricted, ask, auto or read-only, then run /permissions reload."
+                "settings.json has an unknown \"permissionMode\" `{m}`, so every tool is refused. Use unrestricted, ask, auto or read-only, then run /permissions reload or start Typo again."
             ));
         }
 
@@ -1899,8 +1899,9 @@ impl PermissionPolicy {
         };
         if let Some(problem) = problem {
             self.broken = Some(format!(
-                "{} could not be read ({problem}). Fix it, then run /permissions reload.",
-                path.display()
+                "{} could not be read ({}), so every tool is refused. Fix it, then run /permissions reload or start Typo again.",
+                path.display(),
+                problem.trim_start_matches(&format!("{}: ", path.display()))
             ));
         }
     }

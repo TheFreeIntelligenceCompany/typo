@@ -2243,6 +2243,7 @@ impl SubagentManager {
             totalSpawned: self.total_spawned.load(Ordering::Relaxed),
             records: records_json,
             busMessages: bus_msgs_json,
+            conversations: self.conversations.get().cloned().flatten().map(|p| p.to_string_lossy().into_owned()),
         };
         let root = crate::bus::runtime_root()?;
         let path = root.join(format!("subagents-{}-{}.json", std::process::id(), now_ms()));
@@ -2274,6 +2275,13 @@ impl SubagentManager {
         let raw = std::fs::read_to_string(state_path)?;
         let _ = std::fs::remove_file(state_path);
         let parsed = json::parse(&raw)?;
+
+        // The same Typo goes on, so quitting it still removes the conversations.
+        if let Some(dir) = parsed["conversations"].as_str().map(PathBuf::from).filter(|dir| {
+            dir.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sa-conv-"))
+        }) {
+            let _ = self.conversations.set(Some(dir));
+        }
 
         if let (Some(sock), Some(tok)) = (
             parsed["busSocket"].as_str().filter(|s| !s.is_empty()),
@@ -5431,6 +5439,24 @@ mod tests {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
         assert!(!marker.exists(), "the project's hook ran without trust");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quitting_after_a_reload_removes_the_conversations_from_before_it() {
+        use super::*;
+        let manager = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-conv".into(), None).unwrap();
+        let state = std::env::temp_dir().join(format!("typo-reattach-conv-{}.json", std::process::id()));
+        let records = object! { records: [{ id: "sa-1", status: "completed" }] };
+        std::fs::write(&state, records.dump()).unwrap();
+        let before = manager();
+        before.reattach_session(&state, None).unwrap();
+        let dir = before.conversations_dir().unwrap();
+        let handoff = before.detach_for_reload().unwrap().unwrap();
+        let after = manager();
+        after.reattach_session(&handoff, None).unwrap();
+        after.shutdown();
+        assert!(!dir.exists(), "{}", dir.display());
     }
 
     #[cfg(unix)]

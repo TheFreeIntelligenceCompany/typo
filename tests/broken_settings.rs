@@ -47,6 +47,7 @@ fn an_unreadable_user_settings_file_asks_before_changes() {
         ("comma", r#"{"permissionMode":"read-only",}"#),
         ("bool", r#"{"permissionMode":true}"#),
         ("list", r#"{"permissionMode":["read-only"]}"#),
+        ("array", r#"[{"permissionMode":"read-only"}]"#),
     ] {
         let (ran, stderr) = write_runs(user, "{}", &[], name);
         assert!(!ran, "{name}: {stderr}");

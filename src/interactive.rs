@@ -4885,6 +4885,10 @@ pub fn run(
         );
     }
     show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers)?;
+    for problem in crate::start_problems(&agent) {
+        let problem = crate::canvas::warning(&printable(&problem));
+        if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
+    }
     if agent.settings.show_startup_details && !agent.scope.is_empty() {
         let models = agent
             .scope
@@ -5673,14 +5677,28 @@ pub fn run(
                     flush_notices(&mut editor);
                     continue;
                 }
-                // A bare /plan has nothing to plan yet: ask here, not through the model.
-                if line.trim() == "/plan" {
-                    emit_notice(fullscreen, "What should Typo plan? Type /plan and then what to build.");
+                // Leaving plan mode, or a bare /plan, is answered here, not by the model.
+                let planning = agent.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
+                // An extension that registers /plan keeps it.
+                if (crate::builtin_files::plan_off(line) || line.trim() == "/plan")
+                    && agent.extension_commands().resolve(line).is_none()
+                {
+                    let notice = if planning {
+                        match agent.receive_custom_message(crate::builtin_files::plan_off_note(), &json::JsonValue::Null, false) {
+                            Ok(_) => "Plan mode is off. Nothing is built from that plan unless you ask.".to_owned(),
+                            Err(error) => printable(&error.to_string()),
+                        }
+                    } else if line.trim() == "/plan" {
+                        "What should Typo plan? Type /plan and then what to build.".to_owned()
+                    } else {
+                        "Typo is not planning.".to_owned()
+                    };
+                    emit_notice(fullscreen, &notice);
                     flush_notices(&mut editor);
                     continue;
                 }
                 if line.trim().starts_with("/plan ") {
-                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change.");
+                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change. /plan off stops planning.");
                     flush_notices(&mut editor);
                 }
                 if exit_word(line) {
@@ -6468,6 +6486,8 @@ pub fn run(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,
     )?;
+    // The editor holds the manager too, so its Drop cannot be relied on to clean up.
+    agent.subagents.shutdown();
     #[cfg(any(unix, windows))]
     drop(editor);
     let stopped: Vec<String> = crate::background_shells::manager()

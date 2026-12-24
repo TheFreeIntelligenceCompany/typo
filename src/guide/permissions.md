@@ -8,7 +8,7 @@ Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`)
 - `auto` (Ask when risky): allow what a built-in classifier calls safe, ask otherwise
 - `read-only` (Look only): refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 
-If `settings.json` cannot be read, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given.
+If `settings.json` cannot be read, is not a JSON object, or its `permissionMode` is not text, Typo asks before every change until it is fixed, unless `--permission-mode` was given. If `permissions.json` cannot be understood, every tool is refused until it is fixed; Typo says so at start.
 
 In a session, `/panel permissions` changes the mode, lists the rules, and takes back a tool you allowed for the session (`/permissions forget <tool>`). "Allow all file changes until you exit" also covers agents started after you choose it; agents already running keep asking. That choice does not cover Typo's own `settings.json`, `permissions.json`, `mcp.json` and `trust.json`, or the project's `.pi` copies: changing those is still asked about.
 

@@ -23,6 +23,20 @@ pub(crate) fn typed_plan(prompt: &str) -> Option<String> {
     let what = flat(prompt).strip_prefix(&flat(head))?.strip_suffix(&flat(tail))?.trim().to_owned();
     Some(format!("/plan {what}").trim_end().to_owned())
 }
+/// The custom message that records `/plan off`. It is in the conversation, so the model reads it
+/// with the next message and `/tree` back to before it is planning again.
+const PLAN_OFF: &str = "typo-plan-off";
+
+/// `/plan off`, `/plan cancel` or `/plan stop`: leave plan mode, not something to plan.
+pub(crate) fn plan_off(line: &str) -> bool {
+    matches!(line.split_whitespace().collect::<Vec<_>>()[..], ["/plan", "off" | "cancel" | "stop"])
+}
+
+pub(crate) fn plan_off_note() -> json::JsonValue {
+    json::object! {customType: PLAN_OFF, display: false,
+    content: "Plan mode is off: the user left it. Do not build that plan unless they ask for it, and treat their next messages as usual."}
+}
+
 /// Whether a message tells Typo to stop planning and build.
 pub(crate) fn go_ahead(text: &str) -> bool {
     let said = text.trim().to_lowercase();
@@ -58,6 +72,9 @@ fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> 
     // result: Typo closed while it waited for approval, or crashed.
     let mut done = Vec::new();
     for entry in newest_first {
+        if entry["type"] == "custom_message" && entry["customType"] == PLAN_OFF {
+            return None;
+        }
         let message = &entry["message"];
         let content = &message["content"];
         if message["role"] == "toolResult" {
@@ -391,6 +408,13 @@ mod typed_plan_tests {
         let ok = json::object! {message: {role: "toolResult", toolCallId: "c0", isError: false, content: [{type: "text", text: "done"}]}};
         assert!(!on(&[&start, &built, &ok]));
         assert!(!on(&[&user("hello")]));
+        // `/plan off` ends it without a go-ahead or a change, and a new plan starts it again.
+        assert!(super::plan_off("/plan off") && super::plan_off(" /plan  cancel ") && super::plan_off("/plan stop"));
+        assert!(!super::plan_off("/plan") && !super::plan_off("/plan stop the server on exit"));
+        let mut off = super::plan_off_note();
+        off["type"] = "custom_message".into();
+        assert!(!on(&[&start, &off]));
+        assert!(on(&[&start, &off, &start]));
         // A change the user denied leaves the plan waiting.
         let edit = json::object! {id: "e2", message: {role: "assistant", content: [{type: "toolCall", id: "c1", name: "edit", arguments: {path: "src/lib.rs"}}]}};
         let no = json::object! {message: {role: "toolResult", toolCallId: "c1", isError: true, content: [{type: "text", text: "The user denied this `edit` call, so it did not run."}]}};

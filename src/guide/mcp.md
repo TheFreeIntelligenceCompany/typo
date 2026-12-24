@@ -17,7 +17,7 @@ typo mcp list
 typo mcp remove notes
 ```
 
-Server names that differ only by `-` and `_` count as the same name, so the second one is refused. Config is `~/.typo/agent/mcp.json`. Add `-l` to use the project's `.pi/mcp.json` instead (trusted projects only).
+Server names that differ only by `-` and `_` count as the same name, so the second one is refused. Config is `~/.typo/agent/mcp.json`. Add `-l` to use the project's `.pi/mcp.json` instead (trusted projects only). A config file that cannot be used is named at start as `config error:`.
 
 Options for `add`: `--env KEY=VALUE`, `--cwd DIR`, `--header KEY=VALUE`, `--bearer-token-env-var NAME`, `--description TEXT`, and `--exposure`:
 - `direct`: tools are in the model's tool list from the start

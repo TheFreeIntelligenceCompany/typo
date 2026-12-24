@@ -259,6 +259,48 @@ fn a_signal_while_stdin_is_still_open_stops_the_mcp_servers() {
 }
 
 #[test]
+fn a_signal_while_an_attached_pipe_is_silent_ends_the_run() {
+    let home = Home::new("silent-attachment");
+    assert!(Command::new("mkfifo").arg(home.work().join("pipe")).status().unwrap().success());
+    let child = home.typo(&["-p", "@pipe", "hi"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    signal(&child, "-TERM");
+    assert_eq!(code_after(child), Some(143));
+}
+
+#[test]
+fn broken_rules_and_mcp_config_are_said_at_start() {
+    let home = Home::new("start-problems");
+    let agent = home.0.join(".typo/agent");
+    std::fs::write(agent.join("permissions.json"), r#"{"deny":["#).unwrap();
+    std::fs::write(agent.join("mcp.json"), r#"{"mcpServers":{},}"#).unwrap();
+    let noop = home.0.join("noop.mjs");
+    for mode in [&["-p"][..], &["--mode", "json"][..]] {
+        let output = home.run(&[&["-e", noop.to_str().unwrap()][..], mode, &["/noop"][..]].concat());
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("permissions.json could not be read") && stderr.contains("every tool is refused"), "{stderr}");
+        assert!(stderr.contains("config error: ") && stderr.contains("mcp.json"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_bad_session_folder_or_trust_list_is_named() {
+    let home = Home::new("bad-places");
+    let output = home.run(&["-p", "hi", "--session-dir", "/dev/null"]);
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("--session-dir: /dev/null is not a folder"), "{stderr}");
+    let trust = home.0.join(".typo/agent/trust.json");
+    std::fs::create_dir_all(home.work().join(".pi")).unwrap();
+    std::fs::write(home.work().join(".pi/settings.json"), "{}").unwrap();
+    for bytes in [&b"[]"[..], &b"{\"a\":\"\xff\"}"[..]] {
+        std::fs::write(&trust, bytes).unwrap();
+        let output = home.run(&["-p", "hi"]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(trust.to_str().unwrap()), "{stderr}");
+    }
+}
+
+#[test]
 fn files_that_are_not_sessions_or_workflows_never_hang() {
     let home = Home::new("odd-files");
     let pipe = home.work().join("pipe.jsonl");

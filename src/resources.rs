@@ -79,8 +79,7 @@ fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
     let metadata = fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() > LIMIT {
         return Err(std::io::Error::other(format!(
-            "{} is not a regular file under {} MiB",
-            path.display(),
+            "not a regular file under {} MiB",
             LIMIT >> 20
         )));
     }
@@ -96,7 +95,7 @@ pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
         if name == "settings.json" {
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         } else {
-            String::from_utf8(bytes).map_err(std::io::Error::other)
+            String::from_utf8(bytes).map_err(|_| std::io::Error::other("not UTF-8 text; fix or delete it"))
         }
     });
     match contents {
@@ -109,7 +108,7 @@ pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
             };
             let mut value = json::parse(input).map_err(|e| format!("{}: {e}", path.display()))?;
             if name == "settings.json" {
-                if !value.is_object() && !value.is_array() {
+                if !value.is_object() {
                     return Err(format!("{}: expected a settings object", path.display()).into());
                 }
                 migrate_settings(&mut value);
@@ -117,8 +116,7 @@ pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
             Ok(value)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
-        Err(e) if name == "settings.json" => Err(format!("{}: {e}", path.display()).into()),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(format!("{}: {e}", path.display()).into()),
     }
 }
 
@@ -1023,7 +1021,8 @@ pub fn saved_trust<'a>(store: &Value, cwd: &'a Path) -> Result<Option<(&'a Path,
             .entries()
             .any(|(_, v)| !v.is_null() && !v.is_boolean())
     {
-        return Err("Invalid trust store".into());
+        let file = agent_dir().map_or_else(|_| PathBuf::from("trust.json"), |dir| dir.join("trust.json"));
+        return Err(format!("{} is not a valid trust list; fix or delete it", file.display()).into());
     }
     Ok(cwd.ancestors().find_map(|path| {
         store[path.to_string_lossy().as_ref()]

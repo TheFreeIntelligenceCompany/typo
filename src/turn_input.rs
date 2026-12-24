@@ -26,6 +26,8 @@ pub(crate) struct Hooks {
     done: Arc<AtomicBool>,
     /// Bytes streamed by the turn that are not yet on screen.
     stream: Arc<Mutex<Vec<u8>>>,
+    /// The end of a running `!command`'s output, redrawn in place until the turn ends.
+    shell: Arc<Mutex<ShellTail>>,
     /// Command output waiting for the streamed reply to finish a paragraph,
     /// and when it started waiting.
     deferred: Arc<Mutex<(Vec<u8>, Option<Instant>)>>,
@@ -55,6 +57,7 @@ impl Hooks {
             shutdown: Arc::default(),
             done: Arc::default(),
             stream: Arc::default(),
+            shell: Arc::default(),
             deferred: Arc::default(),
             notes: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
@@ -68,6 +71,11 @@ impl Hooks {
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
         self.stream.lock().unwrap()
+    }
+    /// Take a chunk of `!command` output. It is trimmed here, on the thread that reads the
+    /// command, so a flood never queues up for the screen.
+    pub(crate) fn shell_output(&self, chunk: &str) {
+        self.shell.lock().unwrap().push(chunk);
     }
     /// The worker signals completion, including on unwind.
     pub(crate) fn finish(&self) {
@@ -193,8 +201,11 @@ impl Hooks {
             return Vec::new();
         }
         let pastes = crate::editor::Pastes::default();
-        let layout = crate::editor_layout::Layout::new(&plain, plain.len(), width.max(1), &pastes);
         let budget = height.saturating_sub(6).max(1);
+        // Only the last lines can show, so only they are wrapped.
+        let from = plain.rmatch_indices('\n').nth(budget).map_or(0, |(at, _)| at + 1);
+        let plain = &plain[from..];
+        let layout = crate::editor_layout::Layout::new(plain, plain.len(), width.max(1), &pastes);
         let ranges = layout.row_ranges();
         ranges[ranges.len().saturating_sub(budget)..]
             .iter()
@@ -203,7 +214,9 @@ impl Hooks {
     }
     fn tail(&self) -> String {
         let stream = self.stream();
-        String::from_utf8_lossy(&stream).into_owned()
+        let mut tail = String::from_utf8_lossy(&stream).into_owned();
+        tail.push_str(self.shell.lock().unwrap().shown());
+        tail
     }
     /// Styled unterminated streaming text for in-place fullscreen viewport display.
     pub(crate) fn live_tail_text(&self) -> String {
@@ -234,8 +247,14 @@ impl Hooks {
             let mut deferred = self.deferred.lock().unwrap();
             output.append(&mut deferred.0);
             deferred.1 = None;
+            let shell = std::mem::take(&mut *self.shell.lock().unwrap());
+            if !shell.text.is_empty() {
+                output.extend_from_slice(shell.shown().as_bytes());
+                output.push(b'\n');
+            }
             return (rewind, output);
         }
+        self.shell.lock().unwrap().changed = false;
         let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
@@ -262,7 +281,9 @@ impl Hooks {
             return true;
         }
         let stream = self.stream();
-        stream.contains(&b'\n') || self.deferred.lock().unwrap().1.is_some()
+        stream.contains(&b'\n')
+            || self.shell.lock().unwrap().changed
+            || self.deferred.lock().unwrap().1.is_some()
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -319,6 +340,48 @@ impl Hooks {
         let text = restored_editor_text(restored.join("\n\n"), current);
         let cursor = text.len();
         Some((EditorChange::Restore { text, cursor }, restored.len()))
+    }
+}
+
+/// As much as the saved message keeps.
+const SHELL_BYTES: usize = 50 * 1024;
+const SHELL_LINES: usize = 2000;
+
+/// The end of a `!command`'s output: all the live view keeps of it, so a flood of output costs
+/// a fixed amount of memory and of drawing per frame.
+#[derive(Default)]
+struct ShellTail {
+    text: String,
+    changed: bool,
+}
+
+impl ShellTail {
+    fn push(&mut self, chunk: &str) {
+        self.text.push_str(chunk);
+        self.changed = true;
+        if self.text.len() > 2 * SHELL_BYTES {
+            let mut cut = self.text.len() - SHELL_BYTES - 4;
+            while !self.text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.text.drain(..cut);
+        }
+    }
+    /// The last whole lines within both limits, without the final line break.
+    fn shown(&self) -> &str {
+        let text = self.text.strip_suffix('\n').unwrap_or(&self.text);
+        let mut from = text.len().saturating_sub(SHELL_BYTES);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        if from > 0
+            && !text[..from].ends_with('\n')
+            && let Some(at) = text[from..].find('\n')
+        {
+            from += at + 1;
+        }
+        let kept = &text[from..];
+        kept.rmatch_indices('\n').nth(SHELL_LINES - 1).map_or(kept, |(at, _)| &kept[at + 1..])
     }
 }
 
@@ -814,6 +877,7 @@ pub(crate) fn run(
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
     let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
+    let view = hooks.clone();
     if shell {
         crate::freepi::checkpoints::settle();
     }
@@ -850,10 +914,8 @@ pub(crate) fn run(
             let _done = done;
             terminal.enter_turn_thread();
             match prepared {
-                None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, |chunk| {
-                    let _ = crate::working_indicator::output(chunk.as_bytes());
-                })
-                .map(|()| String::new()),
+                None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, move |chunk| view.shell_output(chunk))
+                    .map(|()| String::new()),
                 Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
                 None => worker_agent.prompt(prompt, images, worker_sink),
             }.map_err(|error| error.to_string())
@@ -1110,6 +1172,14 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     hooks.cancel.abort();
                     break;
                 }
+                // Not a prompt: as a steering message /plan would expand and plan again.
+                if crate::builtin_files::plan_off(&text) || text.trim() == "/plan" {
+                    live.write(&format!("Queued: {text}. It runs when this reply ends."));
+                    commands.push(text.clone());
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    continue;
+                }
                 if editor.commands.immediate_command(&text) {
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
@@ -1216,6 +1286,25 @@ mod progress_rewrite_tests {
             assert_eq!(shown.matches("Event").count(), 1, "split {split}: {shown}");
             assert!(shown.contains("Event handling") && shown.contains("Queued: /undo."), "split {split}: {shown}");
         }
+    }
+
+    #[test]
+    fn a_flood_of_command_output_keeps_only_its_end() {
+        let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+        let chunk = "abcdefgh\n".repeat(1000);
+        for _ in 0..1000 {
+            hooks.shell_output(&chunk);
+        }
+        hooks.shell_output("DONE\n");
+        assert!(hooks.shell.lock().unwrap().text.len() <= 2 * super::SHELL_BYTES);
+        assert!(hooks.needs_flush());
+        let live = hooks.live_tail_text();
+        assert!(live.len() <= super::SHELL_BYTES && live.starts_with("abcdefgh\n") && live.ends_with("DONE"));
+        assert!(live.lines().count() <= super::SHELL_LINES);
+        // Once the command ends, that end joins the conversation, once.
+        let (_, output) = hooks.take_output(true, true);
+        assert_eq!(output, format!("{live}\n").into_bytes());
+        assert!(hooks.take_output(true, true).1.is_empty() && hooks.live_tail_text().is_empty());
     }
 
     #[test]

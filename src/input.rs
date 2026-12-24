@@ -1,6 +1,13 @@
 use crate::{Error, image};
 use json::{JsonValue, object};
-use std::{fmt::Write, fs};
+use std::{
+    fmt::Write,
+    fs,
+    io::Read as _,
+};
+
+/// A device such as `/dev/zero` never ends, so no attachment is read past this.
+const ATTACHMENT_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Assemble the initial turn in the order used by Pi's buildInitialMessage.
 pub fn prompts(stdin: &str, file_text: &str, arguments: Vec<String>) -> Vec<String> {
@@ -19,13 +26,23 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
     let mut text = String::new();
     for name in files {
         let path = crate::tools::read_path(std::path::Path::new("."), name)?;
-        let bytes = fs::read(&path).map_err(|e| {
+        // Not `fs::read`: a pipe has no size to check beforehand.
+        let mut bytes = Vec::new();
+        fs::File::open(&path).and_then(|file| file.take(ATTACHMENT_LIMIT + 1).read_to_end(&mut bytes)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 format!("Error: File not found: {}", path.display())
             } else {
                 format!("Error: Could not read file {}: {e}", path.display())
             }
         })?;
+        if bytes.len() as u64 > ATTACHMENT_LIMIT {
+            return Err(format!(
+                "Error: {} is larger than {} MiB and cannot be attached",
+                path.display(),
+                ATTACHMENT_LIMIT >> 20
+            )
+            .into());
+        }
         if bytes.is_empty() {
             continue;
         }
@@ -159,6 +176,13 @@ mod tests {
         // A text file in an older encoding is still read, as Pi reads it.
         assert!(attach("latin1.txt", b"caf\xe9").unwrap().0.contains("caf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_attachment_that_never_ends_is_refused() {
+        let error = attachments(&["/dev/zero".to_owned()]).unwrap_err().to_string();
+        assert!(error.contains("/dev/zero") && error.contains("64 MiB"), "{error}");
     }
 
     #[test]

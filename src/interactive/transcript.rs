@@ -1221,6 +1221,13 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
     }
 }
 
+/// What to call one entry of a `list_peers` result.
+fn peer_name(peer: &Value) -> String {
+    let address = &peer["address"];
+    let name = [&address["handle"], &address["agentId"]].into_iter().find_map(|name| name.as_str().filter(|name| !name.is_empty()));
+    super::strip_ansi_and_controls(name.unwrap_or("peer"), false)
+}
+
 /// Clean, human-readable rendering for built-in and subagent/bus tool results.
 pub(crate) fn render_bus_tool_result(
     name: &str,
@@ -1458,16 +1465,13 @@ pub(crate) fn render_bus_tool_result_labeled(
             if expanded {
                 let mut lines = vec![crate::canvas::dim(&format!("   {count} peers:"))];
                 for p in details["peers"].members() {
-                    let handle = super::strip_ansi_and_controls(
-                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
-                        false,
-                    );
+                    let handle = peer_name(p);
                     let status = super::strip_ansi_and_controls(
                         p["status"].as_str().unwrap_or("active"),
                         false,
                     );
                     let tier = super::strip_ansi_and_controls(
-                        p["trustTier"].as_str().unwrap_or("subagent"),
+                        p["address"]["trustTier"].as_str().unwrap_or("subagent"),
                         false,
                     );
                     lines.push(crate::canvas::muted(&format!(
@@ -1480,10 +1484,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 .members()
                 .take(6)
                 .map(|p| {
-                    let handle = super::strip_ansi_and_controls(
-                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
-                        false,
-                    );
+                    let handle = peer_name(p);
                     let status = super::strip_ansi_and_controls(
                         p["status"].as_str().unwrap_or("active"),
                         false,
@@ -3548,6 +3549,21 @@ mod tests {
     fn a_header_drops_text_direction_overrides_from_arguments() {
         let header = super::generic_header(&"mcp__docs__open".into(), &json::object! {title:"a\u{202e}b\u{061c}c"});
         assert!(header.contains("title=abc"), "{header:?}");
+    }
+
+    #[test]
+    fn listed_peers_are_named_by_their_handle() {
+        let peer = crate::bus::PeerInfo {
+            address: crate::bus::AgentAddress { handle: "sa-1".into(), ..crate::bus::AgentAddress::local_coordinator("s") },
+            role: "README writer".into(), status: "aborted".into(), active_tool: None, model: None, pid: None,
+            transport: "local".into(), started_ms: 0,
+        };
+        let details = json::object! {peers: [peer.to_json()]};
+        for (expanded, expected) in [(false, "sa-1 [aborted]"), (true, "sa-1 (aborted · coordinator)")] {
+            let shown = super::render_bus_tool_result("list_peers", &details, false, "", expanded, 100).unwrap();
+            let shown = super::super::strip_ansi_and_controls(&shown, true);
+            assert!(shown.contains(expected), "{shown}");
+        }
     }
 
     #[test]

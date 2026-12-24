@@ -1825,7 +1825,9 @@ fn curl_request(
         command.args(["--noproxy", "*"]);
     }
     // Without --globoff, `{a,b}` or `[1-3]` in a base URL sends several requests.
-    command.args(["--globoff", "--proto", "=http,https"]);
+    // The unit test of a reply that stays open reads a pipe through file://.
+    let protocols = if cfg!(test) { "=http,https,file" } else { "=http,https" };
+    command.args(["--globoff", "--proto", protocols]);
     command.args([
         "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-",
     ]);

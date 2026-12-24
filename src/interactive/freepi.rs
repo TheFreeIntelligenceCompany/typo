@@ -659,6 +659,10 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             false => format!("Project files already match that checkpoint. Not covered by undo, left as they are: {}", names.join(", ")),
         });
     };
+    // Nothing can be put back: a restore would only save a needless step for /undo back.
+    if confirmation.files.is_empty() {
+        return Ok(format!("Nothing was restored. {}", strip_ansi_and_controls(&confirmation.summary, true)));
+    }
     let message = format!(
         "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
         strip_ansi_and_controls(&confirmation.summary, true)

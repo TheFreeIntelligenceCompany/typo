@@ -664,16 +664,16 @@ impl Terminal {
         if stdin.is_terminal() {
             return Ok(File::from(stdin.try_clone_to_owned()?));
         }
-        // ponytail: with all three streams redirected only `/dev/tty` is left, which macOS
-        // cannot poll; reading it from a thread would be the way out.
-        let name = match screens.into_iter().find(|screen| screen.is_terminal()) {
-            Some(screen) => rustix::termios::ttyname(screen, Vec::new())?,
-            None => c"/dev/tty".into(),
-        };
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(std::ffi::OsStr::from_bytes(name.to_bytes()))
+        let open = |path: &std::ffi::OsStr| OpenOptions::new().read(true).write(true).open(path);
+        // ponytail: `/dev/tty` is what is left with all three streams redirected, or when the
+        // device belongs to another user (after `su`). macOS cannot poll it; reading it from a
+        // thread would be the way out.
+        screens
+            .into_iter()
+            .find(|screen| screen.is_terminal())
+            .and_then(|screen| rustix::termios::ttyname(screen, Vec::new()).ok())
+            .and_then(|name| open(std::ffi::OsStr::from_bytes(name.to_bytes())).ok())
+            .map_or_else(|| open("/dev/tty".as_ref()), Ok)
     }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {

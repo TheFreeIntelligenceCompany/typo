@@ -65,6 +65,8 @@ pub(crate) fn update_npm(executable: &Path, latest: &str) -> Result<(), Error> {
         .arg(prefix)
         .arg(format!("free-typo-code@{latest}"))
         .env("PATH", path)
+        // The package's install script then fails when its download does, and npm restores this version.
+        .env("TYPO_SELF_UPDATE", "1")
         // Not the project's folder: its .npmrc is not ours to follow.
         .current_dir(prefix)
         .stdin(std::process::Stdio::null())
@@ -79,6 +81,9 @@ pub(crate) fn update_npm(executable: &Path, latest: &str) -> Result<(), Error> {
             format!("npm could not install it. Run: {by_hand}\n{}", lines.join("\n"))
         };
         return Err(hint.into());
+    }
+    if !executable.exists() {
+        return Err(format!("npm finished, but Typo could not be downloaded. Run: {by_hand}").into());
     }
     Ok(())
 }

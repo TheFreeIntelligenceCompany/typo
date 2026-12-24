@@ -100,8 +100,8 @@ Send one JSON command per line on `stdin`; read JSON responses (`{"type":"respon
 | `set_model` | `{"id":"9","type":"set_model","provider":"openai","modelId":"gpt-5.5"}` | Switches active model (adapting tool-call IDs across protocols) |
 | `set_thinking_level` | `{"id":"10","type":"set_thinking_level","level":"high"}` | Sets reasoning level between turns |
 | `get_commands` | `{"id":"11","type":"get_commands"}` | Lists loaded prompt templates, skills, and extension commands |
-| `new_session` | `{"id":"12","type":"new_session"}` | Starts a fresh session in the active workspace |
-| `switch_session` | `{"id":"13","type":"switch_session","sessionPath":"/path/to/s.jsonl"}` | Switches to another saved session and restores its workspace |
+| `new_session` | `{"id":"12","type":"new_session"}` | Starts a fresh session in the active workspace and stops the agents of the old one |
+| `switch_session` | `{"id":"13","type":"switch_session","sessionPath":"/path/to/s.jsonl"}` | Switches to another saved session, restores its workspace and stops the agents of the old one |
 | `fork` | `{"id":"14","type":"fork","entryId":"..."}` | Forks from a specific session entry |
 | `bash` / `abort_bash` | `{"id":"15","type":"bash","command":"ls -la"}` | Runs or aborts a shell command in the session's workspace |
 | `set_auto_compaction` | `{"id":"16","type":"set_auto_compaction","enabled":true}` | Toggles automatic compaction |

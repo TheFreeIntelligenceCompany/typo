@@ -564,6 +564,8 @@ impl Server {
         let (shutdown, start) = self.idle()?.replacement_events(Some(&session), reason);
         self.session_hook(shutdown)?;
         self.finish_outgoing_bash()?;
+        // Left running, they would also keep the session they belong to locked.
+        self.idle()?.subagents.abort_all();
         if reason == "resume" {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }

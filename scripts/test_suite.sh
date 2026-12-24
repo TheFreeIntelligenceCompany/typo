@@ -9,8 +9,15 @@ failed=$(sed -n 's/^test \([^ ]*\) \.\.\. FAILED.*$/\1/p' "$log" | sort -u)
 count=$(grep -c . <<<"$failed")
 started=$(grep -cE '^running [0-9]+ tests?' "$log")
 ended=$(grep -c '^test result: ' "$log")
-# Nothing named (it did not compile), a test program that died half-way, or too much to blame on speed.
-if [ "$count" -eq 0 ] || [ "$count" -gt 5 ] || [ "$started" -ne "$ended" ]; then
+# Failures the results count, against failures whose names could be read.
+reported=$(sed -n 's/^test result: .* \([0-9][0-9]*\) failed;.*/\1/p' "$log" | awk '{s+=$1} END {print s+0}')
+named=$(grep -cE '^test [^ ]+ \.\.\. FAILED' "$log")
+# Test programs that failed, against those that failed because of a test.
+programs=$(grep -c 'test failed, to rerun' "$log")
+results=$(grep -c '^test result: FAILED' "$log")
+# Nothing named (it did not compile), a test program that crashed, or too much to blame on speed.
+if [ "$count" -eq 0 ] || [ "$count" -gt 5 ] || [ "$started" -ne "$ended" ] \
+  || [ "$reported" -ne "$named" ] || [ "$programs" -gt "$results" ]; then
   echo "::error::$count tests failed"
   exit 1
 fi

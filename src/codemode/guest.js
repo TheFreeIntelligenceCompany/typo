@@ -215,7 +215,13 @@
 		if (typeof run !== "function") throw new TypeErrorCtor("saveTool() run must be a function, such as async (args) => { ... }");
 		if (scope !== "project" && scope !== "global") throw new TypeErrorCtor('saveTool() scope must be "project" or "global"');
 		if (typeof inputs !== "object" || inputs === null) throw new TypeErrorCtor("saveTool() inputs must be a JSON Schema object");
-		const source = String(run);
+		let source = String(run);
+		try {
+			compile(source);
+		} catch (error) {
+			// `run(args) { ... }` is a method: only an object literal can hold it.
+			if (error.name === "SyntaxError") source = "({ " + source + " })[" + stringify(run.name) + "]";
+		}
 		let result;
 		try {
 			result = await compile(source)(example);
@@ -245,6 +251,18 @@
 		return json === undefined ? String(value) : json;
 	}
 
+	// Output leaves the sandbox at once, outside its memory limit, so it has its own.
+	let outputChars = 0;
+	function output(kind, data, mimeType) {
+		if (finished) return;
+		// Every item costs something to keep, so empty ones count too.
+		outputChars += data.length + 256;
+		if (outputChars > 33554432) {
+			throw new RangeError("script output is larger than 33554432 characters. Write large data to a file with a tool.");
+		}
+		bridge("output", kind, data, mimeType);
+	}
+
 	function text(value) {
 		let rendered;
 		try {
@@ -252,7 +270,7 @@
 		} catch (error) {
 			throw new TypeErrorCtor(error instanceof ErrorCtor ? error.message : String(error));
 		}
-		if (!finished) bridge("output", "text", rendered);
+		output("text", rendered);
 	}
 
 	function imageUrl(value) {
@@ -307,7 +325,7 @@
 		if (!signature) {
 			throw new TypeErrorCtor("invalid image output. The image data is not a PNG, JPEG, GIF, or WebP image");
 		}
-		if (!finished) bridge("output", "image", data, signature[0]);
+		output("image", data, signature[0]);
 	}
 
 	function exit() {
@@ -325,7 +343,7 @@
 	const console = {};
 	for (const level of ["log", "info", "warn", "error", "debug"]) {
 		console[level] = (...args) => {
-			if (!finished) bridge("output", "text", args.map(format).join(" "));
+			output("text", args.map(format).join(" "));
 		};
 	}
 	Object.freeze(console);

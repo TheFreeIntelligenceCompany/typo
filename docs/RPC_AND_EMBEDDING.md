@@ -149,7 +149,7 @@ Start Typo as an Agent Client Protocol (JSON-RPC 2.0 over stdio, `protocolVersio
 typo acp --provider openrouter --model openai/gpt-4o-mini
 ```
 
-- **Supported methods:** `initialize` (accepts integer or string `protocolVersion`), `authenticate`, `ping`, `notifications/*`, `session/new` (including inline `mcpServers` and `configOptions` for `mode`/`thinking`/`model`), `session/load` (replays Pi v3 history via `session/update`), `session/list`, `session/prompt` (`text`, `image`, `resource`, `resource_link`), `session/cancel`, `session/set_model`, `session/set_mode` (`unrestricted` | `ask` | `auto` | `read-only`), and `session/set_config_option` (returning refreshed `configOptions`).
+- **Supported methods:** `initialize` (accepts integer or string `protocolVersion`), `authenticate`, `ping`, `notifications/*`, `session/new` (including inline `mcpServers` and `configOptions` for `mode`/`thinking`/`model`), `session/load` (replays Pi v3 history via `session/update`), `session/list`, `session/prompt` (`text`, `image`, `resource`, `resource_link`), `session/cancel`, `session/set_model`, `session/set_mode` (`unrestricted` | `ask` | `auto` | `read-only`), and `session/set_config_option` (returning refreshed `configOptions`). Requests are read while a turn runs: `session/list`, `session/load`, `session/cancel` and permission replies are answered, and the three `set_*` methods return error `-32000` until the turn ends.
 - **Streaming `session/update` events:** `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan` (from `todo` updates), and `current_mode_update`.
 - **Default permission mode:** sessions start in `ask` unless the user configured a mode (see the [Configuration Reference](CONFIGURATION.md#tool-permissions--system-1-auto-approve-permissionsjson)). To restore the earlier behavior, set `"permissionMode": "unrestricted"` in `settings.json`.
 - **Bidirectional permissions:** When Typo's 3-layer `PermissionPolicy` escalates a tool call (e.g. in `ask` mode or on uncertain `auto` classifier scores), Typo sends a server→client `session/request_permission` request (`allow_once`, `allow_always`, `reject_once`) and fails closed on cancel/error.
@@ -169,7 +169,8 @@ typo mcp serve --read-only
 ```
 
 - **Protocol coverage:** MCP `2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`, including `ping`, `logging/setLevel`, `resources/templates/list`, `completion/complete`, and `notifications/*`.
-- **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`), `typo_classify` (System-1 batch/single classifier), `typo_todo`, `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`).
+- **Cancellation:** `ping` is answered while a tool call runs, and `notifications/cancelled` stops the matching `typo_prompt` or tool call (no response is sent for it). Closing stdin gives queued calls two seconds to finish, then cancels them.
+- **Tools:** `typo_prompt` (multi-turn agent with persistent `session_id` and optional verified `goal_max_continuations` + `notifications/progress`); an unknown `model` or `thinking` override is an error and no turn runs, `typo_classify` (System-1 batch/single classifier), `typo_todo`, `typo_sessions`, `typo_models`, and permission-gated workspace tools (`read`, `grep`, `find`, `ls`, `write`, `edit`, `bash`).
 - **Resources & Templates:** `typo://sessions`, `typo://models`, `typo://permissions`, `typo://session/<id>` (and template `typo://session/{session_id}`).
 - **Prompts:** `typo_goal` plus discovered prompt templates from `~/.typo/agent/prompts` and trusted `.pi/prompts`.
 

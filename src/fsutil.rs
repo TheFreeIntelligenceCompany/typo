@@ -43,8 +43,18 @@ pub(crate) fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> 
 }
 
 /// Write `bytes` to `path` through a temporary file in the same folder, so a reader never sees a
-/// half-written file. The file is readable by its owner only.
+/// half-written file. The file is readable by its owner only. A symlinked `path` stays a link and
+/// its target is written; a link to a missing file is an error.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let target = match path.canonicalize() {
+        Ok(target) => target,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => path.to_path_buf(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("{} is a link to a missing file; create the file or remove the link", path.display()).into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let path = target.as_path();
     let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);

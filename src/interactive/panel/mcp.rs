@@ -76,8 +76,8 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
     let mut lines = vec![
         plain("No MCP servers yet."),
         plain(""),
-        dim("They give Typo more tools, such as a browser or an issue tracker. Add one in a terminal:"),
-        plain("  typo mcp add"),
+        dim("They give Typo more tools, such as a browser or an issue tracker. Add one in the chat:"),
+        plain("  /mcp add <name> <command or URL>"),
     ];
     if !ctx.src.trusted {
         lines.extend([plain(""), (Tone::Warn, "This project is not trusted, so its own servers are ignored. /trust changes that.".to_owned())]);

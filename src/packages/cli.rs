@@ -1,4 +1,5 @@
 use super::*;
+use super::transport::redact;
 use std::process::ExitCode;
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -159,7 +160,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             } else {
                 "Removing"
             };
-            println!("{action} {source}...");
+            println!("{action} {}...", redact(source));
             let result = mutate(
                 &agent,
                 &cwd,
@@ -177,12 +178,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 (_, result) => result?,
             }
             println!(
-                "{} {source}",
+                "{} {}",
                 if command == "install" {
                     "Installed"
                 } else {
                     "Removed"
-                }
+                },
+                redact(source)
             );
         }
         "list" => {

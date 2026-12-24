@@ -398,6 +398,8 @@ impl Endpoint {
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            // curl's own complaint would be drawn over the screen; it is read on failure.
+            .stderr(Stdio::piped())
             .spawn()?;
         let mut transfer = Transfer(child);
         transfer
@@ -410,14 +412,41 @@ impl Endpoint {
         Ok((transfer, body))
     }
 
+    /// A server that could not be reached at all, in plain words.
+    fn unanswered(&self, transfer: &mut Transfer, error: Error) -> Error {
+        let mut said = String::new();
+        if let Some(mut stderr) = transfer.0.stderr.take() {
+            let _ = stderr.read_to_string(&mut said);
+        }
+        // 6: the name has no address; 7: nothing is listening there.
+        if !(said.contains("curl: (6)") || said.contains("curl: (7)")) {
+            return error;
+        }
+        let at = url::Url::parse(&self.url).ok().and_then(|url| {
+            let host = url.host_str()?.to_owned();
+            Some(url.port().map_or(host.clone(), |port| format!("{host}:{port}")))
+        });
+        HttpError {
+            status: None,
+            message: format!(
+                "Nothing answered at {}. Start the server or fix its address.",
+                at.as_deref().unwrap_or("that address")
+            ),
+        }
+        .into()
+    }
+
     fn transfer(
         &self,
         method: &str,
         message: Option<&Value>,
     ) -> Result<(Transfer, Response), Error> {
         let send = |token: Option<&str>| {
-            let (transfer, body) = self.start(method, message, None, token, false)?;
-            Ok((transfer, Response::read(body)?))
+            let (mut transfer, body) = self.start(method, message, None, token, false)?;
+            match Response::read(body) {
+                Ok(response) => Ok((transfer, response)),
+                Err(error) => Err(self.unanswered(&mut transfer, error)),
+            }
         };
         if method == "DELETE" {
             return send(self.token()?.as_deref());

@@ -148,6 +148,7 @@ fn timp_stats(answer: Option<u64>, total: f64, unknown: i64, balance: Option<cra
     text
 }
 
+#[derive(Clone)]
 pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
@@ -170,6 +171,10 @@ pub(crate) struct Footer {
     /// Shown only when it is not the default (`unrestricted`), so a user sees
     /// at a glance that tools will ask, be classified, or be refused.
     permission_mode: Option<&'static str>,
+    /// Everything runs without a question: said in words, and only when it fits.
+    unprompted: bool,
+    /// `/plan` is waiting for a go-ahead.
+    pub(crate) planning: bool,
     freehand: bool,
     active_agent: Option<String>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
@@ -183,6 +188,12 @@ pub(crate) struct Footer {
 
 /// Tokens, cost, and for TIMP the unknown costs and the balance or the lack of a proxy.
 type Shown = (u64, u64, i64, Option<crate::timp_proxy::Balance>, bool);
+
+/// One footer field as plain text. Directory, branch, session, model and task
+/// names come from outside, so none may carry terminal commands.
+fn clean(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, false)
+}
 
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -499,6 +510,8 @@ impl Footer {
             permission_mode: Some(agent.permissions.mode)
                 .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
                 .map(crate::permissions::PermissionMode::as_str),
+            unprompted: agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
+            planning: session.is_some_and(|session| crate::builtin_files::planning(session.branch_entries())),
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
             subagents: Some(agent.subagents.clone()),
@@ -579,6 +592,11 @@ impl Footer {
         (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem)
     }
 
+    /// The total the footer shows.
+    pub(crate) fn cost(&self) -> f64 {
+        self.spent().1.cost
+    }
+
     /// This turn so far, and the session's totals with it and with running agents.
     fn spent(&self) -> (Live, Totals) {
         let live = if self.live { LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Live::default() };
@@ -596,13 +614,19 @@ impl Footer {
         theme: &Markdown,
         status: Option<&str>,
     ) -> Vec<String> {
-        let pwd_path = format_cwd(&self.cwd, self.home.as_deref());
+        let mut pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
+        // A long path loses its start, so the folder, branch and name stay readable.
+        let after = self.git.branch.as_ref().map_or(0, |b| crate::width::visible_width(&clean(b)) + 3)
+            + self.session_name.as_ref().map_or(0, |n| crate::width::visible_width(&clean(n)) + 3);
+        if width.saturating_sub(after) >= 12 {
+            pwd_path = crate::session_picker::tail_ellipsis(&pwd_path, width - after);
+        }
         let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
-            pwd_styled.push_str(&theme.paint("accent", &format!(" ({branch})")));
+            pwd_styled.push_str(&theme.paint("accent", &format!(" ({})", clean(branch))));
         }
         if let Some(name) = &self.session_name {
-            pwd_styled.push_str(&theme.paint("dim", &format!(" • {name}")));
+            pwd_styled.push_str(&theme.paint("dim", &format!(" • {}", clean(name))));
         }
 
         let (live, totals) = self.spent();
@@ -652,8 +676,8 @@ impl Footer {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
             stats.push(format!(
-                "${:.3}{}",
-                totals.cost,
+                "{}{}",
+                crate::usage::money(totals.cost),
                 if self.subscription { " (sub)" } else { "" }
             ));
         }
@@ -664,7 +688,7 @@ impl Footer {
         } else {
             format!("{percent_value:.1}")
         };
-        let auto = if self.auto_compact { " (auto)" } else { "" };
+        let auto = if self.auto_compact { " (auto-compact)" } else { "" };
         let context = if percent == "?" {
             format!(
                 "?/{}{auto}",
@@ -683,8 +707,12 @@ impl Footer {
         } else {
             String::new()
         };
+        let (all, cost) = (stats.join(" "), stats.last().filter(|_| totals.cost != 0.).cloned());
         let mut left = if context_styled.is_empty() {
-            stats.push(context.clone());
+            // With no model there is no context to fill.
+            if self.context_window > 0 {
+                stats.push(context.clone());
+            }
             theme.paint("dim", &stats.join(" "))
         } else if stats.is_empty() {
             context_styled
@@ -698,49 +726,86 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
-        if let Some(mode) = self.permission_mode {
+        // What changes how Typo acts: "ask mode", "planning", or both.
+        let mode = self.permission_mode.map(|mode| format!("{mode} mode"));
+        let modes = [mode, self.planning.then(|| "planning".to_owned())].into_iter().flatten().collect::<Vec<_>>();
+        let modes = (!modes.is_empty()).then(|| modes.join(" "));
+        if let Some(modes) = &modes {
             // First on the line: truncation cuts from the end.
-            left = format!("{} {left}", theme.paint("warning", &format!("{mode} mode")));
+            left = format!("{} {left}", theme.paint("warning", modes));
         }
         let mut left_width = crate::width::visible_width(&left);
         // When both do not fit, which model answers matters more than token counts.
         // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
-        let label = self.model.as_ref().map_or("no-model", |m| match m.id.rsplit_once('/') {
-            Some((_, name)) if left_width + 2 + crate::width::visible_width(&m.id) > width => name,
-            _ => m.id.as_str(),
+        let model_id = self.model.as_ref().map(|m| clean(&m.id));
+        let label = model_id.as_deref().map_or("no-model", |id| match id.rsplit_once('/') {
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
+            _ => id,
         });
-        let model_width = crate::width::visible_width(label);
-        if left_width + 2 + model_width > width {
-            let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
-            let mode = self.permission_mode.map(|mode| theme.paint("warning", &format!("{mode} mode ")));
-            let short = format!("{}{}", mode.unwrap_or_default(), theme.paint(tone, &context));
-            let short_width = crate::width::visible_width(&short);
-            if short_width + 2 + model_width <= width {
-                (left, left_width) = (short, short_width);
+        // The thinking level goes where the model goes: token counts make room for both,
+        // at every width alike.
+        let mut thinking = self.model.as_ref().filter(|model| model.reasoning).map_or_else(String::new, |model| {
+            match clean(model.thinking.as_deref().unwrap_or("off")).as_str() {
+                "off" => " • thinking off".to_owned(),
+                level => format!(" • {level}"),
             }
+        });
+        // What Typo may do without asking is said at every width, before token counts.
+        const UNPROMPTED: &str = "runs without asking";
+        const UNPROMPTED_FULL: &str = "tools run without asking";
+        let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        let label_width = crate::width::visible_width(label);
+        let mut model_width = label_width + crate::width::visible_width(&thinking);
+        if self.planning
+            && self.unprompted
+            && unprompted + "planning ".len() + 2 + model_width > width
+        {
+            // Both words for what Typo may do outrank the level.
+            thinking.clear();
+            model_width = label_width;
+        }
+        if unprompted + left_width + 2 + model_width > width {
+            let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
+            let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
+            let mode = mode.unwrap_or_default();
+            let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
+            let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
+            let bare = context.trim_end_matches(auto);
+            let mut shorter = vec![(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            if self.planning {
+                // The words for what Typo may do come before any count.
+                shorter.push(("", ""));
+            }
+            'fit: for room in [unprompted, 0] {
+                if room == 0 && left_width + 2 + model_width <= width {
+                    break;
+                }
+                for &(stats, context) in &shorter {
+                    let short = format!("{mode}{stats}{}", theme.paint(tone, context));
+                    let short_width = crate::width::visible_width(&short);
+                    if room + short_width + 2 + model_width <= width {
+                        (left, left_width) = (short, short_width);
+                        break 'fit;
+                    }
+                }
+            }
+        }
+        if self.unprompted && unprompted + left_width + 2 + model_width <= width {
+            left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
+            left_width += unprompted;
         }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
             left_width = crate::width::visible_width(&left);
         }
 
-        let mut right = label.to_owned();
-        if let Some(model) = &self.model
-            && model.reasoning
-        {
-            let level = model.thinking.as_deref().unwrap_or("off");
-            right = if level == "off" {
-                format!("{right} • thinking off")
-            } else {
-                format!("{right} • {level}")
-            };
-        }
+        let mut right = format!("{label}{thinking}");
         if let Some(routed) = &self.routed {
-            right.push_str(&format!(" → {}", routed.id));
+            right.push_str(&format!(" → {}", clean(&routed.id)));
             if routed.reasoning
                 && let Some(level) = routed.thinking.as_deref()
             {
-                right.push_str(&format!(" • {level}"));
+                right.push_str(&format!(" • {}", clean(level)));
             }
         }
         if let Some(tier) = self.service_tier.as_deref() {
@@ -756,19 +821,34 @@ impl Footer {
             right.push_str(" • freehand");
         }
         if let Some(agent_name) = &self.active_agent {
-            right.push_str(&format!(" • agent:{agent_name}"));
+            right.push_str(&format!(" • agent:{}", clean(agent_name)));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
             && let Some(model) = &self.model
         {
-            let candidate = format!("({}) {right_without_provider}", model.provider);
-            if left_width + 2 + crate::width::visible_width(&candidate) <= width {
+            let candidate = format!("({}) {right_without_provider}", clean(&model.provider));
+            let wanted = crate::width::visible_width(&candidate);
+            if left_width + 2 + wanted <= width {
                 right = candidate;
+            } else if !auto.is_empty() && crate::catalog::provider(&model.provider).is_none() {
+                // Servers people add often share a model name: which one answers outranks the note.
+                let short = left.replacen(auto, "", 1);
+                let short_width = crate::width::visible_width(&short);
+                if short_width < left_width && short_width + 2 + wanted <= width {
+                    (left, left_width, right) = (short, short_width, candidate);
+                }
             }
         }
 
+        // The fuller words where they fit beside the model and its level.
         let right_width = crate::width::visible_width(&right);
+        if let Some(rest) = left.strip_prefix(&theme.paint("muted", UNPROMPTED))
+            && left_width + UNPROMPTED_FULL.len() - UNPROMPTED.len() + 2 + right_width <= width
+        {
+            left = format!("{}{rest}", theme.paint("muted", UNPROMPTED_FULL));
+            left_width += UNPROMPTED_FULL.len() - UNPROMPTED.len();
+        }
         let stats_line = if left_width + 2 + right_width <= width {
             let padding = width - left_width - right_width;
             format!("{left}{}{right}", " ".repeat(padding))
@@ -776,7 +856,12 @@ impl Footer {
             let available = width.saturating_sub(left_width + 2);
             // Whole parts go first; a few letters of a model name say nothing.
             if available >= 8 {
-                let truncated = truncate(label, available, "…");
+                let thinking_w = crate::width::visible_width(&thinking);
+                let truncated = if available >= thinking_w + 8 {
+                    format!("{}{thinking}", truncate(label, available - thinking_w, "…"))
+                } else {
+                    truncate(label, available, "…")
+                };
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -841,25 +926,25 @@ impl Footer {
         let mut parts = Vec::new();
         if !running_shells.is_empty() {
             let latest = &running_shells[0];
-            let label = if !latest.label.trim().is_empty() {
-                latest.label.trim()
+            let label = clean(if !latest.label.trim().is_empty() {
+                &latest.label
             } else {
-                latest.command.trim()
-            };
+                &latest.command
+            });
+            let label = label.trim();
             let short_cmd: String = label.chars().take(36).collect();
             let short_cmd = if label.chars().count() > 36 {
                 format!("{short_cmd}…")
             } else {
                 short_cmd
             };
-            let elapsed = crate::background_shells::format_runtime(latest.elapsed());
+            // No age: the footer is not redrawn while Typo waits, so it would freeze.
+            // The key comes before the command, which a narrow terminal cuts.
             if running_shells.len() == 1 {
-                parts.push(format!(
-                    "1 background shell: {short_cmd} ({elapsed}) · /shells"
-                ));
+                parts.push(format!("1 background command · /shells · {short_cmd}"));
             } else {
                 parts.push(format!(
-                    "{} background shells (latest: {short_cmd}, {elapsed}) · /shells",
+                    "{} background commands · /shells · latest: {short_cmd}",
                     running_shells.len()
                 ));
             }
@@ -1161,6 +1246,8 @@ mod tests {
             price: Price::Free,
             service_tier: None,
             permission_mode: None,
+            unprompted: false,
+            planning: false,
             freehand: false,
             active_agent: None,
             subagents: None,
@@ -1197,6 +1284,12 @@ mod tests {
         footer.render(width, &Markdown::with_styles(false), None)
     }
 
+    /// A real background command of one test adds a row to every footer drawn meanwhile.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn secret_shield_badge_is_limited_to_enabled_freepi_and_fits_narrow_footers() {
         struct RestoreShield(bool);
@@ -1223,6 +1316,42 @@ mod tests {
             .all(|line| crate::width::visible_width(line) <= 16));
 
         drop(restore);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn text_from_outside_cannot_send_terminal_commands_through_the_footer() {
+        let _turn = one_at_a_time();
+        let hostile = |name: &str| format!("{name}\x1b]0;pwned\x07\u{9d}0;c1\u{9c}\r\n\u{9b}2J");
+        let mut footer = sample();
+        footer.cwd = hostile("/tmp/dir").into();
+        footer.git.branch = Some(hostile("branch"));
+        footer.session_name = Some(hostile("session"));
+        footer.model = Some(Model {
+            provider: hostile("prov"),
+            id: hostile("model"),
+            reasoning: true,
+            thinking: Some(hostile("think")),
+        });
+        footer.routed = Some(Model {
+            provider: "p".into(),
+            id: hostile("routed"),
+            reasoning: true,
+            thinking: Some(hostile("deep")),
+        });
+        footer.provider_count = 2;
+        footer.active_agent = Some(hostile("helper"));
+        let shell = crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let job = crate::background_shells::manager()
+            .spawn(false, &shell, "sleep 30", Some(&hostile("job")))
+            .unwrap();
+        let lines = plain(&footer, 400);
+        crate::background_shells::manager().stop(&job.id).unwrap();
+        let shown = lines.join("\n");
+        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
+            assert!(shown.contains(name), "{name}: {shown:?}");
+        }
+        assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");
     }
 
     #[test]
@@ -1312,7 +1441,7 @@ mod tests {
             lines[0],
             format!("~{}project (main) • Demo", std::path::MAIN_SEPARATOR)
         );
-        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto)";
+        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto-compact)";
         assert_eq!(
             lines[1],
             format!(
@@ -1379,6 +1508,20 @@ mod tests {
         assert!(line.starts_with("ask mode "), "{line}");
         // Narrow terminals cut from the end, so the badge stays.
         assert!(plain(&footer, 20)[1].starts_with("ask mode"));
+        footer.planning = true;
+        for width in [120, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.starts_with("ask mode planning "), "{line}");
+        }
+        (footer.permission_mode, footer.unprompted) = (None, true);
+        footer.model.as_mut().unwrap().id = "devstral-medium-latest".into();
+        let line = &plain(&footer, 60)[1];
+        assert!(line.contains("without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+        let line = &plain(&footer, 140)[1];
+        assert!(line.starts_with("tools run without asking planning") && line.contains("devstral-medium-latest"), "{line}");
+        // The short form where the long one does not fit; the model stays.
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("runs without asking planning") && line.contains("devstral-medium-latest"), "{line}");
     }
 
     #[test]
@@ -1388,11 +1531,12 @@ mod tests {
         footer.auto_compact = false;
         let line = &plain(&footer, 120)[1];
         assert!(line.contains("?/1.0k"), "{line}");
-        assert!(!line.contains("(auto)"), "{line}");
+        assert!(!line.contains("(auto-compact)"), "{line}");
     }
 
     #[test]
     fn statuses_are_truncated_with_an_ellipsis() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         footer.session_name = None;
         let width = 20;
@@ -1445,6 +1589,7 @@ mod tests {
 
     #[test]
     fn render_padded_insets_both_edges_and_preserves_width() {
+        let _turn = one_at_a_time();
         let footer = sample();
         let theme = Markdown::with_styles(false);
         let unpadded = footer.render_padded(80, 0, &theme, None);
@@ -1462,7 +1607,30 @@ mod tests {
     }
 
     #[test]
+    fn the_thinking_level_shows_at_every_width_that_shows_it_narrower() {
+        let mut footer = sample();
+        (footer.cwd, footer.session_name, footer.totals) = (".".into(), None, Totals::default());
+        footer.context_window = 1_000_000;
+        footer.auto_compact = true;
+        footer.price = Price::Paid;
+        footer.unprompted = true;
+        (footer.context_percent, footer.latest_cache_hit) = (Some(0.), None);
+        footer.model = Some(Model {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            reasoning: true,
+            thinking: Some("medium".into()),
+        });
+        let theme = Markdown::default();
+        for width in 60..=120 {
+            let line = footer.render(width, &theme, None).join("\n");
+            assert!(line.contains("• medium"), "{width}: {line}");
+        }
+    }
+
+    #[test]
     fn custom_status_lines_are_shown_after_the_built_in_footer_and_clipped_to_the_width() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         let theme = Markdown::default();
         let base = footer.render(60, &theme, None).len();

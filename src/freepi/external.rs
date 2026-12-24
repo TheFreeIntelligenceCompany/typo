@@ -94,7 +94,7 @@ pub fn list(registry: &HarnessRegistry) -> String {
         let status = if spec.enabled { "enabled" } else { "disabled" };
         lines.push(format!("  {} ({status}; {})", spec.id, spec.display_name));
     }
-    lines.push("Delegate only when the user explicitly names a configured agent.".to_owned());
+    lines.push("Typo uses one only when you name it.".to_owned());
     lines.join("\n")
 }
 

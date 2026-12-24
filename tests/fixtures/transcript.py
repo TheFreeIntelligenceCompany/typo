@@ -157,7 +157,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
             return "\n".join(row["text"] for row in screen.snapshot())
         try:
             restored=until(b"Response was truncated before completion.")
-            assert b"Operation aborted" in restored and b"Error: saved failure" in restored
+            assert b"Stopped. Send a message to go on." in restored and b"Error: saved failure" in restored
             if not hide:
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master,b"exercise tool\r")
@@ -190,7 +190,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                 assert visible().count("Error: live failure") == 1, visible()
                 (root/"abort-next").touch()
                 os.write(master,b"abort this provider request\r")
-                until(b"Operation aborted")
+                until(b"Stopped. Send a message to go on.")
                 assert b"Request aborted" not in until(b"\x1b[7m \x1b[0m")
                 (root/"abort-next").unlink()
             else:
@@ -204,7 +204,8 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
                     assert b"transformed final visible answer" not in path.read_bytes()
                     calls = [json.loads(line) for line in (root/"transform-calls").read_text().splitlines()]
                     assert {"user", "assistant", "assistant-thinking"} <= {c["messageType"] for c in calls}
-                    assert all(c["availableWidth"] == 88 for c in calls)
+                    # Reasoning is two columns narrower: its bar.
+                    assert all(c["availableWidth"] == (86 if c["messageType"] == "assistant-thinking" else 88) for c in calls)
                     assert any(c["messageType"] == "assistant" and not c["isStreaming"] for c in calls)
                 assert b"tool-line-11" not in rest
                 assert (b"Plugin complete new persisted tool output" if custom else b"13 lines") in rest

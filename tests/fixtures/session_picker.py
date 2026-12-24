@@ -63,15 +63,15 @@ with tempfile.TemporaryDirectory() as temp:
         try:
             first = until(path_hint, timeout=30)
             assert b"Atlas" in first and b"Zephyr" not in first, first
-            assert b"f8 sort" in first and b"f7 path" in first and b"Name: All  Sort: Threaded" in plain(first), first
+            assert b"f8 sort" in first and b"f7 path" in first and b"Names: all  Sort: Threaded" in plain(first), first
             os.write(master, b"\x13")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Recent" in plain(until(path_hint))
+            assert b"Names: all  Sort: Recent" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Fuzzy" in plain(until(path_hint))
+            assert b"Names: all  Sort: Fuzzy" in plain(until(path_hint))
             os.write(master, b"\x1b[19~")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             path_prefix = str(sessions).encode()[:24]  # longer paths are clipped in the middle
             assert path_prefix not in first
             os.write(master, b"\x10")
@@ -80,13 +80,13 @@ with tempfile.TemporaryDirectory() as temp:
             assert path_prefix in until(path_hint)
             os.write(master, b"\x1b[18~")
             assert path_prefix not in until(path_hint)
-            assert b"f6 named" in first and b"Name: All  Sort: Threaded" in plain(first), first
+            assert b"f6 only named" in first and b"Names: all  Sort: Threaded" in plain(first), first
             os.write(master, b"\x0e")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Name: Named  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: only named  Sort: Threaded" in plain(until(path_hint))
             os.write(master, b"\x1b[17~")
-            assert b"Name: All  Sort: Threaded" in plain(until(path_hint))
+            assert b"Names: all  Sort: Threaded" in plain(until(path_hint))
             if cancel:
                 os.write(master, b"\x1b[B")
                 selected = re.search("→ [^ \x1b]+".encode(), plain(until(path_hint))).group()
@@ -153,13 +153,13 @@ with tempfile.TemporaryDirectory() as temp:
                 assert not atlas.exists() and atlas.with_suffix(".jsonl.trashed").exists()
                 # The only remaining session is active and lives outside the current folder.
                 os.write(master, b"\t")
-                until("→ Zephyr".encode())
+                until("→ ✓ Zephyr".encode())
                 os.write(master, b"\x04")
-                until(b"Cannot delete the currently active session")
+                until(b"This session is open. Type /new, then delete it.")
                 os.write(master, b"\x12")
                 until(b"Enter save")
                 os.write(master, "\x15Active Ω\r".encode())
-                until("→ Active Ω".encode())
+                until("→ ✓ Active Ω".encode())
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 os.write(master, b"/name\r")
@@ -169,20 +169,20 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"test-one " in plain(screen) and b"test-two " in plain(screen), screen
                 os.write(master, b"\x1b[B")
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen, screen
+                assert "→   test-two".encode() in screen, screen
                 # A seven-row window fits a single model. The filtered selection survives
                 # both shrinking and expanding the selector without any keystrokes.
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 7, 48, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen and b"test-one " not in plain(screen), screen
+                assert "→   test-two".encode() in screen and b"test-one " not in plain(screen), screen
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen and b"test-one " in plain(screen), screen
+                assert "→   test-two".encode() in screen and b"test-one " in plain(screen), screen
                 os.write(master, b"\r")
                 until(b"Model: test-two")
                 os.write(master, b"/model\r")
                 screen = until(b"Esc cancel")
-                assert "→ test-two".encode() in screen, screen
+                assert "→ ✓ test-two".encode() in screen, screen
                 os.write(master, b"\x1b")
                 until(b"\x1b[7m \x1b[0m")
                 project = root / "restored-project"
@@ -202,6 +202,16 @@ with tempfile.TemporaryDirectory() as temp:
                 assert b"restored history" in until(b"Resumed session")
                 os.write(master, b"!pwd > location\r")
                 until(b"\x1b[7m \x1b[0m")
+                # The command runs like a turn; /name during it cannot read the old name.
+                # Keep reading: a full pseudoterminal blocks the frames it is painting.
+                deadline = time.monotonic() + 10
+                settled = None
+                while settled is None or time.monotonic() < settled:
+                    assert time.monotonic() < deadline
+                    if select.select([master], [], [], 0.05)[0]:
+                        os.read(master, 32768)
+                    if settled is None and (project / "location").exists():
+                        settled = time.monotonic() + 1
                 os.write(master, b"/name\r")
                 until(b"Session name: Destination")
                 assert (project / "location").read_text().strip() == str(project)
@@ -220,8 +230,12 @@ with tempfile.TemporaryDirectory() as temp:
                         until(b"\x1b[7m \x1b[0m")
                     os.write(master, b"/name\r")
                     until(("Session name: " + ("Active Ω" if accept else "Destination")).encode())
-                os.write(master, b"!pwd\r")
-                until(str(project).encode())
+                # Read the folder from a file: on screen a long path wraps.
+                (project / "location").unlink()
+                os.write(master, b"!pwd > location; echo folder-shown\r")
+                until(b"Running")
+                until(b"  folder-shown")
+                assert (project / "location").read_text().strip() == str(project)
                 os.write(master, b"/quit\r")
             assert drain_wait(proc, 5, master) == 0
             restored = termios.tcgetattr(slave)

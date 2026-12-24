@@ -324,6 +324,30 @@ fn request_headers_follow_the_selected_model_and_stay_out_of_rpc_descriptions() 
 }
 
 #[test]
+fn a_model_without_thinking_does_not_forget_the_level() {
+    let mut c = Client::with_args(
+        "kept-thinking",
+        ANSWER,
+        |dir| {
+            fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"local":{"api":"openai-completions","apiKey":"fixture","baseUrl":"https://fixture.invalid",
+                "models":[{"id":"deep","reasoning":true},{"id":"plain"},{"id":"other","reasoning":true}]}}}"#,
+            )
+            .unwrap();
+        },
+        &["--provider", "local", "--model", "deep"],
+    );
+    c.send(object! {"type":"set_thinking_level",level:"high",id:"level"});
+    assert_eq!(c.until("id", "level")["success"], true);
+    for (model, level) in [("plain", "off"), ("plain", "off"), ("other", "high")] {
+        c.send(object! {"type":"set_model",provider:"local",modelId:model,id:"switch"});
+        assert_eq!(c.until("id", "switch")["success"], true);
+        assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], level, "{model}");
+    }
+}
+
+#[test]
 fn rpc_lifecycle_and_transcript_queries() {
     let mut c = Client::new("history", ANSWER);
     let state = c.cmd("get_state");
@@ -2789,7 +2813,11 @@ fn rpc_thinking_controls_clamp_cycle_and_record_effective_changes() {
         c.cmd("get_available_thinking_levels")["data"]["levels"],
         json::array!["low", "high", "max"]
     );
-    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "low");
+    // The model without thinking did not lose the level: it comes back, clamped.
+    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "high");
+    c.send(object! {"type":"set_thinking_level",level:"low",id:"lower"});
+    assert_eq!(c.next()["level"], "low");
+    assert_eq!(c.until("id", "lower")["success"], true);
     c.send(object! {"type":"set_thinking_level",level:"medium",id:"change"});
     assert_eq!(c.next()["level"], "high");
     assert_eq!(c.until("id", "change")["success"], true);
@@ -9263,5 +9291,33 @@ fi
                 .any(|frame| frame["type"] == "compaction_start"),
             "{frames:?}"
         );
+    }
+}
+
+#[test]
+fn failed_extension_reload_keeps_the_session_usable() {
+    let mut c = Client::configured("failed-reload", "exit 1", |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("extensions/breaker.ts"),
+            r#"import {writeFileSync} from "node:fs";
+export default pi => pi.registerCommand("break-reload", {handler: async (_, ctx) => {
+ writeFileSync(new URL("./broken.ts", import.meta.url), "export default (");
+ try { await ctx.reload(); ctx.ui.notify("reloaded", "info"); }
+ catch (error) { ctx.ui.notify("reload failed", "error"); }
+}});"#,
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"prompt",id:"break",message:"/break-reload"});
+    assert_eq!(c.until("method", "notify")["message"], "reload failed");
+    c.until("id", "break");
+    assert_eq!(c.cmd("get_state")["success"], true);
+    assert_eq!(c.cmd("cycle_model")["success"], true);
+    drop(c.child.stdin.take());
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "RPC server did not exit on EOF");
+        thread::sleep(Duration::from_millis(10));
     }
 }

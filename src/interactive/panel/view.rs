@@ -134,13 +134,14 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
         .collect()
 }
 
-fn item_row(item: &Item, selected: bool, width: usize) -> String {
+fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> String {
     let title = clean(&item.title);
     // The title comes first; a note always keeps a third of the row.
     let room = width.saturating_sub(6 + visible_width(&title)).max(width / 3);
     let note = crate::session_picker::clipped_ellipsis(&clean(&item.note.1), room);
     let note_w = visible_width(&note);
-    let title = fit(&title, width.saturating_sub(5 + note_w).max(4));
+    let room_for_title = width.saturating_sub(5 + note_w).max(4);
+    let title = crate::session_picker::column(&fit(&title, room_for_title), title_col.min(room_for_title));
     let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
     if selected {
         crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
@@ -152,6 +153,7 @@ fn item_row(item: &Item, selected: bool, width: usize) -> String {
 /// The list with its group headings, cut to `height` around the selection.
 fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<usize>)> {
     let mut rows: Vec<(String, Option<usize>)> = Vec::new();
+    let title_col = list.items.iter().map(|item| visible_width(&clean(&item.title))).max().unwrap_or(0).min(width / 2);
     let mut group = "";
     for (i, item) in list.items.iter().enumerate() {
         if item.group != group {
@@ -161,7 +163,7 @@ fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<us
             }
             rows.push((Tone::Head.paint(group), None));
         }
-        rows.push((item_row(item, i == list.selected, width), Some(i)));
+        rows.push((item_row(item, i == list.selected, width, title_col), Some(i)));
     }
     if rows.len() <= height || height < 2 {
         rows.truncate(height);
@@ -205,8 +207,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
         format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))
     };
     let pane = |w: usize, h: usize| {
-        let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(2));
-        let mut rows = vec![title(w), String::new()];
+        // "Nothing is running" is already the list's row: once is enough.
+        let mut rows = if item.id == "idle" { Vec::new() } else { vec![title(w), String::new()] };
+        let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(rows.len()));
         rows.extend(lines);
         rows.truncate(h);
         (rows, max)
@@ -220,7 +223,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     if list.full {
         (body.rows, body.max_scroll) = pane(width, height);
     } else if width + 2 >= WIDE {
-        let left = (width * 45 / 100).min(70);
+        // The list widens, up to half, rather than cut a note.
+        let notes = list.items.iter().map(|i| 6 + visible_width(&clean(&i.title)) + visible_width(&clean(&i.note.1))).max().unwrap_or(0);
+        let left = (width * 45 / 100).max(notes.min(width / 2)).min(70);
         let right = width - left - 3;
         let rows = list_rows(list, left, height);
         body.hits = row_hits(&rows, left);
@@ -250,7 +255,8 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     body
 }
 
-/// The section tabs. When they do not fit, only the open one keeps its name.
+/// The section tabs. A narrow screen gets short names, and only when those do not fit
+/// either does the open one alone keep its name.
 fn header(open: super::Section, waiting: usize, width: usize) -> (String, Vec<Hit>) {
     let alert = match waiting {
         0 => String::new(),
@@ -268,6 +274,9 @@ fn header(open: super::Section, waiting: usize, width: usize) -> (String, Vec<Hi
     let size = |l: &[String]| l.iter().map(|t| visible_width(t)).sum::<usize>();
     let room = width.saturating_sub(if alert.is_empty() { 0 } else { alert_w + 1 });
     let mut names = labels(true);
+    if size(&names) > room {
+        names = super::Section::ALL.iter().enumerate().map(|(i, s)| format!("{} {} ", i + 1, s.short_name())).collect();
+    }
     if size(&names) > room {
         names = labels(false);
     }

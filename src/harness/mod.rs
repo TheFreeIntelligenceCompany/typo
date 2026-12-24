@@ -184,6 +184,8 @@ pub(crate) struct HarnessLaunchContext<'a> {
     pub spec: ChildLaunchSpec,
     /// The parent session is unrestricted, so the child is too.
     pub full_access: bool,
+    /// The user trusts the files of the folder the child works in.
+    pub project_trusted: bool,
     pub explicit_model: Option<String>,
     pub bus_socket: PathBuf,
     pub bus_token: String,

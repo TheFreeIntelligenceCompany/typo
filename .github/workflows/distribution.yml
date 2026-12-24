@@ -146,7 +146,8 @@ jobs:
           node-version: '24'
       - name: Cargo test (full suite)
         if: matrix.run_tests
-        run: cargo test --locked --no-fail-fast
+        shell: bash
+        run: bash scripts/test_suite.sh
       - name: Release build (native)
         if: matrix.cross_target == false
         run: cargo build --locked --release

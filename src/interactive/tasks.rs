@@ -117,29 +117,43 @@ fn start_order(id: &str) -> Vec<u64> {
     number(id).split('.').map(|n| n.parse().unwrap_or(u64::MAX)).collect()
 }
 
-fn id_like(r: &SubagentRecord, s: &str) -> bool {
-    s.is_empty() || s.eq_ignore_ascii_case(&r.id) || s.starts_with("sa-")
+fn id_like(id: &str, s: &str) -> bool {
+    s.is_empty() || s.eq_ignore_ascii_case(id) || s.starts_with("sa-")
 }
 
 /// The name the agent was given, if it was given one.
 fn given_name(r: &SubagentRecord) -> Option<String> {
-    let text = clean(&r.handle.replace(['-', '_'], " "));
-    (!id_like(r, &r.handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
+    given(&r.id, &r.handle)
+}
+
+fn given(id: &str, handle: &str) -> Option<String> {
+    // As it was given: the same word in the call, the question, the panel and the result.
+    let text = clean(handle);
+    (!id_like(id, handle) && !text.trim().is_empty()).then(|| text.trim().to_owned())
 }
 
 /// A title written for this agent, not one of the roles many agents share.
 fn own_title(r: &SubagentRecord) -> Option<String> {
-    let role = clean(&r.role);
+    title(&r.id, &r.role)
+}
+
+fn title(id: &str, role: &str) -> Option<String> {
+    let role = clean(role);
     let role = role.trim();
     let shared = ["subagent", "scout", "planner", "worker", "reviewer", "agent", "tester"];
-    (!role.is_empty() && !id_like(r, role) && !shared.iter().any(|s| role.eq_ignore_ascii_case(s))).then(|| role.to_owned())
+    (!role.is_empty() && !id_like(id, role) && !shared.iter().any(|s| role.eq_ignore_ascii_case(s))).then(|| role.to_owned())
+}
+
+/// What the panel calls an agent, for the chat's finished rows to say the same.
+pub(crate) fn agent_name(id: &str, handle: &str, role: &str) -> Option<String> {
+    given(id, handle).or_else(|| title(id, role))
 }
 
 /// The role goes first, so agents with similar tasks can still be told apart.
 fn after_role(r: &SubagentRecord, task: &str) -> String {
     let role = clean(&r.role);
     let role = role.trim();
-    if id_like(r, role) || role.eq_ignore_ascii_case("subagent") {
+    if id_like(&r.id, role) || role.eq_ignore_ascii_case("subagent") {
         task.to_owned()
     } else {
         format!("{role} · {task}")
@@ -229,13 +243,13 @@ fn activity(r: &SubagentRecord) -> String {
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
         SubagentStatus::Failed => first_line(r.error.as_deref().unwrap_or("")),
         SubagentStatus::Aborted => match first_line(&r.transcript) {
-            said if said.is_empty() => "before it answered".to_owned(),
+            said if said.is_empty() => "no answer".to_owned(),
             said => said,
         },
     }
 }
 
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -466,6 +480,7 @@ impl BrowserState {
     }
 
     /// Keep the cursor on the same agent, or on the same line when it left the list.
+    /// An open agent that left closes, so another never takes its place unasked.
     fn follow(&mut self, entries: &[BrowserEntry]) {
         match entries.iter().position(|e| e.key() == self.selected_key) {
             Some(i) => {
@@ -479,6 +494,10 @@ impl BrowserState {
             }
             None => {
                 self.selected = self.selected.min(entries.len().saturating_sub(1));
+                if !self.selected_key.is_empty() {
+                    self.full_output = false;
+                    self.scroll = 0;
+                }
                 self.selected_key = entries.get(self.selected).map(|e| e.key().to_owned()).unwrap_or_default();
             }
         }
@@ -596,7 +615,7 @@ impl BrowserState {
             Answer::Stop(id) => {
                 let title = snap.records.iter().find(|r| r.id == id).map(|r| format!("{} · {}", number(&r.id), name(r)));
                 let title = title.unwrap_or(id.clone());
-                self.notice = Some(if subagents.abort_one(&id) {
+                self.notice = Some(if subagents.user_stop(&id) {
                     format!("Stopped {title}.")
                 } else {
                     format!("{title} had already finished.")
@@ -604,14 +623,23 @@ impl BrowserState {
             }
             Answer::StopAll => {
                 let working = Counts::of(&subagents.snapshot().records).working;
-                subagents.abort_all();
+                subagents.user_stop_all();
                 self.notice = Some(format!("Stopped {working} {}.", plural(working)));
             }
             Answer::Send(to, body) => {
                 // An agent's message shows under Messages with its delivery state.
                 let listed = matches!(to, Recipient::Agent(_));
+                let agent = match &to {
+                    Recipient::Agent(id) => Some(id.clone()),
+                    _ => None,
+                };
                 self.notice = match subagents.send_message_direct(to, MessageKind::Direct, Some("user".to_owned()), &body) {
-                    Ok(_) => (!listed).then(|| "Message sent.".to_owned()),
+                    Ok(_) => {
+                        if let Some(id) = agent {
+                            subagents.note_user(&id, format!("The user sent it: \"{body}\""));
+                        }
+                        (!listed).then(|| "Message sent.".to_owned())
+                    }
                     Err(e) => Some(format!("Not sent: {e}")),
                 };
             }
@@ -755,7 +783,7 @@ fn dialog_key(term: &mut Terminal, mut dialog: Dialog, key: Key) -> Result<Answe
 fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Option<Modal> {
     let caution = |title: String, body: &str, confirm: &str| Modal {
         rows: modal::text(body, width, str::to_owned),
-        hint: format!("Enter {confirm}   Esc keep working"),
+        hint: format!("Enter {confirm}   Esc cancel"),
         tone: modal::Tone::Caution,
         ..Modal::new(title)
     };
@@ -1094,7 +1122,7 @@ fn list_lines(
 
 fn empty_lines(enabled: bool, width: usize) -> Vec<String> {
     let text = if enabled {
-        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different colour.\n\nThey appear here while they work, so you can watch, message or stop them."
+        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
     } else {
         "Agents are turned off. Restart typo without --no-subagents to use them."
     };
@@ -1244,7 +1272,8 @@ fn render(
         keys.push(("M message", 2));
     }
     if working {
-        keys.push(("X stop", 2));
+        // Outlasts the other keys: a narrow terminal must still say how to stop.
+        keys.push(("X stop", 1));
     }
     if many {
         keys.push(("Shift+X stop all", 4));
@@ -1253,9 +1282,9 @@ fn render(
         keys.push(("i details", 6));
     }
     if !state.full_output {
-        keys.push(("1-7 or ←→ section", 7));
+        keys.push(("1-7 section", 7));
     }
-    keys.push((if state.full_output { "Esc back" } else { "Esc chat" }, 0));
+    keys.push((if state.full_output { "Esc back" } else { "Esc close" }, 0));
 
     rows.truncate(body_h);
     Body { rows, hits, keys: keys.into_iter().map(|(k, rank)| (k.to_owned(), rank)).collect(), max_scroll }
@@ -1473,7 +1502,7 @@ mod tests {
         snap.records.push(second);
         let entries = visible_entries(&snap, TaskFilter::All);
         let titles: Vec<String> = entries.iter().map(BrowserEntry::title).collect();
-        assert_eq!(titles, ["1 · researcher 1", "1.1 · leaf grep", "2 · blue haiku", "10 · Write a haiku about red"]);
+        assert_eq!(titles, ["1 · researcher-1", "1.1 · leaf-grep", "2 · blue-haiku", "10 · Write a haiku about red"]);
     }
 
     #[test]
@@ -1553,7 +1582,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher 1", "leaf grep", "working", "Task", "Inspect src/agent.rs", "Esc chat", "X stop"] {
+            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1633,15 +1662,35 @@ mod tests {
     }
 
     #[test]
+    fn an_open_agent_that_leaves_the_filtered_list_closes_instead_of_showing_another() {
+        let mut snap = sample_snapshot();
+        let id = visible_entries(&snap, TaskFilter::Running)[0].key().to_owned();
+        let i = snap.records.iter().position(|r| r.id == id).unwrap();
+        let mut other = snap.records[i].clone();
+        other.id = "agent-9".into();
+        snap.records.push(other);
+        let mut state = BrowserState::new(TaskFilter::Running);
+        let entries = visible_entries(&snap, TaskFilter::Running);
+        state.select(&entries, 0);
+        state.follow(&entries);
+        handle_key(&mut state, &snap, &entries, Key::Enter, (80, 24));
+        assert!(state.full_output);
+        snap.records[i].status = SubagentStatus::Completed;
+        state.follow(&visible_entries(&snap, TaskFilter::Running));
+        assert!(!state.full_output);
+        assert_eq!(state.scroll, 0);
+    }
+
+    #[test]
     fn stopping_and_messaging_ask_first_and_escape_backs_out() {
         let snap = sample_snapshot();
         let entries = visible_entries(&snap, TaskFilter::All);
         let mut state = BrowserState::new(TaskFilter::All);
         state.select(&entries, 0);
         for (key, title) in [
-            (Key::Text('x'), "Stop 1 · researcher 1?"),
+            (Key::Text('x'), "Stop 1 · researcher-1?"),
             (Key::Text('X'), "Stop all 1 working agent?"),
-            (Key::Text('m'), "Message to 1 · researcher 1"),
+            (Key::Text('m'), "Message to 1 · researcher-1"),
         ] {
             assert!(!handle_key(&mut state, &snap, &entries, key, (80, 24)));
             assert_eq!(dialog_box(&state, &snap, 60).expect("dialog").title, title);

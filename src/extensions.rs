@@ -134,7 +134,7 @@ type HandleSessionAction<'a> = dyn FnMut(SessionAction) -> Result<Value, Error> 
 pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
     let manifest = fs::read_to_string(dir.join("package.json"))
         .ok()
-        .and_then(|s| json::parse(&s).ok());
+        .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok());
     if let Some(manifest) = manifest {
         let paths: Vec<_> = manifest["pi"]["extensions"]
             .members()
@@ -293,12 +293,39 @@ impl OrderedHookCompletion {
 
 #[derive(Clone)]
 struct RequestRoute {
-    replies: SyncSender<Value>,
+    // Unbounded: a request waiting on a nested host call must not block the one
+    // reader, which also delivers that call's answer.
+    replies: Sender<Value>,
     ordered_hook: Option<OrderedHookCompletion>,
     preflight: Option<PreflightWatch>,
 }
 
 type Routes = Arc<Mutex<Option<HashMap<u64, RequestRoute>>>>;
+
+/// Fail whatever waits for a frame that could not be parsed, such as one nested
+/// beyond the parser's depth limit.
+fn reject_frame(
+    line: &str,
+    routes: &Routes,
+    hook_replies: &Mutex<HashMap<u64, SyncSender<Value>>>,
+    hook_streams: &Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+) {
+    let number = |key: &str| -> Option<u64> {
+        let rest = &line[line.find(key)? + key.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit())?;
+        rest[..end].parse().ok()
+    };
+    // Ids lead the frame, so they are read without parsing the rest.
+    if line.starts_with("{\"requestId\":")
+        && let Some(id) = number("\"requestId\":")
+        && let Some(route) = routes.lock().unwrap().as_ref().and_then(|m| m.get(&id))
+    {
+        let _ = route.replies.send(object! {requestId:id,error:"Extension data could not be read: it is nested too deeply or is not valid JSON"});
+    } else if let Some(id) = number("\"hookId\":") {
+        hook_replies.lock().unwrap().remove(&id);
+        hook_streams.lock().unwrap().remove(&id);
+    }
+}
 
 #[derive(PartialEq)]
 struct RegistryVersion {
@@ -820,6 +847,8 @@ pub(crate) struct Host {
     hook_sequence: AtomicU64,
     hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>>,
     hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
+    /// Events whose first handler was added after load.
+    late_events: Arc<Mutex<HashSet<String>>>,
 }
 impl Drop for Host {
     fn drop(&mut self) {
@@ -954,6 +983,8 @@ eval(source.toString('utf8'));"#,
         let server_updates = Arc::clone(&mcp_servers);
         let widget_layout = Arc::new(Mutex::new((0u64, Value::Null)));
         let widget_updates = Arc::clone(&widget_layout);
+        let late_events = Arc::new(Mutex::new(HashSet::new()));
+        let late_event_updates = Arc::clone(&late_events);
         let active_theme = Arc::new(Mutex::new(None));
         let theme_updates = Arc::clone(&active_theme);
         let transcript_display = crate::interactive::transcript::SharedDisplay::default();
@@ -965,13 +996,38 @@ eval(source.toString('utf8'));"#,
         let faux_writer = Arc::clone(&input);
         std::thread::spawn(move || {
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(mut frame) = json::parse(&line) else {
+            let mut output = BufReader::new(stdout);
+            let mut bytes = Vec::new();
+            loop {
+                bytes.clear();
+                if !matches!(output.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
                     break;
+                }
+                // Anything before the frame marker is stray output.
+                let marker = bytes.iter().rposition(|&byte| byte == 0x1e);
+                let noise = &bytes[..marker.unwrap_or(bytes.len())];
+                if !noise.is_empty() {
+                    let _ = std::io::stderr().write_all(noise);
+                }
+                let Some(marker) = marker else { continue };
+                let Ok(line) = std::str::from_utf8(&bytes[marker + 1..]) else {
+                    continue;
+                };
+                let Ok(mut frame) = json::parse(line.trim_end()) else {
+                    reject_frame(line, &reader, &hook_reader, &hook_stream_reader);
+                    continue;
                 };
                 if frame["workingStatus"].is_object() {
                     #[cfg(any(unix, windows))]
                     let _ = crate::working_indicator::configure(&frame["workingStatus"]);
+                    continue;
+                }
+                if frame["subscribedEvents"].is_array() {
+                    let names = frame["subscribedEvents"].members().filter_map(Value::as_str);
+                    late_event_updates
+                        .lock()
+                        .unwrap()
+                        .extend(names.map(str::to_owned));
                     continue;
                 }
                 if let Some(n) = frame["terminalInputListeners"].as_u64() {
@@ -1179,6 +1235,8 @@ eval(source.toString('utf8'));"#,
                 }
             }
             reader.lock().unwrap().take();
+            hook_reader.lock().unwrap().clear();
+            hook_stream_reader.lock().unwrap().clear();
         });
         Ok(Self {
             child: Mutex::new(child),
@@ -1197,7 +1255,30 @@ eval(source.toString('utf8'));"#,
             hook_sequence: AtomicU64::new(1),
             hook_replies,
             hook_streams,
+            late_events,
         })
+    }
+    /// Whether the host's event loop still handles requests.
+    fn responds(&self) -> bool {
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (replies, output) = mpsc::channel();
+        match self.routes.lock().unwrap().as_mut() {
+            Some(routes) => routes.insert(
+                id,
+                RequestRoute {
+                    replies,
+                    ordered_hook: None,
+                    preflight: None,
+                },
+            ),
+            None => return false,
+        };
+        let answered = self.send(&object! {op:"ping",requestId:id}).is_ok()
+            && output.recv_timeout(Duration::from_secs(1)).is_ok();
+        if let Some(routes) = self.routes.lock().unwrap().as_mut() {
+            routes.remove(&id);
+        }
+        answered
     }
     pub fn stream_provider(
         &self,
@@ -1731,7 +1812,7 @@ eval(source.toString('utf8'));"#,
             self.sync_registry_snapshot(false, None, None)?;
         }
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let (tx, output) = mpsc::sync_channel(16);
+        let (tx, output) = mpsc::channel();
         let (preflight_turns, watch) = match preflight {
             Some((turns, watch)) => (Some(turns), Some(watch)),
             None => (None, None),
@@ -1827,7 +1908,11 @@ eval(source.toString('utf8'));"#,
                     }
                     if let Some(deadline) = abort_at {
                         if Instant::now() >= deadline {
-                            let _ = self.child.lock().unwrap().kill();
+                            // A handler that ignores the signal is abandoned. Only a
+                            // blocked event loop costs the session its extensions.
+                            if !self.responds() {
+                                let _ = self.child.lock().unwrap().kill();
+                            }
                             return Err("Extension operation aborted".into());
                         }
                     } else {
@@ -2568,6 +2653,10 @@ impl<'a> ProviderObserver<'a> {
     }
     pub fn listens(&self, kind: &str) -> bool {
         self.events.contains(kind)
+            || self
+                .context
+                .as_ref()
+                .is_some_and(|context| context.host.late_events.lock().unwrap().contains(kind))
     }
     pub fn dispatch(&self, event: &Value, sink: &crate::events::Events) -> Result<Value, Error> {
         #[cfg(test)]
@@ -3169,6 +3258,10 @@ impl Extensions {
 
     pub fn listens(&self, event: &str) -> bool {
         self.events.contains(event)
+            || self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.late_events.lock().unwrap().contains(event))
     }
     pub fn emit(
         &self,

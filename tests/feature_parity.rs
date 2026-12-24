@@ -566,11 +566,11 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/settings\r")
         wait_for(b"Idle compaction")
         os.write(m, b"idle compaction")
-        wait_for(b"Idle compaction true")
+        wait_for(b"Idle compaction on")
         for value in (False, True):
             buf.clear()
             os.write(m, b"\r")
-            wait_for(b"Idle compaction " + str(value).lower().encode())
+            wait_for(b"Idle compaction " + (b"on" if value else b"off"))
             saved = json.loads((agent / "settings.json").read_text())
             assert saved["idleCompaction"] is value
             assert saved.get("compaction", {}).get("enabled", True) is True
@@ -608,10 +608,10 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/freehand off\r")
         wait_for(b"Freehand mode OFF")
 
-        # 4. /tutorial -> /tutorial off (exact agent mode switch notices)
+        # 4. /tutorial needs a model, and says so instead of switching silently
         buf.clear()
         os.write(m, b"/tutorial\r")
-        wait_for(b"Agent mode: tutorial (builtin)")
+        wait_for(b"The tour needs a model.")
         buf.clear()
         os.write(m, b"/tutorial off\r")
         wait_for(b"Agent mode: default (off)")
@@ -627,10 +627,12 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/journal 10m\r")
         wait_for(b"every 10m")
 
-        # 6. /shells and /workflow list (exact empty-state notices)
+        # 6. /shells and /workflow list (the panel, and the empty-state notice)
         buf.clear()
         os.write(m, b"/shells\r")
-        wait_for(b"No background shells yet.")
+        wait_for(b"Nothing is running")
+        os.write(m, b"\x1b")
+        drain(0.3)
         buf.clear()
         os.write(m, b"/workflow list\r")
         wait_for(b"No saved workflows yet.")
@@ -642,7 +644,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"paste an address")
         buf.clear()
         os.write(m, b"url")
-        wait_for(b"by URL or name")
+        wait_for(b"Add it by address")
         os.write(m, b"\x1b")  # Esc cancel
         drain(0.3)
 

@@ -48,7 +48,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
     try:
         expect(b"\x1b[7m \x1b[0m")
         send("/logout")
-        expect(b"No stored credentials to remove")
+        expect(b"No keys or sign-ins to remove")
         expect(b"\x1b[7m \x1b[0m")
         send("/login")
         expect(b"Connect a provider")
@@ -60,7 +60,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"Saved API key for OpenRouter. Selected")
         expect(b"\x1b[7m \x1b[0m")
         auth = root / "auth.json"
-        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key"}}
+        assert json.loads(auth.read_text()) == {"openrouter":{"type":"api_key","key":"alpha-fixture-key","unchecked":True}}
         assert stat.S_IMODE(auth.stat().st_mode) == 0o600
         auth.chmod(0o660)
         assert json.loads((root / "settings.json").read_text())["defaultModel"] == "moonshotai/kimi-k2.6"
@@ -72,7 +72,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         send("\x1b[B")
         expect(b"API key \xc2\xb7 OpenRouter")
         send("rotated-fixture-key")
-        expect(b"Saved API key for OpenRouter.")
+        expect(b"Replaced the API key for OpenRouter.")
         assert stat.S_IMODE(auth.stat().st_mode) == 0o660
         expect(b"\x1b[7m \x1b[0m")
         send("second call")
@@ -95,9 +95,16 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"fixture completed")
         expect(b"\x1b[7m \x1b[0m")
         send("/logout")
-        expect(b"Log out of a provider")
+        expect(b"Remove a key or sign-in")
         send("fixture")
-        expect(b"Removed stored API key for Fixture Cloud")
+        expect(b"Remove the Fixture Cloud key?")
+        # A leftover Enter removes nothing, and the question says why.
+        send("")
+        expect(b"This question just opened.")
+        assert "fixture" in json.loads(auth.read_text())
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
+        send("")
+        expect(b"Removed the Fixture Cloud key.")
         expect(b"\x1b[7m \x1b[0m")
         send("fourth call")
         expect(b"No API key found for fixture")
@@ -111,9 +118,12 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"\x1b[7m \x1b[0m")
         assert json.loads(auth.read_text())["amazon-bedrock"] == {"type":"api_key", "env":{"AWS_PROFILE":"fixture-profile"}}
         send("/logout")
-        expect(b"Log out of a provider")
+        expect(b"Remove a key or sign-in")
         send("bedrock")
-        expect(b"Removed stored API key for Amazon Bedrock")
+        expect(b"Remove the Amazon Bedrock key?")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
+        send("")
+        expect(b"Removed the Amazon Bedrock key.")
         expect(b"\x1b[7m \x1b[0m")
         send("/quit")
         assert drain_wait(proc, 10, master) == 0

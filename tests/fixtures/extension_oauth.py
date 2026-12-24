@@ -57,7 +57,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture reply"},"finish_
             else:
                 expect("Paste the authorization code")
                 send("manual-code")
-                expect("Logged in to Fixture Account")
+                expect("Signed in to Fixture Account")
                 expect("\x1b[7m \x1b[0m")
         send("/quit")
         assert drain_wait(proc, 10, master) == 0

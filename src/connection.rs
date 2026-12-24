@@ -433,7 +433,7 @@ fn key_spec(
         && !descriptor["apiKey"].is_string()
     {
         return Ok((
-            crate::llama::Client::configured(stored)?
+            crate::llama::Client::with_stored_key(stored)?
                 .map(|client| client.inference_key().to_owned())
                 .unwrap_or_default(),
             KeySource::Literal,
@@ -647,6 +647,8 @@ pub struct Connection {
     pub(crate) websocket_cache_idle: Option<std::time::Duration>,
     pub(crate) provider_retries: crate::provider::RetrySettings,
     pub model_default_thinking: Option<String>,
+    /// The level in use before switching to a model without thinking.
+    pub(crate) kept_thinking: Option<&'static str>,
     pub global_thinking: Option<String>,
     pub thinking_budgets: Value,
     pub(crate) sdk_thinking: Option<SdkThinking>,
@@ -946,6 +948,7 @@ impl Connection {
             sdk_temperature: None,
             sdk_interleaved: true,
             model_default_thinking,
+            kept_thinking: None,
             global_thinking,
             thinking,
             stream_host: scripted.then(|| extensions.host.clone()),
@@ -1494,6 +1497,7 @@ impl Connection {
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&Value::Null),
             model_default_thinking: None,
+            kept_thinking: None,
             global_thinking: None,
             thinking_budgets: Value::Null,
             sdk_thinking: None,

@@ -170,10 +170,7 @@ mod interactive {
                 if let Some(listener) = &listener {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            if stream
-                                .set_read_timeout(Some(Duration::from_millis(500)))
-                                .is_err()
-                            {
+                            if crate::oauth_http::prepare_callback(&stream).is_err() {
                                 prompt.notice(term, "Callback read failed. Paste code or URL.")?;
                             } else {
                                 match crate::mcp::browser_request_validated(

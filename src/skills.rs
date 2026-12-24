@@ -647,6 +647,24 @@ impl Skills {
         Ok(block)
     }
 }
+/// How a person sees a message that expanded a skill: `/skill:name what they typed`.
+/// Also takes text flattened to one line or cut short, as session lists keep it.
+pub(crate) fn skill_label(text: &str) -> Option<String> {
+    let rest = text.trim_start().strip_prefix("<skill name=\"")?;
+    let name = rest.split('"').next()?;
+    let typed = rest.rsplit_once("</skill>").map_or("", |(_, typed)| typed.trim());
+    Some(format!("/skill:{name} {typed}").trim_end().to_owned())
+}
+
+#[cfg(test)]
+#[test]
+fn a_skill_message_is_shown_as_the_command() {
+    let block = "<skill name=\"deploy\" location=\"/a/SKILL.md\">\nBody\n</skill>\n\nto prod";
+    assert_eq!(skill_label(block).unwrap(), "/skill:deploy to prod");
+    assert_eq!(skill_label("<skill name=\"deploy\" location=\"/a").unwrap(), "/skill:deploy");
+    assert_eq!(skill_label("hello"), None);
+}
+
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")

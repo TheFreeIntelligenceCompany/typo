@@ -7,6 +7,219 @@
 - **TIMP requests are not paid twice.** A repeated request keeps its `Idempotency-Key`, and Typo does not repeat a request that the proxy marks as possibly paid. An answer that breaks off is repeated with its key; if it never completes, Typo says that it may already be paid.
 - **Fixed: the agent's tools cannot read the TIMP wallet files** or run `typo timp withdraw`. That command now asks you to type `withdraw` in the terminal before it sends money.
 
+## 0.1.27
+
+- **`/panel` Cost shows one line for agents** instead of three.
+- **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
+- **`/model` says `default` at every width that has room for it,** before the model's name.
+- **`/panel` keeps `1-7 section` at 80 columns,** and the trust question shows the end of a long path.
+- **Changing a new provider's API format keeps the key you typed,** and the list opens on the format in use.
+- **A misspelt provider name puts the provider first,** above `Not in the list?`.
+- **A long question from an extension scrolls with PgUp and PgDn,** and says how much is out of sight.
+- **Every denied call says `· denied` on its header,** a denied write included, live and after `/resume`.
+- **A write is asked about as `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`.**
+- **The footer says `tools run without asking` where it fits.**
+- **`/undo` in a folder without Git answers once,** and the first file change you are asked about there says `Undo is off here`.
+- **An agent has one name everywhere:** the one given, as it was written, otherwise `Agent N`. A stopped agent's row ends `no answer`.
+- **A background shell is called `background command 1`** in the text you read; `/shells stop 1` works.
+- **`/resume` says `Names: all` and `Ctrl+N only named`.**
+- **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
+- **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
+- **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.
+- **Typo says after the first change that `/undo` cannot take it back** in a folder that is not a Git project or not trusted. In fullscreen that notice, and others from the end of a turn, only appeared with your next command.
+- **One write no longer looks like two.** When a result comes after another call, its header reads `● Write a.txt · result` and has no second preview.
+- **Fixed: a price in a table no longer shows a stray `|`,** as in `$2|`.
+- **After you deny a call, the model may make it again when you ask for it.** It used to read the denial as a lasting ban.
+- **A server that needs no key says so in the connect list, and one you signed out of while using it says `no key saved`.**
+- **A provider cannot be renamed to the name of another of your providers.**
+- **A default that cannot be used is named as such** instead of promising that the next start still uses it.
+
+- **`Checking with …` moves and counts the seconds,** and `Esc stop` returns to the key you typed.
+- **The first session with a provider shows the thinking level a restart shows,** instead of `off` or `low` until you restart.
+
+- **Fixed: connecting a provider no longer changes which model Typo starts with.** Adding a second provider, the first key for a saved one, or signing in keeps your default and says `Next start still uses <model> on <provider>; Ctrl+S in /model makes this one the default.` The first model you connect sets it.
+- **`Esc` on `Remove <name>?` returns to that provider's menu,** and the provider list says `Removed <name>.` afterwards.
+- **Replacing a key says what happens when the server does not answer:** you choose what to do (`Save the key anyway`), or, for providers with their own key screen, it is saved unchecked.
+- **`Connect a provider` names what `Esc` does:** `Esc back` from `/model` and `/provider`, which it now returns to, and `Esc close` when opened from the message box.
+- **`Ctrl+C` on `Leave without saving?` leaves,** without saving, instead of returning to the key.
+- **Quotes and spaces around a model ID are dropped** when you type or paste one.
+- **FreePi setup without a network says `Could not reach FreePi`** and to check the connection, instead of showing `curl` text.
+- **Provider search forgives typing mistakes.** `deep-seek`, `mistrel`, `antropik` and `gemeni` find their provider: hyphens, dots and spaces are ignored, and one wrong letter is accepted in names of five letters or more, after real matches. With no match it says `No provider matches "…". Check the spelling, or add it by address.`
+- **Fixed: a cleared goal stays cleared** after quitting or going back in the conversation, and a new `/goal` is not followed by the old one's cancellation.
+- **Fixed: a Code Mode script cannot save a tool when the agent mode has no `write`,** and empty script output now counts toward the output limit.
+- **A background command of several lines says how many more run** (`… +1 line`), and hidden direction marks are removed from it.
+- **Fixed: typing `auto` in `/theme` finds the automatic row.**
+- **Fixed: Enter no longer runs a look-alike command** because its row was picked with the arrows for something typed earlier.
+- **Fixed: a resize after `/help` in a terminal without styling no longer crashes** the fullscreen view.
+- **Fixed: a message ending in `/model`, `/provider` or `/login` is no longer cut** while a provider is being connected.
+- **Fixed: `/import` keeps the imported conversation's stricter permission mode,** and a mode that cannot be saved no longer quits Typo.
+- **Fixed: the edit tool that extensions import refuses repeated text** that ends in a space, instead of changing the first copy.
+- **Fixed: a command-line prompt that starts with `!` is sent to the model, not run as a shell command,** and a reload's continuation text never runs as a `!` or `/` command.
+- **Fixed: a long reason can no longer push `Binary:` or *Deny* off a reload approval.** The reason is one clipped line, a title that does not fit is cut, and the question then starts on *Deny*.
+- **Fixed: colours are right in terminals without 24-bit colour.** With `COLORTERM` unset, Typo uses the 256-colour palette, with the same text contrast.
+- **`/resume` keeps each session's age at 60 columns.**
+- **The footer says `planning` while a `/plan` waits for you,** beside the permission mode. It goes when you say to build, or once a file is changed.
+- **`/undo` says how many files each checkpoint would change.**
+- **The thinking level you pick stays.** `off`, or any level chosen with `/thinking` or `Shift+Tab`, is remembered for that model instead of coming back as `medium` after a restart. `Ctrl+S` in `/thinking` still sets the default for other models.
+- **Fixed: a leftover `Enter` no longer answers a yes/no question** such as removing a key or leaving without saving. In its first half second the question says to press `Enter` again, as approvals do.
+- **Tests follow the `✓` in `/model` and the wrapped notices.**
+- **The first theme screen says `c color-blind: on` or `off` at 60 columns too.**
+- **The provider list and other menus fill the same box as `/model` and `/settings`,** so the keys stay in one place.
+- **The footer shows the thinking level at 80 columns as at 60;** token counts make room for it.
+- **`/undo` shows as much of each message as the window has room for.**
+- **`/resume` shows the sort order at 60 columns,** and a second line of keys never holds just one.
+- **`/panel` at 60 columns names every tab,** and says `Nothing is running` once.
+- **`/model` marks the model in use with `✓`,** keeps a short price (`$0.05/$0.40`) and `←→ provider` at 60 and 70 columns, lists matches in the model ID before matches in the name, and says `no price` where none is known.
+- **Every search line starts with `›`,** like the other text fields.
+- **Menus and screens spell it `color` everywhere.**
+- **The slash menu starts descriptions next to the names shown** instead of far to the right.
+- **Notices and the `/resume` tip fit the window after a resize:** every wrapped row keeps the margin, and the tip is cut to one line.
+- **Resizing while a question is open keeps the conversation, the message box and the footer** below it.
+- **Fixed: the edit tool that extensions import no longer changes text inside a longer word** when the text to replace ends in a space, and edits a file whose last line is only whitespace.
+- **`/undo` names everything it is missing at once,** for example a Git project and your trust in the folder.
+- **An expanded tool result keeps its indent when it wraps,** and the note a background command leaves the model is no longer worded for you to repeat.
+- **Fixed: after a resize or `/resume`, calls are listed in the order they ran,** each with its own result.
+- **Fixed: a failure that recovery could not get past stays on screen after a resize.**
+- **Fixed: an `/undo` that changes nothing keeps your previous `/undo back`.**
+- **`/mcp remove` asks first** also for a server of a project you have not trusted.
+- **`/quit` typed during a reply asks before it stops background commands.**
+- **Fixed: nothing is cut from an approval.** Long tool arguments and written lines wrap, and a long reason scrolls with `PgDn` and starts on *Deny*.
+- **An edit waiting for approval shows its `- ` and `+ ` rows in the diff colours.**
+- **`/panel` no longer cuts the permission mode at 100 columns:** it reads `Run without asking`.
+- **The two hint rows in `/resume` and `/tree` are the same grey.**
+- **`/resume` marks the open session with `✓`.**
+- **Deleting the open session says what to do:** type `/new`, then delete it.
+- **`/panel` footers end `Esc close`.**
+- **A finished agent is named as it was while it ran:** the same number and name, `done`, a `0:29` clock and `/panel`.
+- **The two Anthropic setup screens use one name:** `Connect Anthropic`, then `API key · Anthropic`.
+- **The first-start theme screen shows `c color-blind` at 60 columns too.**
+- **With no model chosen, an unsent message shows once,** in the box, and Typo says `Ctrl+L` chooses a model.
+- **A server you add by address that does not answer now offers `Add a key`,** also when it runs on this computer.
+- **`/model` reads the same at every width.** The footer says `Enter use   Ctrl+S default` (and `Enter connect` on the connect tab), the title says prices are per million tokens, and at 60 columns ids drop the `anthropic/` prefix so the price still shows.
+- **A failed request reads the same when you come back to it.** `/resume` and `/tree` say what happened in plain words instead of the raw `curl` text, and a request that was tried again shows its failure once.
+- **`!command` and `!!command` run before you connect a provider.** They used to open the provider list instead.
+- **`/tutorial` with nothing connected says the tour needs a model** and how to connect one, instead of switching silently. The first-run tip about the tour appears once a model is connected.
+- **Changing the theme no longer wipes what was printed**, such as the `/help` list, from the fullscreen chat.
+- **`/mcp` shows why a server failed and can remove it.** The server's screen has the whole error and a Remove row, Exposure says what each choice means and marks the current one, Esc goes back one screen, and `/mcp add` with the name left out asks for it.
+- **A message that starts with something like a mistyped command can be sent.** It is held once with the suggestion; a second Enter sends it.
+- **Small things for a first visit:** `/skills` appears in the `/` list and the empty Skills tab says where to write one; `/exti` and `/colour` get a suggestion; the theme search says when nothing matches; at 60 columns the retry line keeps `Esc to stop`; stopping a retry says `Stopped trying.`; the footer shows no context figure until there is a model.
+- **`!command` output appears below what was already on screen.** After `/help` or a notice it was drawn above them, out of sight.
+- **MCP changes say what happened.** Changing exposure or turning a server on or off is confirmed; adding a server that cannot start says why at once; a mistyped web address adds nothing; removing an unknown name is answered without asking.
+- **A tour that cannot reach its model says so,** and how to try again or leave it.
+- **An MCP server that is switched off reads as that.** Raw `curl` text no longer lands on the screen, the server says `Nothing answered at <host>`, and Sign in is offered only when it could help.
+- **Wording:** `←→ change value` in settings; the empty Skills tab shows the `description:` lines a skill needs; a message kept while a server is saved without a model no longer says Enter will send it.
+- **Entering or leaving the tour says where your chat went** (`/resume`).
+- **Adding a provider is easier.**
+  - The search knows other names: `gemini`, `grok`, `claude`, `chatgpt`, `kimi`. `/login deep-seek` opens DeepSeek too.
+  - The key screen says where to make a key, and notices when you paste another provider's key.
+  - Typo tries an unfamiliar address before it asks for a key. A web page or a typing mistake shows up at once and never receives your key.
+  - You can name a server while you add it, and change its name, address or format later in `/provider`. Correcting an address keeps the format, and Typo asks before your saved key or custom headers would go to another server or lose `https`.
+  - "Connected" now means the provider answered. Until then the list says `key saved, not checked`.
+  - Choosing **Anthropic / Claude** offers an API key, to chat with Claude, or your Claude subscription (it runs Claude Code, not Typo's own chat).
+- **Fixed: more local and company servers answer.** Some rejected every message because Typo sent plain text as a list of parts; servers you add now get text as a string (`compat.requiresStringContent`). A reply that stops half way now says so in plain words.
+- **Fixed: Esc after an address comes back to that address,** and a server gets the same name whether or not you type `http://`.
+- **Fixed: a failed message stays one line** when the screen is redrawn or a session is resumed, and still names the provider it was sent to.
+- **Fixed: signing in from a small window** keeps the instructions and the waiting line; a long link is shortened and `Tab` still copies all of it.
+- **Fixed: a save message says why a key is not checked** (the server could not be reached, or you are offline), and a server saved with no models says so and which model you are still on.
+- **Fixed: a server you add cannot take the name of a provider Typo already knows.**
+- **Fixed: the name you gave a server is the name you see** in errors and titles, and switching models says which provider the model is on.
+- **Fixed: a mistyped `htp//` or `antropic` gets "Did you mean …?"** instead of becoming a new provider.
+- **Fixed: the arrow keys, `Home` and `End` move the cursor** in address, name and key fields.
+- **Fixed: changing a server's address asks before it saves one where nothing answers,** and pasting a new address no longer adds it to the end of the old one.
+- **Fixed: `Esc` after a server does not answer goes back to the key you typed,** and leaving it asks before the key or name is dropped.
+- **Fixed: the first question's footer says `Esc skip`,** and it names the setting that changes the answer.
+- **Clearer with more than one server:** a `/model` switch says which model the next start uses, a narrow footer keeps the name of a server you added, the provider's menu shows its address, and a changed address says it is saved.
+- **Fixed: changing a provider and picking a model no longer changes what Typo starts with,** and a server that needs a key never says you can leave it blank.
+- **Fixed: after you remove the provider Typo starts with, it does not pick another by itself.** It asks you to choose a model.
+- **Nothing connected yet? Press Enter anyway.** Typo opens the provider list and keeps your message in the box. `!` commands run without a provider.
+- **Fixed: a tool's result stays under its own call.** With several calls at once, an edit's diff could appear under the command that ran beside it.
+- **You can read a whole change before you allow it.** `PgUp` and `PgDn` scroll a long command or edit inside the question, and the line below says how much is left.
+- **Reopening a conversation keeps its permission mode** when that mode asks more than your default, and Typo says so.
+- **`/undo` is clearer.** Each checkpoint shows the message it was saved before, and the question names the files. In a folder that is not a Git project, Typo says after its first change that `/undo` cannot take it back.
+- **Adding a server that does not answer** no longer moves your chat to it.
+- **`runs without asking` shows at 80 columns too,** and the light theme's faint text is easier to read.
+- **Esc goes back one screen** in provider setup, and what you typed there is still there.
+- **Fixed: resizing the terminal while Typo asks for approval no longer blanks the conversation.** The latest messages are wrapped again for the new size and stay below the question.
+- **Approval questions show the whole change.** Indentation is kept, a long command can be read with `PageUp` and `PageDown`, and making the window bigger shows more of it. A command that will run in the background says so. `PageDown` or a shortcut no longer counts as typing.
+- **`/undo` names the files it will change** and warns that your own edits to them go too. `/undo back` brings back what the last undo replaced.
+- **A command typed while Typo answers says it is queued** instead of vanishing until the reply ends.
+- **`Ctrl+C` while Typo answers says what it does:** `Esc` stops the reply and a second `Ctrl+C` exits. After `Esc`, Typo says when a background command is still running.
+- **Narrow windows keep `runs without asking` in the footer** and drop token counts instead.
+- **A goal that ends with no task list says nothing was checked**, instead of `Goal complete`.
+- **`/plan` stays as you typed it** in the conversation and in session lists, also after a resize or `/resume`.
+- **Leaving Typo says what happens to background commands:** `/quit` asks first, the `Ctrl+C` hint counts them, and the goodbye names the ones it stopped.
+- **The footer names background commands and `/shells` first,** without an age that stopped counting while Typo waited.
+- **`/undo` can restore one file alone,** so your own edit to another file survives.
+- **`/plan` says that it is planning and what to do next,** and a bare `/plan` asks what to plan without a model turn.
+- **The agents panel keeps `X stop` in its footer on narrow terminals.**
+- **An agent that asks for a tool the session does not have says so,** instead of `Permission denied`.
+- **The `Ctrl+C` hint says to press it twice quickly,** so the line stays true while it is on screen.
+- **After `Esc`, the goal notice says your next message continues it.**
+- **`/logout` asks before it removes a key or signs you out.**
+- **Screens line up and read in full.** At 60 columns the delete-session warning, the theme descriptions and the provider list are no longer cut. Long folder paths keep their end. Model prices line up in columns. The session tree shows a failed reply as a sentence instead of raw JSON. The first-run colour screen is now called Theme. The light theme's faint text and `!` commands are darker. Resizing no longer repeats a failed request's error, and long coloured messages wrap inside the margin.
+- **Fixed for editors and other programs that drive Typo:** `typo acp` answers cancel and permission replies while it works, `typo mcp serve` can be cancelled and answers pings during a call, a failed extension reload keeps the session usable, and one invalid byte no longer ends the connection.
+- **Fixed: sessions.** A failed write is undone, and renaming a session from another window no longer stops it from saving.
+- **Fixed: on macOS, `typo secret set` no longer hangs after you press Enter.**
+- **Fixed: `/panel` never runs a filter configured inside a submodule just by looking.**
+- **Fixed: `/panel` commits the staged submodule you were shown**, not every other file, and commits nothing if the staged files changed while the dialog was open. A message rejected by a hook is kept.
+- **Fixed: every `/panel` row can be selected**, also when a path or a skill file is listed twice.
+- **Fixed: terminal control codes in replies, errors, session names, folder and branch names, shell output and tool images no longer reach your terminal.** Image data that is not base64 shows as text.
+- **Fixed: long input is no longer typed as fragments of escape codes** when the terminal is busy.
+- **Fixed: pasting into a searchable list no longer confirms a row**, and key names in `keybindings.json` may use capitals.
+- **Fixed: leaving fullscreen restores your terminal's keyboard mode.**
+- **Fixed: `Esc` and `Ctrl+C` cancel `/compact` and other commands that run between turns.**
+- **Fixed: a reload keeps your draft and queued messages**, and `/share` keeps its link on screen in fullscreen.
+- **Fixed: a saved proxy key is never sent to the vendor's own address** during the key check.
+- **Fixed: maths no longer hides the text after it, overflows its width or crashes on very deep formulas**; narrow tables and code blocks keep their shape.
+- **Fixed: `pi-debug.log` is readable only by you.**
+- **Fixed: the llama.cpp download list and `/scoped-models` act on the row you selected.**
+- **Fixed: dragging onto "Jump to latest message" no longer copies the hidden line behind it.**
+- **Fixed: transcript search scrolls to a match hidden behind "Jump to latest message".**
+- **Fixed: dialogs no longer pass terminal control codes from your history to the terminal**, for example when you label a tree entry or delete a named session.
+- **Fixed: renaming a session in `/resume` keeps it selected when the list reorders.** `Enter` could open a different session.
+- **Fixed: an open agent that leaves the filtered list in `/panel` returns you to the list.** The view no longer switches to another agent.
+- **Fixed: `Enter` on a completed file path such as `/usr/bin` only inserts it.** It no longer also sends your message or runs a `!` command. The same holds for `@file` completions in a message that begins with `/`.
+- **Fixed: moving the mouse no longer cancels a `Ctrl+]` jump or the `Esc`-again offer to stop agents.**
+- **Fixed: `Tab` completing `/us` to `/usr/` on a later line no longer adds a second slash.**
+- **Fixed: a crash when pressing `Alt+Y` after `Tab` completed a yanked file name.**
+- **Fixed (FreePi): a sent message includes the file path of its pasted image.**
+- **Fixed: taking queued messages back keeps the large pastes in your draft.**
+- **Fixed: `Ctrl+Y` brings back a large paste with its content.** A cut `[paste #1 …]` label no longer comes back as plain text or picks up a later paste.
+- **Every screen follows the same rules.** Footers name the keys and say whether `Esc` goes back, closes, cancels or denies. Removing, stopping and signing out ask first. Empty screens say what to do next. Switches read `on` and `off`.
+- **Typing never answers an approval.** A question that opens while you type keeps your text in the message box, and `Enter` does nothing until you pick a choice.
+- **`/favourites` replaces scoped models** (`/favorites` and `/scoped-models` still work). `/model` shows each model's price per million tokens, and searches every model when no favourite matches.
+- **Easier to find things.** `/settings` has plain one-line descriptions, `/theme` has a search line, a mistyped theme suggests the nearest one, and lists forgive one wrong or swapped letter or a stray hyphen.
+- **Commands do what you typed.** `Enter` never runs a guessed command; Typo asks `Did you mean …?`. New: `/context`, `/skills`, `/cost`, `/shortcuts`, and `exit`, `quit`, `:q` or `bye` to leave.
+- **`!` commands stream their output** inside the conversation, and `Esc` stops them. An `@path` that names no file keeps your message in the box. Typo names skills that did not load.
+- **Provider errors are plain sentences** that name the command to fix them. Retries share one line, and reasoning is set apart from the answer.
+- **`/mcp add` and `/mcp remove`** work inside Typo, and a server that cannot start says why.
+- **Readable colours in every theme.** `light` now brings its own background.
+- **`/undo` works with every provider**, not only FreePi, and is faster. It never deletes or overwrites a file the checkpoint did not save, keeps file permissions, restores files and folders that swapped places, restores code that only mentions a token, and keeps working after 30 changed turns.
+- **Safer permissions.**
+  - A project's `.pi/settings.json` can only tighten your permission mode, and an unknown `permissionMode` refuses every tool call. A value there that is not text is ignored, so your own mode stays.
+  - `deny` rules are honoured or reported, malformed `allow` rules are ignored, path rules cover numeric and media arguments, and wildcard `allow` rules no longer match `@../` or `file://` parent paths.
+  - The hard safety floor catches `cd` behind wrappers, SSH keys through links, and more forms of pipe-to-shell and raw disk writes. `bash` rules and hooks also apply to background shells.
+  - An agent's tool list and Freehand mode also apply to batched calls and calls from scripts, and `auto` asks when the classifier could not see the whole call.
+  - A binary hot-reload asks on its own and shows the file.
+- **Safer projects and packages.** Before you trust a folder, its `sessionDir` and Claude Code settings are not applied, and the trust question marks settings that run code. Oversized settings files and expanding YAML are refused. Passwords in package URLs are hidden in messages, and package git commands ignore `GIT_DIR`.
+- **Secrets stay private.** Long values are kept whole at the hidden prompt, `Ctrl+C` works there, a pasted multi-line value is refused, a linked `secrets.json` is kept, and vault values are hidden in your `!` command output and in timeout errors.
+- **Safer network use.** Headers from a fetched model catalog are never run or expanded, a `/connect` key is never sent to a custom address, and Radius sign-in opens only web addresses.
+- **Fixed: provider replies.** A finished reply no longer hangs while the server holds the connection open, a Codex retry no longer repeats text or tool calls, a Bedrock stream cut mid-frame is retried, and one broken emoji no longer breaks later Codex turns.
+- **Fixed: models and keys.** A newly found model gets default limits instead of another model's, models are no longer dropped because a local key is a short word, a `models.json` address override keeps its API format and comments, and the thinking level survives a model without thinking. A `llama.cpp` key stored as `$NAME` is resolved, and a bad `LLAMA_BASE_URL` no longer hides every provider.
+- **Fixed: signing in.** Codex and ChatGPT sign-in finishes on macOS and Windows, and a sign-in or `/logout` during a token refresh no longer loses tokens.
+- **Fixed: file tools.** `edit` refuses files that are not UTF-8, keeps unchanged line endings, keeps the old content when a write fails, and never stops a loose match mid-line. `read`, `edit` and `grep` refuse pipes and devices instead of hanging.
+- **Fixed: shells and hooks.** Background shells run in your configured shell, keep running while their child processes hold the output, and survive output that is not UTF-8. `Esc` or `Ctrl+C` stops running hooks. A cut-off hook reply blocks. Code Mode limits script output and stops its worker when Typo is killed.
+- **Fixed: subagents.** Fixed a deadlock and endless waits after a reload, background agents stop when their Typo quits, stopping an external agent ends all its processes, and a subagent can no longer use a folder that escapes the project's rules.
+- **Fixed: goals, agents and workflows.** A goal is not reported complete while finished tasks are unverified, a cleared goal takes its task list with it, the assistant hears what you did to an agent, and an agent file keeps its limits despite a byte order mark or list-style frontmatter. Workflows no longer stay `running` forever or run a different workflow than the broken project one.
+- **Fixed: `/panel`.** Committing staged files never adds everything, submodules are handled safely, `/shells` opens running commands, and a refused commit keeps your message.
+- **Fixed: `typo cron` and `typo trigger`.** Restricted day-of-month and weekday fields, clock changes, `--max-runs`, skipped runs, logs, updates, interrupted runs, concurrent edits and token names all behave correctly.
+- **Fixed: journals, `/dream` and `/import`.** They honour `sessionDir`, read the newest messages, report a failing `--model`, and `/import` finds Claude Code and all Codex histories.
+- **Fixed: terminal output.** Text from tools, providers and the footer can no longer send control sequences to your terminal. A paste into a list no longer selects anything, `keybindings.json` key names ignore case, and math and tables render correctly.
+- **Fixed: updates and reload.** A Cargo build is never replaced, a copy outside a managed install stays put, slow downloads finish, an `rg` or `fd` download stops when its checksum cannot be fetched, and a reload does not send your startup prompt again.
+- **Fixed: extensions.** One bad request or an ignored abort no longer brings down the extension host, it exits with Typo, and the SDK writes sessions privately and atomically.
+- **Fixed: videos.** Paid videos left behind by `/new`, `/resume` or a provider switch are named with their ID, and text limits count characters, not bytes.
+- **Fixed: MCP.** Sign-in completes on macOS, `typo_prompt` rejects an unknown model or thinking level and applies `read_only` to that call only, reading a session never changes its file, and the bus bridge no longer returns an old message as a reply.
+
 ## 0.1.26
 
 - **New: `/panel`, one screen to see and control everything.** Open it with `/panel`, `Ctrl+R` or `typo panel`, also while Typo is answering. It shows what needs you and what is running, your agents, git changes (read diffs, stage, commit), scheduled prompts, MCP servers, skills and permissions. Use the keys at the bottom or the mouse. `Esc` returns to the chat with your unsent message intact.

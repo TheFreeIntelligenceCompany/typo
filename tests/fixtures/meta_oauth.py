@@ -100,10 +100,12 @@ with tempfile.TemporaryDirectory() as temp:
             expect(b"META-42")
             if cancel:
                 os.write(m,b"\x1b")
+                expect(b"Use an API key")  # Esc goes back one screen
+                os.write(m,b"\x1b")
                 expect(b"\x1b[7m \x1b[0m")
                 assert (d/"auth.json").read_bytes() == b"{}" and not (d/"polls").exists()
         expect(b"Enabling Meta Model API access")
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         (d/"denied").touch()
         send("/login meta\t")

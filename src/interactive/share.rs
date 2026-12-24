@@ -111,7 +111,7 @@ fn gist(agent: &Agent, dir: &Path, theme: Option<&str>) -> Result<Option<String>
     )))
 }
 
-pub(super) fn run(agent: &Agent, theme: Option<&str>) -> Result<(), Error> {
+pub(super) fn run(agent: &Agent, theme: Option<&str>, fullscreen: bool) -> Result<(), Error> {
     let dir = Directory::create("pi-share")?;
     let path = dir.0.join("session.jsonl");
     crate::export::branch_jsonl(
@@ -131,9 +131,12 @@ pub(super) fn run(agent: &Agent, theme: Option<&str>) -> Result<(), Error> {
         gist(agent, &dir.0, theme)?
     };
     drop(dir);
-    println!(
-        "{}",
-        super::printable(message.as_deref().unwrap_or("Share cancelled"))
-    );
+    let message = super::printable(message.as_deref().unwrap_or("Share cancelled"));
+    // Fullscreen redraws the screen after this command; a notice survives that.
+    if fullscreen {
+        super::emit_notice(true, message);
+    } else {
+        println!("{message}");
+    }
     Ok(())
 }

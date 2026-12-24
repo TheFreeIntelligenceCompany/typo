@@ -46,8 +46,9 @@ fn read_in(
             None,
         ));
     }
-    let mut file =
-        fs::File::open(&path).map_err(|error| tools::fs_error(error, "open", Some(&path)))?;
+    let mut file = crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &path)
+        .map_err(|error| tools::fs_error(error, "open", Some(&path)))?
+        .ok_or_else(|| format!("Cannot read {name}: not a regular file (a pipe or device)."))?;
     // The permission check approved a path; it may have been swapped for a link to a credential
     // file since. Check what was actually opened.
     if crate::permissions::is_credential_handle(&file, agent_dir) {
@@ -272,6 +273,28 @@ mod tests {
         std::os::unix::fs::symlink(agent.join("auth.json"), root.join("link")).unwrap();
         let error = read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).unwrap_err().to_string();
         assert!(error.contains("credential"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_refuses_pipes_and_endless_devices_instead_of_hanging() {
+        let root = std::env::temp_dir().join(format!("typo-read-fifo-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        for name in ["pipe", "/dev/zero"] {
+            let (send, receive) = std::sync::mpsc::channel();
+            let cwd = root.clone();
+            std::thread::spawn(move || {
+                let args = object! {path:name};
+                let result = read_in(&cwd, &args, &Value::Null, false, &Cancellation::default(), None);
+                let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+            });
+            let result = receive.recv_timeout(std::time::Duration::from_secs(5)).expect(name);
+            assert!(result.unwrap_err().contains("not a regular file"), "{name}");
+        }
+        let empty = read_in(&root, &object! {path:"/dev/null"}, &Value::Null, false, &Cancellation::default(), None).unwrap();
+        assert_eq!(empty["content"][0]["text"], "");
         let _ = fs::remove_dir_all(&root);
     }
 }

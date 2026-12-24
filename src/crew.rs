@@ -144,10 +144,10 @@ impl Pixels {
                 if last != Some((fg, bg)) {
                     line.push_str(&reset);
                     if let Some([r, g, b]) = fg {
-                        line.push_str(&format!("\x1b[38;2;{r};{g};{b}m"));
+                        line.push_str(&crate::canvas::fg_color([r, g, b]));
                     }
                     if let Some([r, g, b]) = bg {
-                        line.push_str(&format!("\x1b[48;2;{r};{g};{b}m"));
+                        line.push_str(&crate::canvas::bg_color([r, g, b]));
                     }
                     last = Some((fg, bg));
                 }
@@ -176,16 +176,14 @@ fn identity(number: u64) -> (usize, Rgb) {
 
 /// A one-line bot, four columns wide. `restore` puts the row's own colours back.
 pub(crate) fn mini(number: u64, mood: Mood, step: usize, restore: &str) -> String {
-    let [r, g, b] = identity(number).1;
+    let body = identity(number).1;
     let eyes = match mood {
         Mood::Asleep => "╴╴",
         Mood::Working if (step + number as usize) % 2 == 1 => "╻╻",
         _ => "╹╹",
     };
-    let [ir, ig, ib] = INK;
-    format!(
-        "\x1b[38;2;{r};{g};{b}m▐\x1b[48;2;{r};{g};{b}m\x1b[38;2;{ir};{ig};{ib}m\x1b[1m{eyes}{restore}\x1b[38;2;{r};{g};{b}m▌{restore}"
-    )
+    let (paint, fill, ink) = (crate::canvas::fg_color(body), crate::canvas::bg_color(body), crate::canvas::fg_color(INK));
+    format!("{paint}▐{fill}{ink}\x1b[1m{eyes}{restore}{paint}▌{restore}")
 }
 
 pub(crate) const PORTRAIT: (usize, usize) = (12, 7);

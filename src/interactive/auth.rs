@@ -81,9 +81,9 @@ pub(crate) fn completion_rows(
             } else {
                 format!("{} · {kind}", provider.name)
             };
-            let also = if provider.id == "anthropic" { " claude" } else { "" };
+            let also = crate::provider_names::also(&provider.id);
             let search = format!(
-                "{}{also} {} {} {}",
+                "{} {also} {} {} {}",
                 provider.id,
                 description,
                 if provider.oauth { "oauth" } else { "" },
@@ -92,7 +92,7 @@ pub(crate) fn completion_rows(
             (search, provider.id, description)
         })
         .chain(crate::provider_names::STOCK.iter().map(|&(id, name, base, _)| {
-            (format!("{id} {name} {base}"), id.to_owned(), format!("{name} · {}", if base.starts_with("http://") { "this computer" } else { "API key" }))
+            (format!("{id} {name} {base} {}", crate::provider_names::also(id)), id.to_owned(), format!("{name} · {}", if base.starts_with("http://") { "this computer" } else { "API key" }))
         }))
         .collect()
 }
@@ -304,6 +304,15 @@ pub(super) fn byo_disconnect(agent: &mut Agent, reference: &str) -> Result<(), E
     Ok(())
 }
 
+/// The `auth.json` record for a llama.cpp sign-in with the key as typed.
+fn llama_record(url: &str, key: &str) -> Value {
+    let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url}};
+    if !key.is_empty() {
+        record["key"] = crate::catalog::literal_config_value(key).into();
+    }
+    record
+}
+
 fn credential(
     registry: &crate::catalog::ProviderRegistrations,
     provider: &Provider,
@@ -326,11 +335,7 @@ fn credential(
         };
         let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
         client.list(false)?;
-        let mut record = object! {"type":"api_key",env:{LLAMA_BASE_URL:url.as_str()}};
-        if !key.is_empty() {
-            record["key"] = key.into()
-        }
-        return Ok(Some(record));
+        return Ok(Some(llama_record(&url, &key)));
     }
     if provider.id == "amazon-bedrock" {
         let options = [
@@ -405,11 +410,14 @@ fn credential(
     } else {
         provider.key_name.clone()
     };
-    let Some(key) = super::provider_setup::read_checked_key(registry, &title, &provider.id, offline)?
+    let Some((key, checked)) = super::provider_setup::read_checked_key(registry, &title, &provider.id, offline)?
     else {
         return Ok(None);
     };
     let mut stored = object! {"type":"api_key",key:key};
+    if !checked {
+        stored["unchecked"] = true.into();
+    }
     if matches!(
         provider.id.as_str(),
         "cloudflare-ai-gateway" | "cloudflare-workers-ai"
@@ -473,6 +481,15 @@ fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error>
     Ok(true)
 }
 
+/// A failure to reach FreePi in the words other failures use, not `curl`'s.
+fn freepi_words(error: Error, base: &str) -> Error {
+    let endpoint = ("FreePi".to_owned(), base.to_owned());
+    match super::transcript::plain_error(&error.to_string(), Some(&endpoint)) {
+        Some(plain) => plain.into(),
+        None => error,
+    }
+}
+
 /// Ask for a FreePi token and check it with FreePi before it is saved.
 fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
     {
@@ -495,7 +512,7 @@ fn freepi_token(dir: &Path, offline: bool) -> Result<Option<Value>, Error> {
             Err(error) if error.to_string().starts_with("unauthorized") => {
                 issue = "FreePi rejected this token. Paste another one, or press Esc.".to_owned();
             }
-            Err(error) => issue = printable(&error.to_string()),
+            Err(error) => issue = printable(&freepi_words(error, &base).to_string()),
         }
     }
 }
@@ -523,8 +540,22 @@ fn freepi_login(dir: &Path, device_login: bool) -> Result<Option<String>, Error>
             }
             cancelled
         });
-        if cancelled { Ok(None) } else { result.map(Some) }
+        if cancelled { Ok(None) } else { result.map(Some).map_err(|error| freepi_words(error, &crate::freepi::base_url())) }
     })?
+}
+
+fn save_login(
+    dir: &Path,
+    provider: &str,
+    previous: &Value,
+    stored: &Value,
+    pre_persisted_freepi: bool,
+) -> Result<(), Error> {
+    resources::update_auth_json(dir, |doc| {
+        update_login_record(doc, provider, previous, stored, pre_persisted_freepi)?;
+        Ok(true)
+    })?;
+    Ok(())
 }
 
 fn update_login_record(
@@ -614,7 +645,8 @@ fn freepi_guest_login(
         ..crate::modal::Modal::new("Try FreePi as a guest")
     }
     .draw(&mut term)?;
-    let result = crate::freepi::auth::run_guest_login(dir)?;
+    let result = crate::freepi::auth::run_guest_login(dir)
+        .map_err(|error| freepi_words(error, &crate::freepi::base_url()))?;
     let me = crate::freepi::api::MeResponse {
         guest: true,
         ..Default::default()
@@ -739,7 +771,7 @@ pub(super) fn login(
     args: &Args,
     reference: &str,
     sink: &Events,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     login_with_method(agent, args, reference, sink, false)
 }
 
@@ -748,16 +780,11 @@ pub(super) fn login_account(
     args: &Args,
     reference: &str,
     sink: &Events,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     login_with_method(agent, args, reference, sink, true)
 }
 
-/// `/login claude` asks for a subscription sign-in, unless the user has a provider of that name.
-fn claude_subscription_notice(reference: &str, choices: &[Provider]) -> Option<&'static str> {
-    let claude = |id: &str| id.eq_ignore_ascii_case("claude");
-    (claude(reference.trim()) && !choices.iter().any(|p| claude(&p.id)))
-        .then_some(crate::connection::CLAUDE_SUBSCRIPTION_HELP)
-}
+const CLAUDE_CODE_NOTE: &str = "A subscription cannot power Typo's own chat; for that, go back and use an API key. Here, a chat model can hand tasks to Claude Code.";
 
 fn account_alias(reference: &str) -> Option<&'static str> {
     match reference.trim().to_ascii_lowercase().as_str() {
@@ -767,19 +794,16 @@ fn account_alias(reference: &str) -> Option<&'static str> {
     }
 }
 
+/// Connect a provider. `false` when the user backed out.
 fn login_with_method(
     agent: &mut Agent,
     args: &Args,
     reference: &str,
     sink: &Events,
     account_only: bool,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let guest_requested = is_guest_login_request(reference);
     let mut choices = providers(&agent.prompt_resources.providers)?;
-    if let Some(notice) = claude_subscription_notice(reference, &choices) {
-        super::emit_notice(agent.settings.fullscreen, notice);
-        return Ok(());
-    }
     if guest_requested
         && (resources::offline(args.offline)
             || !std::io::IsTerminal::is_terminal(&std::io::stdin())
@@ -799,16 +823,19 @@ fn login_with_method(
         choices.iter().position(|p| {
             p.id.eq_ignore_ascii_case(reference) || p.name.eq_ignore_ascii_case(reference)
         })
+        .or_else(|| {
+            let id = crate::provider_names::named(reference)?;
+            choices.iter().position(|p| p.id == id)
+        })
     };
     if guest_requested && exact.is_none() {
         return Err("FreePi is not available as a provider in this configuration.".into());
     }
     if exact.is_none()
         && !account_only
-        && let Some((id, ..)) = crate::provider_names::stock(reference)
+        && let Some((id, ..)) = crate::provider_names::named(reference).and_then(crate::provider_names::stock)
     {
-        super::provider_setup::add_custom_provider(agent, args, sink, Some(id), "")?;
-        return Ok(());
+        return super::provider_setup::add_custom_provider(agent, args, sink, Some(id), "");
     }
     let direct = exact.is_some();
     if let Some(index) = exact {
@@ -825,9 +852,13 @@ fn login_with_method(
     choices.sort_by_cached_key(|p| super::provider_setup::provider_sort_key(&p.id, &p.name));
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
+    let disk = resources::config(&dir, "models.json")?;
     let name_of = |p: &Provider| match p.id.as_str() {
         "openai" => "OpenAI / ChatGPT".to_owned(),
         "anthropic" => "Anthropic / Claude".to_owned(),
+        "google" => "Google / Gemini".to_owned(),
+        "xai" => "xAI / Grok".to_owned(),
+        "moonshotai" => "Moonshot AI / Kimi".to_owned(),
         "free-pi" => "FreePi, free models".to_owned(),
         _ => p.name.clone(),
     };
@@ -849,14 +880,25 @@ fn login_with_method(
         .map(|(index, p)| {
             let name = crate::session_picker::clipped_ellipsis(&name_of(p), name_width);
             let pad = " ".repeat(name_width - crate::width::visible_width(&name));
+            let keyless = disk["providers"][&p.id]["apiKey"] == "local" && !auth[&p.id].is_object();
             let method = match (p.oauth, p.api && !account_only) {
+                _ if keyless => "needs no key",
                 (true, true) => "account or key",
                 (true, false) => "account",
+                _ if p.id == "anthropic" => "account or key",
                 _ => "API key",
             };
-            let status = if auth[&p.id].is_object() && !crate::connection::is_retired_claude_login(&auth[&p.id]) { "✓ connected" } else { "" };
+            let record = &auth[&p.id];
+            let status = match record.is_object() && !crate::connection::is_retired_claude_login(record) {
+                true if record["unchecked"] == true => "key saved, not checked",
+                true => "connected",
+                false => "",
+            };
+            // One column: what you have, or else how to connect. A second one was cut
+            // at 60 columns, and `/provider` words a connected row the same way.
+            let note = if status.is_empty() { method } else { status };
             // After the tab: words the search also finds.
-            (Row::Known(index), format!("{name}{pad}  {method:<14}  {status}\t{} {}", p.id, p.name))
+            (Row::Known(index), format!("{name}{pad}  {note}\t{} {} {}", p.id, p.name, crate::provider_names::also(&p.id)))
         })
         .collect();
     // The best-known local servers follow the popular providers, where they are seen without scrolling.
@@ -868,7 +910,7 @@ fn login_with_method(
     for &&(id, name, base, _) in &stock {
         let on_this_computer = base.starts_with("http://");
         let (method, words) = if on_this_computer { ("this computer", "local server free offline") } else { ("API key", "") };
-        let label = format!("{name:<name_width$}  {method:<14}  \t{id} {base} {words}");
+        let label = format!("{name:<name_width$}  {method:<14}  \t{id} {base} {words} {}", crate::provider_names::also(id));
         let at = rows[local_at..]
             .iter()
             .position(|(row, _)| match row {
@@ -886,17 +928,19 @@ fn login_with_method(
     }
     let (rows, mut labels): (Vec<Row>, Vec<String>) = rows.into_iter().unzip();
     if allow_custom {
-        labels.push("+ Another provider, by URL or name\tcustom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
+        labels.push("+ Not in the list? Add it by address\tanother url custom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
     }
     let mut picked = None;
     let mut guest_result = None;
-    let (provider, stored, pre_persisted_freepi, use_oauth) = loop {
-        let mut pre_persisted_freepi = false;
+    // Kept while looking around, so coming back finds the list as it was left.
+    let mut typed = reference.to_owned();
+    let (provider, stored, pre_persisted_freepi, use_oauth) = 'connect: loop {
         let p = if direct {
             &choices[0]
         } else {
             // Text that matches no provider goes to the last row, which can be an address.
-            let mut typed = if picked.is_none() { reference.to_owned() } else { String::new() };
+            // Opened from the message box, Esc only closes: nothing is lost.
+            let _esc = crate::modal::esc_says_unless_set("close");
             let Some(index) = crate::session_picker::select_provider_or_new(
                 "Connect a provider",
                 &labels,
@@ -905,8 +949,13 @@ fn login_with_method(
                 allow_custom,
             )?
             else {
-                return Ok(());
+                return Ok(false);
             };
+            if typed.starts_with('/') && index + 1 == labels.len() {
+                // A command typed here was meant for the message box.
+                sink.edit_draft(crate::events::EditorChange::Set(typed));
+                return Ok(false);
+            }
             picked = Some(index);
             let (known, stock) = match rows.get(index) {
                 Some(Row::Known(index)) => (Some(*index), None),
@@ -915,20 +964,50 @@ fn login_with_method(
             };
             let Some(known) = known else {
                 // Only an address is worth carrying over; "local" or "custom" was a search.
-                let address = stock.is_none() && typed.contains(['.', ':', '/']);
-                let typed = if address { typed.as_str() } else { "" };
-                if super::provider_setup::add_custom_provider(agent, args, sink, stock, typed)? {
-                    return Ok(());
+                let address = stock.is_none() && super::provider_setup::is_address_or_key(&typed);
+                // It stays in the search box, so Esc comes back to it; a key never does.
+                let entered = if !address {
+                    String::new()
+                } else if super::provider_setup::is_key(&typed) {
+                    std::mem::take(&mut typed)
+                } else {
+                    typed.clone()
+                };
+                let done = {
+                    let _esc = crate::modal::esc_says("back");
+                    super::provider_setup::add_custom_provider(agent, args, sink, stock, &entered)?
+                };
+                if done {
+                    return Ok(true);
                 }
                 continue;
             };
             &choices[known]
         };
-        // How to connect, asked only when there is a choice. Esc goes back to the list.
+        let _esc = (!direct).then(|| crate::modal::esc_says("back"));
+        let mut issue = String::new();
+        // How to connect, asked only when there is a choice. Esc goes back one screen.
+        loop {
+        let mut pre_persisted_freepi = false;
         let mut guest_requested = guest_requested;
+        let mut asked = false;
         let use_oauth = if guest_requested || (account_only || alias.is_some()) && p.oauth {
             true
+        } else if p.id == "anthropic" && !account_only && !custom_oauth.iter().any(|custom| custom == &p.id) {
+            asked = true;
+            let options = ["Use an API key, to chat with Claude", "My Claude subscription (Claude Code, not this chat)"].map(str::to_owned);
+            match select_provider("Connect Anthropic", &options, "")? {
+                Some(1) => {
+                    let _esc = crate::modal::esc_says("back");
+                    super::provider_setup::manage_harnesses(agent, CLAUDE_CODE_NOTE)?;
+                    continue;
+                }
+                Some(_) => false,
+                None if direct => return Ok(false),
+                None => continue 'connect,
+            }
         } else if p.oauth && p.api {
+            asked = true;
             let account = match p.id.as_str() {
                 id if custom_oauth.iter().any(|custom| custom == id) => "Sign in with an account",
                 "openai" => "Sign in with ChatGPT",
@@ -944,12 +1023,13 @@ fn login_with_method(
             {
                 options.insert(1, "Try it as a guest, no account needed".to_owned());
             }
-            let title = format!("Connect {}", if p.id == "free-pi" { "FreePi" } else { p.name.as_str() });
+            let title = format!("Connect {}{}{issue}", if p.id == "free-pi" { "FreePi" } else { p.name.as_str() }, if issue.is_empty() { "" } else { "\n" });
+            issue.clear();
             let Some(index) = select_provider(&title, &options, "")? else {
                 if direct {
-                    return Ok(());
+                    return Ok(false);
                 }
-                continue;
+                continue 'connect;
             };
             guest_requested = options.len() == 3 && index == 1;
             index == 0 || guest_requested
@@ -960,9 +1040,17 @@ fn login_with_method(
             && (matches!(p.id.as_str(), "fireworks" | "boundless")
                 || resources::config(&dir, "models.json")?["providers"][&p.id]["typoSetup"] == true)
         {
-            super::provider_setup::login_key(agent, args, sink, &p.id)?;
-            return Ok(());
+            let _esc = asked.then(|| crate::modal::esc_says("back"));
+            if super::provider_setup::login_key(agent, args, sink, &p.id)? {
+                return Ok(true);
+            }
+            match (asked, direct) {
+                (true, _) => continue,
+                (_, true) => return Ok(false),
+                _ => continue 'connect,
+            }
         }
+        let _esc = asked.then(|| crate::modal::esc_says("back"));
         let stored = if use_oauth {
             let registry = &agent.prompt_resources.providers;
             if guest_requested {
@@ -971,7 +1059,19 @@ fn login_with_method(
                     && args.prompt_template.is_empty()
                     && args.file_args.is_empty())
                 .then(|| looks_like_project(&agent.settings.shell.cwd));
-                freepi_guest_login(&dir, args.offline, first_task_project)?.map(|result| {
+                let started = match freepi_guest_login(&dir, args.offline, first_task_project) {
+                    // Another way to connect is one key away, so stay where it is offered.
+                    Err(error) if asked => {
+                        issue = printable(&error.to_string());
+                        // Signing in needs the same network, so it is no way around that.
+                        if !issue.starts_with("Could not reach") {
+                            issue.push_str(" Sign in or create an account instead: it is free too.");
+                        }
+                        continue;
+                    }
+                    started => started?,
+                };
+                started.map(|result| {
                     let record = crate::freepi::credentials::account_record(
                         &result.token,
                         &crate::freepi::base_url(),
@@ -1030,7 +1130,10 @@ fn login_with_method(
             credential(&agent.prompt_resources.providers, p, resources::offline(args.offline))?
         };
         if let Some(stored) = stored {
-            break (p, stored, pre_persisted_freepi, use_oauth);
+            break 'connect (p, stored, pre_persisted_freepi, use_oauth);
+        }
+        if asked {
+            continue;
         }
         if direct {
             if p.id == "free-pi" {
@@ -1039,19 +1142,20 @@ fn login_with_method(
                     "FreePi is not connected. Run /login to connect it or any other provider.",
                 );
             }
-            return Ok(());
+            return Ok(false);
+        }
+        continue 'connect;
         }
     };
+    let keep = super::provider_setup::keep_default(agent, args)?;
     if guest_result.is_none() {
-        resources::update_json(&dir, "auth.json", |doc| {
-            update_login_record(
-                doc,
-                &provider.id,
-                &auth[&provider.id],
-                &stored,
-                pre_persisted_freepi,
-            )
-        })?;
+        save_login(
+            &dir,
+            &provider.id,
+            &auth[&provider.id],
+            &stored,
+            pre_persisted_freepi,
+        )?;
     }
     crate::radius_catalog::refresh_background(
         &agent.prompt_resources.providers,
@@ -1091,7 +1195,7 @@ fn login_with_method(
                         }
                         true
                     };
-                if switched {
+                if switched && !keep {
                     let settings = resources::update_global_settings(|s| {
                         s["defaultProvider"] = provider.id.as_str().into();
                         s["defaultModel"] = id.as_str().into();
@@ -1100,6 +1204,8 @@ fn login_with_method(
                     agent
                         .extension_commands()
                         .settings_changed(settings, &[&["defaultProvider"], &["defaultModel"]])?;
+                }
+                if switched {
                     selected = Some(id);
                 }
             }
@@ -1120,34 +1226,33 @@ fn login_with_method(
         crate::freepi::refresh_session_async(args.offline);
     }
     let selection = selected
+        .as_ref()
         .map(|id| format!(" Selected {id}."))
         .unwrap_or_default();
     let success = if guest_result.is_some() {
-        "Started a guest trial with"
+        format!("Started a guest trial with {}.", provider.name)
     } else if use_oauth {
-        "Logged in to"
+        format!("Signed in to {}.", provider.name)
     } else {
-        "Saved API key for"
+        super::provider_setup::saved_key_note(&provider.name, auth[&provider.id]["key"].is_string())
     };
-    let notice = if crate::freepi::is_freepi_provider(&provider.id) {
-        crate::canvas::success(&format!(
-            "✓ Connected — {success} {}.{selection} Credentials saved to {}",
-            provider.name,
-            dir.join("auth.json").display()
-        ))
+    let check = if stored["unchecked"] == true {
+        super::provider_setup::not_checked_for(&agent.prompt_resources.providers, &provider.id, args.offline)?
     } else {
-        format!(
-            "{success} {}.{selection} Credentials saved to {}",
-            provider.name,
-            dir.join("auth.json").display()
-        )
+        String::new()
     };
-    super::emit_notice(agent.settings.fullscreen, notice);
+    let choose = match &agent.connection {
+        _ if selected.is_some() || guidance.is_some() => String::new(),
+        Some(conn) => format!(" You are still on {}. Use /model to switch.", conn.model),
+        None => " Use /model to choose a model.".to_owned(),
+    };
+    let next = super::provider_setup::default_note(agent)?;
+    super::emit_notice(agent.settings.fullscreen, crate::canvas::success(&format!("{success}{selection}{choose}{next}{check}")));
     if let Some(reason) = guidance {
         super::emit_notice(
             agent.settings.fullscreen,
             format!(
-                "{success} {}, but {reason}. Use /model to select a {}model.",
+                "{} is connected, but {reason}. Use /model to choose a {}model.",
                 provider.name,
                 if crate::freepi::is_freepi_provider(&provider.id) {
                     "FreePi "
@@ -1157,7 +1262,7 @@ fn login_with_method(
             ),
         );
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
@@ -1182,7 +1287,7 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     if stored.is_empty() {
         super::emit_notice(
             agent.settings.fullscreen,
-            "No stored credentials to remove. To remove a server you added, open /provider.",
+            "No keys or sign-ins to remove. To remove a server you added, open /provider.",
         );
         return Ok(());
     }
@@ -1190,32 +1295,45 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         .iter()
         .map(|(id, name, _)| format!("{name}\t{id}"))
         .collect::<Vec<_>>();
-    let Some(index) = select_provider("Log out of a provider", &labels, "")? else {
+    let Some(index) = select_provider("Remove a key or sign-in", &labels, "")? else {
         return Ok(());
     };
     let (id, name, oauth) = stored[index];
+    let question = if oauth || crate::freepi::is_freepi_provider(id) {
+        format!("Sign out of {name}? You can sign in again at any time.")
+    } else {
+        format!("Remove the {name} key? Typo forgets it. You can paste it again at any time.")
+    };
+    if !crate::session_picker::confirm(&question)? {
+        return Ok(());
+    }
     if crate::freepi::is_freepi_provider(id) {
         let msg = crate::freepi::auth::run_logout(&dir)?;
         refresh_current(agent, id)?;
         super::emit_notice(agent.settings.fullscreen, msg);
         return Ok(());
     }
-    resources::update_json(&dir, "auth.json", |doc| {
+    resources::update_auth_json(&dir, |doc| {
         doc.remove(id);
-        Ok(())
+        Ok(true)
     })?;
     refresh_current(agent, id)?;
     if oauth {
         super::emit_notice(
             agent.settings.fullscreen,
-            format!("Logged out of {}", printable(name)),
+            format!("Signed out of {}.", printable(name)),
         );
     } else {
         super::emit_notice(
             agent.settings.fullscreen,
             format!(
-                "Removed stored API key for {}. Environment variables and models.json config are unchanged.",
-                printable(name)
+                "Removed the {} key.{}",
+                printable(name),
+                if catalog::env_name(id).is_some_and(|name| std::env::var(name).is_ok_and(|key| !key.is_empty())) {
+                    " Your environment still has one, so it stays connected."
+                } else {
+                    ""
+                }
             ),
         );
     }
@@ -1226,17 +1344,40 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_typed_llama_key_is_sent_as_typed() {
+        for key in ["sk$local", "!starts-like-a-command", "a$$b"] {
+            let record = llama_record("http://127.0.0.1:8080", key);
+            let client = crate::llama::Client::with_stored_key(&record).unwrap().unwrap();
+            assert_eq!(client.inference_key(), key);
+        }
+    }
+
+    #[test]
+    fn a_finished_sign_in_is_saved_after_a_token_refresh_releases_the_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-login-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, refresh) = resources::lock_auth_json(&dir, || false).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(refresh);
+        });
+        let stored = object! {type:"api_key", key:"new"};
+        let saved = save_login(&dir, "openai", &Value::Null, &stored, false);
+        holder.join().unwrap();
+        saved.unwrap();
+        assert_eq!(resources::auth_config(&dir).unwrap()["openai"], stored);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn model(provider: &str, id: &str) -> Value {
         object! {provider: provider, id: id}
     }
 
     #[test]
-    fn login_claude_explains_claude_code_instead_of_signing_in() {
-        for typed in ["claude", " Claude "] {
-            assert_eq!(claude_subscription_notice(typed, &[]), Some(crate::connection::CLAUDE_SUBSCRIPTION_HELP));
-        }
-        assert_eq!(claude_subscription_notice("anthropic", &[]), None);
+    fn claude_opens_the_choice_and_never_an_account_sign_in() {
         assert_eq!(account_alias("claude"), None);
+        assert_eq!(crate::provider_names::named(" Claude "), Some("anthropic"));
     }
 
     #[test]
@@ -1248,6 +1389,15 @@ mod tests {
         }
         assert_eq!(refresh_target("anthropic", "anthropic"), Some("anthropic"));
         assert_eq!(refresh_target("free-pi-other", "free-pi"), None);
+    }
+
+    #[test]
+    fn freepi_without_a_network_reads_like_other_failures() {
+        // A real request to a port nothing listens on.
+        let base = "http://127.0.0.1:9";
+        let error = crate::freepi::api::fetch_me(base, "token").err().unwrap();
+        let shown = freepi_words(error, base).to_string();
+        assert_eq!(shown, "Could not reach FreePi (127.0.0.1:9). Check your connection, then try again.");
     }
 
     #[test]

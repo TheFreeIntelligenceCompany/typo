@@ -120,14 +120,32 @@ fn path() -> Result<PathBuf, Error> {
     Ok(crate::resources::agent_dir()?.join("triggers.json"))
 }
 
+/// The stored triggers. Anything short of all of them is an error: the next save would erase the rest.
 fn load() -> Result<Vec<Trigger>, Error> {
     let file = path()?;
     let text = match fs::read_to_string(&file) {
-        Ok(text) if !text.trim().is_empty() => text,
-        _ => return Ok(Vec::new()),
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Cannot read {}: {error}", file.display()).into()),
     };
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
-    Ok(document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect())
+    let triggers: Vec<Trigger> = document["triggers"].entries().filter_map(|(name, v)| Trigger::from_json(name, v)).collect();
+    if triggers.len() != document["triggers"].len() {
+        return Err(format!("{} holds entries this version of Typo cannot read, so it is left alone. Fix or remove them by hand.", file.display()).into());
+    }
+    Ok(triggers)
+}
+
+/// Held from reading the list to saving it, so two commands cannot drop each other's change.
+fn lock_list() -> Result<Option<fs::File>, Error> {
+    let file = path()?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    crate::fsutil::lock(&file.with_file_name(".triggers.lock"), true)
 }
 
 fn save(triggers: &[Trigger]) -> Result<(), Error> {
@@ -269,13 +287,14 @@ fn respond(stream: &mut TcpStream, code: u16, body: &Value) {
     // Closing with request bytes still unread makes the operating system reset the connection,
     // and the client then never sees this answer. Say we are done, then let the client finish.
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // One deadline for all of it: a timeout per read lets a byte every second hold a slot for days.
+    let deadline = Instant::now() + Duration::from_secs(2);
     let mut drained = 0usize;
     let mut sink = [0u8; 16 * 1024];
     while drained < 4 * MAX_BODY {
-        match stream.read(&mut sink) {
-            Ok(0) | Err(_) => break,
+        match read_within(stream, &mut sink, deadline) {
             Ok(n) => drained += n,
+            Err(_) => break,
         }
     }
 }
@@ -597,6 +616,24 @@ fn generated_secret_name(name: &str) -> String {
     format!("TYPO_TRIGGER_{}_TOKEN", name.to_ascii_uppercase().replace('-', "_"))
 }
 
+/// A vault name for a new token that no trigger, secret or environment variable already has:
+/// `a-b`, `a_b` and `A-B` would otherwise all write the same one.
+fn free_secret_name(name: &str, triggers: &[Trigger]) -> String {
+    let base = generated_secret_name(name);
+    let taken = |candidate: &str| {
+        secret_value(candidate).is_some()
+            || triggers.iter().any(|t| [&t.token_secret, &t.hmac_secret].into_iter().any(|s| s.as_deref() == Some(candidate)))
+    };
+    std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}_{n}"))).find(|candidate| !taken(candidate)).unwrap_or(base)
+}
+
+/// Whether `add` could have made `secret` for the trigger `name`.
+fn is_generated_for(name: &str, secret: &str) -> bool {
+    secret
+        .strip_prefix(&generated_secret_name(name))
+        .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('_').is_some_and(|n| n.parse::<u32>().is_ok()))
+}
+
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
     let _ = getrandom::getrandom(&mut bytes);
@@ -653,6 +690,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             return Err(format!("No secret named {secret} in the vault or the environment. Create it first with: typo secret set {secret}").into());
         }
     }
+    let _lock = lock_list()?;
     let mut all = load()?;
     let prior = all.iter().find(|t| t.name == *name).map(|t| (t.token_secret.clone(), t.hmac_secret.clone()));
     let mut generated = None;
@@ -667,7 +705,7 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
                 kept = true;
             }
             _ => {
-                let secret = generated_secret_name(name);
+                let secret = free_secret_name(name, &all);
                 let token = random_token();
                 crate::secret_command::store(&secret, &token)?;
                 token_secret = Some(secret.clone());
@@ -737,19 +775,20 @@ fn fire(args: &[String]) -> Result<ExitCode, Error> {
 /// it; a secret the user named with --token-secret or --hmac-secret stays in the vault.
 fn remove(args: &[String]) -> Result<ExitCode, Error> {
     let name = args.first().ok_or("Give a trigger name")?;
+    let _lock = lock_list()?;
     let mut all = load()?;
     let Some(index) = all.iter().position(|t| &t.name == name) else {
         return Err(format!("No trigger `{name}`").into());
     };
     let removed = all.remove(index);
     save(&all)?;
-    let generated = generated_secret_name(name);
-    // `a-b` and `a_b` share a generated name, so keep it while another trigger still uses it.
-    let still_used = all.iter().any(|t| t.token_secret.as_deref() == Some(generated.as_str()));
-    if removed.token_secret.as_deref() == Some(generated.as_str()) && !still_used && crate::secret_command::forget(&generated)? {
-        println!("Removed trigger `{name}` and its generated token {generated}.");
-    } else {
-        println!("Removed trigger `{name}`.");
+    // Another trigger may name it with --token-secret, so keep it while one still does.
+    let generated = removed.token_secret.filter(|secret| {
+        is_generated_for(name, secret) && !all.iter().any(|t| t.token_secret.as_deref() == Some(secret.as_str()))
+    });
+    match generated {
+        Some(secret) if crate::secret_command::forget(&secret)? => println!("Removed trigger `{name}` and its generated token {secret}."),
+        _ => println!("Removed trigger `{name}`."),
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -416,3 +416,30 @@ fn refresh_checks_handle_partial_oauth_expiry_values_like_pi() {
         );
     }
 }
+
+#[test]
+fn a_retired_claude_sign_in_does_not_turn_the_api_key_into_a_bearer_token() {
+    let p = Profile::new("retired");
+    p.write(
+        "auth.json",
+        r#"{"anthropic":{"type":"oauth","access":"sk-ant-oat01-old","expires":0}}"#,
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_typo"))
+            .arg("auth")
+            .args(args)
+            .env_clear()
+            .env("HOME", &p.0)
+            .env("PI_CODING_AGENT_DIR", p.0.join("agent"))
+            .env("PATH", &p.0)
+            .env("ANTHROPIC_API_KEY", "ambient-placeholder")
+            .output()
+            .unwrap()
+    };
+    let bearer = run(&["print-bearer-token", "--provider", "anthropic"]);
+    assert_eq!(bearer.status.code(), Some(1));
+    assert!(bearer.stdout.is_empty());
+    let key = run(&["print-api-key", "--provider", "anthropic"]);
+    assert_eq!(key.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&key.stdout).trim(), "ambient-placeholder");
+}

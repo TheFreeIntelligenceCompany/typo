@@ -144,8 +144,8 @@ fn draw_models(
     let layout = Layout::of(term);
     let w = layout.width;
     let mut modal = Modal {
-        title: "Per-Model Thinking Level".into(),
-        counter: if visible.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, visible.len()) },
+        title: "Thinking level · per model".into(),
+        counter: crate::session_picker::position(cursor, visible.len(), list_height(term)),
         rows: vec![crate::canvas::muted("Step 1 of 2: choose a model"), modal::search(query, w)],
         min_rows: layout.rows,
         hint: term.selection_hint("select", true).replace("cancel", "back"),
@@ -165,7 +165,7 @@ fn draw_models(
         modal.rows.extend(modal::text("No models available", w, crate::canvas::muted));
         modal.rows.extend(modal::text("Log in to a provider or configure an API key first", w, crate::canvas::muted));
     } else if visible.is_empty() {
-        modal.rows.push(crate::canvas::muted("No matching models"));
+        modal.rows.push(crate::canvas::muted("No models match. Ctrl+U clears the search."));
     }
     modal.draw(term)?;
     Ok(())
@@ -184,21 +184,30 @@ fn draw_levels(
     let mut options: Vec<String> = crate::thinking::available(&choice.model)
         .iter()
         .map(|level| {
-            let check = if active == Some(*level) { "✓" } else { " " };
-            format!("{check} {:<8} {}", level, crate::thinking::description(level))
+            // No column for the mark when nothing is marked.
+            let check = match active {
+                Some(active) if active == *level => "✓ ",
+                Some(_) => "  ",
+                None => "",
+            };
+            format!("{check}{:<8} {}", level, crate::thinking::description(level))
         })
         .collect();
     if overrides.has_key(&choice.key) {
         options.push(format!("  Clear override (use global default: {global_default})"));
     }
     let mut modal = Modal {
-        title: format!("Thinking Level for {}", choice.label),
+        title: format!("Thinking level · {}", choice.label),
         min_rows: layout.rows,
         hint: term.selection_hint("select", true).replace("cancel", "back"),
         ..Modal::default()
     };
     if layout.rows > options.len() {
         modal.rows.push(crate::canvas::muted("Step 2 of 2: default level for this model"));
+        // As step 1 and every other list: a blank row under the header, where it fits.
+        if layout.rows > options.len() + 1 {
+            modal.rows.resize(1 + layout.gap, String::new());
+        }
     }
     let height = layout.rows - modal.rows.len();
     let start = (cursor + 1).saturating_sub(height);
@@ -321,7 +330,7 @@ pub(super) fn show(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Res
                     cursor = 0;
                 }
                 Key::Paste => {
-                    query.push_str(&term.paste()?);
+                    query.push_str(&term.paste_line()?);
                     cursor = 0;
                 }
                 Key::Erase => {

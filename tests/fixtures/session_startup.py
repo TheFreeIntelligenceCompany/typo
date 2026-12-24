@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
         d.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ,HOME=str(root),PI_CODING_AGENT_DIR=str(agent),PATH=str(root)+os.pathsep+os.environ["PATH"],TERM="xterm-256color")
     (launch/".pi/settings.json").write_text('{"sessionDir":"history"}')
+    # A project's sessionDir counts only once the project is trusted.
+    (agent/"trust.json").write_text(json.dumps({str(launch):True}))
     (launch/"attach.txt").write_text("LAUNCH-ATTACHMENT")
     (launch/"my-skill/SKILL.md").write_text("---\nname: source-skill\ndescription: Launcher skill\n---\nSkill body")
     (launch/"from-launch.md").write_text("---\ndescription: Launcher prompt\n---\nPROMPT-FROM-LAUNCH")
@@ -156,7 +158,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect(b"\x1b[7m \x1b[0m")
                 if scenario == "normalized":
                     os.write(m, b"/clone\r")
-                    expect(b"Cloned to new session")
+                    expect(b"Cloned to a new session")
                 os.write(m,b"/quit\r")
             assert drain_wait(p, 20, m) == 0
             if scenario=="resume":assert (root/"audit").read_text().splitlines()[-1]=="session "+str(target)

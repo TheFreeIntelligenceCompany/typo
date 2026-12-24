@@ -34,7 +34,7 @@ pub(crate) fn tell_kept(text: &str) {
     }
 }
 
-/// `/panel [section]`, `/tasks [filter]` and `/peers ui`. None when it is not one of them;
+/// `/panel [section]`, `/tasks [filter]`, `/shells` and `/peers ui`. None when it is not one of them;
 /// an error is the usage.
 pub(crate) fn parse(line: &str) -> Option<Result<(Section, TaskFilter), &'static str>> {
     let (name, arg) = line.trim().split_once(char::is_whitespace).unwrap_or((line.trim(), ""));
@@ -43,6 +43,7 @@ pub(crate) fn parse(line: &str) -> Option<Result<(Section, TaskFilter), &'static
         "/tasks" | "/subagents" => {
             Some(TaskFilter::from_arg(arg).map(|f| (Section::Agents, f)).ok_or("Usage: /tasks [all|running|done|peers]"))
         }
+        "/shells" if matches!(arg.trim(), "" | "list") => Some(Ok((Section::Now, TaskFilter::All))),
         "/peers" if matches!(arg.trim().to_ascii_lowercase().as_str(), "ui" | "open") => Some(Ok((Section::Agents, TaskFilter::Peers))),
         _ => None,
     }
@@ -142,6 +143,8 @@ mod tests {
         assert_eq!(open("/panel MCP"), Some(Ok(("MCP", TaskFilter::All))));
         assert_eq!(open("/tasks done"), Some(Ok(("Agents", TaskFilter::Done))));
         assert_eq!(open("/peers ui"), Some(Ok(("Agents", TaskFilter::Peers))));
+        assert_eq!(open("/shells"), Some(Ok(("Now", TaskFilter::All))));
+        assert!(open("/shells start ls").is_none() && open("/shells stop all").is_none());
         assert!(open("/panel nope").unwrap().is_err());
         assert!(open("/peers on").is_none() && open("/panels").is_none());
     }

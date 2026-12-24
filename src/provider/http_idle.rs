@@ -96,6 +96,8 @@ struct State {
     wake_on_read: bool,
     absolute: Option<Deadline>,
     failure: Option<String>,
+    /// The transport closed its output.
+    eof: bool,
 }
 impl State {
     fn deadline(&self) -> Option<Deadline> {
@@ -208,6 +210,7 @@ impl Watch {
             wake_on_read: false,
             absolute,
             failure: None,
+            eof: false,
         }));
         if state.lock().unwrap().deadline().is_some() {
             register(&state)?
@@ -228,6 +231,9 @@ impl Watch {
     }
     pub(super) fn failure(&self) -> Option<String> {
         self.0.lock().unwrap().failure.clone()
+    }
+    pub(super) fn reached_eof(&self) -> bool {
+        self.0.lock().unwrap().eof
     }
     pub(super) fn reader(&self, stdout: ChildStdout) -> io::BufReader<Reader> {
         io::BufReader::new(Reader {
@@ -272,6 +278,7 @@ impl Read for Reader {
         // Parsing, extension callbacks, and a blocked consumer do not represent network inactivity.
         // Keep the timer armed at EOF until the child is reaped.
         state.reading = n == 0;
+        state.eof |= n == 0;
         if !state.awaiting_headers {
             state.last = Instant::now();
         }
@@ -304,6 +311,7 @@ mod tests {
                 kind: Phase::Headers,
             }),
             failure: None,
+            eof: false,
         };
         assert_eq!(state.deadline().unwrap().at, at(80));
         state.awaiting_headers = false;

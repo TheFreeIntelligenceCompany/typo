@@ -152,7 +152,7 @@ impl Hooks {
         let mut queued = 0;
         for message in &steering {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("Steering: {}", one_line(message))),
+                &dim(format!("Queued: {}", one_line(message))),
                 width,
             ));
             queued += 1;
@@ -172,7 +172,7 @@ impl Hooks {
                 } else if let Some(stop) = crate::working_indicator::slow_command() {
                     format!("↳ Read when the command ends · {stop} stops it and keeps your message · {} to edit", self.hint)
                 } else {
-                    format!("↳ Steering is read after this step · {} to edit all queued messages", self.hint)
+                    format!("↳ Read after this step · {} to edit all queued messages", self.hint)
                 }),
                 width,
             ));
@@ -705,6 +705,7 @@ pub(crate) fn run(
     sink: &mut Events,
     editor: &mut Editor,
     prompt: String,
+    commands_allowed: bool,
     images: Vec<Value>,
     prepared: Option<crate::rpc::Prompt>,
 ) -> Result<Turn, Error> {
@@ -720,7 +721,14 @@ pub(crate) fn run(
     editor.commands = crate::editor_completion::Catalog::load(agent);
     editor.set_shortcuts(&agent.extension_commands().shortcuts);
     editor.set_widget_host(agent.extension_commands().widget_host());
-    editor.set_footer(crate::footer::Footer::from_agent(agent));
+    let mut footer = crate::footer::Footer::from_agent(agent);
+    // The conversation does not hold this message yet, and it may start or end planning.
+    if prompt.starts_with("/plan ") {
+        footer.planning = true;
+    } else if crate::builtin_files::go_ahead(&prompt) {
+        footer.planning = false;
+    }
+    editor.set_footer(footer);
     let external = agent.settings.external_editor.clone();
     sink.hide_thinking = agent.settings.hide_thinking;
     sink.transcript_display = agent.settings.transcript_display.clone();
@@ -761,6 +769,8 @@ pub(crate) fn run(
     hooks.stream().extend(pending);
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
+    let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
+    let message = shell.then(|| crate::working_indicator::swap_message("Running"));
     crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
@@ -793,6 +803,10 @@ pub(crate) fn run(
             let _done = done;
             terminal.enter_turn_thread();
             match prepared {
+                None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, |chunk| {
+                    let _ = crate::working_indicator::output(chunk.as_bytes());
+                })
+                .map(|()| String::new()),
                 Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
                 None => worker_agent.prompt(prompt, images, worker_sink),
             }.map_err(|error| error.to_string())
@@ -814,6 +828,9 @@ pub(crate) fn run(
     hooks.finish();
     // A turn that failed before it started never reports `agent_end`.
     crate::working_indicator::active(false)?;
+    if let Some(message) = message {
+        crate::working_indicator::swap_message(&message);
+    }
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
@@ -865,6 +882,12 @@ fn open_panel(
         let session = active.journal.writer.lock().unwrap();
         crate::interactive::panel::Cost::of(&session.transcript)
     };
+    // One total: the footer's. The panel adds the running agents back itself.
+    let mut cost = cost;
+    if let Some(total) = editor.footer_cost() {
+        let agents = hooks.subagents.as_ref().and_then(|s| s.uncounted_usage(false));
+        cost.total = total - agents.and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+    }
     let changes = crate::interactive::panel::live(source, cost, asked, draft, commands);
     editor.mark_viewport_dirty();
     changes
@@ -907,6 +930,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
+                    let shells = crate::background_shells::manager().running_count();
+                    if shells > 0 {
+                        let what = if shells == 1 { "1 background command still runs".to_owned() } else { format!("{shells} background commands still run") };
+                        editor.show_status(&format!("{what}. /shells stops it."));
+                    }
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
                 EditorEvent::Dequeue => {
@@ -977,6 +1005,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 // Extensions are dispatched immediately, even with Alt+Enter:
                 // upstream sends the submission through `session.prompt`, which
                 // checks extension commands before deciding to queue it.
+                let text = crate::interactive::canonical_command(&text).to_owned();
                 if live.is_extension_command(&text) {
                     live.spawn_command(&text);
                     editor.add_history(&text);
@@ -1005,15 +1034,24 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         continue;
                     }
                 }
+                if !follow_up && crate::interactive::exit_word(&text) {
+                    // With background commands running, leaving asks first: the
+                    // session does that once the reply has stopped.
+                    if crate::background_shells::manager().running_count() > 0 {
+                        commands.push(text.clone());
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        hooks.cancel.abort();
+                        break;
+                    }
+                    hooks.shutdown.store(true, Ordering::SeqCst);
+                    hooks.cancel.abort();
+                    break;
+                }
                 if editor.commands.immediate_command(&text) {
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
                     if !follow_up {
-                        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
-                            hooks.shutdown.store(true, Ordering::SeqCst);
-                            hooks.cancel.abort();
-                            break;
-                        }
                         if matches!(text.as_str(), "/new" | "/clear") {
                             if let Some(subagents) = hooks.subagents.clone() {
                                 if subagents.has_running() {
@@ -1033,9 +1071,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         // goal turns finish.
                         if text.strip_prefix("/goal ").is_some_and(crate::tasks_loop::is_goal_clear) {
                             live.write(if editor.clear_goal() {
-                                "Goal cleared · the current turn finishes first"
+                                "Goal cleared. Its task list is removed; the current reply finishes first."
                             } else {
-                                "No active goal."
+                                crate::tasks_loop::NO_GOAL
                             });
                             editor.add_history(&text);
                             hooks.clear_draft();
@@ -1046,6 +1084,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             continue;
                         }
+                        // Say so, or the command looks lost until the turn ends.
+                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
                         commands.push(text.clone());
                         editor.add_history(&text);
                         hooks.clear_draft();

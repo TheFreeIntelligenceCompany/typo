@@ -146,7 +146,7 @@ def check_queue(exe, mode, restore):
             return any(fragment in row["text"] for row in term.screen.snapshot())
 
         os.write(term.master, b"STEER_MESSAGE\r")
-        assert wait(term, lambda: visible("Steering: STEER_MESSAGE")), "missing steering row"
+        assert wait(term, lambda: visible("Queued: STEER_MESSAGE")), "missing steering row"
         os.write(term.master, b"NEXT_MESSAGE\x1b[13;3u")
         assert wait(term, lambda: visible("Follow-up: NEXT_MESSAGE")), "missing follow-up row"
         assert server.prompts == ["initial"]
@@ -154,7 +154,7 @@ def check_queue(exe, mode, restore):
             os.write(term.master, b"UNSENT")
             assert wait(term, lambda: visible("UNSENT"))
             os.write(term.master, b"\x1b[1;3A")
-            assert wait(term, lambda: visible("STEER_MESSAGE") and not visible("Steering:"))
+            assert wait(term, lambda: visible("STEER_MESSAGE") and not visible("Queued:"))
             assert wait(term, lambda: visible("Restored 2 queued messages to editor")), "missing two-message status"
             os.write(term.master, b"!")
             assert wait(term, lambda: visible("UNSENT!")), "dequeue lost the edit position"
@@ -178,7 +178,7 @@ def check_dequeue_status(exe, mode):
         os.write(term.master, dequeue)
         assert wait(term, lambda: shows("No queued messages to restore")), "missing empty-queue status"
         os.write(term.master, b"QUEUED_ONCE\r")
-        assert wait(term, lambda: shows("Steering: QUEUED_ONCE"))
+        assert wait(term, lambda: shows("Queued: QUEUED_ONCE"))
         os.write(term.master, dequeue)
         assert wait(term, lambda: shows("Restored 1 queued message to editor")), "missing single-message status"
         assert server.prompts == ["initial"]

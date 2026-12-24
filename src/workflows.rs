@@ -111,6 +111,19 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Inputs are text, so a number or boolean default is its written form.
+fn scalar_default(name: &str, value: &Value) -> Result<Option<String>, Error> {
+    if value.is_null() {
+        Ok(None)
+    } else if let Some(text) = value.as_str() {
+        Ok(Some(text.to_owned()))
+    } else if value.is_number() || value.is_boolean() {
+        Ok(Some(value.dump()))
+    } else {
+        Err(format!("Workflow input \"{name}\" needs a text, number or boolean default").into())
+    }
+}
+
 impl WorkflowSpec {
     pub fn from_json(val: &Value) -> Result<Self, Error> {
         if !val.is_object() {
@@ -143,7 +156,7 @@ impl WorkflowSpec {
                     inputs.push(WorkflowInput {
                         name: k.to_owned(),
                         description: v["description"].as_str().unwrap_or("").to_owned(),
-                        default: v["default"].as_str().map(str::to_owned),
+                        default: scalar_default(k, &v["default"])?,
                         required: v["required"].as_bool().unwrap_or(v["default"].is_null()),
                     });
                 } else {
@@ -164,7 +177,7 @@ impl WorkflowSpec {
                 inputs.push(WorkflowInput {
                     name: k.to_owned(),
                     description: item["description"].as_str().unwrap_or("").to_owned(),
-                    default: item["default"].as_str().map(str::to_owned),
+                    default: scalar_default(k, &item["default"])?,
                     required: item["required"]
                         .as_bool()
                         .unwrap_or(item["default"].is_null()),
@@ -202,6 +215,9 @@ impl WorkflowSpec {
             } else {
                 &item["depends_on"]
             };
+            if !dep_val.is_null() && !dep_val.is_array() {
+                return Err(format!("Step \"{id}\" needs `dependsOn` to be a list of step ids").into());
+            }
             if dep_val.is_array() {
                 for dep in dep_val.members() {
                     let Some(d) = dep.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -782,7 +798,18 @@ pub fn save_workflow(
 }
 
 pub fn list_workflows(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Vec<SavedWorkflow> {
+    scan_workflows(agent_dir, cwd, project_trusted).0.into_values().collect()
+}
+
+/// The usable workflows by name, and why each unusable file was refused, keyed by its file name. A
+/// broken project file hides the global workflow of the same name rather than letting it run.
+fn scan_workflows(
+    agent_dir: &Path,
+    cwd: &Path,
+    project_trusted: bool,
+) -> (BTreeMap<String, SavedWorkflow>, BTreeMap<String, String>) {
     let mut by_name: BTreeMap<String, SavedWorkflow> = BTreeMap::new();
+    let mut broken: BTreeMap<String, String> = BTreeMap::new();
     let mut dirs: Vec<(&'static str, PathBuf)> = vec![("global", global_workflows_dir(agent_dir))];
     if project_trusted {
         dirs.push(("project", project_workflows_dir(cwd)));
@@ -796,22 +823,26 @@ pub fn list_workflows(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Ve
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(val) = json::parse(&text) else {
-                continue;
-            };
-            let Ok(spec) = WorkflowSpec::from_json(&val) else {
-                continue;
-            };
-            by_name.insert(
-                spec.name.clone(),
-                SavedWorkflow { scope, path, spec },
-            );
+            match read_workflow(&path) {
+                Ok(spec) => {
+                    broken.remove(&spec.name);
+                    by_name.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                }
+                Err(error) => {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        by_name.remove(stem);
+                        broken.insert(stem.to_owned(), format!("{}: {error}", path.display()));
+                    }
+                }
+            }
         }
     }
-    by_name.into_values().collect()
+    (by_name, broken)
+}
+
+fn read_workflow(path: &Path) -> Result<WorkflowSpec, Error> {
+    let text = fs::read_to_string(path)?;
+    WorkflowSpec::from_json(&json::parse(text.trim_start_matches('\u{feff}'))?)
 }
 
 pub fn load_workflow(
@@ -823,10 +854,11 @@ pub fn load_workflow(
     if !is_valid_id(name) {
         return Err(format!("Invalid workflow name \"{name}\"").into());
     }
-    list_workflows(agent_dir, cwd, project_trusted)
-        .into_iter()
-        .find(|w| w.spec.name == name)
-        .ok_or_else(|| format!("Workflow \"{name}\" not found").into())
+    let (mut by_name, broken) = scan_workflows(agent_dir, cwd, project_trusted);
+    by_name.remove(name).ok_or_else(|| match broken.get(name) {
+        Some(why) => format!("Workflow \"{name}\" cannot be used: {why}").into(),
+        None => format!("Workflow \"{name}\" not found").into(),
+    })
 }
 
 pub fn delete_workflow(
@@ -932,7 +964,8 @@ pub fn prepare_run(
             )
             .into());
         }
-        if prev.status == "running" {
+        // Where runs are locked, holding the lock proves a `running` run's process is gone.
+        if prev.status == "running" && !cfg!(unix) {
             return Err(format!(
                 "Run \"{rid}\" is currently marked `running`; wait for it to finish or abort it before resuming"
             )
@@ -1018,6 +1051,18 @@ pub fn prepare_run(
     }
 }
 
+/// Held while a run executes, so two processes never drive one run and a run whose process died
+/// can be told apart from a live one.
+fn lock_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
+    if !is_valid_id(run_id) {
+        return Err(format!("Invalid run id \"{run_id}\"").into());
+    }
+    let dir = runs_dir(agent_dir);
+    fs::create_dir_all(&dir)?;
+    crate::fsutil::lock(&dir.join(format!("{run_id}.lock")), false)?
+        .ok_or_else(|| format!("Run \"{run_id}\" is already running; wait for it to finish").into())
+}
+
 /// Execute a workflow DAG wave-by-wave using `SubagentManager`.
 /// Each wave of ready steps runs concurrently in bounded batches via `std::thread::scope`.
 #[allow(clippy::too_many_arguments)]
@@ -1044,7 +1089,12 @@ pub fn execute_workflow(
             .into());
         }
     }
+    let resumed_lock = resume_run_id.map(|id| lock_run(agent_dir, id)).transpose()?;
     let mut run = prepare_run(spec, provided_inputs, resume_run_id, agent_dir)?;
+    let _run_lock = match resumed_lock {
+        Some(lock) => lock,
+        None => lock_run(agent_dir, &run.run_id)?,
+    };
     save_run(agent_dir, &run)?;
 
     let step_map: BTreeMap<&str, &WorkflowStep> =
@@ -1127,8 +1177,16 @@ pub fn execute_workflow(
         let mut wave_jobs: Vec<(usize, Value)> = Vec::with_capacity(ready.len());
         for &idx in &ready {
             let def = step_map[run.steps[idx].id.as_str()];
-            let mut prompt =
-                interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot)?;
+            let mut prompt = match interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot) {
+                Ok(prompt) => prompt,
+                Err(error) => {
+                    let step = &mut run.steps[idx];
+                    step.status = "failed".to_owned();
+                    step.error = Some(error.to_string());
+                    step.finished_at = Some(crate::session::millis());
+                    continue;
+                }
+            };
             let mut args = object! {
                 task: prompt.as_str(),
                 role: def.role.as_deref().unwrap_or(def.id.as_str()),
@@ -1208,7 +1266,7 @@ pub fn execute_workflow(
 
         // Mark wave steps running and persist before spawning.
         let wave_start = crate::session::millis();
-        for &idx in &ready {
+        for &(idx, _) in &wave_jobs {
             run.steps[idx].status = "running".to_owned();
             run.steps[idx].started_at = Some(wave_start);
         }
@@ -1476,6 +1534,112 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_input_defaults_are_kept_as_text() {
+        for inputs in [
+            object! { n: { default: 5 }, b: { default: true } },
+            json::parse(r#"[{"name":"n","default":5},{"name":"b","default":true}]"#).unwrap(),
+        ] {
+            let spec = WorkflowSpec::from_json(&object! { name: "d", inputs: inputs, steps: [{ id: "a", prompt: "x" }] }).unwrap();
+            let resolved = resolve_inputs(&spec, &BTreeMap::new()).unwrap();
+            assert_eq!((resolved["n"].as_str(), resolved["b"].as_str()), ("5", "true"));
+        }
+        let object_default = object! { name: "d", inputs: { n: { default: {} } }, steps: [{ id: "a", prompt: "x" }] };
+        assert!(WorkflowSpec::from_json(&object_default).is_err());
+    }
+
+    #[test]
+    fn a_dependency_that_is_not_a_list_is_an_error() {
+        let spec = object! { name: "d", steps: [{ id: "a", prompt: "x" }, { id: "b", dependsOn: "a", prompt: "y" }] };
+        assert!(WorkflowSpec::from_json(&spec).is_err());
+    }
+
+    #[test]
+    fn a_broken_project_workflow_is_not_replaced_by_the_global_one_and_a_bom_is_accepted() {
+        let dir = temp("shadow");
+        let (agent_dir, cwd) = (dir.join("agent"), dir.join("proj"));
+        let body = |description: &str| format!(r#"{{"name":"w","description":"{description}","steps":[{{"id":"a","prompt":"x"}}]}}"#);
+        for (folder, text) in [(global_workflows_dir(&agent_dir), body("global")), (project_workflows_dir(&cwd), format!("\u{feff}{}", body("project")))] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("w.json"), text).unwrap();
+        }
+        assert_eq!(load_workflow("w", &agent_dir, &cwd, true).unwrap().spec.description, "project");
+
+        fs::write(project_workflows_dir(&cwd).join("w.json"), "{ \"name\": \"w\", ").unwrap();
+        let error = load_workflow("w", &agent_dir, &cwd, true).err().expect("broken file").to_string();
+        assert!(error.contains("w.json"), "{error}");
+        assert!(list_workflows(&agent_dir, &cwd, true).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-wf-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_step_whose_template_cannot_be_filled_fails_the_run_instead_of_leaving_it_running() {
+        let agent_dir = temp("unfilled");
+        let spec = WorkflowSpec::from_json(&object! {
+            name: "unfilled",
+            inputs: { note: { required: false } },
+            steps: [{ id: "a", prompt: "Say {{inputs.note}}" }]
+        })
+        .unwrap();
+        let subagents = SubagentManager::new(Default::default(), agent_dir.clone(), "wf".into(), None).unwrap();
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "none".into(),
+            thinking: None,
+            service_tier: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
+        };
+        let run = execute_workflow(
+            &spec,
+            &BTreeMap::new(),
+            None,
+            &agent_dir,
+            &subagents,
+            &AgentModes::default(),
+            &[],
+            &inherited,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert_eq!(run.status, "failed");
+        assert!(run.steps[0].error.as_deref().unwrap().contains("inputs.note"));
+        assert_eq!(load_run(&agent_dir, &run.run_id).unwrap().status, "failed");
+        let _ = fs::remove_dir_all(&agent_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_left_running_by_a_dead_process_can_be_resumed_but_a_live_one_cannot() {
+        let agent_dir = temp("stale");
+        let spec = WorkflowSpec::from_json(&object! { name: "stale", steps: [{ id: "a", prompt: "x" }] }).unwrap();
+        let run = prepare_run(&spec, &BTreeMap::new(), None, &agent_dir).unwrap();
+        save_run(&agent_dir, &run).unwrap();
+        let held = lock_run(&agent_dir, &run.run_id).unwrap();
+        assert!(lock_run(&agent_dir, &run.run_id).is_err(), "a live run is locked");
+        drop(held);
+        // A child another test is starting right now may still share the lock until it execs.
+        let _held = (0..100)
+            .find_map(|_| lock_run(&agent_dir, &run.run_id).ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                None
+            }))
+            .expect("a dead run is unlocked");
+        let resumed = prepare_run(&spec, &BTreeMap::new(), Some(&run.run_id), &agent_dir).unwrap();
+        assert_eq!(resumed.steps[0].status, "pending");
+        let _ = fs::remove_dir_all(&agent_dir);
+    }
 
     #[test]
     fn validates_dag_and_rejects_cycles_and_unknown_deps() {

@@ -122,6 +122,26 @@ impl TodoItem {
 pub struct TodoList {
     pub items: Vec<TodoItem>,
     next_seq: usize,
+    /// Titles listed before the goal began; the rest is the goal's own.
+    before_goal: Vec<String>,
+    /// A goal the user cancelled, until the model has been told.
+    cancelled_goal: Option<String>,
+}
+
+pub(crate) const NO_GOAL: &str = "No goal yet. Start one with /goal <objective>.";
+
+/// The user cancels the goal: its task list goes with it, and the model hears of it once.
+pub(crate) fn cancel_goal(
+    todos: &std::sync::Mutex<TodoList>,
+    goal: &std::sync::Mutex<Option<GoalState>>,
+) -> bool {
+    // Lock order everywhere: todos, then goal (the editor draws both).
+    let mut todos = todos.lock().unwrap();
+    let Some(goal) = goal.lock().unwrap().take() else { return false };
+    let before = std::mem::take(&mut todos.before_goal);
+    todos.items.retain(|item| before.contains(&item.title));
+    todos.cancelled_goal = Some(goal.objective);
+    true
 }
 
 /// The `id` argument for `update`/`toggle`/`remove`: a string id or a
@@ -161,12 +181,29 @@ impl TodoList {
         }
     }
 
+    pub(crate) fn remember_before_goal(&mut self) {
+        self.before_goal = self.items.iter().map(|item| item.title.clone()).collect();
+        // A new goal replaces the notice about an old one, which would read as cancelling it.
+        self.cancelled_goal = None;
+    }
+
+    /// What to tell the model about a cancelled goal, once.
+    pub(crate) fn take_cancel_notice(&mut self) -> Option<String> {
+        self.cancelled_goal.take().map(|objective| {
+            format!("The user cancelled the goal \"{objective}\". Do not resume it or its tasks, even when a later message is scheduled or automatic.")
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let mut arr = array![];
         for item in &self.items {
             let _ = arr.push(item.to_json());
         }
-        object! { items: arr }
+        let mut json = object! { items: arr };
+        if let Some(goal) = &self.cancelled_goal {
+            json["cancelledGoal"] = goal.as_str().into();
+        }
+        json
     }
 
     pub fn restore_from_entries<'a>(&mut self, entries: impl Iterator<Item = &'a Value>) {
@@ -178,9 +215,12 @@ impl TodoList {
         }
         self.items.clear();
         self.next_seq = 0;
+        self.before_goal.clear();
+        self.cancelled_goal = None;
         let Some(data) = latest else {
             return;
         };
+        self.cancelled_goal = data["cancelledGoal"].as_str().map(str::to_owned);
         for raw in data["items"].members() {
             let fallback = format!("t{}", self.items.len() + 1);
             if let Ok(item) = TodoItem::from_json(raw, fallback) {
@@ -314,7 +354,7 @@ impl TodoList {
 
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
-            return "Todo list is empty.".to_owned();
+            return "No todos yet. Add one with /todo add <title>.".to_owned();
         }
         let done = self
             .items
@@ -426,16 +466,19 @@ pub struct GoalState {
     pub user_stopped: bool,
 }
 
-/// The notice when a goal finishes: verified done, or out of follow-up turns.
-pub fn goal_end_notice(goal: &GoalState, capped: bool) -> String {
+/// The notice when a goal finishes: tasks reported verified, nothing tracked, or out of
+/// follow-up turns. Typo runs no check of its own, so it claims none.
+pub fn goal_end_notice(goal: &GoalState, capped: bool, tracked: bool) -> String {
     let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
     if capped {
         format!(
             "Goal mode stopped after {} follow-up turns, its limit: {objective}. Run /goal again to keep going.",
             goal.max_continuations
         )
-    } else {
+    } else if tracked {
         format!("Goal complete: {objective}")
+    } else {
+        format!("Goal mode ended without a task list, so nothing was checked: {objective}")
     }
 }
 
@@ -462,11 +505,22 @@ pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
 
 /// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
 pub(crate) fn goal_label(prompt: &str) -> Option<String> {
-    goal_objective(prompt).map(|objective| format!("◆ Goal: {objective}"))
+    if let Some(label) = crate::skills::skill_label(prompt) {
+        return Some(label);
+    }
+    goal_objective(prompt)
+        .map(|objective| format!("◆ Goal: {objective}"))
+        .or_else(|| crate::builtin_files::typed_plan(prompt))
 }
 
 /// `goal_label` for text already flattened to one line (session lists).
 pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
+    if let Some(label) = crate::skills::skill_label(flat) {
+        return Some(label);
+    }
+    if let Some(plan) = crate::builtin_files::typed_plan(flat) {
+        return Some(plan);
+    }
     let template = GoalState::new(String::new(), 1).initial_prompt();
     let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (head, tail) = template.split_once("Objective: ")?;
@@ -561,7 +615,8 @@ impl GoalState {
             .iter()
             .filter(|i| i.status == TodoStatus::Done && !i.verified)
             .collect();
-        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
+        // Unverified work is asked for again until the turn limit; an empty list is asked about once.
+        if !unverified.is_empty() || (todos.items.is_empty() && !self.verification_requested) {
             self.verification_requested = true;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
@@ -601,7 +656,9 @@ pub struct CronExpr {
     hours: Vec<u8>,     // 0..=23
     doms: Vec<u8>,      // 1..=31
     months: Vec<u8>,    // 1..=12
-    dows: Vec<u8>,      // 0..=6 (0 = Sunday)
+    dows: Vec<u8>,
+    /// Neither day field starts with `*`, so a day matching either one fires (as cron does).
+    either_day: bool,      // 0..=6 (0 = Sunday)
 }
 
 impl ScheduleSpec {
@@ -777,7 +834,8 @@ impl CronExpr {
         let months = parse_cron_field(fields[3], 1, 12, false)?;
         let dows = parse_cron_field(fields[4], 0, 6, true)?;
         // Reject impossible calendar dates (e.g. Feb 30/31 or Apr 31) that can never occur.
-        let any_valid_date = months.iter().any(|&m| {
+        let either_day = !fields[2].starts_with('*') && !fields[4].starts_with('*');
+        let any_valid_date = either_day || months.iter().any(|&m| {
             let max_day = days_in_month(2024, m); // 2024 is a leap year (allows Feb 29)
             doms.iter().any(|&d| d <= max_day)
         });
@@ -794,6 +852,7 @@ impl CronExpr {
             doms,
             months,
             dows,
+            either_day,
         })
     }
 
@@ -801,9 +860,14 @@ impl CronExpr {
         let (_, month, day, hour, min, dow) = utc_components(secs);
         self.minutes.binary_search(&min).is_ok()
             && self.hours.binary_search(&hour).is_ok()
-            && self.doms.binary_search(&day).is_ok()
             && self.months.binary_search(&month).is_ok()
-            && self.dows.binary_search(&dow).is_ok()
+            && self.matches_day(day, dow)
+    }
+
+    fn matches_day(&self, day: u8, dow: u8) -> bool {
+        let date = self.doms.binary_search(&day).is_ok();
+        let weekday = self.dows.binary_search(&dow).is_ok();
+        if self.either_day { date || weekday } else { date && weekday }
     }
 
     /// Find the next matching minute strictly after `after_ms` using direct
@@ -835,8 +899,15 @@ impl CronExpr {
                 min = 0;
             }
             // Advance day within month
+            let Some(first_secs) = utc_to_secs(year, month, 1, 0, 0) else {
+                return after_ms.saturating_add(60_000);
+            };
+            let first_dow = first_secs / 86_400 + 4;
             let dim = days_in_month(year, month);
-            let Some(&next_d) = self.doms.iter().find(|&&d| d >= day && d <= dim) else {
+            let next_d = (day..=dim).find(|&d| {
+                self.matches_day(d, ((first_dow + u64::from(d) - 1) % 7) as u8)
+            });
+            let Some(next_d) = next_d else {
                 month += 1;
                 if month > 12 {
                     year = year.saturating_add(1);
@@ -851,25 +922,6 @@ impl CronExpr {
                 day = next_d;
                 hour = 0;
                 min = 0;
-            }
-            // Verify day-of-week matches
-            let Some(day_secs) = utc_to_secs(year, month, day, 0, 0) else {
-                return after_ms.saturating_add(60_000);
-            };
-            let dow = ((day_secs / 86_400 + 4) % 7) as u8;
-            if self.dows.binary_search(&dow).is_err() {
-                day += 1;
-                if day > dim {
-                    day = 1;
-                    month += 1;
-                    if month > 12 {
-                        year = year.saturating_add(1);
-                        month = 1;
-                    }
-                }
-                hour = 0;
-                min = 0;
-                continue;
             }
             // Advance hour
             let Some(&next_h) = self.hours.iter().find(|&&h| h >= hour) else {
@@ -1003,6 +1055,9 @@ impl CronScheduler {
         let Some(job) = self.jobs.get_mut(id) else {
             return Err(format!("Cron job `{id}` not found").into());
         };
+        if prompt.is_some_and(|p| p.trim().is_empty()) {
+            return Err("Scheduled prompt cannot be empty".into());
+        }
         if let Some(raw) = schedule_raw {
             let spec = ScheduleSpec::parse(raw)?;
             job.schedule_raw = raw.trim().to_owned();
@@ -1010,11 +1065,7 @@ impl CronScheduler {
             job.spec = spec;
         }
         if let Some(p) = prompt {
-            let p = p.trim();
-            if p.is_empty() {
-                return Err("Scheduled prompt cannot be empty".into());
-            }
-            job.prompt = p.to_owned();
+            job.prompt = p.trim().to_owned();
         }
         if let Some(en) = enabled {
             job.enabled = en;
@@ -1081,7 +1132,7 @@ impl CronScheduler {
 
     pub fn format_list(&self, now_ms: u64) -> String {
         if self.jobs.is_empty() {
-            return "No active in-session loops / cron jobs.".to_owned();
+            return "Nothing is scheduled. Add one with /loop 30m <prompt>.".to_owned();
         }
         let mut lines = vec![format!("Active loops ({}):", self.jobs.len())];
         for job in self.jobs.values() {
@@ -1309,6 +1360,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_goal_takes_its_tasks_and_is_announced_once() {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        todos.lock().unwrap().execute(&object! {action: "add", title: "mine"}).unwrap();
+        todos.lock().unwrap().remember_before_goal();
+        let goal = std::sync::Mutex::new(Some(GoalState::new("make files".into(), 8)));
+        todos.lock().unwrap().execute(&object! {action: "add", title: "n1.txt"}).unwrap();
+        assert!(cancel_goal(&todos, &goal) && goal.lock().unwrap().is_none());
+        let mut todos_now = todos.lock().unwrap();
+        assert_eq!(todos_now.items.len(), 1);
+        assert_eq!(todos_now.items[0].title, "mine");
+        assert!(todos_now.take_cancel_notice().unwrap().contains("make files"));
+        assert!(todos_now.take_cancel_notice().is_none());
+        drop(todos_now);
+        assert!(!cancel_goal(&todos, &goal));
+    }
+
+    #[test]
     fn denied_approval_pauses_goal_follow_ups_until_the_user_speaks() {
         let mut list = TodoList::default();
         list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "pending" }] })
@@ -1372,10 +1440,51 @@ mod tests {
     }
 
     #[test]
+    fn a_goal_is_not_complete_while_a_finished_task_is_still_unverified() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Ship", status: "done" }] }).unwrap();
+        let mut goal = GoalState::new("Ship".into(), 3);
+        for _ in 0..3 {
+            assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        }
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Capped);
+    }
+
+    #[test]
+    fn a_refused_cron_update_changes_nothing() {
+        let mut sched = CronScheduler::default();
+        let job = sched.create("30s", "check", None, None, 1_000).unwrap();
+        assert!(sched.update(&job.id, Some("1h"), Some("  "), None, None, 2_000).is_err());
+        let after = sched.update(&job.id, None, None, None, None, 2_000).unwrap();
+        assert_eq!((after.schedule_raw.as_str(), after.next_fire_ms), ("30s", job.next_fire_ms));
+    }
+
+    #[test]
+    fn restricted_day_of_month_and_weekday_each_fire() {
+        // 2027-01-01T00:00Z is a Friday.
+        let expr = CronExpr::parse("0 9 13 * 1").unwrap();
+        let mut at = 1_798_761_600_000u64;
+        let mut fired = Vec::new();
+        for _ in 0..3 {
+            at = expr.next_fire_ms(at);
+            assert!(expr.matches_secs(at / 1_000));
+            fired.push(utc_components(at / 1_000).2);
+        }
+        assert_eq!(fired, [4, 11, 13], "Mondays the 4th and 11th, then Wednesday the 13th");
+        // A starred field still narrows the other, and a date that never occurs is fine when a
+        // weekday can fire instead.
+        let mondays = CronExpr::parse("0 9 * * 1").unwrap();
+        assert_eq!(utc_components(mondays.next_fire_ms(1_798_761_600_000) / 1_000).2, 4);
+        assert!(CronExpr::parse("0 9 30 2 1").is_ok());
+        assert!(CronExpr::parse("0 9 30 2 *").is_err());
+    }
+
+    #[test]
     fn goal_end_notice_says_done_or_out_of_turns() {
         let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false, user_stopped: false };
-        assert_eq!(goal_end_notice(&goal, false), "Goal complete: Ship feature");
-        let capped = goal_end_notice(&goal, true);
+        assert_eq!(goal_end_notice(&goal, false, true), "Goal complete: Ship feature");
+        assert!(goal_end_notice(&goal, false, false).contains("nothing was checked"));
+        let capped = goal_end_notice(&goal, true, false);
         assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");
     }
 
@@ -1588,5 +1697,32 @@ mod tests {
             "{id_types:?}"
         );
         assert_eq!(props["text"]["type"], "string");
+    }
+}
+
+#[cfg(test)]
+mod cancelled_goal_tests {
+    use super::*;
+
+    fn cancelled() -> TodoList {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        let goal = std::sync::Mutex::new(Some(GoalState::new("ship it".to_owned(), 3)));
+        assert!(cancel_goal(&todos, &goal));
+        todos.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_new_goal_is_not_followed_by_the_old_goals_cancellation() {
+        let mut list = cancelled();
+        list.remember_before_goal();
+        assert_eq!(list.take_cancel_notice(), None);
+    }
+
+    #[test]
+    fn a_saved_cancellation_is_still_told_after_a_reload() {
+        let entry = object! { type: "custom", customType: TODO_CUSTOM_TYPE, data: cancelled().to_json() };
+        let mut list = TodoList::default();
+        list.restore_from_entries([&entry].into_iter());
+        assert!(list.take_cancel_notice().is_some_and(|notice| notice.contains("ship it")));
     }
 }

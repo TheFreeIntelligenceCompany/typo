@@ -204,7 +204,7 @@ module.exports = pi => {
         (root / "cancel-clone").touch()
         assert b"Clone cancelled" in send("/clone", b"Clone cancelled")
         (root / "cancel-clone").unlink()
-        assert b"Cloned to new session" in send("/clone", b"Cloned to new session")
+        assert b"Cloned to a new session" in send("/clone", b"Cloned to a new session")
         cloned = session_report()
         def session_id(report):
             # The newest report is painted last; earlier ones may still be on screen.
@@ -358,9 +358,12 @@ module.exports = pi => {
         send("/catalog")
         assert json.loads((root / "settings-view").read_text())["defaultTools"] == ["read", "+tool_search"]
         assert not any(cmd["name"] == "review" for cmd in json.loads((root / "catalog-result").read_text()))
-        send("/review removed")
+        # The removed template is now a mistyped command: asked about, not sent.
+        send("/review removed", b"Did you mean /preview?")
+        os.write(master, b"\x03")
+        send("after removal")
         body = last_request()
-        assert body["messages"][-1]["content"][0]["text"] == "/review removed", body["messages"][-1]
+        assert body["messages"][-1]["content"][0]["text"] == "after removal", body["messages"][-1]
         assert "tool_search" in {t["function"]["name"] for t in body["tools"]}
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")

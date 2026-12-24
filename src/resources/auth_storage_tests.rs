@@ -463,16 +463,22 @@ fn waits_for_a_legacy_advisory_lock_then_reclaims_it() {
     let (tx, rx) = mpsc::channel();
     let worker_dir = dir.clone();
     let worker = thread::spawn(move || {
-        let result = update_json(&worker_dir, "auth.json", |doc| {
-            doc["openai"] = api_key("new");
-            Ok(())
-        })
-        .map_err(|error| error.to_string());
+        // One try waits 180 ms, less than a busy machine may pause this test for.
+        let result = loop {
+            let tried = update_json(&worker_dir, "auth.json", |doc| {
+                doc["openai"] = api_key("new");
+                Ok(())
+            })
+            .map_err(|error| error.to_string());
+            if !tried.as_ref().is_err_and(|error| error.starts_with("Timed out")) {
+                break tried;
+            }
+        };
         tx.send(result).unwrap();
     });
 
     assert!(
-        rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
         "an older typo process still holds the advisory lock"
     );
     drop(held);
@@ -817,5 +823,42 @@ fn stale_reclaim_leaves_no_tombstones() {
             .to_string_lossy()
             .contains("-reclaim-")
     }));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_synchronous_writer_leaves_a_refresh_lock_between_heartbeats_alone() {
+    let dir = temp_dir("between-heartbeats");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let (_, guard) = lock_auth_json(&dir, || false).unwrap();
+    // The refresh holder renews its lock every 15 seconds, so at 11 seconds it is still live.
+    guard
+        .held
+        .handle
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(11))
+        .unwrap();
+
+    let result = update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    });
+
+    assert!(result.is_err(), "the writer must not take a live lock");
+    guard.ensure_owned().unwrap();
+    drop(guard);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saving_a_credential_leaves_an_auth_file_that_is_not_an_object_alone() {
+    let dir = temp_dir("not-an-object");
+    fs::write(auth_path(&dir), r#"[{"anthropic":{"type":"api_key","key":"stored"}}]"#).unwrap();
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let result = update_auth_json(&dir, |doc| {
+        doc["openai"] = api_key("new");
+        Ok(true)
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(auth_path(&dir)).unwrap(), before);
     let _ = fs::remove_dir_all(dir);
 }

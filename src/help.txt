@@ -34,12 +34,13 @@ Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
   /login free-pi              Sign in or connect an existing guest session
   /login codex|chatgpt        Start browser sign-in. Tab copies the full link.
-  /provider, /setup           Your providers: models, keys, add or remove
+  /provider                   Your providers: models, keys, add or remove
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
   /provider models [ID]       Load a saved endpoint's model list
   /provider remove [ID]       Forget a provider's key, address and models
   /model                      Search every connected provider. Left/right filters by one.
+  /favourites                 Pick the models Ctrl+P switches between (/favorites too).
   /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
                               Drag a model or rotate with --left, --right, --up,
                               --down. Use --open for the original file.
@@ -49,9 +50,15 @@ Terminal media and FreePi commands
   /import [SOURCE]            Import Claude Code, Codex, OpenCode or Pi JSONL
   /jobs [list|output ID|stop ID|clear]  Inspect, stop or clear finished jobs
   /agents                     List configured external coding agents
-  /connect, /disconnect       Manage personal provider keys with FREEPI_BYO=1
+  /connect                    Add your own provider key with FREEPI_BYO=1
+  /disconnect                 Remove that key
+  /context                    Show how full the conversation is
+  /skills                     Browse your skills
+  /mcp add <name> <command or URL>  Add an MCP server and connect it
+  /mcp remove <name>          Remove an MCP server
+  exit, quit, :q, bye         Leave, like /quit
   /proof                      Inspect the last verified private-model response
-  /undo [list|N]              Review or restore a project file checkpoint
+  /undo [list|back|N]         Restore a file checkpoint; back takes the last undo back
   /secret-shield [on|off|status|clear]  Mask recognized secrets sent to FreePi
   /spend-bonus-credits [ask|auto]       Choose when to use saved credits
   /drive                      Manage your FreePi Agent Drive

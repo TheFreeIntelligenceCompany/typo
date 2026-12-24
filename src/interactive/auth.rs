@@ -469,6 +469,25 @@ pub(super) fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), E
     Ok(())
 }
 
+/// After a key or sign-in is removed: reload the current model, or let go of it when
+/// nothing can reach it any more. Returns what to do next, for the end of the notice.
+pub(super) fn after_removal(agent: &mut Agent, provider: &str) -> Result<&'static str, Error> {
+    let Some(active) = agent.connection.as_ref().and_then(|c| refresh_target(&c.provider, provider)).map(str::to_owned) else {
+        return Ok("");
+    };
+    let models = catalog::available(&agent.prompt_resources.providers)?;
+    // An environment variable can still connect a built-in provider.
+    if models.iter().any(|model| model["provider"] == active) {
+        refresh_current(agent, provider)?;
+        return Ok("");
+    }
+    agent.connection = None;
+    if crate::freepi::is_freepi_provider(provider) {
+        agent.sync_provider_tools()?;
+    }
+    Ok(if models.is_empty() { " Connect a provider with /login." } else { " Choose another model with /model." })
+}
+
 /// Ask for FreePi consent once, before anything is sent.
 fn ensure_freepi_consent(term: &mut Terminal, dir: &Path) -> Result<bool, Error> {
     if crate::freepi::credentials::has_current_consent_receipt(dir) {
@@ -1309,19 +1328,19 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
     }
     if crate::freepi::is_freepi_provider(id) {
         let msg = crate::freepi::auth::run_logout(&dir)?;
-        refresh_current(agent, id)?;
-        super::emit_notice(agent.settings.fullscreen, msg);
+        let next = after_removal(agent, id)?;
+        super::emit_notice(agent.settings.fullscreen, format!("{msg}{next}"));
         return Ok(());
     }
     resources::update_auth_json(&dir, |doc| {
         doc.remove(id);
         Ok(true)
     })?;
-    refresh_current(agent, id)?;
+    let next = after_removal(agent, id)?;
     if oauth {
         super::emit_notice(
             agent.settings.fullscreen,
-            format!("Signed out of {}.", printable(name)),
+            format!("Signed out of {}.{next}", printable(name)),
         );
     } else {
         super::emit_notice(
@@ -1332,7 +1351,7 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
                 if catalog::env_name(id).is_some_and(|name| std::env::var(name).is_ok_and(|key| !key.is_empty())) {
                     " Your environment still has one, so it stays connected."
                 } else {
-                    ""
+                    next
                 }
             ),
         );

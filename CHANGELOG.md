@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **After `/logout` of the provider you are using, Typo says what to do next,** and your next message opens the provider list instead of failing.
 - **`/undo` works in a folder that is not a Git project.** Typo keeps private copies under its agent directory and adds nothing to your folder.
 - **After `/undo` the model is told which files changed,** so it reads them again.
 - **Web search with your own model:** once you sign in to Freepi with `/login`, models from any provider get `web_search` and `docs_lookup`. Only the query is sent to Freepi.

@@ -1382,8 +1382,8 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             return Ok(false);
         }
         let message = crate::freepi::auth::run_logout(&dir)?;
-        super::auth::refresh_current(agent, id)?;
-        super::emit_notice(agent.settings.fullscreen, message);
+        let next = super::auth::after_removal(agent, id)?;
+        super::emit_notice(agent.settings.fullscreen, format!("{message}{next}"));
         return Ok(true);
     }
     let configured = resources::config(&dir, "models.json")?["providers"].has_key(id);
@@ -1435,22 +1435,7 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         },
     )?;
     let mut message = format!("Removed {name}.");
-    if agent.connection.as_ref().is_some_and(|c| c.provider == id) {
-        // An environment variable can still connect a built-in provider.
-        let usable = catalog::available(&agent.prompt_resources.providers)?
-            .iter()
-            .any(|m| m["provider"] == id);
-        if usable {
-            refresh_current_provider(agent, id)?;
-        } else {
-            agent.connection = None;
-            message.push_str(if catalog::available(&agent.prompt_resources.providers)?.is_empty() {
-                " Connect a provider with /login."
-            } else {
-                " Choose another model with /model."
-            });
-        }
-    }
+    message.push_str(super::auth::after_removal(agent, id)?);
     if was_default && agent.connection.is_some() {
         message.push_str(" It was your default: choose a new one with Ctrl+S in /model.");
     }

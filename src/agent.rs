@@ -2442,15 +2442,37 @@ impl Agent {
 
     pub fn replace_session(
         &mut self,
-        next: Self,
+        mut next: Self,
         reason: &str,
         sink: &Events,
     ) -> Result<(), Error> {
         // The conversation being left keeps what its agents did and it has not read yet. Reopening
         // the same file has already read it, so nothing may be added there.
         let reopened = next.session.as_ref().map(|s| &s.path) == self.session.as_ref().map(|s| &s.path);
-        if !reopened
-            && let Some(entry) = self.subagents.stopped_at_close(None)
+        let unread = if reopened { None } else { self.subagents.stopped_at_close(None) };
+        // A copy of the conversation that includes an agent's launch needs its result too.
+        if reason == "fork"
+            && let Some(mut entry) = unread.clone()
+            && let Some(session) = next.session.as_mut()
+        {
+            let launched: Vec<String> = session.branch_entries().map(|entry| entry.dump()).collect();
+            let mut records = entry["data"]["records"].take();
+            records.members_mut().for_each(|record| {
+                let id = record["id"].dump();
+                if !launched.iter().any(|entry| entry.contains(&id)) {
+                    *record = Value::Null;
+                }
+            });
+            let kept: Vec<Value> = records.members().filter(|record| !record.is_null()).cloned().collect();
+            if !kept.is_empty() {
+                entry["data"]["records"] = kept.into();
+                next.subagents.restore_stopped(std::iter::once(&entry));
+                if let Err(error) = session.append_entry(entry) {
+                    eprintln!("Could not save which agents were stopped: {error}");
+                }
+            }
+        }
+        if let Some(entry) = unread
             && let Some(session) = self.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {
@@ -6484,10 +6506,10 @@ impl Agent {
                     .unwrap()
                     .create(schedule, prompt, label, max_runs, now_ms)?;
                 format!(
-                    "Scheduled {} [{}] (next in {}s): {}",
+                    "Scheduled {} [{}] (next {}): {}",
                     job.id,
                     job.schedule_raw,
-                    job.next_fire_ms.saturating_sub(now_ms) / 1000,
+                    crate::automation::relative(job.next_fire_ms, now_ms),
                     job.prompt
                 )
             }

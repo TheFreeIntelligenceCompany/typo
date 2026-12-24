@@ -67,6 +67,26 @@ impl ProviderRegistrations {
         names
     }
 
+    /// Models in models.json that can never be listed because their `api` is not one Typo speaks.
+    /// An extension may bring a provider with an api of its own; those are left out.
+    pub(crate) fn unknown_apis(&self, config: &Value) -> Vec<String> {
+        let mut notes = Vec::new();
+        let registered = self.entries.read().unwrap();
+        for (id, provider) in config["providers"].entries().filter(|(id, _)| !registered.has_key(id)) {
+            let unknown = provider["models"]
+                .members()
+                .filter(|model| model["type"].as_str().unwrap_or("chat") == "chat")
+                .filter_map(|model| model["api"].as_str().or_else(|| provider["api"].as_str()))
+                .find(|api| !supported_api(api) && *api != "pi-virtual");
+            if let Some(api) = unknown {
+                notes.push(format!(
+                    "models.json: Typo does not know the api \"{api}\" of provider \"{id}\", so its models are hidden. Most servers use \"openai-completions\"; others are \"openai-responses\", \"anthropic-messages\" and \"google-generative-ai\"."
+                ));
+            }
+        }
+        notes
+    }
+
     pub(crate) fn api_key(&self, provider: &str) -> Option<&str> {
         self.runtime_key
             .as_deref()
@@ -1132,6 +1152,11 @@ fn supported_api(api: &str) -> bool {
     )
 }
 
+/// Environment variables a provider's key in models.json names that are not set.
+pub(crate) fn unset_key_names(provider: &Value) -> Vec<String> {
+    provider["apiKey"].as_str().map_or_else(Vec::new, |key| crate::connection::missing_env_names(key, &Value::Null))
+}
+
 pub fn enumerate(
     authenticated_only: bool,
     extensions: &ProviderRegistrations,
@@ -1746,6 +1771,20 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
     if let Some(error) = extensions.config_error.lock().unwrap().as_ref() {
         eprintln!("Warning: errors loading models.json:\n{error}");
     }
+    let dir = resources::agent_dir()?;
+    if let Ok(config) = resources::config(&dir, "models.json") {
+        for note in extensions.unknown_apis(&config) {
+            eprintln!("Warning: {note}");
+        }
+        let registered = extensions.entries.read().unwrap();
+        let auth = resources::usable_auth_config(&dir).unwrap_or_else(|_| Value::new_object());
+        for (id, provider) in config["providers"].entries().filter(|(id, _)| !auth[*id].is_object() && !registered.has_key(id)) {
+            let names = unset_key_names(provider);
+            if !names.is_empty() {
+                eprintln!("Warning: {} is not set, so the models of provider \"{id}\" are hidden.", names.join(", "));
+            }
+        }
+    }
     let mut out = String::new();
     if all.is_empty() {
         writeln!(out, "No models available. {}", login_help())?;
@@ -2109,6 +2148,17 @@ mod bundled_tests {
 
 #[cfg(test)]
 mod connected_refresh_tests {
+    #[test]
+    fn a_provider_that_can_never_be_listed_is_named() {
+        let config = json::object! {providers: {
+            bad: {api: "openai", models: [{id: "m"}]},
+            good: {api: "openai-completions", models: [{id: "m"}]},
+            pictures: {api: "own-images", models: [{id: "m", "type": "image"}]},
+        }};
+        let notes = super::ProviderRegistrations::default().unknown_apis(&config);
+        assert!(notes.len() == 1 && notes[0].contains("\"openai\" of provider \"bad\""), "{notes:?}");
+    }
+
     #[test]
     fn a_connected_key_is_never_expanded_and_stays_marked() {
         let raw = json::object! {type:"api_key", key:"$HOME", freepiByo:true};

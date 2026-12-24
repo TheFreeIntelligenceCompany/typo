@@ -4,6 +4,12 @@
 
 - **A command that asks for a password or an answer straight from the terminal no longer hangs Typo.** It is stopped, with a sentence saying why; Esc and the timeout also end any other paused command.
 - **`Ctrl+C` in an approval stops the whole reply.** Esc still denies only that one call.
+- In the regular (not full-screen) mode a message is no longer printed twice from the second turn on.
+- What an extension command says with `ctx.ui.notify` now shows in full screen.
+- **`/loop` and `cron_create` times are local time,** as in `typo cron`: `0 9 * * *` is 9:00 where you are, not 9:00 UTC.
+- A `/clone` or `/fork` also has the results of agents the conversation had not read yet.
+- A wrong `api` or an unset key variable in `models.json` is now named at start, in `--list-models` or in `/provider`.
+- `/hooks` says when a folder's own hooks are not loaded because it is not trusted.
 - After `/undo back` the model is told that the undo was taken back.
 - Closing Typo, or leaving a conversation with `/new` or `/resume`, keeps the answer, or the failure, of a background agent whose result the conversation had not read yet.
 - While planning, writing through a link named like a plan asks first.

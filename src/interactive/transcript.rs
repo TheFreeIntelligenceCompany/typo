@@ -2935,6 +2935,9 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
+        if fullscreen && kind == "extension_ui_request" && event["method"] == "notify" {
+            super::keep_command_notice(event["message"].as_str().unwrap_or(""));
+        }
         if kind == "compaction_end" {
             self.finish_stream(&mut out)?;
             // Beside an editor, the notice is held above the prompt where it stays in view.
@@ -3016,7 +3019,8 @@ impl Live {
             self.gap(Block::Tool, &mut out)?;
         }
         if !fullscreen
-            && !matches!(kind, "message_start" | "message_update" | "message_end")
+            // `agent_start` too: without its reset the next prompt looks steered and prints twice.
+            && !matches!(kind, "agent_start" | "message_start" | "message_update" | "message_end")
             && !(compact_freepi
                 && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
         {

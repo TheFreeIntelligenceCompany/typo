@@ -196,7 +196,7 @@ pub(crate) fn forgotten_dollar(key: &str) -> Option<String> {
     (named && known()).then(|| format!("The API key{LOOKS_LIKE_A_NAME}. Did you mean ${key}?"))
 }
 
-fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
+pub(crate) fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
     config_env_names(spec)
         .into_iter()
         .filter(|name| environment_value(vars, name).is_none())

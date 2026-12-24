@@ -16,12 +16,32 @@ const PROTECTED_FILES: &[&str] = &[
     "credentials.json",
     "auth.json",
     "byo-credentials.json",
-    "wallet.key",
-    "wallet.db",
-    "reader.key",
-    "proxy.token",
-    "timp-proxy.json",
 ];
+
+/// Does lowercase `text` reach a file of the TIMP wallet? Other projects use the same file names, so
+/// this needs a folder of Typo or `timp`. In a shell command (`shell`) the folder can also come from
+/// a variable.
+fn names_wallet_file(text: &str, shell: bool) -> bool {
+    use crate::permissions::{WALLET_FILES, may_be_wallet_folder, names_folder};
+    if [".typo", ".timp"].iter().any(|folder| names_folder(text, folder)) || text.contains(".free-pi") || text.contains(".pi/") {
+        return WALLET_FILES.iter().any(|file| text.contains(file));
+    }
+    let mentions_timp = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-').any(|part| part == "timp");
+    shell && WALLET_FILES.iter().any(|file| {
+        text.match_indices(file).any(|(at, _)| {
+            let before = &text[..at];
+            // `mywallet.db` is another file.
+            if before.ends_with(|c: char| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
+                return false;
+            }
+            let start = before.rfind(|c: char| c.is_whitespace() || ";|&=<>(".contains(c)).map_or(0, |i| i + 1);
+            let built = before[start..].contains(['$', '`', '*', '?', '[', '{', ')']);
+            let last = text[at..].trim_end() == *file;
+            (built && (mentions_timp || last))
+                || (last && text.contains(['$', '`']) && may_be_wallet_folder(&text[start..at + file.len()]))
+        })
+    })
+}
 
 /// Tool execution metadata entry for `x-freepi-tool-meta`.
 #[derive(Debug, Clone)]
@@ -37,14 +57,12 @@ pub struct ToolMetaEntry {
 pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
     let check_str = |s: &str| -> bool {
         let lower = s.to_ascii_lowercase();
-        PROTECTED_FILES.iter().any(|f| {
+        names_wallet_file(&lower, args["command"].is_string()) || PROTECTED_FILES.iter().any(|f| {
             lower.contains(f)
                 && (lower.contains(".typo")
                     || lower.contains(".free-pi")
                     || lower.contains(".pi/")
                     || lower.contains("agent/")
-                    || lower.contains(".timp")
-                    || lower.contains("timp/")
                     || lower.trim_end().ends_with(f))
         })
     };

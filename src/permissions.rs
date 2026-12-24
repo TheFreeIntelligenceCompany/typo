@@ -648,7 +648,11 @@ fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
 
 const CREDENTIAL_FILES: &[&str] = &[
     "auth.json", "secrets.json", "credentials.json", "byo-credentials.json", "pending-login.json",
-    // The TIMP wallet: whoever reads one of these can spend its money or read its answers.
+];
+
+/// The TIMP wallet: whoever reads one of these can spend its money or read its answers. Other
+/// projects use these names too, so they are protected only where TIMP keeps them.
+pub(crate) const WALLET_FILES: &[&str] = &[
     "wallet.key", "wallet.db", "wallet.db-wal", "wallet.db-shm", "wallet.db-journal",
     "reader.key", "wallet.reader.key", "proxy.token", "timp-proxy.token", "timp-proxy.json",
 ];
@@ -656,8 +660,37 @@ const CREDENTIAL_FILES: &[&str] = &[
 /// Folders below the home folder that hold credential files.
 const CREDENTIAL_DIRS: &[&str] = &[".typo/agent", ".pi/agent", ".free-pi/agent", ".typo/timp", ".timp"];
 
+fn wallet_filename(name: &str) -> bool {
+    WALLET_FILES.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+/// Can the folder part of `word` be a folder of the TIMP wallet, if the command runs in a folder
+/// that only the shell knows? `data/wallet.db` cannot, `wallet.db` and `$d/wallet.db` can.
+pub(crate) fn may_be_wallet_folder(word: &str) -> bool {
+    let Some((folder, _)) = word.rsplit_once(SEPARATORS) else { return true };
+    let last = folder.rsplit(SEPARATORS).next().unwrap_or(folder);
+    first_dynamic(last).is_some() || matches!(last.to_ascii_lowercase().as_str(), "" | "." | ".." | "timp" | ".timp")
+}
+
+/// Does lowercase `text` name `folder` as a whole path part? `~/.timp/x` names `.timp`;
+/// `~/.timp-demo` and `stream.timp_charge` do not. `$x.timp` and `-C.timp` may name it.
+pub(crate) fn names_folder(text: &str, folder: &str) -> bool {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(folder).any(|(at, _)| {
+        let after = text[at + folder.len()..].chars().next();
+        let before = &text[..at];
+        let root = before.trim_end_matches(in_name);
+        let starts = !folder.starts_with('.')
+            || root.ends_with('$')
+            || (root.ends_with('-') && before.len() == root.len() + 1)
+            || (before.len() == root.len() && !root.ends_with(['-', '.']));
+        starts && !after.is_some_and(|c| in_name(c) || c == '-' || c == '.')
+    })
+}
+
 fn credential_filename(name: &str) -> bool {
     CREDENTIAL_FILES.iter().any(|s| name.eq_ignore_ascii_case(s))
+        || wallet_filename(name)
         || (name.starts_with("agent-drive-") && name.ends_with(".json"))
 }
 
@@ -746,7 +779,7 @@ impl CredentialStore {
             let drive = std::fs::read_dir(dir).into_iter().flatten().flatten()
                 .filter(|entry| entry.file_name().to_str().is_some_and(|s| s.starts_with("agent-drive-") && s.ends_with(".json")))
                 .map(|entry| entry.path());
-            for file in CREDENTIAL_FILES.iter().map(|name| dir.join(name)).chain(drive) {
+            for file in CREDENTIAL_FILES.iter().chain(WALLET_FILES).map(|name| dir.join(name)).chain(drive) {
                 let target = real_path(&file);
                 if target != file {
                     files.push(target);
@@ -870,8 +903,8 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
                 dir_names.push(dir.to_string_lossy().to_ascii_lowercase());
                 dir_names.extend(store.dirs.iter().map(|d| d.to_string_lossy().to_ascii_lowercase()));
             }
-            let in_agent_dir = CREDENTIAL_DIRS.iter().any(|dir| text.contains(dir)) || dir_names.iter().any(|d| text.contains(d.as_str()));
-            let names_file = CREDENTIAL_FILES.iter().any(|name| text.contains(name)) || text.contains("agent-drive-");
+            let in_agent_dir = CREDENTIAL_DIRS.iter().any(|dir| names_folder(&text, dir)) || dir_names.iter().any(|d| names_folder(&text, d));
+            let names_file = CREDENTIAL_FILES.iter().chain(WALLET_FILES).any(|name| text.contains(name)) || text.contains("agent-drive-");
             let guessing = text.contains("secr") || text.contains("auth.") || text.contains('*') || text.contains('?') || text.contains('[');
             // `cat ~/.typo/agent/secrets.json`, `cd ~/.typo/agent && cat secrets.json`,
             // `cat ~/.typo/agent/secr*`: naming the folder and then the file or a glob for it.
@@ -1142,6 +1175,11 @@ impl<'a> ShellCheck<'a> {
             if !matches!(segment[0].as_str(), "cd" | "pushd" | "Set-Location" | "sl") {
                 continue;
             }
+            if segment[1..].iter().any(|w| w == "-") {
+                // The folder before this one.
+                unknown_dir = true;
+                continue;
+            }
             let target = segment[1..].iter().find(|w| !w.starts_with('-')).map_or("~".to_owned(), |w| substitute_known_vars(w));
             if first_dynamic(&target).is_some() {
                 unknown_dir = true;
@@ -1215,6 +1253,11 @@ impl<'a> ShellCheck<'a> {
             }
         }
 
+        // `openssl genrsa -out ${name}.key` says nothing about a wallet by itself.
+        let names_wallet = words.iter().any(|w| {
+            w.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|part| matches!(part, "wallet" | "reader" | "timp") || (part == "proxy" && command.contains(".token")))
+        });
         let mut names_store = false;
         let mut variable_hint = false;
         for word in &words {
@@ -1225,7 +1268,7 @@ impl<'a> ShellCheck<'a> {
                 let dir_part = prefix.rfind(SEPARATORS).map_or("", |i| &prefix[..=i]);
                 let has_dir = !dir_part.is_empty();
                 let hint = literal_hint(word);
-                if unknown_dir && hint && could_be_credential_name(word) {
+                if unknown_dir && hint && could_be_credential_name(word, names_wallet) {
                     return Scan::Reaches;
                 }
                 for base in dirs.clone() {
@@ -1239,7 +1282,9 @@ impl<'a> ShellCheck<'a> {
             }
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
-                if unknown_dir && credential_name(&word) {
+                if unknown_dir && credential_name(&word)
+                    && (may_be_wallet_folder(&word) || !wallet_filename(word.rsplit(SEPARATORS).next().unwrap_or(&word)))
+                {
                     return Scan::Reaches;
                 }
                 let glob_at = word.find(['*', '?', '[']);
@@ -1300,8 +1345,9 @@ impl<'a> ShellCheck<'a> {
 
 /// Could a word built from variables name `auth.json` or `secrets.json`? Each `$name`,
 /// `${...}` or backtick part becomes `*` and the last path part is matched against both names,
-/// so `${f}.json` and `${a}s.json` could, and `manifest-${p}.json` could not.
-fn could_be_credential_name(word: &str) -> bool {
+/// so `${f}.json` and `${a}s.json` could, and `manifest-${p}.json` could not. A name of a wallet
+/// file needs more than its ending: a part of the name, or `names_wallet` for the whole command.
+fn could_be_credential_name(word: &str, names_wallet: bool) -> bool {
     let name = word.rsplit(SEPARATORS).next().unwrap_or(word);
     let mut pattern = String::new();
     let mut chars = name.chars().peekable();
@@ -1333,7 +1379,10 @@ fn could_be_credential_name(word: &str) -> bool {
         }
     }
     let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
-    glob::Pattern::new(&pattern).is_ok_and(|p| CREDENTIAL_FILES.iter().any(|n| p.matches_with(n, options)) || p.matches_with("agent-drive-0.json", options))
+    let part_of_name = pattern.rsplit_once('.').is_some_and(|(stem, _)| stem.contains(|c: char| c.is_ascii_alphanumeric()));
+    let wallet = (names_wallet || part_of_name) && may_be_wallet_folder(word);
+    glob::Pattern::new(&pattern).is_ok_and(|p| CREDENTIAL_FILES.iter().any(|n| p.matches_with(n, options))
+        || (wallet && WALLET_FILES.iter().any(|n| p.matches_with(n, options))) || p.matches_with("agent-drive-0.json", options))
 }
 
 enum Scan {
@@ -2336,6 +2385,37 @@ mod tests {
         }
         for command in ["typo timp withdraw 0xabc", "/opt/typo  timp 'withdraw' 0xabc", "~/.local/bin/timp-demo withdraw 0xabc", "bash -c \"typo timp withdraw 0xabc\""] {
             assert!(credential_violation_in("bash", &object! { command: command }, &work, Some(&agent)).is_some(), "{command}");
+        }
+        for command in [
+            "cat ~/.timp/wal*", "tar -C.timp -cf x.tar *", "cat $x.timp/wallet.db", "cat \"$HOME\"/.timp/*", "cat ~/.timp;ls *",
+            "cd $X && cat timp/wallet.key", "cd $X && cat wal${y}.key", "f=wallet; cd $X; cat ${f}.key", "cd - && cat wallet.key",
+            "cd $X; cat $d/wallet.db", "tar -C $X -cf x.tar wallet.key", "echo /x/timp | xargs -I{} cat {}/wallet.key",
+        ] {
+            let args = object! { command: command };
+            assert!(
+                crate::freepi::guard::check_tool_call("bash", &args)
+                    .or_else(|| credential_violation_in("bash", &args, &work, Some(&agent))).is_some(),
+                "{command}"
+            );
+        }
+        // Ordinary work with names that look similar.
+        std::fs::create_dir_all(root.join(".timp-demo/protocol")).unwrap();
+        for command in [
+            "rg \"stream.timp_charge\" src/*.rs".to_owned(), "ls ~/.timp-demo/protocol/*.py".into(), "ls ../.timp-demo/protocol/*.py".into(),
+            format!("ls {}/.timp-demo/protocol/*.py", root.display()), "sqlite3 data/wallet.db".into(), "sqlite3 wallet.db .tables".into(),
+            "grep \"wallet.db\" protocol/timp/".into(), "cd $X && sqlite3 data/wallet.db .tables".into(),
+            "cd $X && sqlite3 data/wallet.db".into(), "sqlite3 $X/mywallet.db".into(),
+            "cd \"$CERTS\" && openssl genrsa -out ${name}.key".into(), "cd $X; sqlite3 ${name}.db .tables".into(),
+            "cat my-agent/reader.key".into(),
+        ] {
+            let args = object! { command: command.as_str() };
+            assert_eq!(crate::freepi::guard::check_tool_call("bash", &args), None, "{command}");
+            assert_eq!(credential_violation_in("bash", &args, &work, Some(&agent)), None, "{command}");
+        }
+        for path in ["data/wallet.db", "wallet.key", "protocol/timp/wallet.db"] {
+            let args = object! { path: path };
+            assert_eq!(crate::freepi::guard::check_tool_call("read", &args), None, "{path}");
+            assert_eq!(credential_violation_in("read", &args, &work, Some(&agent)), None, "{path}");
         }
         std::fs::write(root.join(".typo/timp/wallet.addr"), "0xabc").unwrap();
         for command in ["typo timp status", "ls ../.typo/timp", "cat ../.typo/timp/wallet.addr", "sqlite3 wallet.db .tables", "rg 'timp withdraw' docs"] {

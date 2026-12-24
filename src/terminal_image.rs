@@ -256,7 +256,9 @@ fn detect_capabilities_from_environment(
     let term = env("TERM").unwrap_or_default().to_lowercase();
     let color_term = env("COLORTERM").unwrap_or_default().to_lowercase();
     let has_true_color_hint =
-        color_term == "truecolor" || color_term == "24bit" || term.ends_with("-direct");
+        color_term == "truecolor" || color_term == "24bit" || term.ends_with("-direct")
+            // SSH passes TERM on, but not COLORTERM.
+            || ["kitty", "alacritty", "foot"].iter().any(|name| term.contains(name));
 
     // Image protocols are unreliable through tmux, so leave `images` unset.
     if env_nonempty(env, "TMUX").is_some() || term.starts_with("tmux") {

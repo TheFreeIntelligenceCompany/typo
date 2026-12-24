@@ -67,7 +67,7 @@ Walked at 80x24 and 60x18 with the real program: `/undo` (list, confirm, restore
 that could not be reached. **Approvals were not walked**: no model could be installed here (model downloads
 are blocked). They are covered by the `terminal` and unit tests only.
 
-Still open: at 60 columns `/resume` shows no sort and `/panel` section names are numbers; the full date in an
+Still open: the full date in an
 `/undo` row leaves little of the message at 60 columns; `planning` can outlast a build done only by shell
 commands or subagents, until a message such as "build it".
 

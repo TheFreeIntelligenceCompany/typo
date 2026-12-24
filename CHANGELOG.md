@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A long question from an extension scrolls with PgUp and PgDn,** and says how much is out of sight.
 - **`/sign` finds `/logout` and `/ask` finds `/permissions`.**
 - **`/panel` says `Git changes  6 files not committed`,** since some may be older than the session.
 - **`Esc` twice in an empty chat does nothing,** and the first trust question ends `Enter choose`.
@@ -16,7 +17,7 @@
 - **`Checking with …` moves and counts the seconds,** and `Esc stop` returns to the key you typed.
 - **The first session with a provider shows the thinking level a restart shows,** instead of `off` or `low` until you restart.
 
-- **Fixed: connecting a provider no longer changes which model Typo starts with.** Adding a second provider, the first key for a saved one, or signing in keeps your default and says `Next start still uses <model> on <provider>; Ctrl+S in /model makes this one the default.` Only the first provider sets it.
+- **Fixed: connecting a provider no longer changes which model Typo starts with.** Adding a second provider, the first key for a saved one, or signing in keeps your default and says `Next start still uses <model> on <provider>; Ctrl+S in /model makes this one the default.` The first model you connect sets it.
 - **`Esc` on `Remove <name>?` returns to that provider's menu,** and the provider list says `Removed <name>.` afterwards.
 - **Replacing a key says what happens when the server does not answer:** you choose what to do (`Save the key anyway`), or, for providers with their own key screen, it is saved unchecked.
 - **`Connect a provider` names what `Esc` does:** `Esc back` from `/model` and `/provider`, which it now returns to, and `Esc close` when opened from the message box.

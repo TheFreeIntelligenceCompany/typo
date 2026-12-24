@@ -393,7 +393,10 @@ pub(super) fn keep_default(agent: &mut Agent, args: &Args) -> Result<bool, Error
     // A model named on the command line is for this run only.
     if args.model.is_none() && args.provider.is_none() && args.models.is_empty() {
         let model = object! {provider: conn.provider.as_str(), id: conn.model.as_str()};
-        super::persist_model_default(agent, &model, false)?;
+        // A key or sign-in the user just gave must not be lost over this.
+        if let Err(error) = super::persist_model_default(agent, &model, false) {
+            super::emit_notice(agent.settings.fullscreen, format!("The model Typo starts with was not saved: {error}"));
+        }
     }
     Ok(true)
 }

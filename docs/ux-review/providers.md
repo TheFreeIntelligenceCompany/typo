@@ -93,7 +93,7 @@ Still open from this walk:
 
 - A keyless server picked from the connect list still opens a key field that needs a key; `Esc` leaves it.
 - A provider's own key screen (Groq and other known providers) drops a typed key on `Esc` without asking.
-- `/sign` and `/remove` suggest no command, and `/logout` removes one key at a time.
+- `/sign` finds `/logout`; `/remove` suggests no command, and `/logout` removes one key at a time.
 - `grock` finds nothing: `grok` has four letters, under the five the search forgives.
 - Renaming returns to the chat, while removing stays on the list.
 - The no-key error names `/login`, `/provider` and `/setup`.

@@ -549,7 +549,7 @@ impl ExtensionSelector {
         let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
         // A long title must not push the body or the choices off the screen.
         let mut title_cut = false;
-        if !title_fits {
+        if !title_fits && self.approval {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
             if message.is_empty() && self.request["preview"].is_null() || room > 4 {
@@ -565,8 +565,10 @@ impl ExtensionSelector {
         }
         let mut cut = false;
         self.page = 0;
-        if !self.approval && !message.is_empty() {
-            let rows = modal::text(&message, w, crate::canvas::muted);
+        if !self.approval && (!title_fits || !message.is_empty()) {
+            // A long question scrolls with its message: an extension may put the command in it.
+            let mut rows = if title_fits { Vec::new() } else { modal::text(&title, w, plain) };
+            rows.extend(modal::text(&message, w, crate::canvas::muted));
             let left = room.saturating_sub(modal.rows.len()).max(1);
             cut = rows.len() > left;
             if cut {
@@ -625,7 +627,7 @@ impl ExtensionSelector {
             modal.rows.extend(reason);
         }
         // What a cut title hid cannot be scrolled to, so Enter must not approve it.
-        self.cut = cut || title_cut && self.approval;
+        self.cut = cut || title_cut;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
         modal.rows.truncate(layout.rows.saturating_sub(1 + note.len()));
         modal.rows.extend(note);
@@ -3371,6 +3373,21 @@ mod approval_typing_tests {
         dialog.render().unwrap();
         assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
         assert_eq!(dialog.rows_at.len(), 3, "every choice is drawn");
+    }
+
+    #[test]
+    fn an_extensions_long_question_can_be_read_to_its_end() {
+        let (mut dialog, _keys) = selector(false);
+        dialog.approval = false;
+        dialog.request["title"] = format!("Dangerous command:\n{}Allow?", "rm -rf /x\n".repeat(60)).into();
+        dialog.request["message"] = "".into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.page > 0, "a cut question says so and scrolls");
+        assert_eq!(dialog.rows_at.len(), 3, "every choice is drawn");
+        for _ in 0..80 {
+            assert!(dialog.handle_key(Key::PageDown).unwrap().is_none());
+        }
+        assert_eq!(dialog.scroll + dialog.page, 62);
     }
 
     #[test]

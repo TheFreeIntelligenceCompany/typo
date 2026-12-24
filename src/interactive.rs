@@ -4852,10 +4852,6 @@ fn cycle_model(
     let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
     available.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
         && (m["provider"] == crate::freepi::PRIVATE_PROVIDER_ID) == private);
-    // Without a list of favourites, cycling does not lead into Claude Code.
-    if agent.scope.is_empty() && !agent.connection.as_ref().is_some_and(|c| c.provider == crate::claude_code::PROVIDER) {
-        available.retain(|m| m["provider"] != crate::claude_code::PROVIDER);
-    }
     let current = agent
         .connection
         .as_ref()
@@ -6059,6 +6055,7 @@ pub fn run(
                             );
                             #[cfg(any(unix, windows))]
                             drop(editor);
+                            agent.close_claude();
                             crate::hot_reload::exec_replace(
                                 &target_bin,
                                 &reexec_args,
@@ -6626,6 +6623,7 @@ pub fn run(
                     );
                     #[cfg(any(unix, windows))]
                     drop(editor);
+                    agent.close_claude();
                     crate::hot_reload::exec_replace(&target_bin, &reexec_args, &handoff_path)?;
                     return Ok(());
                 }

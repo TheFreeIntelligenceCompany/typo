@@ -87,6 +87,16 @@ fn running() -> MutexGuard<'static, Vec<u32>> {
     RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// List or unlist a long-running program that leads its own process group, so that a forced exit
+/// ends it too.
+pub(crate) fn listed(id: u32, on: bool) {
+    let mut pids = running();
+    pids.retain(|&listed| listed != id);
+    if on {
+        pids.push(id);
+    }
+}
+
 /// For a forced exit only: kill the process group of every command still being waited
 /// for, which would otherwise outlive this process. The list stays locked, so nothing
 /// else starts or is reaped before the exit.

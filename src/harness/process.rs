@@ -116,8 +116,10 @@ pub fn terminate_process_group(pid: u32, grace: Duration) {
     }
 }
 
-#[cfg(not(unix))]
-pub fn terminate_process_group(_pid: u32, _grace: Duration) {}
+#[cfg(windows)]
+pub fn terminate_process_group(pid: u32, _grace: Duration) {
+    crate::proc::kill_tree(pid);
+}
 
 /// Reap a child process, escalating to process-group termination if it lingers.
 pub fn reap_harness_child(child: &mut Child, pid: u32) {

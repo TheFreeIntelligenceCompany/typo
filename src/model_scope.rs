@@ -62,7 +62,9 @@ pub fn cycle<'a>(
     direction: Direction,
 ) -> Option<(&'a Value, Option<&'static str>)> {
     let choices: Vec<_> = if scope.is_empty() {
-        available.iter().map(|model| (model, None)).collect()
+        // Without a list of favourites, cycling does not lead into Claude Code.
+        let claude = current["provider"] == crate::claude_code::PROVIDER;
+        available.iter().filter(|m| claude || m["provider"] != crate::claude_code::PROVIDER).map(|model| (model, None)).collect()
     } else {
         let by_id: std::collections::HashMap<_, _> =
             available.iter().map(|m| (key(m), m)).collect();

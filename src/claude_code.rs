@@ -31,6 +31,7 @@ const SERVER: &str = "typo";
 const HANDOVER_BYTES: usize = 400_000;
 /// How long a stopped reply may take to end before the program is stopped instead.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+const ABORTED: &str = "Request aborted";
 /// The models `claude` reported the last time it ran.
 const CACHE: &str = "claude-code.json";
 /// Shown until Claude Code has run once and named its own models.
@@ -61,29 +62,34 @@ fn configured(agent_dir: &Path) -> Option<crate::harness::HarnessSpec> {
     crate::harness::HarnessRegistry::load(agent_dir, agent_dir, false).get("claude").filter(|spec| spec.enabled).cloned()
 }
 
-/// Whether `command` names a program, found the way a shell finds it. It is not run.
-fn on_path(command: &str, path: Option<&std::ffi::OsStr>) -> bool {
-    let runs = |file: &Path| {
+/// The program `command` names, found the way a shell finds it. It is not run.
+fn on_path(command: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let runs = |file: PathBuf| {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).then_some(file)
         }
         #[cfg(not(unix))]
-        ["", "exe", "cmd", "bat"].iter().any(|ext| if ext.is_empty() { file.is_file() } else { file.with_extension(ext).is_file() })
+        // npm puts a shell script without an extension next to `claude.cmd`; Windows cannot run it.
+        if file.extension().is_some() {
+            file.is_file().then_some(file)
+        } else {
+            ["exe", "cmd", "bat"].iter().map(|ext| file.with_extension(ext)).find(|file| file.is_file())
+        }
     };
     if command.is_empty() {
-        return false;
+        return None;
     }
     if Path::new(command).components().count() > 1 {
-        return runs(Path::new(command));
+        return runs(PathBuf::from(command));
     }
-    path.is_some_and(|path| std::env::split_paths(path).any(|dir| runs(&dir.join(command))))
+    std::env::split_paths(path?).find_map(|dir| runs(dir.join(command)))
 }
 
 pub(crate) fn installed() -> bool {
     crate::resources::agent_dir().ok().and_then(|dir| configured(&dir))
-        .is_some_and(|spec| on_path(&spec.command, std::env::var_os("PATH").as_deref()))
+        .is_some_and(|spec| on_path(&spec.command, std::env::var_os("PATH").as_deref()).is_some())
 }
 
 fn cache(agent_dir: &Path) -> Value {
@@ -93,7 +99,7 @@ fn cache(agent_dir: &Path) -> Value {
 /// Add Claude Code to the model list when it is installed. Reads files only.
 pub(crate) fn restore(agent_dir: &Path, config: &mut Value) {
     let path = std::env::var_os("PATH");
-    if !configured(agent_dir).is_some_and(|spec| on_path(&spec.command, path.as_deref())) {
+    if !configured(agent_dir).is_some_and(|spec| on_path(&spec.command, path.as_deref()).is_some()) {
         return;
     }
     if !config["providers"].is_object() {
@@ -338,7 +344,9 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
         let fits = size <= left;
         left = left.saturating_sub(size);
         fits
-    }).count();
+    })
+    // ponytail: the newest message always goes, whatever its size; cut it if Claude ever refuses one.
+    .count().max(1);
     let mut text = "Typo, the program you run in, passes on the part of this session that you do not have yet: what the user said, and what the assistant answered and did, perhaps as another model. It really happened. Go on from it.\n\n<conversation>\n".to_owned();
     if kept < earlier.len() {
         text.push_str("[The beginning is left out because of its length.]\n\n");
@@ -411,15 +419,25 @@ pub(crate) struct Host {
     cwd: PathBuf,
     claude: Option<Claude>,
     pub(crate) known: Option<Known>,
-    /// The user was told that Claude Code uses an API key.
-    key_told: bool,
+    /// Claude Code keeps the conversation too, so that it can be continued after a restart.
+    saved: bool,
+    /// How many edits of earlier messages the session had at the last request.
+    edits: usize,
 }
 
 pub(crate) type Shared = Arc<Mutex<Host>>;
 
 impl Host {
-    pub(crate) fn new(cwd: PathBuf) -> Self {
-        Self { cwd, claude: None, known: None, key_told: false }
+    pub(crate) fn new(cwd: PathBuf, saved: bool, edits: usize) -> Self {
+        Self { cwd, claude: None, known: None, saved, edits }
+    }
+
+    /// After an edit of an earlier message, Claude is given the conversation again.
+    pub(crate) fn edited(&mut self, edits: usize) {
+        if std::mem::replace(&mut self.edits, edits) != edits {
+            self.known = None;
+            self.claude = None;
+        }
     }
 
     /// End the program. The conversation can be continued later.
@@ -428,10 +446,10 @@ impl Host {
     }
 
     /// Get Claude what it does not have yet, on the process that fits or on a new one.
-    fn ask(&mut self, conn: &Connection, request: &Value, messages: &[Value], saved: bool, sink: &Events) -> Result<(), Error> {
+    fn ask(&mut self, conn: &Connection, request: &Value, messages: &[Value], sink: &Events) -> Result<(), Error> {
         let prompt = request["system"].members().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n");
         let tools = mcp_tools(&request["tools"]);
-        let args = arguments(conn, saved);
+        let args = arguments(conn, self.saved);
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -474,21 +492,28 @@ pub(crate) fn complete(
     stream: &mut crate::stream::Stream,
     sink: &Events,
 ) -> Result<(Value, String), Error> {
-    let saved = host.is_some();
     let host = match host {
         Some(host) => host,
-        None => Arc::new(Mutex::new(Host::new(std::env::current_dir()?))),
+        None => Arc::new(Mutex::new(Host::new(std::env::current_dir()?, false, 0))),
     };
     let mut host = host.lock().unwrap_or_else(|e| e.into_inner());
     let messages = plain_messages(request);
     loop {
-        host.ask(conn, request, &messages, saved, sink)?;
+        host.ask(conn, request, &messages, sink)?;
         let resumed = host.known.is_some();
         match follow(&mut host, conn, &messages, start, stream, sink) {
             // Claude Code has deleted this conversation. Typo still has it.
             Err(error) if resumed && error.to_string().contains("No conversation found") => {
                 host.known = None;
                 host.claude = None;
+            }
+            Err(error) => {
+                // Unread output of a reply that failed must not become the next one. A stopped
+                // reply has been read to its end.
+                if error.to_string() != ABORTED {
+                    host.claude = None;
+                }
+                return Err(error);
             }
             done => return done,
         }
@@ -524,7 +549,7 @@ fn follow(
                 }
                 Some(since) if since.elapsed() > STOP_GRACE => {
                     host.claude = None;
-                    return Err("Request aborted".into());
+                    return Err(ABORTED.into());
                 }
                 Some(_) => {}
             }
@@ -536,7 +561,7 @@ fn follow(
                 let last = claude.last_words();
                 host.claude = None;
                 if stopping.is_some() {
-                    return Err("Request aborted".into());
+                    return Err(ABORTED.into());
                 }
                 if last.contains("No conversation found") {
                     return Err(last.into());
@@ -578,7 +603,7 @@ fn follow(
             Some("result") => {
                 if stopping.is_some() {
                     reached(host, None);
-                    return Err("Request aborted".into());
+                    return Err(ABORTED.into());
                 }
                 if line["is_error"] == true {
                     let said = line["result"].as_str()
@@ -598,12 +623,9 @@ fn follow(
             Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
-                if let Some(source) = line["apiKeySource"].as_str().filter(|source| *source != "none")
-                    && !std::mem::replace(&mut host.key_told, true)
-                {
+                if let Some(source) = line["apiKeySource"].as_str().filter(|source| *source != "none") {
                     let source = crate::interactive::strip_ansi_and_controls(source, false);
-                    let said = format!("Claude Code is using an API key ({source}), not your subscription. `claude auth status` shows where it comes from.");
-                    if sink.mode() == "tui" { sink.notice(&said)? } else { eprintln!("{said}") }
+                    return Err(format!("Claude Code is set to use an API key ({source}), not a Claude subscription, so Typo stopped it. Run `claude auth login` and sign in with your subscription. To use an API key, connect it with /login anthropic.").into());
                 }
             }
             _ => claude.serve(&line)?,
@@ -644,7 +666,8 @@ struct Claude {
 impl Claude {
     fn start(cwd: &Path, args: Vec<String>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
-        let mut command = Command::new(&spec.command);
+        let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
+        let mut command = Command::new(program);
         command.current_dir(cwd).args(&spec.args).args(&args)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(id) = resume {
@@ -660,6 +683,7 @@ impl Claude {
             std::io::ErrorKind::NotFound => NOT_INSTALLED.to_owned(),
             _ => format!("Claude Code (`{}`) could not start: {error}", spec.command),
         })?;
+        crate::proc::listed(child.id(), true);
         let stdout = child.stdout.take().ok_or("Missing Claude Code output")?;
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -827,6 +851,7 @@ impl Drop for Claude {
     fn drop(&mut self) {
         // Closing its input is how Claude Code is told to finish; what stays after that is stopped.
         self.stdin = None;
+        crate::proc::listed(self.pid, false);
         process::finish_harness_child(&mut self.child, self.pid, self.stderr_thread.take());
     }
 }
@@ -858,13 +883,13 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             // A file that cannot run is not an installed program.
-            assert!(!on_path("claude", Some(dir.as_os_str())));
+            assert!(on_path("claude", Some(dir.as_os_str())).is_none());
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert!(on_path("claude", Some(dir.as_os_str())));
-        assert!(on_path(file.to_str().unwrap(), None));
-        assert!(!on_path("claude-missing", Some(dir.as_os_str())));
-        assert!(!on_path("claude", None) && !on_path("", Some(dir.as_os_str())));
+        assert!(on_path("claude", Some(dir.as_os_str())).is_some());
+        assert!(on_path(file.to_str().unwrap(), None).is_some());
+        assert!(on_path("claude-missing", Some(dir.as_os_str())).is_none());
+        assert!(on_path("claude", None).is_none() && on_path("", Some(dir.as_os_str())).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -892,6 +917,11 @@ mod tests {
         assert!(cli(None, "opus").is_err());
         assert_eq!(cli(None, "claude-code/opus").unwrap(), PROVIDER);
         assert_eq!(cli(Some(PROVIDER), "opus").unwrap(), PROVIDER);
+
+        // Cycling without a list of favourites passes it by, unless it is in use.
+        let models = [models[1].clone(), models[0].clone(), object! {provider:"openai",id:"gpt-y"}];
+        let next = |current: &Value| crate::model_scope::cycle(&models, &[], current, crate::model_scope::Direction::Forward).unwrap().0["id"].to_string();
+        assert_eq!((next(&models[0]), next(&models[1])), ("gpt-y".into(), "gpt-y".into()));
     }
 
     #[test]
@@ -996,6 +1026,8 @@ mod tests {
         let long = [said("user", &"x".repeat(HANDOVER_BYTES)), said("assistant", "kept"), said("user", "now")];
         let text = handed_over(&long)[0]["text"].to_string();
         assert!(text.contains("left out") && text.contains("Assistant: kept") && !text.contains("xxx"));
+        // The newest one always goes.
+        assert!(handed_over(&[said("assistant", &"x".repeat(HANDOVER_BYTES + 1)), said("user", "now")])[0]["text"].to_string().contains("xxx"));
     }
 
     #[test]

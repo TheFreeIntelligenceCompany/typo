@@ -3275,6 +3275,11 @@ impl SubagentManager {
             )
             .into());
         }
+        if crate::claude_code::is(&child_provider) && !crate::claude_code::is(&inherited_provider.provider) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err("Only the user can choose Claude Code models, with /model; subagents then use them too. To give this task to Claude Code itself, set `harness` to \"claude\".".into());
+        }
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)

@@ -1262,7 +1262,7 @@ impl Agent {
         } else if let Some(m) = initial {
             Some((m.model["provider"].to_string(), m.model["id"].to_string()))
         } else if let Some(name) = &removed_default {
-            let next = if crate::catalog::available(&resources.providers())?.is_empty() {
+            let next = if crate::catalog::available(&resources.providers())?.iter().all(|m| m["provider"] == crate::claude_code::PROVIDER) {
                 "Add a provider with /provider."
             } else {
                 "Choose a model with /model."
@@ -1292,7 +1292,9 @@ impl Agent {
                 // History without a provider must not be silently shared with FreePi.
                 crate::catalog::automatic_model(
                     models,
-                    resources.setting("defaultProvider").as_str(),
+                    // A project's settings do not choose Claude Code for the user.
+                    resources.setting("defaultProvider").as_str()
+                        .filter(|p| !crate::claude_code::is(p) || resources.user_settings["defaultProvider"] == *p),
                     resources.setting("defaultModel").as_str(),
                     if existing { Some(false) } else { startup_preference },
                 )
@@ -2226,9 +2228,10 @@ impl Agent {
     /// counts the providers it names.
     fn count_footer_providers(&self) -> Result<usize, Error> {
         let providers: std::collections::HashSet<String> = if self.scope.is_empty() {
+            // An installed Claude Code is not a provider the user connected.
             crate::catalog::available(&self.prompt_resources.providers)?
                 .iter()
-                .filter_map(|m| m["provider"].as_str().map(str::to_owned))
+                .filter_map(|m| m["provider"].as_str().filter(|p| !crate::claude_code::is(p)).map(str::to_owned))
                 .collect()
         } else {
             self.scope
@@ -3262,14 +3265,19 @@ impl Agent {
 
     /// The session's Claude Code, going on where this conversation left it.
     fn claude_host(&mut self) -> crate::claude_code::Shared {
+        let edits = |entries: &[Value]| entries.iter().filter(|entry| entry["type"] == "context_edit").count();
+        let edited = self.session.as_ref().map_or(0, |session| edits(&session.transcript));
         if let Some(host) = &self.claude {
+            host.lock().unwrap_or_else(|e| e.into_inner()).edited(edited);
             return host.clone();
         }
-        let mut host = crate::claude_code::Host::new(self.settings.shell.cwd.clone());
+        let saved = self.session.as_ref().is_some_and(|session| session.is_saved());
+        let mut host = crate::claude_code::Host::new(self.settings.shell.cwd.clone(), saved, edited);
         // Only the newest entry says how far Claude is. A copied session starts its own.
         host.known = self.session.as_ref().and_then(|session| {
-            let entry = session.transcript.iter().rev().find(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY)?;
-            (entry["data"]["typoSession"] == session.header["id"])
+            let at = session.transcript.iter().rposition(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY)?;
+            let entry = &session.transcript[at];
+            (entry["data"]["typoSession"] == session.header["id"] && edits(&session.transcript[at..]) == 0)
                 .then(|| crate::claude_code::Known::from_json(&entry["data"]))?
         });
         let host = std::sync::Arc::new(std::sync::Mutex::new(host));

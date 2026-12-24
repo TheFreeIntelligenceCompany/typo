@@ -173,7 +173,6 @@ with tempfile.TemporaryDirectory() as temp:
         # A checkpoint's time is in whole seconds.
         time.sleep(1.5)
         run("second request", "Could not reach")
-        (work / "one.txt").write_text("two\n")
         run("/undo list", "File checkpoints", "#1", 'before "second request"')
         assert 'before "first request"' not in plain(), plain()[-3000:]
         work.rename(root / "moved")

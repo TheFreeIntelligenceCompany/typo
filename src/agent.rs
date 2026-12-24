@@ -10977,6 +10977,8 @@ impl Agent {
                 (res, response_started.elapsed().as_millis() as u64)
             };
             let (response, response_duration_ms) = response;
+            // Before a tool runs, and before the user sees that the reply ended and edits a file.
+            crate::freepi::checkpoints::settle();
             crate::freepi::refresh_account(true, self.args.offline);
             if sink.print_run.rejected() {
                 // Print mode disposes the run when its awaited prompt rejects;
@@ -11460,9 +11462,6 @@ impl Agent {
                         function["arguments"] = args.dump().into();
                     }
                 }
-            }
-            if !reply["tool_calls"].is_empty() {
-                crate::freepi::checkpoints::settle();
             }
             let parallel = self.parallel_tool_batch(&reply["tool_calls"], &stop, sink, false)?;
             for (index, call) in reply["tool_calls"]

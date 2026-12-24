@@ -579,12 +579,12 @@ impl McpServerState {
             },
             object! {
                 name: "typo_todo",
-                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), optionally scoped to a live `session_id`.",
+                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), or the checklist of the conversation `session_id`, which its agent reads with its `todo` tool.",
                 inputSchema: {
                     "type": "object",
                     properties: {
                         action: { "type": "string", "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"] },
-                        session_id: { "type": "string", description: "Optional live Typo session ID." },
+                        session_id: { "type": "string", description: "Optional: the `sessionId` of a conversation, to use its checklist." },
                         items: { "type": "array", items: { "type": "object" } },
                         id: { "type": ["string", "integer"] },
                         text: { "type": "string", description: "Alias for title." },
@@ -878,6 +878,7 @@ impl McpServerState {
         requested_sid: Option<&str>,
     ) -> Result<(String, Agent), Error> {
         let mut args = self.cfg.base_args.clone();
+        args.todo_tool = true;
         if let Some(sid) = requested_sid {
             args.session = Some(sid.to_owned());
         }
@@ -929,9 +930,17 @@ impl McpServerState {
             Err(e) => return tool_err(&e.to_string()),
         };
         if let Some(sid) = sid {
-            let Some(agent) = self.sessions.get_mut(sid) else {
-                return tool_err(&format!("No open session has the id `{sid}`"));
-            };
+            // A saved conversation that is not open yet, as `typo_prompt` would open it.
+            if !self.sessions.contains_key(sid) {
+                if let Err(e) = Session::check_id(sid) {
+                    return tool_err(&e.to_string());
+                }
+                match self.open_or_create_agent(Some(sid)) {
+                    Ok((_, agent)) => self.sessions.insert(sid.to_owned(), agent),
+                    Err(e) => return tool_err(&e.to_string()),
+                };
+            }
+            let agent = self.sessions.get_mut(sid).unwrap();
             let outcome = {
                 let mut list = agent.todos.lock().unwrap();
                 list.execute(args).map(|(s, m)| (s, m, list.to_json()))
@@ -1290,6 +1299,32 @@ mod tests {
             state.tool_typo_prompt(&call, &Value::Null, &out);
             assert_eq!(state.sessions[&sid].permissions.mode, expected);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typo_todo_with_a_session_id_is_the_list_that_session_reads() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-todo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: None,
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let empty = state.tool_typo_todo(&object! { action: "list" }).dump();
+        assert!(empty.contains("No todos yet") && !empty.contains("/todo"), "{empty}");
+        let (sid, agent) = state.open_or_create_agent(None).unwrap();
+        assert!(
+            agent.active_parent_tool_names().iter().any(|n| n == "todo"),
+            "the session's agent has no todo tool"
+        );
+        state.sessions.insert(sid, agent);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

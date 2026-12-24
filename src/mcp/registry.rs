@@ -212,6 +212,8 @@ pub struct Registry {
     awaiting_sign_in: Vec<PendingSignIn>,
     status_entries: Vec<ServerStatus>,
     status_errors: Vec<String>,
+    /// Attached servers whose connection has not been reported on yet.
+    inline: Vec<String>,
     cwd: std::path::PathBuf,
     providers: crate::catalog::ProviderRegistrations,
     selection: Selection,
@@ -1693,16 +1695,36 @@ impl Registry {
 
     /// Dynamically attach inline MCP servers supplied by an inbound ACP
     /// `session/new` or `session/load` request (`mcpServers: [...]`).
-    pub(crate) fn attach_inline_servers(&mut self, mcp_servers: &Value, definitions: &mut Value) {
+    /// Connecting happens in the background. Returns why any server was refused.
+    pub(crate) fn attach_inline_servers(
+        &mut self,
+        mcp_servers: &Value,
+        definitions: &mut Value,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
         if !mcp_servers.is_array() || mcp_servers.is_empty() {
-            return;
+            return problems;
         }
         let base_order = self.status_entries.len();
-        let mut added = Vec::new();
+        let mut added: Vec<(usize, list::Server)> = Vec::new();
+        let key = |name: &str| name.replace('-', "_");
         for (idx, item) in mcp_servers.members().enumerate() {
             let Some(name) = item["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                problems.push(format!("server number {} has no name", idx + 1));
                 continue;
             };
+            // Tool names come from the server name, so a second one would take over the first.
+            if let Some(other) = self
+                .status_entries
+                .iter()
+                .filter(|entry| !entry.disabled)
+                .map(|entry| &entry.server.name)
+                .chain(added.iter().map(|(_, server)| &server.name))
+                .find(|other| key(other) == key(name))
+            {
+                problems.push(format!("server \"{name}\" conflicts with \"{other}\""));
+                continue;
+            }
             let mut config = Value::new_object();
             config["exposure"] = "direct".into();
             if let Some(cmd) = item["command"].as_str().filter(|s| !s.trim().is_empty()) {
@@ -1739,28 +1761,53 @@ impl Registry {
                     config["headers"] = item["headers"].clone();
                 }
             } else {
+                problems.push(format!("server \"{name}\" needs a command or a url"));
                 continue;
             }
             let entry = object! { name: name, config: config };
             match list::Server::registered(&entry) {
-                Ok(server) => added.push((base_order + idx, server)),
-                Err(e) => eprintln!("Warning: ACP inline MCP server `{name}` skipped: {e}"),
+                Ok(server) => {
+                    // It takes the place of a switched-off server of the same name.
+                    self.status_entries
+                        .retain(|old| !old.disabled || key(&old.server.name) != key(name));
+                    added.push((base_order + idx, server));
+                }
+                Err(e) => problems.push(e.to_string()),
             }
         }
         if added.is_empty() {
-            return;
+            return problems;
         }
+        self.inline
+            .extend(added.iter().map(|(_, server)| server.name.clone()));
         let mut errors = Vec::new();
         self.connect_servers(added, definitions, &mut errors, true);
-        for e in errors {
-            eprintln!("Warning: ACP inline MCP server error: {e}");
-        }
-        let cancel = Cancellation::with_timeout(Duration::from_secs(5));
-        if let Some(updated) = self.wait_for_all(definitions, &cancel) {
-            *definitions = updated;
-        }
+        problems.append(&mut errors);
         self.register_resources(definitions);
         self.section_changed = true;
+        problems
+    }
+
+    /// The attached servers that have failed by now, each reported once.
+    pub(crate) fn take_inline_failures(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        self.inline.retain(|name| {
+            if self.pending.iter().any(|entry| &entry.server.name == name) {
+                return true;
+            }
+            let failure = self
+                .status_entries
+                .iter()
+                .find(|entry| &entry.server.name == name)
+                .and_then(|entry| entry.failure.as_ref());
+            match failure {
+                Some(ConnectionFailure::Failed(e)) => failed.push(format!("{name}: {e}")),
+                Some(ConnectionFailure::NeedsAuth) => failed.push(format!("{name}: it requires sign-in")),
+                None => {}
+            }
+            false
+        });
+        failed
     }
 
     fn activate_discovery<'a>(

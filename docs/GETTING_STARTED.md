@@ -146,6 +146,8 @@ typo -p --no-session "Count the Rust files in src/"
 git diff | typo -p --no-session @Cargo.toml "Review this diff"
 ```
 
+`@file` takes text files and PNG, JPEG, GIF, WebP or BMP images. Any other binary file is refused, and a damaged image is reported instead of attached.
+
 ### JSON Event Mode (`--mode json`)
 
 Streams newline-delimited JSON events (`session`, `agent_start`, `turn_start`, `message_start`, `message_update`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `turn_end`, `agent_end`, `agent_settled`):

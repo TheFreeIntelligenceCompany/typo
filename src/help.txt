@@ -22,7 +22,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo config [-l] [--approve|--no-approve]
 
 Start an interactive conversation by running typo in a terminal. Each message
-argument starts a turn. Piped stdin and @file attachments go into the first turn.
+argument starts a turn. Piped stdin and @file attachments (text or images) go into the first turn.
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
 

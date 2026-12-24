@@ -107,6 +107,8 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     let active_turns: Arc<Mutex<HashMap<String, Cancellation>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
+    // Whether the client shows ACP session notices; it says so in `initialize`.
+    let mut notices = false;
 
     // Stdin is read on its own thread, so that a signal can end the loop below.
     let (queue, requests) = mpsc::channel::<Option<io::Result<String>>>();
@@ -188,6 +190,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     })
                     .unwrap_or(ACP_PROTOCOL_VERSION);
                 let negotiated = requested_ver.min(ACP_PROTOCOL_VERSION).max(1);
+                notices = params["clientCapabilities"]["session"]["notices"].is_object();
                 let res = object! {
                     protocolVersion: negotiated,
                     agentInfo: {
@@ -231,11 +234,13 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     &pending_client_replies,
                     &next_server_req_id,
                 ) {
-                    Ok((sid, session_entry, response_payload)) => {
-                        sessions.insert(sid, session_entry);
+                    Ok((sid, session_entry, response_payload, problems)) => {
+                        sessions.insert(sid.clone(), session_entry);
                         if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
                         }
+                        // After the response: the client learns the session id from it.
+                        report_mcp_problems(&out, &sid, notices, &problems);
                     }
                     Err(e) => {
                         if !is_notification {
@@ -280,15 +285,16 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                     &pending_client_replies,
                     &next_server_req_id,
                 ) {
-                    Ok((loaded_sid, session_entry, response_payload)) => {
+                    Ok((loaded_sid, session_entry, response_payload, problems)) => {
                         // Replay persisted conversation messages as ACP session/update notifications
                         for update in history_updates(&session_entry.agent.lock().unwrap()) {
                             emit_session_update(&out, &loaded_sid, update);
                         }
-                        sessions.insert(loaded_sid, session_entry);
+                        sessions.insert(loaded_sid.clone(), session_entry);
                         if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
                         }
+                        report_mcp_problems(&out, &loaded_sid, notices, &problems);
                     }
                     Err(e) => {
                         if !is_notification {
@@ -512,6 +518,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
                             images,
                             cancel.clone(),
                             &out_w,
+                            notices,
                         );
                         turns_w.lock().unwrap().remove(&sid_w);
                         if !req_id.is_null() {
@@ -652,7 +659,7 @@ fn create_session(
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     pending_replies: &Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
     next_req_id: &Arc<AtomicU64>,
-) -> Result<(String, AcpSession, Value), Error> {
+) -> Result<(String, AcpSession, Value, Vec<String>), Error> {
     let cwd = if let Some(raw) = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(raw);
         if !p.is_dir() {
@@ -697,9 +704,8 @@ fn create_session(
     agent
         .permissions
         .default_unconfigured_mode(PermissionMode::Ask);
-    if params["mcpServers"].is_array() && !params["mcpServers"].is_empty() {
-        agent.attach_inline_mcp_servers(&params["mcpServers"]);
-    }
+    // Connecting goes on in the background; the first prompt waits for it.
+    let problems = agent.attach_inline_mcp_servers(&params["mcpServers"]);
 
     let session_id = agent
         .session
@@ -724,7 +730,25 @@ fn create_session(
         agent: Arc::new(Mutex::new(agent)),
         history: Vec::new(),
     };
-    Ok((session_id, entry, payload))
+    Ok((session_id, entry, payload, problems))
+}
+
+/// Tells the editor about MCP servers it asked for and did not get: as session
+/// notices where the client shows them, else as a message.
+fn report_mcp_problems(
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    session_id: &str,
+    notices: bool,
+    problems: &[String],
+) {
+    for problem in problems {
+        let update = if notices {
+            object! { sessionUpdate: "notice", severity: "warning", title: "MCP server not connected", description: problem.as_str() }
+        } else {
+            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("MCP server not connected: {problem}\n") } }
+        };
+        emit_session_update(out, session_id, update);
+    }
 }
 
 fn make_acp_permission_prompter(
@@ -829,6 +853,7 @@ fn run_prompt_turn(
     images: Vec<Value>,
     cancel: Cancellation,
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    notices: bool,
 ) -> Result<&'static str, Error> {
     let mut agent = agent_arc.lock().unwrap();
     let sid_cb = session_id.to_owned();
@@ -842,6 +867,7 @@ fn run_prompt_turn(
     sink.from_client = true;
 
     let res = agent.prompt(prompt_text, images, &mut sink);
+    report_mcp_problems(out, session_id, notices, &agent.take_inline_mcp_failures());
     if cancel.aborted() {
         return Ok("cancelled");
     }
@@ -1000,6 +1026,12 @@ fn history_updates(agent: &Agent) -> Vec<Value> {
                 if !text.is_empty() {
                     updates.push(chunk("user_message_chunk", &text));
                 }
+                updates.extend(msg["content"].members().filter(|b| b["type"] == "image").map(|b| {
+                    object! {
+                        sessionUpdate: "user_message_chunk",
+                        content: { "type": "image", data: b["data"].clone(), mimeType: b["mimeType"].clone() },
+                    }
+                }));
             }
             Some("assistant") => {
                 for block in msg["content"].members() {
@@ -1250,17 +1282,21 @@ pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
                     block["data"].as_str().filter(|s| !s.is_empty()),
                     block["mimeType"].as_str().filter(|s| !s.is_empty()),
                 ) {
-                    images.push(object! {
-                        "type": "image",
-                        data: data,
-                        mimeType: mime,
-                    });
+                    images.push(prompt_image(mime, data));
                 }
             }
             Some("resource") => {
                 let res = &block["resource"];
                 let uri = res["uri"].as_str().unwrap_or("");
-                if let Some(text) = res["text"].as_str() {
+                if let Some(blob) = res["blob"].as_str() {
+                    let mime = res["mimeType"].as_str().unwrap_or("application/octet-stream");
+                    if mime.starts_with("image/") {
+                        images.push(prompt_image(mime, blob));
+                    } else {
+                        // The model cannot read the bytes, but it can open the file.
+                        parts.push(format!("<resource uri=\"{uri}\" mimeType=\"{mime}\" />"));
+                    }
+                } else if let Some(text) = res["text"].as_str() {
                     if uri.is_empty() {
                         parts.push(text.to_owned());
                     } else {
@@ -1288,6 +1324,11 @@ pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
         }
     }
     (parts.join("\n"), images)
+}
+
+/// The shape the agent takes images in (see `input::prompt_parts`).
+fn prompt_image(mime: &str, data: &str) -> Value {
+    object! {"type": "image_url", image_url: { url: format!("data:{mime};base64,{data}") }}
 }
 
 pub(crate) fn acp_tool_kind(tool_name: &str) -> &'static str {
@@ -1409,7 +1450,22 @@ mod tests {
         assert!(text.contains("fn main() {}"));
         assert!(text.contains("Spec"));
         assert_eq!(images.len(), 1);
-        assert_eq!(images[0]["mimeType"], "image/png");
+    }
+
+    #[test]
+    fn prompt_images_are_in_the_shape_the_agent_accepts() {
+        let prompt = array![
+            object! { "type": "image", data: "AAAA", mimeType: "image/png" },
+            object! { "type": "resource", resource: { uri: "file:///a.jpg", mimeType: "image/jpeg", blob: "BBBB" } },
+            object! { "type": "resource", resource: { uri: "file:///a.pdf", mimeType: "application/pdf", blob: "CCCC" } }
+        ];
+        let (text, images) = extract_prompt_blocks(&prompt);
+        let content = crate::session_message::blocks(&Value::Array(images)).unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["data"], "AAAA");
+        assert_eq!(content[1]["mimeType"], "image/jpeg");
+        assert!(text.contains("file:///a.pdf") && !text.contains("CCCC"), "{text}");
     }
 
     #[test]

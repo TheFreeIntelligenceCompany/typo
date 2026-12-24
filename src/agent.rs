@@ -1625,6 +1625,19 @@ impl Agent {
             }
         }
         subagent_cfg.apply_child_tools(args, definitions)?;
+        // A list `typo_todo` can write for this session needs the tool that reads it.
+        // `--tools` sessions get it from the allowlist branch below.
+        if args.todo_tool
+            && !args.tool_allowlist
+            && !args.no_tools
+            && !args.exclude_tools.iter().any(|x| x == "todo")
+        {
+            for def in crate::tasks_loop::tool_definitions() {
+                if def["function"]["name"] == "todo" {
+                    definitions.push(def)?;
+                }
+            }
+        }
         let include_harness = (subagent_cfg.enabled || args.hot_reload_policy.is_some())
             && subagent_cfg.depth == 0
             && !subagent_cfg.read_only
@@ -1759,9 +1772,15 @@ impl Agent {
         self.permission_prompter = prompter;
     }
 
-    pub(crate) fn attach_inline_mcp_servers(&mut self, mcp_servers: &Value) {
+    /// Returns why any of the servers was refused.
+    pub(crate) fn attach_inline_mcp_servers(&mut self, mcp_servers: &Value) -> Vec<String> {
         self.mcp
-            .attach_inline_servers(mcp_servers, &mut self.definitions);
+            .attach_inline_servers(mcp_servers, &mut self.definitions)
+    }
+
+    /// Attached servers that have since failed to connect, each reported once.
+    pub(crate) fn take_inline_mcp_failures(&mut self) -> Vec<String> {
+        self.mcp.take_inline_failures()
     }
 
     pub(crate) fn shutdown_mcp(&mut self) {
@@ -2067,7 +2086,7 @@ impl Agent {
         }
     }
 
-    fn active_parent_tool_names(&self) -> Vec<String> {
+    pub(crate) fn active_parent_tool_names(&self) -> Vec<String> {
         // Only the bundled coordinator delegates the full session tool set
         // while its own prompt is limited to orchestration.
         let allowed = self.active_agent.as_ref()

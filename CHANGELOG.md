@@ -6,6 +6,14 @@
 - **An agent cannot leave a project's permission settings behind by working in another folder,** also when `.pi/settings.json` sets the mode. A `scheduled_job` made in a session cannot either, and `cwd: "sub/.."` keeps the project's rules.
 - **A stopped or cut-off request is still marked as such after `!cmd`, `/undo` or other entries.**
 - **After a resume, the model is told which agents stopped when Typo closed,** with your next message.
+- **Images sent over ACP (`session/prompt`) reach the model,** also as embedded resources, and `session/load` shows them again. Before, every prompt with an image failed.
+- **Two MCP servers whose names differ only by `-` and `_` can no longer take each other's place.** `typo acp` refuses the second, and `typo mcp add` refuses the name.
+- **`typo acp` tells the editor about an inline MCP server it refused or could not connect,** and a slow one no longer holds up `session/new`.
+- **A time limit for a classifier (`--timeout-ms`, `timeout_ms`) applies to hosted classifiers too,** and `retry.provider.timeoutMs` applies to every chat API.
+- **Code Mode without Node.js says to install it or use `--exposure direct`,** and `typo mcp list` says so beside a codemode server.
+- **`typo mcp add <name> http://...` saves the address as the server's URL,** without `--url`.
+- **`typo_todo` with a `session_id` writes the list that conversation reads:** its agent now has the `todo` tool, and a saved conversation is opened as needed.
+- **A damaged image given as `@file` is reported as unreadable,** also on stderr. A binary file that is not a supported image is refused instead of being pasted as text.
 - **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
 - **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
 - **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.

@@ -144,7 +144,7 @@ printf 'data: {"choices":[{"delta":{"content":"%s"},"finish_reason":"stop"}]}\n\
     let first = &history[1]["content"];
     let cwd = fs::canonicalize(&dir).unwrap();
     let expected = format!(
-        "input<file name=\"{}/notes\">\nnotes\n</file>\n<file name=\"{}/Screenshot 10.30\u{202f}PM.gif\"></file>\n<file name=\"{}/wide.png\"></file>\n<file name=\"{}/oversized\"></file>\n<file name=\"{}/portrait.jpg\"></file>\nExplain\n\n[Image: original 2x1, displayed at 1x1. Multiply coordinates by 2.00 to map to original image.]\n[Image omitted: could not be resized below the inline image size limit.]\n[Image: original 1x2, displayed at 1x1. Multiply coordinates by 1.00 to map to original image.]",
+        "input<file name=\"{}/notes\">\nnotes\n</file>\n<file name=\"{}/Screenshot 10.30\u{202f}PM.gif\"></file>\n<file name=\"{}/wide.png\"></file>\n<file name=\"{}/oversized\">[Image omitted: the image could not be read; the file may be damaged or incomplete.]</file>\n<file name=\"{}/portrait.jpg\"></file>\nExplain\n\n[Image: original 2x1, displayed at 1x1. Multiply coordinates by 2.00 to map to original image.]\n[Image: original 1x2, displayed at 1x1. Multiply coordinates by 1.00 to map to original image.]",
         cwd.display(),
         cwd.display(),
         cwd.display(),

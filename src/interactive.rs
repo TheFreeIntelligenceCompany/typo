@@ -2514,7 +2514,12 @@ fn command(
                 }
                 emit_notice(fullscreen, printable(&summary));
             } else {
-                let summary = agent.todos.lock().unwrap().format_summary();
+                let list = agent.todos.lock().unwrap();
+                let mut summary = list.format_summary();
+                if list.items.is_empty() {
+                    summary.push_str(" Add one with /todo add <title>.");
+                }
+                drop(list);
                 emit_notice(fullscreen, summary);
             }
         }

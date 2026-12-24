@@ -386,7 +386,11 @@ pub fn execute(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Could not start Node.js for Code Mode: {e}"))?;
+        .map_err(|e| match e.kind() {
+            // Said to the model, which would otherwise try the same script again.
+            io::ErrorKind::NotFound => "Code Mode cannot run: there is no `node` on PATH. Do not call codemode again in this session, it will fail the same way. Tell the user: Install Node.js, or give the MCP server `--exposure direct` (typo mcp add), then start Typo again.".to_owned(),
+            _ => format!("Could not start Node.js for Code Mode: {e}"),
+        })?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let child = Mutex::new(child);
@@ -800,6 +804,28 @@ mod tests {
                 .is_ok_and(|stat| !stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')))
         };
         wait("the node worker survived its parent", Box::new(|| !workers.iter().any(alive)));
+    }
+
+    /// Runs itself again with no `node` on `PATH`.
+    #[test]
+    fn a_missing_node_says_what_to_do() {
+        if std::env::var_os("TYPO_TEST_NO_NODE").is_some() {
+            let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default() };
+            let error = execute(object! {code:"return 1"}, bindings, "call", &Cancellation::default(), |_| Ok(()), |_, _, _, _, _, _| Ok(()))
+                .unwrap_err()
+                .to_string();
+            for expected in ["Install Node.js", "--exposure direct", "Do not call codemode again"] {
+                assert!(error.contains(expected), "{error}");
+            }
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codemode::tests::a_missing_node_says_what_to_do"])
+            .env("TYPO_TEST_NO_NODE", "1")
+            .env("PATH", "")
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     #[test]

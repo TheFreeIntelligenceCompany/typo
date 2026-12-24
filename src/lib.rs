@@ -947,6 +947,8 @@ pub struct Args {
     pub agent: Option<String>,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// Declare the `todo` tool although no terminal is attached (`typo mcp serve`).
+    pub(crate) todo_tool: bool,
     /// `--spend-limit`: overrides `sessionSpendLimit` for this run.
     pub spend_limit: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.

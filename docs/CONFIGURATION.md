@@ -239,7 +239,7 @@ Manage stdio or Streamable HTTP MCP servers via CLI or by editing `mcp.json`:
 # Add a stdio MCP server
 typo mcp add echo --exposure direct -- python3 examples/mcp_echo_server.py
 
-# Add a Streamable HTTP MCP server
+# Add a Streamable HTTP MCP server (--url may be left out before an http or https address)
 typo mcp add docs --url https://mcp.example.com/mcp --header "Authorization: Bearer \${DOCS_TOKEN}"
 
 # Inspect server health, tools, and resources
@@ -261,6 +261,8 @@ Exposure modes:
 - `deferred` — discovered dynamically via `tool_search`
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
+
+Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
 
 ### Saved Code Mode tools
 

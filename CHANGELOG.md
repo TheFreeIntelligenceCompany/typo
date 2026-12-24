@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The trust question leaves out skills when `--no-skills` switches them off.
+- After a resume the model is told which background commands closing Typo stopped.
+- The "How should Typo work?" question says what Esc does in one place.
 - A cost under $0.001 shows as `<$0.001`; `/cost` and `/usage` start with the cost, also when it is nothing.
 - "Allow all file changes until you exit" covers both writing and editing files.
 - Agent counts keep finished, stopped and failed apart, in the panel and in the closing message.

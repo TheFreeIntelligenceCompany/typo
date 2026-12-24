@@ -326,7 +326,7 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     const FREE: &str = "Run freely";
     let choice = crate::session_picker::select_dialog_with_message(
         "How should Typo work?",
-        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nEsc: ask first for now, and show this again next start."),
+        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nUntil you choose, Typo asks first and shows this again next start."),
         &[ASK, FREE],
         None,
         false,

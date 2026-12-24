@@ -7661,6 +7661,18 @@ impl Agent {
         {
             eprintln!("Could not save which agents were stopped: {error}");
         }
+        let running: Vec<Value> = crate::background_shells::manager()
+            .list()
+            .into_iter()
+            .filter(|shell| shell.status.is_running())
+            .map(|shell| shell.command.into())
+            .collect();
+        if !running.is_empty()
+            && let Some(session) = self.session.as_mut()
+            && let Err(error) = session.append_custom(crate::session::STOPPED_COMMANDS_ENTRY, Value::Array(running))
+        {
+            eprintln!("Could not save which commands were stopped: {error}");
+        }
     }
 
     /// Save spending that no message carries: cache warming and background agents.

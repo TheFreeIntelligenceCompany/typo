@@ -597,18 +597,16 @@ mod tests {
     use std::{
         fs,
         path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
     };
 
     struct TempProject(PathBuf);
 
     impl TempProject {
         fn new() -> Self {
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock after epoch")
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!("typo-room-policy-{nonce}"));
+            // A clock value alone repeats when two tests start together, and each deletes its folder.
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("typo-room-policy-{}-{next}", std::process::id()));
             fs::create_dir_all(&path).expect("create temporary project");
             Self(path)
         }

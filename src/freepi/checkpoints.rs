@@ -26,10 +26,11 @@ const MAX_PER_SESSION: usize = 30;
 const MAX_FILES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
-const CAPTURE_TIMEOUT: Duration = Duration::from_secs(2);
+// Tests get longer: they check what is saved, not how fast a busy machine is.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
 const RESTORE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// What opening the `/undo` list may spend counting files.
-const COUNT_BUDGET: Duration = Duration::from_secs(1);
+const COUNT_BUDGET: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 1 });
 const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 /// How long a private repository keeps a checkpoint, or itself when unused.

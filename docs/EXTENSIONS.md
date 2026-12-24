@@ -197,7 +197,7 @@ While the file is loading you can register things. Calls that act on the session
 
 | Event | When | Fields | Return |
 |---|---|---|---|
-| `tool_call` | before a tool runs | `toolName`, `toolCallId`, `input`, `parentToolCallId` for nested calls | `{block: true, reason, terminate}` stops the call. Changing `event.input` changes the arguments. |
+| `tool_call` | before a tool runs | `toolName`, `toolCallId`, `input`, `parentToolCallId` for nested calls | `{block: true, reason, terminate}` stops the call. Changing `event.input` changes the arguments; the permission rules are applied again to the new ones. |
 | `tool_result` | after a tool ran | those, plus `content`, `details`, `structuredContent`, `isError`, `usage` | any of `content`, `details`, `structuredContent`, `isError`, `usage` to replace it |
 | `tool_execution_start` | a call starts | `toolName`, `toolCallId`, `args` | none |
 | `tool_execution_update` | a tool reports progress | `toolName`, `toolCallId`, `args`, `partialResult` | none |

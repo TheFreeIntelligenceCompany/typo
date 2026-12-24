@@ -7447,6 +7447,12 @@ impl Agent {
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));
             }
+            // The rules and the user's answer were about the input before the change.
+            if updated != input
+                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some())?
+            {
+                return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+            }
             input = updated;
             event["input"] = input.clone();
         }
@@ -9061,7 +9067,8 @@ impl Agent {
             }
             eprintln!(
                 "Extension error ({}): {}",
-                error["extensionPath"], error["error"]
+                error["extensionPath"],
+                crate::interactive::strip_ansi_and_controls(&error["error"].to_string(), true)
             );
             Ok(())
         })

@@ -5,11 +5,15 @@ const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { createInterface } = require("node:readline");
-const { isDeepStrictEqual } = require("node:util");
+const { isDeepStrictEqual, stripVTControlCharacters } = require("node:util");
+const plain = text => stripVTControlCharacters(String(text)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 // Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
-// starts with a record separator, which JSON text never contains unescaped.
+// starts with a record separator and a value only Typo and this process know, so
+// text that a child process prints is never taken for a frame.
+const frameMark = "\x1e" + process.env.TYPO_FRAME_MARK;
+delete process.env.TYPO_FRAME_MARK;
 const rawWrite = process.stdout.write.bind(process.stdout);
-const write = frame => rawWrite("\x1e" + frame);
+const write = frame => rawWrite(frameMark + frame);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
@@ -572,7 +576,7 @@ function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
     const error = err instanceof Error ? err.message : String(err);
     if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error});
-    else console.error("Extension error (" + path + "): " + error);
+    else console.error("Extension error (" + path + "): " + plain(error));
 }
 
 // Pi writes `appendEntry` at any time, including from a timer or an unawaited
@@ -3348,7 +3352,7 @@ async function initialize(request) {
                 providers.clear();
                 for (const [name,config] of previousProviders) providers.set(name,config);
                 for (const name of localServers.keys()) mcpServers.delete(name);
-                const message = err instanceof Error ? err.message : String(err);
+                const message = plain(err instanceof Error ? err.message : String(err));
                 const detail = err instanceof InvalidExtensionFactoryError ? message : "Failed to load extension: " + message;
                 registration = {error:`Failed to load extension "${path}": ${detail}`,line:errorLine(path,err)};
             }
@@ -4609,7 +4613,7 @@ async function handle(request) {
                         decision = result;
                         break;
                     } catch (err) {
-                        console.error('Extension "' + path + '" project_trust error: ' + (err?.message ?? err));
+                        console.error('Extension "' + path + '" project_trust error: ' + plain(err?.message ?? err));
                     }
                 }
                 send({result:decision});

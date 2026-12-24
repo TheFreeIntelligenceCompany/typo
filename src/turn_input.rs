@@ -464,6 +464,7 @@ impl LiveTurn {
                 &mut select_session,
             );
             if let Err(error) = result {
+                let error = crate::interactive::strip_ansi_and_controls(&error.to_string(), true);
                 update_live.write(&format!("Extension command /{name}: {error}"));
             }
         });

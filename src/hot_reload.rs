@@ -660,7 +660,7 @@ pub fn write_capability(
             (
                 path,
                 raw_content.to_owned(),
-                format!("Run `typo extension check {name}` (add `--approve` if it says the folder is not trusted), then call `reload_harness(mode: \"resources\")` to load this plugin."),
+                format!("Run `typo extension check {name}` (if it says the folder is not trusted, ask the user whether to trust it), then call `reload_harness(mode: \"resources\")` to load this plugin."),
             )
         }
         "agent" => {

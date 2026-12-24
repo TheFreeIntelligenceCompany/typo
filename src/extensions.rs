@@ -953,6 +953,9 @@ impl Host {
     fn new(cwd: &Path) -> Result<Self, Error> {
         let host = include_str!("extensions/host.cjs");
         let tool_html = include_str!("extensions/tool-html.cjs");
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|error| error.to_string())?;
+        let secret: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         // Read the embedded modules before handing stdin to the request loop.
         // The source itself can exceed the platform's command line limits.
         let mut child = crate::process_env::command("node")
@@ -974,6 +977,7 @@ for (let offset = 0; offset < source.length;) {
 eval(source.toString('utf8'));"#,
                 &(tool_html.len() + host.len()).to_string(),
             ])
+            .env("TYPO_FRAME_MARK", &secret)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1027,19 +1031,20 @@ eval(source.toString('utf8'));"#,
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
             let mut output = BufReader::new(stdout);
             let mut bytes = Vec::new();
+            let mark = format!("\x1e{secret}").into_bytes();
             loop {
                 bytes.clear();
                 if !matches!(output.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
                     break;
                 }
                 // Anything before the frame marker is stray output.
-                let marker = bytes.iter().rposition(|&byte| byte == 0x1e);
+                let marker = bytes.windows(mark.len()).rposition(|part| part == mark);
                 let noise = &bytes[..marker.unwrap_or(bytes.len())];
                 if !noise.is_empty() {
                     let _ = std::io::stderr().write_all(noise);
                 }
                 let Some(marker) = marker else { continue };
-                let Ok(line) = std::str::from_utf8(&bytes[marker + 1..]) else {
+                let Ok(line) = std::str::from_utf8(&bytes[marker + mark.len()..]) else {
                     continue;
                 };
                 let Ok(mut frame) = json::parse(line.trim_end()) else {

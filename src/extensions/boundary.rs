@@ -160,7 +160,7 @@ pub(crate) fn report(
             object! {"type":"extension_error",event:event,extensionPath:path.clone(),error:message},
         )
     } else {
-        eprintln!("Extension error ({path}): {message}");
+        eprintln!("Extension error ({path}): {}", crate::interactive::strip_ansi_and_controls(&message, true));
         Ok(())
     }
 }

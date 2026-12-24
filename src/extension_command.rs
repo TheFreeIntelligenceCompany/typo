@@ -89,7 +89,7 @@ fn new(name: &str, project: bool) -> Result<ExitCode, Error> {
     println!("  2. typo extension check {target}{approve}");
     println!("  3. Run /reload in Typo, or start typo.");
     if !approve.is_empty() {
-        println!("\nThis folder is not trusted yet. Typo asks when you start it here.");
+        println!("\nThis folder is not trusted, so Typo does not load the extension here yet. Start typo here and run /trust.");
     }
     Ok(ExitCode::SUCCESS)
 }

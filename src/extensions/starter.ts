@@ -26,7 +26,8 @@ export default function (pi: ExtensionAPI) {
 
   // Runs before every tool call. Return { block: true, reason } to stop the call.
   pi.on("tool_call", async (event) => {
-    if (event.toolName === "bash" && String(event.input.command).includes("git push --force")) {
+    const shell = ["bash", "powershell", "background_shell"].includes(event.toolName);
+    if (shell && String(event.input.command).includes("git push --force")) {
       return { block: true, reason: "__NAME__ blocks git push --force" };
     }
   });

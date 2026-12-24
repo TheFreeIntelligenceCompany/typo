@@ -669,16 +669,14 @@ fn private_dir(root: &Path) -> Option<PathBuf> {
 
 fn repo_root(cwd: &Path) -> Result<PathBuf, Error> {
     let cwd = cwd.canonicalize()?;
-    if git_project(&cwd).is_none() {
+    // `git init` during a session, often by the model, must not lose what is saved already:
+    // the private copies stay in use until the next start.
+    if git_project(&cwd).is_none() || private_dir(&cwd).is_some() {
         if let Some(reason) = unavailable(&cwd) {
             return Err(reason.into());
         }
         open_private(&cwd)?;
         return Ok(cwd);
-    }
-    // The user ran `git init` here since: the project's own repository takes over.
-    if let Ok(mut private) = PRIVATE.lock() {
-        private.remove(&cwd);
     }
     let output = run_git(
         &cwd,
@@ -736,7 +734,10 @@ fn open_private(root: &Path) -> Result<(), Error> {
         if inside.as_os_str().is_empty() {
             exclude.push_str("/checkpoints/\n/sessions/\n");
         } else {
-            exclude.push_str(&format!("/{}/\n", inside.display()));
+            let literal: String = inside.to_string_lossy().chars().flat_map(|c| {
+                matches!(c, '\\' | '[' | ']' | '*' | '?').then_some('\\').into_iter().chain([c])
+            }).collect();
+            exclude.push_str(&format!("/{literal}/\n"));
         }
     }
     let info = dir.join("info");
@@ -1453,6 +1454,7 @@ fn protected_path(path: &str) -> bool {
             matches!(
                 *part,
                 "credentials.json" | "auth.json" | "byo-credentials.json" | "secrets.json"
+                    | ".netrc" | "_netrc" | ".pgpass" | ".git-credentials" | "id_rsa" | "id_ecdsa" | "id_ed25519"
             )
         })
         || lower.ends_with(".pem")
@@ -2462,8 +2464,15 @@ mod tests {
         // The secret never entered the store.
         let all = git_text(&root, &["cat-file", "--batch-all-objects", "--batch"]).unwrap();
         assert!(!all.contains("KEY=before") && !all.contains("KEY=after"), "{all}");
-        // A later `git init` takes over, and the private copies stay out of its way.
+        // `git init` in the middle of a session: what was saved can still be undone.
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
+        fs::write(root.join("one.txt"), "three\n").unwrap();
+        capture(&root, "s", 2).unwrap().unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "one.txt"), "one\n");
+        assert!(root.join(".git/HEAD").exists());
+        // From the next start the project's own repository takes over.
+        PRIVATE.lock().unwrap().remove(&root);
         assert!(list(&root, "s").unwrap().is_empty());
         assert!(private_dir(&root).is_none());
         capture(&root, "s", 1).unwrap().unwrap();

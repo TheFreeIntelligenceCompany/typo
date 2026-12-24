@@ -783,9 +783,9 @@ impl ChildLaunchSpec {
 impl ParentPolicy {
     #[cfg(unix)]
     fn apply_rpc(self, cmd: &mut Command) {
-        // Always said, so the child never falls back to the limit in settings.json.
-        cmd.arg("--spend-limit")
-            .arg(self.spend_left.map_or_else(|| "off".to_owned(), |left| format!("{left:.6}")));
+        if let Some(left) = self.spend_left {
+            cmd.arg("--spend-limit").arg(if left.is_finite() { format!("{left:.6}") } else { "off".to_owned() });
+        }
         if let Some(mode) = self.mode {
             cmd.arg("--permission-mode").arg(mode.as_str());
         }
@@ -5011,7 +5011,7 @@ mod tests {
             let mut command = Command::new(std::env::current_exe().unwrap());
             policy.apply_rpc(&mut command);
             let flags = command.get_args().collect::<Vec<_>>();
-            assert_eq!(flags, ["--spend-limit", "off", "--permission-mode", "ask", "--no-context-files"]);
+            assert_eq!(flags, ["--permission-mode", "ask", "--no-context-files"]);
         }
         let child = crate::sdk::AgentBuilder::new().offline().no_context_files()
             .build_with_subagent_manager(manager.clone(), policy.mode).unwrap();

@@ -3399,7 +3399,7 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     run.format_report(),
                     run.run_id
                 ),
-                Err(e) => format!("Workflow error: {e}"),
+                Err(e) => format!("{said}Workflow error: {e}"),
             }
         }
         _ => "Usage: /workflow [list|show <name>|run <name> [k=v ...]|runs|status <run-id>|resume <run-id>|delete <name>]".to_owned(),

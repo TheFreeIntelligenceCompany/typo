@@ -66,13 +66,20 @@ impl Agent {
     /// An agent's limit is the money its parent has left, counted from now.
     pub(crate) fn set_child_spend_limit(&mut self, left: Option<f64>) {
         self.spend_baseline = self.session_spent();
-        self.set_spend_limit(left);
+        self.set_spend_limit(left.filter(|left| left.is_finite()));
     }
 
-    /// The money agents started now may spend; `None` when there is no limit.
+    /// The money agents started now may spend. `None` when no limit is set anywhere; endless
+    /// when `--spend-limit off` removed the one in settings, which agents would read again.
     pub(super) fn spend_left_for_agents(&self) -> Option<f64> {
+        if self.settings.spend_limit.is_none() {
+            return self.args.spend_limit.is_some().then_some(f64::INFINITY);
+        }
+        // This model costs nothing, so an agent on it must start. One billed per token gets
+        // next to nothing, and stops after its first request.
+        let least = if self.spend_applies() { 0.0 } else { 0.000_01 };
         // Agents' unsaved spending is taken off when each one starts.
-        self.spend_state().map(|(spent, _, ceiling)| left(spent, ceiling) + self.agents_uncounted())
+        self.spend_state().map(|(spent, _, ceiling)| left(spent, ceiling).max(least) + self.agents_uncounted())
     }
 
     fn spend_applies(&self) -> bool {
@@ -120,7 +127,7 @@ impl Agent {
     /// or Esc, return what to say.
     pub(crate) fn check_spend_limit(&self, sink: &Events) -> Result<(), String> {
         let Some((spent, limit, ceiling)) = self.spend_state() else { return Ok(()) };
-        if spent < ceiling || sink.cancel.aborted() {
+        if spent < ceiling || !self.spend_applies() || sink.cancel.aborted() {
             return Ok(());
         }
         if let Some(said) = self.spend_stopped() {

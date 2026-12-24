@@ -104,11 +104,13 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         assert "fixture" in json.loads(auth.read_text())
         time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("")
-        expect(b"Removed the Fixture Cloud key.")
+        expect(b"Removed the Fixture Cloud key. Choose another model with /model.")
         expect(b"\x1b[7m \x1b[0m")
+        # Nothing is sent without a model: the message stays in the box.
         send("fourth call")
-        expect(b"No API key found for fixture")
-        expect(b"\x1b[7m \x1b[0m")
+        expect(b"Your message is still in the box. Choose a model with Ctrl+L")
+        os.write(master, b"\x03")
+        time.sleep(0.3)
         send("/login Amazon Bedrock\x01")
         expect(b"Connect Amazon Bedrock")
         send("\x1b[B")

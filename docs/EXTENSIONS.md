@@ -148,6 +148,8 @@ While the file is loading you can register things. Calls that act on the session
 
 `signal` is aborted when the user stops the turn; pass it on to what you start. `onUpdate(partialResult)` shows progress.
 
+A tool whose `description` is not a string, or whose `parameters` cannot be turned into JSON (a `BigInt`, a circle), is refused.
+
 ### `pi.registerCommand(name, definition)`
 
 `{ description, handler: async (args, ctx) => {}, getArgumentCompletions?(prefix) }`. `args` is the text after the name. `getArgumentCompletions` returns `[{ value, label, description }]` or nothing. Do not take the name of a built-in command.
@@ -169,7 +171,7 @@ While the file is loading you can register things. Calls that act on the session
 |---|---|
 | `pi.sendMessage({customType, content, display, details}, {deliverAs, triggerTurn})` | add a custom message the model sees. `deliverAs`: `"steer"`, `"followUp"` or `"nextTurn"`. `triggerTurn: true` starts a turn. |
 | `pi.sendUserMessage(content, {deliverAs, expandPromptTemplates})` | send a prompt as the user. While the agent works, `deliverAs` must be `"steer"` or `"followUp"`; without it the message is dropped. |
-| `pi.appendEntry(customType, data)` | save data in the session; the model does not see it |
+| `pi.appendEntry(customType, data)` | save data in the session; the model does not see it. Throws if the data cannot be turned into JSON. |
 | `pi.setSessionName(name)`, `pi.getSessionName()` | the session's title |
 | `pi.setLabel(entryId, label)` | label an entry, as shown in `/tree` |
 | `pi.exec(command, args, {cwd, signal, timeout})` | run a program without a shell; returns `{stdout, stderr, code, killed}`. `timeout` is in milliseconds; there is none by default. |
@@ -207,6 +209,10 @@ While the file is loading you can register things. Calls that act on the session
 
 The first handler that blocks a `tool_call` ends it. If a `tool_call` handler throws, the call fails. A command that runs in a shell can arrive as `bash`, `powershell` or `background_shell`.
 
+A `tool_result` change that cannot be turned into JSON is ignored and reported, and the tool's own result stands.
+
+`tool_execution_update` is progress only. While a handler is busy, waiting updates are combined and only the newest `partialResult` is delivered (updates from an MCP tool that runs on its own are not combined). After the turn is stopped no more are delivered, and a slow or failing handler never changes the tool's result.
+
 #### Prompts and requests
 
 | Event | When | Fields | Return |
@@ -220,6 +226,8 @@ The first handler that blocks a `tool_call` ends it. If a `tool_call` handler th
 | `after_provider_response` | the provider answered | `status`, `headers` | none |
 | `provider_stream_event` | each raw stream event | `provider`, `api`, `model`, `data` | none |
 | `cache_warming_decision` | Typo decides whether to keep a prompt cache warm | `warmCost`, `missCost`, `continuationProbability`, `action` | `{action: "warm"}` or `{action: "stop"}` |
+
+`context` and `context_with_system` messages must be an array of objects with a string `role`. Anything else is reported and the previous messages are kept. An empty array is allowed.
 
 #### Agent run
 
@@ -513,9 +521,9 @@ Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or l
 - **A handler does nothing:** `typo extension check` warns about an event name that does not exist, a tool without `execute` and a command name that cannot be typed. A `tool_call` handler that returns something without `block` is reported the first time.
 - **Work after the handler returned** (a timer, a promise you did not wait for): `notify`, `setStatus`, `setWidget`, `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` still work in the terminal. Dialogs do not open and return as if cancelled, and `setEditorText` does nothing. Keep the handler running for those.
 - **Two dialogs at once:** the second cancels the first. `await` one before opening the next.
-- **A handler or tool never returns:** there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process. Run `/reload` in the terminal to start it again. If a file no longer loads, `/reload` says so and the extensions from before keep running.
+- **A handler or tool never returns:** there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process; in RPC mode `abort` does this too. Run `/reload` in the terminal to start it again. If a file no longer loads, `/reload` says so and the extensions from before keep running.
 - **Node.js is missing or older than 24:** `typo extension list` and `check` say that 24 or newer is needed, as does a session that finds no `node` at all. Install it, or use `typo -ne`. If a session fails to load extensions in some other way, check `node --version`.
-- **`console.log`** and `console.error` write to standard error. Use `ctx.ui.notify` for messages to the user.
+- **`console.log`** and `console.error` write to standard error. So does `process.stdout`: ending or destroying it leaves Typo's connection open. Use `ctx.ui.notify` for messages to the user.
 
 ## Sharing an extension
 

@@ -174,3 +174,17 @@ fn check_warns_about_what_can_never_work() {
     let (_, out, _) = folder.typo(&["extension", "list"]);
     assert!(out.contains("Typo does not read") && out.contains(".pi/extensions"), "{out}");
 }
+
+#[test]
+fn check_rejects_a_tool_the_model_cannot_be_given() {
+    let folder = Folder::new("tool");
+    for (file, tool, said) in [
+        ("number", "description: 5, parameters: {type: 'object'}", "must have a string description"),
+        ("circle", "description: 'd', parameters: (() => { const s = {type: 'object'}; s.self = s; return s; })()", "cannot be serialized"),
+    ] {
+        let path = folder.0.join(format!("project/{file}.js"));
+        std::fs::write(&path, format!("export default pi => pi.registerTool({{name: 't', {tool}, execute() {{}}}});\n")).unwrap();
+        let (code, out, _) = folder.typo(&["extension", "check", path.to_str().unwrap()]);
+        assert!(code == 1 && out.contains(said), "{out}");
+    }
+}

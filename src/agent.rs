@@ -5469,6 +5469,18 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Update(index, mut event) => {
+                        // Partials that queued behind a slow handler: only the newest counts.
+                        if event.has_key("partialResult")
+                            && self.extensions.listens("tool_execution_update")
+                        {
+                            deferred_messages.extend(receiver.try_iter());
+                            if deferred_messages.iter().any(|queued| matches!(queued,
+                                ParallelExtensionMessage::Update(other, newer)
+                                    if *other == index && newer.has_key("partialResult")))
+                            {
+                                continue;
+                            }
+                        }
                         if let Some(child) = nested.get(&index) {
                             if event.has_key("partialResult") {
                                 let partial = event.remove("partialResult");
@@ -6230,8 +6242,10 @@ impl Agent {
             };
             return self.mcp.call(name, arguments.clone(), &sink.cancel, |partial| {
                 let event = event(partial);
-                if let Some(context) = &context {
-                    extensions.lifecycle(&event, context.clone(), &sink.cancel, |update| sink.emit(update))?;
+                if let Some(context) = &context
+                    && !sink.cancel.aborted()
+                {
+                    let _ = extensions.lifecycle(&event, context.clone(), &sink.cancel, |update| sink.emit(update));
                 }
                 sink.emit(event)
             });
@@ -6887,7 +6901,8 @@ impl Agent {
     ) -> Result<Value, Error> {
         let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
             .unwrap_or_else(|_| Value::new_object());
-        self.stream_shell_tool(name, arguments, &sink.cancel, |partial| {
+        let newest_only = self.extensions.listens("tool_execution_update");
+        self.stream_shell_tool(name, arguments, &sink.cancel, newest_only, |partial| {
             self.emit_lifecycle(
                 object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),
                 toolName:name,args:original_args.clone(),partialResult:partial},
@@ -6901,6 +6916,7 @@ impl Agent {
         name: &str,
         arguments: Value,
         cancel: &provider::Cancellation,
+        newest_only: bool,
         update: impl Fn(Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         let args = tools::validate(name, arguments)?;
@@ -6939,9 +6955,20 @@ impl Agent {
                 .map_err(|error| error.to_string());
                 let _ = sender.send(ParallelExtensionMessage::Done(0, result, true));
             });
-            while let Ok(message) = receiver.recv() {
+            let mut held = None;
+            while let Some(message) = held.take().or_else(|| receiver.recv().ok()) {
                 match message {
                     ParallelExtensionMessage::Update(_, mut event) => {
+                        // Partials that queued behind a slow handler: only the newest counts.
+                        while newest_only && let Ok(queued) = receiver.try_recv() {
+                            match queued {
+                                ParallelExtensionMessage::Update(_, newer) => event = newer,
+                                other => {
+                                    held = Some(other);
+                                    break;
+                                }
+                            }
+                        }
                         update(event.remove("partialResult"))?
                     }
                     ParallelExtensionMessage::Done(_, result, _) => {
@@ -8704,7 +8731,13 @@ impl Agent {
         Ok(context)
     }
     fn emit_lifecycle(&self, mut event: Value, sink: &Events) -> Result<(), Error> {
-        self.notify_lifecycle(&event, sink)?;
+        // An update is only progress: none is delivered after cancellation, and a
+        // failed delivery never replaces the tool's own result.
+        if event["type"] != "tool_execution_update" {
+            self.notify_lifecycle(&event, sink)?;
+        } else if !sink.cancel.aborted() {
+            let _ = self.notify_lifecycle(&event, sink);
+        }
         if sink.fullscreen()
             && !event.has_key("parentToolCallId")
             && matches!(

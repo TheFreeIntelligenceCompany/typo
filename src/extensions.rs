@@ -2502,6 +2502,16 @@ impl Commands {
             .any(|c| c["name"] == name)
             .then_some((name, args))
     }
+    /// Ends a host whose event loop is blocked: a command stuck there never
+    /// reads the abort. A host that answers keeps running its commands.
+    pub(crate) fn end_if_blocked(&self) {
+        let Some(host) = self.host.clone() else { return };
+        std::thread::spawn(move || {
+            if !host.responds() {
+                let _ = host.child.lock().unwrap().kill();
+            }
+        });
+    }
     pub fn invoke(
         &self,
         name: &str,

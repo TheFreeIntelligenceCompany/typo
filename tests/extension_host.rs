@@ -231,3 +231,83 @@ fn killing_typo_does_not_orphan_the_host() {
     }
     assert!(!orphaned, "node {pid} outlived typo");
 }
+
+#[test]
+fn a_context_handler_cannot_empty_the_conversation_by_mistake() {
+    // Nothing listens on the port: the hooks run, then the real request fails.
+    let mut c = Client::new(
+        "context",
+        r#"pi.registerProvider("dead", {baseUrl: "http://127.0.0.1:9/v1", apiKey: "x", api: "openai-completions",
+            models: [{id: "m", name: "m", reasoning: false, input: ["text"],
+                cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}, contextWindow: 9000, maxTokens: 100}]});
+        pi.on("context", () => ({messages: ["not a message"]}));
+        pi.on("context_with_system", ({messages}) => { messages.push({content: "no role"}); });
+        pi.on("context_with_system", ({messages}) => fs.writeFileSync("seen", messages.map(m => m.role).join()));"#,
+    );
+    let response = c.response(object! {type:"set_model",id:"model",provider:"dead",modelId:"m"});
+    assert_eq!(response["success"], true, "{}", response.dump());
+    c.send(object! {type:"prompt",id:"prompt",message:"hello"});
+    for event in ["context", "context_with_system"] {
+        c.until(event, |f| {
+            f["type"] == "extension_error" && f["event"] == event
+                && f["extensionPath"].as_str().is_some_and(|p| p.ends_with("ext.js"))
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while !c.dir.join("seen").exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(fs::read_to_string(c.dir.join("seen")).unwrap(), "system,user");
+}
+
+#[test]
+fn a_session_entry_that_cannot_be_saved_is_thrown_to_the_caller() {
+    let mut c = Client::new(
+        "entry",
+        r#"pi.registerCommand("save", {handler: async () => {
+            const loop = {}; loop.self = loop;
+            const thrown = [1n, loop].map(data => {
+                try { pi.appendEntry("bad", data); return "kept"; } catch (error) { return "thrown"; }
+            });
+            fs.writeFileSync("thrown", thrown.join());
+        }});"#,
+    );
+    assert_eq!(c.command("save")["success"], true);
+    assert_eq!(fs::read_to_string(c.dir.join("thrown")).unwrap(), "thrown,thrown");
+}
+
+#[test]
+fn an_extension_cannot_close_the_protocol_pipe() {
+    let mut c = Client::new(
+        "close",
+        r#"pi.registerCommand("close", {handler: async () => {
+            const {pipeline} = await import("node:stream/promises");
+            const {Readable} = await import("node:stream");
+            await pipeline(Readable.from(["piped"]), process.stdout);
+            await new Promise(done => process.stdout.end("last", done));
+            process.stdout.destroy();
+        }});"#,
+    );
+    assert_eq!(c.command("close")["success"], true);
+    c.ping();
+}
+
+#[test]
+fn abort_ends_a_command_that_blocks_the_host() {
+    let mut c = Client::new(
+        "blocked",
+        r#"pi.registerCommand("spin", {handler: async () => { fs.writeFileSync("spinning", ""); for (;;) {} }});"#,
+    );
+    c.send(object! {type:"prompt",id:"spin",message:"/spin"});
+    let deadline = Instant::now() + WAIT;
+    while !c.dir.join("spinning").exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    c.send(object! {type:"abort",id:"abort"});
+    c.until("the ended command", |f| f["id"] == "spin" && f["success"] == false);
+    drop(c.child.stdin.take());
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "typo did not exit");
+        thread::sleep(Duration::from_millis(20));
+    }
+}

@@ -2273,6 +2273,9 @@ impl Server {
             }
             return self.dispatch_prompt(cmd);
         }
+        if cmd["type"] == "abort" && !self.active_commands.is_empty() {
+            self.extension_commands.end_if_blocked();
+        }
         if cmd["type"] == "abort" && self.agent.is_none() && !self.is_settling() {
             self.cancel.abort();
             self.subagents.abort_all();

@@ -15,6 +15,16 @@ delete process.env.TYPO_FRAME_MARK;
 const rawWrite = process.stdout.write.bind(process.stdout);
 const write = frame => rawWrite(frameMark + frame);
 process.stdout.write = process.stderr.write.bind(process.stderr);
+// The protocol pipe stays open: ending or destroying stdout only finishes the
+// caller's side, so `stream.pipeline` into it still resolves.
+process.stdout.end = function (chunk, encoding, callback) {
+    const done = [chunk, encoding, callback].find(value => typeof value === "function");
+    if (chunk != null && typeof chunk !== "function")
+        process.stderr.write(chunk, typeof encoding === "string" ? encoding : undefined);
+    process.nextTick(() => { done?.(); this.emit("finish"); });
+    return this;
+};
+process.stdout.destroy = process.stdout.destroySoon = function () { return this; };
 const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
 let reportExtensions = [];
@@ -640,6 +650,9 @@ function flushLateEntries(context, data) {
 
 function appendExtensionEntry(path, fields) {
     requireRuntime();
+    // The write happens later, so data that cannot be saved is the caller's error now.
+    try { JSON.stringify(fields); }
+    catch (error) { throw Error(`Session entry data cannot be saved: ${error.message}`); }
     const context = extensionContext.getStore();
     if (!context?.sessionActions) {
         throw Error("Session entries are unavailable in this extension callback");
@@ -749,6 +762,8 @@ async function transformContext(event,data,ctx,update) {
         reportError("<runtime>", "context", "Typo could not copy this transcript for extensions. Skipping context transforms for this request. Use /compact or /new to shorten it.", ctx, update);
         return original;
     }
+    const isMessages = value => Array.isArray(value) && value.every(message => typeof message?.role === "string");
+    const invalid = "Handler returned messages that are not an array of objects with a string `role`; the previous messages are kept.";
     for (const type of ["context","context_with_system"]) {
         for (const {path,handler} of [...(hooks.get(type) ?? [])]) {
             try {
@@ -757,13 +772,18 @@ async function transformContext(event,data,ctx,update) {
                     const before = visible.slice();
                     const result = await handler({type,messages:visible},ctx);
                     const next = result?.messages ?? visible;
+                    if (!isMessages(next)) { reportError(path,type,invalid,ctx,update); continue; }
                     if (next.length === before.length && next.every((message,i) => message === before[i])) continue;
                     const system = transcriptApi.getCurrentSystemMessage(messages);
                     messages = system ? [system,...next] : next;
                 } else {
                     const hadSystem = messages[0]?.role === "system";
+                    // The handler gets the list itself and may change it in place.
+                    const previous = messages.slice();
                     const result = await handler({type,messages},ctx);
-                    messages = result?.messages ?? messages;
+                    const next = result?.messages ?? messages;
+                    if (!isMessages(next)) { messages = previous; reportError(path,type,invalid,ctx,update); continue; }
+                    messages = next;
                     if (hadSystem && messages[0]?.role !== "system")
                         reportError(path,type,"Handler removed the leading system message; the request has no prompt or initial tool declarations. Keep it at index 0 or replace a dropped prefix with getCurrentSystemMessage().",ctx,update);
                 }
@@ -3212,6 +3232,12 @@ async function initialize(request) {
                     }
                     if (typeof tool.name !== "string" || tool.name.length === 0)
                         throw Error(`Tool registered by extension "${path}" must have a non-empty string name.`);
+                    if (tool.description !== undefined && typeof tool.description !== "string")
+                        throw Error(`Tool "${tool.name}" registered by extension "${path}" must have a string description.`);
+                    try { JSON.stringify(tool.parameters); }
+                    catch (error) {
+                        throw Error(`Tool "${tool.name}" registered by extension "${path}" has a parameter schema that cannot be serialized: ${error.message}`);
+                    }
                     if (typeof tool.execute !== "function")
                         rememberExtensionError(path,`Tool "${tool.name}" has no execute(toolCallId, params, signal, onUpdate, ctx) function, so every call will fail.`,null);
                     registered.set(tool.name, tool);
@@ -3563,6 +3589,8 @@ async function emit(event, ctx, update) {
         try {
             const patch = await handler(event, ctx);
             if (!patch) continue;
+            // A change that cannot be sent back would turn the real result into an error.
+            JSON.stringify(["content","details","structuredContent","isError","usage"].map(key => patch[key]));
             if (patch.content !== undefined && patch.structuredContent === undefined) {
                 delete event.structuredContent;
                 delete changes.structuredContent;

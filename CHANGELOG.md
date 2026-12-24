@@ -23,6 +23,12 @@
 - `typo extension check` warns about event names that do not exist, tools without `execute` and commands that can never run. `typo extension list` points out extensions in folders Typo does not read, and packages that bundle their own copy of Typo's modules.
 - After a `/reload` that fails, Typo says that the previous extensions are still running.
 - A message from `before_agent_start` without `customType` now reaches the model.
+- A `context` handler that returns something other than messages is reported, and the conversation is kept instead of emptied.
+- A slow `tool_execution_update` handler no longer delays Esc for long or replaces a finished command's result.
+- `pi.appendEntry` throws when the data cannot be saved. A `tool_result` change that cannot be sent back is ignored instead of making the call look failed.
+- An extension that ends or destroys `process.stdout` no longer hangs Typo.
+- In RPC mode, `abort` now ends an extension command stuck in a loop.
+- A tool with a description that is not a string, or a schema that cannot be turned into JSON, is refused.
 - Shell commands that check an exit code (`$?`) or use `[ … ]` in Typo's own folder are no longer refused as if they were looking for saved keys.
 - Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 

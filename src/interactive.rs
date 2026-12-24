@@ -369,7 +369,9 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
 }
 
 fn has_models(agent: &Agent) -> bool {
-    crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
+    // An installed Claude Code is not a provider the user connected.
+    crate::catalog::available(&agent.prompt_resources.providers)
+        .is_ok_and(|models| models.iter().any(|m| m["provider"] != crate::claude_code::PROVIDER))
 }
 
 /// Give command output the transcript's one-column margin and wrap long plain lines
@@ -1326,7 +1328,7 @@ fn toggle_free_mode(
                     .iter()
                     .find(|m| m["provider"] == p.as_str() && m["id"] == id.as_str())
             })
-            .or_else(|| non_freepi.first())
+            .or_else(|| non_freepi.iter().find(|m| m["provider"] != crate::claude_code::PROVIDER))
             .ok_or("No non-FreePi model available")?;
         for event in agent.switch_model(chosen, None, "set")? {
             agent.session_event(event, sink)?;
@@ -1549,7 +1551,11 @@ fn select_model(
                     display_id,
                     display_name,
                     // FreePi says what a model costs in credits, in its badge.
-                    price: if is_free_provider { String::new() } else { crate::session_picker::price_label(id, &m["cost"]) },
+                    price: if is_free_provider {
+                        String::new()
+                    } else if provider == crate::claude_code::PROVIDER {
+                        "your subscription".to_owned()
+                    } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                 }
             })
@@ -4841,6 +4847,10 @@ fn cycle_model(
     let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
     available.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
         && (m["provider"] == crate::freepi::PRIVATE_PROVIDER_ID) == private);
+    // Without a list of favourites, cycling does not lead into Claude Code.
+    if agent.scope.is_empty() && !agent.connection.as_ref().is_some_and(|c| c.provider == crate::claude_code::PROVIDER) {
+        available.retain(|m| m["provider"] != crate::claude_code::PROVIDER);
+    }
     let current = agent
         .connection
         .as_ref()

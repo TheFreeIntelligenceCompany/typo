@@ -292,6 +292,8 @@ pub struct Agent {
     pub(crate) permission_prompter: Option<PermissionPrompter>,
     /// The tool call being checked, which a permission request names.
     permission_call_id: Value,
+    /// The session's Claude Code, while a `claude-code` model is in use.
+    claude: Option<crate::claude_code::Shared>,
     /// What Ctrl+C in an approval stops: the whole reply, not only the call or script that asks.
     reply_cancel: provider::Cancellation,
     /// See [`Agent::tell_unasked`].
@@ -1190,6 +1192,11 @@ impl Agent {
                 .map(|_| crate::timp::DEFAULT_MODEL)
         });
         let cli = if let Some(model) = effective_model {
+            if (normalized_provider.is_some_and(crate::claude_code::is) || crate::claude_code::named(model))
+                && !crate::claude_code::installed()
+            {
+                return Err(crate::claude_code::NOT_INSTALLED.into());
+            }
             let (all, auth) = crate::catalog::enumerate(false, &resources.providers())?;
             let selected = crate::model_scope::cli_model(
                 &all,
@@ -1297,7 +1304,12 @@ impl Agent {
                     .as_ref()
                     .map(|(p, id)| format!(". Using {p}/{id}"))
                     .unwrap_or_default();
-                model_fallback_message = Some(format!("Could not restore model {p}/{id}{fallback}"));
+                let install = if p == crate::claude_code::PROVIDER && !crate::claude_code::installed() {
+                    format!("{} ", crate::claude_code::NOT_INSTALLED)
+                } else {
+                    String::new()
+                };
+                model_fallback_message = Some(format!("{install}Could not restore model {p}/{id}{fallback}"));
             }
             chosen
         };
@@ -1583,6 +1595,7 @@ impl Agent {
             human_intent: None,
             permission_prompter: None,
             permission_call_id: Value::Null,
+            claude: None,
             reply_cancel: Default::default(),
             unasked_notice: Vec::new(),
             freehand,
@@ -3245,7 +3258,48 @@ impl Agent {
         }
     }
 
+    /// The session's Claude Code, going on where this conversation left it.
+    fn claude_host(&mut self) -> crate::claude_code::Shared {
+        if let Some(host) = &self.claude {
+            return host.clone();
+        }
+        let mut host = crate::claude_code::Host::new(self.settings.shell.cwd.clone());
+        // Only the newest entry says how far Claude is. A copied session starts its own.
+        host.known = self.session.as_ref().and_then(|session| {
+            let entry = session.transcript.iter().rev().find(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY)?;
+            (entry["data"]["typoSession"] == session.header["id"])
+                .then(|| crate::claude_code::Known::from_json(&entry["data"]))?
+        });
+        let host = std::sync::Arc::new(std::sync::Mutex::new(host));
+        self.claude = Some(host.clone());
+        host
+    }
+
+    /// Note in the session which conversation of Claude Code continues it, and how far it is.
+    fn save_claude(&mut self) -> Result<(), Error> {
+        let known = self.claude.as_ref().and_then(|host| host.lock().ok()?.known.clone());
+        if let (Some(known), Some(session)) = (known, self.session.as_mut()) {
+            let mut data = known.to_json();
+            data["typoSession"] = session.header["id"].clone();
+            let last = session.transcript.iter().rev().find(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY);
+            if last.is_none_or(|entry| entry["data"] != data) {
+                session.append_custom(crate::claude_code::SESSION_ENTRY, data)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// End the running Claude Code, if there is one.
+    pub(crate) fn close_claude(&mut self) {
+        if let Some(host) = self.claude.take() {
+            host.lock().unwrap_or_else(|e| e.into_inner()).close();
+        }
+    }
+
     pub(crate) fn sync_provider_tools(&mut self) -> Result<(), Error> {
+        if !self.connection.as_ref().is_some_and(|c| c.provider == crate::claude_code::PROVIDER) {
+            self.close_claude();
+        }
         let active = self.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
         if !self.subagents.config().is_child() {
             crate::freepi::set_active(active);
@@ -8762,6 +8816,7 @@ impl Agent {
         may_retry: bool,
         sink: &Events,
     ) -> Result<bool, Error> {
+        self.save_claude()?;
         let mut event = object! {"type":"agent_end",messages:messages};
         if self.extensions.listens("agent_end") {
             let context = self.lifecycle_context(&event, sink)?;
@@ -10963,12 +11018,14 @@ impl Agent {
                     self.freehand.save_transcript(&self.messages, true);
                 }
             }
+            let claude = (conn.provider == crate::claude_code::PROVIDER).then(|| self.claude_host());
             let now = session::millis();
             let empty = object! {role:"assistant",content:json::JsonValue::Null};
             let initial = session_message::encode(&empty, &conn, now, None, None)?;
             let publish_start = |message: &Value, sink: &Events| self.start_message(message, sink);
             let start = provider::MessageStart::new(&initial, &publish_start);
             let mut stream = crate::stream::Stream::default();
+            stream.claude = claude;
             let spent_out = if route_error.is_none() { self.check_spend_limit(sink).err() } else { None };
             let at_limit = spent_out.is_some();
             let mut asked_output = 0;
@@ -11338,6 +11395,8 @@ impl Agent {
                     continue;
                 }
                 if !sink.cancel.aborted()
+                    // Claude Code has already tried again itself.
+                    && conn.provider != crate::claude_code::PROVIDER
                     && let Some(delay) = if another_key { Some(0) } else { self.settings.retry.delay(attempts, &error) }
                 {
                     let rpc = sink.mode() == "rpc";

@@ -115,7 +115,7 @@ fn assistant_blocks(msg: &Value, same: bool, allow_empty: bool) -> Result<Vec<Va
     Ok(blocks)
 }
 
-pub(super) fn effort(conn: &Connection) -> &str {
+pub(crate) fn effort(conn: &Connection) -> &str {
     let level = conn.thinking;
     if conn.descriptor["compat"]["forceAdaptiveThinking"] != true || level == "off" {
         return "high";

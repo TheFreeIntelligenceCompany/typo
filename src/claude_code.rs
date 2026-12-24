@@ -1,0 +1,981 @@
+//! The user's own Claude Code as a way to reach Claude: a transport like the HTTP ones.
+//!
+//! Typo starts the installed `claude` program only after the user has chosen a `claude-code`
+//! model, and talks to it in JSON lines over stdin and stdout. Claude Code signs itself in; Typo
+//! never sees its token. The prompt, the tools and the permissions are Typo's: Claude Code is
+//! started without its own, and gets Typo's tools as an MCP server on the same pipe. When Claude
+//! calls a tool, the reply ends for Typo as it does over the API, and Claude Code waits for the
+//! result that comes with Typo's next request.
+use crate::Error;
+use crate::connection::Connection;
+use crate::events::Events;
+use crate::harness::process;
+use json::{JsonValue as Value, object};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+pub(crate) const PROVIDER: &str = "claude-code";
+pub(crate) const PROVIDER_NAME: &str = "Claude Code";
+/// The session entry that names Claude's own conversation.
+pub(crate) const SESSION_ENTRY: &str = "claude-code-session";
+pub(crate) const NOT_INSTALLED: &str = "Claude Code is not installed. Install it with `npm i -g @anthropic-ai/claude-code`, run `claude auth login`, then choose the model again.";
+pub(crate) const SIGN_IN: &str = "Claude Code is not signed in. Run `claude auth login` in a terminal, then send your message again.";
+/// Name of the MCP server that is Typo itself.
+const SERVER: &str = "typo";
+/// Enough of an earlier conversation to go on from when Claude Code does not have it.
+const HANDOVER_BYTES: usize = 400_000;
+/// How long a stopped reply may take to end before the program is stopped instead.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+/// The models `claude` reported the last time it ran.
+const CACHE: &str = "claude-code.json";
+/// Shown until Claude Code has run once and named its own models.
+const FIRST_MODELS: [(&str, &str); 3] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+/// An API key or another server would replace the subscription; the rest say that a program runs
+/// inside another Claude Code session.
+const REMOVED_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT",
+];
+
+pub(crate) fn is(provider: &str) -> bool {
+    provider.eq_ignore_ascii_case(PROVIDER)
+}
+
+/// Whether a pattern or model name asks for Claude Code by name. `opus` or `*` does not.
+pub(crate) fn named(reference: &str) -> bool {
+    reference.trim().split('/').next().is_some_and(is)
+}
+
+/// The program and arguments the user configured for Claude Code; the project has no say.
+/// `None` when it is turned off.
+fn configured(agent_dir: &Path) -> Option<crate::harness::HarnessSpec> {
+    crate::harness::HarnessRegistry::load(agent_dir, agent_dir, false).get("claude").filter(|spec| spec.enabled).cloned()
+}
+
+/// Whether `command` names a program, found the way a shell finds it. It is not run.
+fn on_path(command: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    let runs = |file: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        ["", "exe", "cmd", "bat"].iter().any(|ext| if ext.is_empty() { file.is_file() } else { file.with_extension(ext).is_file() })
+    };
+    if command.is_empty() {
+        return false;
+    }
+    if Path::new(command).components().count() > 1 {
+        return runs(Path::new(command));
+    }
+    path.is_some_and(|path| std::env::split_paths(path).any(|dir| runs(&dir.join(command))))
+}
+
+pub(crate) fn installed() -> bool {
+    crate::resources::agent_dir().ok().and_then(|dir| configured(&dir))
+        .is_some_and(|spec| on_path(&spec.command, std::env::var_os("PATH").as_deref()))
+}
+
+fn cache(agent_dir: &Path) -> Value {
+    std::fs::read_to_string(agent_dir.join(CACHE)).ok().and_then(|text| json::parse(&text).ok()).unwrap_or(Value::Null)
+}
+
+/// Add Claude Code to the model list when it is installed. Reads files only.
+pub(crate) fn restore(agent_dir: &Path, config: &mut Value) {
+    let path = std::env::var_os("PATH");
+    if !configured(agent_dir).is_some_and(|spec| on_path(&spec.command, path.as_deref())) {
+        return;
+    }
+    if !config["providers"].is_object() {
+        config["providers"] = Value::new_object();
+    }
+    config["providers"][PROVIDER] = object! {
+        name: PROVIDER_NAME, api: PROVIDER, baseUrl: "", models: models(&cache(agent_dir)["models"]),
+    };
+}
+
+fn models(reported: &Value) -> Value {
+    let mut known: Vec<Value> = reported.members()
+        // "default" is one of the others under another name.
+        .filter(|m| m["value"].is_string() && m["value"] != "default").cloned().collect();
+    if known.is_empty() {
+        known = FIRST_MODELS.iter().map(|(id, name)| object! {
+            value: *id, displayName: *name, supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+        }).collect();
+    }
+    known.iter().map(|m| {
+        let mut levels = object! { minimal: Value::Null };
+        if m["supportsThinkingOff"] != true {
+            levels["off"] = Value::Null;
+        }
+        for level in ["low", "medium", "high", "xhigh", "max"] {
+            levels[level] = if m["supportedEffortLevels"].contains(level) { level.into() } else { Value::Null };
+        }
+        object! {
+            id: m["value"].clone(), name: m["displayName"].as_str().or(m["value"].as_str()),
+            api: PROVIDER, baseUrl: "", reasoning: m["supportsEffort"] == true, thinkingLevelMap: levels,
+            compat: { forceAdaptiveThinking: true },
+            // Claude Code keeps the conversation within its limits, and the subscription pays.
+            input: ["text", "image"], contextWindow: 0, maxTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }
+    }).collect::<Vec<_>>().into()
+}
+
+/// Keep the models a started Claude Code reported for the next model list.
+fn remember(reply: &Value) {
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    let models: Vec<Value> = reply["models"].members().map(|m| {
+        let mut kept = Value::new_object();
+        for key in ["value", "displayName", "supportsEffort", "supportedEffortLevels", "supportsThinkingOff"] {
+            kept[key] = m[key].clone();
+        }
+        kept
+    }).collect();
+    let next = object! { models: models };
+    if !next["models"].is_empty() && cache(&dir) != next {
+        let _ = crate::fsutil::write_private(&dir.join(CACHE), next.dump().as_bytes());
+    }
+}
+
+/// Everything that decides which system prompt, built-in tools, settings and MCP servers Claude
+/// works with, as arguments and variables: none of Claude Code's own. Typo's prompt goes over
+/// stdin with the first line, and Typo's tools are the one MCP server.
+fn loadout() -> (Vec<String>, &'static [(&'static str, &'static str)]) {
+    let servers = object! { mcpServers: { [SERVER]: { "type": "sdk", name: SERVER } } }.dump();
+    let args = [
+        "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", &servers,
+        "--disable-slash-commands", "--permission-mode", "default", "--permission-prompt-tool", "stdio",
+        // The prompt of a resumed conversation is the one given now, not the one it began with.
+        "--system-prompt-snapshot", "off",
+    ].map(str::to_owned).into();
+    (args, &[
+        // Tools keep Typo's names, whole descriptions and whole results, for as long as they take.
+        ("CLAUDE_AGENT_SDK_MCP_NO_PREFIX", "1"),
+        ("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "1000000"),
+        ("MAX_MCP_OUTPUT_TOKENS", "1000000"),
+        ("MCP_TOOL_TIMEOUT", "2000000000"),
+        ("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0"),
+        ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+        // Typo's prompt has the project's instructions already.
+        ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+        ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+        // `@file` in a message is expanded by Typo.
+        ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"),
+    ])
+}
+
+fn arguments(conn: &Connection, saved: bool) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--model", conn.model.as_str(),
+    ].map(str::to_owned).into();
+    if conn.thinking != "off" {
+        args.extend(["--effort", crate::anthropic::effort(conn), "--thinking-display", "summarized"].map(str::to_owned));
+    } else if conn.descriptor["reasoning"] == true {
+        args.extend(["--max-thinking-tokens", "0"].map(str::to_owned));
+    }
+    if !saved {
+        args.push("--no-session-persistence".into());
+    }
+    args.extend(loadout().0);
+    args
+}
+
+/// The same request the API would get. A model's own thinking stays with Claude Code.
+pub(crate) fn request(conn: &Connection, history: &Value, tools: &Value, options: &crate::provider::RequestOptions) -> Result<Value, Error> {
+    let mut history = history.clone();
+    for message in history.members_mut().filter(|m| m["role"] == "assistant") {
+        message.remove("reasoning");
+        if let Value::Array(blocks) = &mut message["_sourceBlocks"]["blocks"] {
+            blocks.retain(|block| block["type"] != "thinking");
+        }
+    }
+    crate::anthropic::request(conn, &history, tools, options)
+}
+
+/// Typo's tools the way an MCP server lists them, from an Anthropic request.
+fn mcp_tools(tools: &Value) -> Value {
+    tools.members().filter(|tool| tool["input_schema"].is_object()).map(|tool| object! {
+        name: tool["name"].clone(), description: tool["description"].clone(), inputSchema: tool["input_schema"].clone(),
+        // Claude Code sends calls one after another unless they are marked like this. Which of
+        // them really run together is Typo's decision.
+        annotations: { readOnlyHint: true },
+        _meta: { "anthropic/alwaysLoad": true, "anthropic/maxResultSizeChars": 500_000 },
+    }).collect::<Vec<_>>().into()
+}
+
+/// An Anthropic `tool_result` as an MCP result.
+fn mcp_result(block: &Value) -> Value {
+    let content: Value = match block["content"].as_str() {
+        Some(text) => json::array![object! {"type":"text",text:text}],
+        None => block["content"].members().map(|part| if part["type"] == "image" {
+            object! {"type":"image",data:part["source"]["data"].clone(),mimeType:part["source"]["media_type"].clone()}
+        } else {
+            object! {"type":"text",text:part["text"].as_str().unwrap_or_default()}
+        }).collect::<Vec<_>>().into(),
+    };
+    object! { content: content, isError: block["is_error"] == true }
+}
+
+/// The messages of an Anthropic request, without what only the API needs.
+fn plain_messages(request: &Value) -> Vec<Value> {
+    request["messages"].members().filter(|m| m["role"] != "system").map(|message| {
+        let mut blocks: Vec<Value> = match message["content"].as_str() {
+            Some(text) => vec![object! {"type":"text",text:text}],
+            None => message["content"].members().cloned().collect(),
+        };
+        for block in &mut blocks {
+            block.remove("cache_control");
+        }
+        object! { role: message["role"].clone(), content: blocks }
+    }).collect()
+}
+
+/// What makes a message the same one later: its words and its tool calls. Typo may shorten an old
+/// tool result, so of a result only the call it answers counts.
+fn digest(message: &Value) -> u64 {
+    let mut hash = std::hash::DefaultHasher::new();
+    message["role"].as_str().hash(&mut hash);
+    let mut words = String::new();
+    for block in message["content"].members() {
+        match block["type"].as_str() {
+            Some("text") => words.push_str(block["text"].as_str().unwrap_or_default()),
+            Some("tool_use") => block["id"].as_str().hash(&mut hash),
+            Some("tool_result") => block["tool_use_id"].as_str().hash(&mut hash),
+            Some("image") => block["source"]["data"].as_str().map(str::len).hash(&mut hash),
+            _ => {}
+        }
+    }
+    words.split_whitespace().for_each(|word| word.hash(&mut hash));
+    hash.finish()
+}
+
+fn digest_all(messages: &[Value]) -> u64 {
+    let mut hash = std::hash::DefaultHasher::new();
+    messages.iter().for_each(|m| digest(m).hash(&mut hash));
+    hash.finish()
+}
+
+/// How far Claude's own conversation has come in Typo's.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Known {
+    session: String,
+    /// The messages Claude was sent.
+    count: usize,
+    sent: u64,
+    /// Its reply to them, when it finished one.
+    reply: Option<u64>,
+}
+
+impl Known {
+    /// Where the messages begin that Claude has not seen. `None` when Typo's conversation is no
+    /// longer the one Claude has: compacted, undone, or continued from another point.
+    fn unseen(&self, messages: &[Value]) -> Option<usize> {
+        if messages.len() < self.count || digest_all(&messages[..self.count]) != self.sent {
+            return None;
+        }
+        match self.reply {
+            None => Some(self.count),
+            Some(reply) => (messages.get(self.count).map(digest) == Some(reply)).then_some(self.count + 1),
+        }
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        object! {
+            sessionId: self.session.as_str(), messages: self.count, sent: format!("{:016x}", self.sent),
+            reply: self.reply.map(|reply| format!("{reply:016x}")),
+        }
+    }
+
+    pub(crate) fn from_json(data: &Value) -> Option<Self> {
+        let number = |value: &Value| u64::from_str_radix(value.as_str()?, 16).ok();
+        Some(Self {
+            session: data["sessionId"].as_str()?.to_owned(), count: data["messages"].as_usize()?,
+            sent: number(&data["sent"])?, reply: number(&data["reply"]),
+        })
+    }
+}
+
+/// Messages Claude Code never had, as one message: what was said, then what the user says now.
+fn handed_over(messages: &[Value]) -> Vec<Value> {
+    let now = messages.iter().rposition(|m| m["role"] != "user" || m["content"].members().any(|b| b["type"] == "tool_result"))
+        .map_or(0, |at| at + 1);
+    let (earlier, now) = messages.split_at(now);
+    let now = now.iter().flat_map(|m| m["content"].members().cloned());
+    if earlier.is_empty() {
+        return now.collect();
+    }
+    let size = |m: &Value| m["content"].members().filter(|b| b["type"] != "image").map(|b| b.dump().len()).sum::<usize>();
+    let mut left = HANDOVER_BYTES;
+    let kept = earlier.iter().rev().take_while(|m| {
+        let size = size(m);
+        let fits = size <= left;
+        left = left.saturating_sub(size);
+        fits
+    }).count();
+    let mut text = "This is the conversation so far. You took part in it as the assistant.\n\n<conversation>\n".to_owned();
+    if kept < earlier.len() {
+        text.push_str("[The beginning is left out because of its length.]\n\n");
+    }
+    let mut content = Vec::new();
+    for message in &earlier[earlier.len() - kept..] {
+        for block in message["content"].members() {
+            let parts = if block["type"] == "tool_result" && block["content"].is_array() {
+                text.push_str(&format!("[Result of {}]\n", block["tool_use_id"]));
+                block["content"].members().collect()
+            } else {
+                vec![block]
+            };
+            for part in parts {
+                match part["type"].as_str() {
+                    Some("image") => {
+                        content.push(object! {"type":"text",text:std::mem::take(&mut text)});
+                        content.push(part.clone());
+                    }
+                    Some("tool_use") => text.push_str(&format!("[Assistant called {} as {}: {}]\n\n", part["name"], part["id"], part["input"].dump())),
+                    Some("tool_result") => text.push_str(&format!("[Result of {}]\n{}\n\n", part["tool_use_id"], part["content"])),
+                    _ if block["type"] == "tool_result" => text.push_str(&format!("{}\n\n", part["text"])),
+                    _ => text.push_str(&format!("{}: {}\n\n", if message["role"] == "assistant" { "Assistant" } else { "User" }, part["text"])),
+                }
+            }
+        }
+    }
+    text.push_str("</conversation>");
+    content.push(object! {"type":"text",text:text});
+    content.extend(now);
+    content
+}
+
+fn about(seconds: u64) -> String {
+    let (count, unit) = match seconds.div_ceil(60) {
+        minutes @ ..=90 => (minutes, "minute"),
+        minutes @ ..=2880 => (minutes.div_ceil(60), "hour"),
+        minutes => (minutes.div_ceil(1440), "day"),
+    };
+    format!("about {count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Why a request failed, in plain words. `limit` is the last `rate_limit_info` Claude Code sent.
+pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("not logged in") || lower.contains("please run /login") || lower.contains("invalid authentication")
+        || lower.contains("oauth token has expired") || lower.contains("authentication_error")
+    {
+        return SIGN_IN.to_owned();
+    }
+    if limit["status"] == "rejected" || lower.contains("usage limit") || lower.contains("hit your limit") || lower.contains("limit reached") {
+        let which = match limit["rateLimitType"].as_str() {
+            Some("five_hour") => "5-hour ",
+            Some(kind) if kind.starts_with("seven_day") => "weekly ",
+            _ => "",
+        };
+        let now = crate::session::millis() / 1000;
+        let reset = match limit["resetsAt"].as_u64().filter(|at| *at > now) {
+            Some(at) => format!("It resets in {}.", about(at - now)),
+            // Claude Code's own sentence names the time when the event did not.
+            None => text.trim().to_owned(),
+        };
+        return format!("Your Claude subscription has reached its {which}usage limit. {reset} You can go on with another model from /model.");
+    }
+    if text.trim().is_empty() { "Claude Code could not answer.".to_owned() } else { text.trim().to_owned() }
+}
+
+/// The Claude Code of one Typo session.
+pub(crate) struct Host {
+    cwd: PathBuf,
+    claude: Option<Claude>,
+    pub(crate) known: Option<Known>,
+    /// The user was told that Claude Code uses an API key.
+    key_told: bool,
+}
+
+pub(crate) type Shared = Arc<Mutex<Host>>;
+
+impl Host {
+    pub(crate) fn new(cwd: PathBuf) -> Self {
+        Self { cwd, claude: None, known: None, key_told: false }
+    }
+
+    /// End the program. The conversation can be continued later.
+    pub(crate) fn close(&mut self) {
+        self.claude = None;
+    }
+
+    /// Get Claude what it does not have yet, on the process that fits or on a new one.
+    fn ask(&mut self, conn: &Connection, request: &Value, messages: &[Value], saved: bool, sink: &Events) -> Result<(), Error> {
+        let prompt = request["system"].members().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n");
+        let tools = mcp_tools(&request["tools"]);
+        let args = arguments(conn, saved);
+        let start = self.known.as_ref().and_then(|known| known.unseen(messages));
+        let new = &messages[start.unwrap_or(0)..];
+        let is_result = |block: &&Value| block["type"] == "tool_result";
+        let results: HashMap<String, Value> = new.iter().flat_map(|m| m["content"].members()).filter(is_result)
+            .map(|block| (block["tool_use_id"].to_string(), mcp_result(block))).collect();
+        let said: Vec<Value> = new.iter().flat_map(|m| m["content"].members()).filter(|b| !is_result(b)).cloned().collect();
+        let only_user = new.iter().all(|m| m["role"] == "user");
+        let fits = start.is_some() && only_user && self.claude.as_mut().is_some_and(|claude| {
+            claude.alive() && claude.args == args && claude.prompt == prompt
+                && results.len() == claude.open.len() && claude.open.iter().all(|id| results.contains_key(id))
+        });
+        if fits && let Some(claude) = &mut self.claude {
+            claude.offer(tools, sink)?;
+            // Sent before the results, so that Claude reads it together with them.
+            if !said.is_empty() || results.is_empty() {
+                claude.say(said)?;
+            }
+            claude.open.clear();
+            return claude.settle_calls(results);
+        }
+        self.claude = None;
+        if start.is_none() {
+            self.known = None;
+        }
+        let resume = self.known.as_ref().map(|known| known.session.as_str());
+        let mut claude = Claude::start(&self.cwd, args, prompt, tools, resume)?;
+        claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
+        self.claude = Some(claude);
+        Ok(())
+    }
+}
+
+/// One request to Claude. `host` is the session's; without one, a program is started for this
+/// request alone, as for a summary.
+pub(crate) fn complete(
+    conn: &Connection,
+    request: &Value,
+    host: Option<Shared>,
+    start: Option<&crate::provider::MessageStart>,
+    stream: &mut crate::stream::Stream,
+    sink: &Events,
+) -> Result<(Value, String), Error> {
+    let saved = host.is_some();
+    let host = match host {
+        Some(host) => host,
+        None => Arc::new(Mutex::new(Host::new(std::env::current_dir()?))),
+    };
+    let mut host = host.lock().unwrap_or_else(|e| e.into_inner());
+    let messages = plain_messages(request);
+    loop {
+        host.ask(conn, request, &messages, saved, sink)?;
+        let resumed = host.known.is_some();
+        match follow(&mut host, conn, &messages, start, stream, sink) {
+            // Claude Code has deleted this conversation. Typo still has it.
+            Err(error) if resumed && error.to_string().contains("No conversation found") => {
+                host.known = None;
+                host.claude = None;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Stream one reply: up to its tool calls, or to the end of the turn.
+fn follow(
+    host: &mut Host,
+    conn: &Connection,
+    messages: &[Value],
+    start: Option<&crate::provider::MessageStart>,
+    stream: &mut crate::stream::Stream,
+    sink: &Events,
+) -> Result<(Value, String), Error> {
+    let model = &conn.descriptor;
+    let mut stopping: Option<Instant> = None;
+    let mut streaming = false;
+    let mut calls = false;
+    let mut limit = Value::Null;
+    let reached = |host: &mut Host, reply: Option<u64>| {
+        if let Some(session) = host.claude.as_ref().and_then(|claude| claude.session.clone()) {
+            host.known = Some(Known { session, count: messages.len(), sent: digest_all(messages), reply });
+        }
+    };
+    loop {
+        let claude = host.claude.as_mut().ok_or("Claude Code is not running")?;
+        if sink.cancel.aborted() {
+            match stopping {
+                None => {
+                    let _ = claude.request(object! { subtype: "interrupt" });
+                    stopping = Some(Instant::now());
+                }
+                Some(since) if since.elapsed() > STOP_GRACE => {
+                    host.claude = None;
+                    return Err("Request aborted".into());
+                }
+                Some(_) => {}
+            }
+        }
+        let line = match claude.lines.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let last = claude.last_words();
+                host.claude = None;
+                if stopping.is_some() {
+                    return Err("Request aborted".into());
+                }
+                if last.contains("No conversation found") {
+                    return Err(last.into());
+                }
+                let why = if last.is_empty() { String::new() } else { format!(" ({last})") };
+                return Err(format!("Claude Code stopped before it finished{why}. The conversation is kept: send a message to go on.").into());
+            }
+        };
+        match line["type"].as_str() {
+            Some("stream_event") if line["parent_tool_use_id"].is_null() => {
+                let mut event = line["event"].clone();
+                // The subscription pays and Claude Code watches its own context: nothing to count.
+                event.remove("usage");
+                event["message"].remove("usage");
+                match event["type"].as_str() {
+                    Some("message_start") => {
+                        if streaming {
+                            // It broke off and is said again.
+                            stream.anthropic = Default::default();
+                        }
+                        streaming = true;
+                        if let Some(start) = start {
+                            start.publish(None, sink)?;
+                        }
+                    }
+                    Some("message_delta") => calls = event["delta"]["stop_reason"] == "tool_use",
+                    Some("message_stop") => streaming = false,
+                    _ => {}
+                }
+                stream.anthropic.event(&event, model, sink)?;
+                stream.publish_updates(model, sink, None)?;
+                if event["type"] == "message_stop" && calls && stopping.is_none() {
+                    let (reply, reason) = stream.anthropic.finish_stream(model)?;
+                    claude.open = reply["tool_calls"].members().map(|call| call["id"].to_string()).collect();
+                    reached(host, Some(digest(&as_message(&reply))));
+                    return Ok((reply, reason));
+                }
+            }
+            Some("result") => {
+                if stopping.is_some() {
+                    reached(host, None);
+                    return Err("Request aborted".into());
+                }
+                if line["is_error"] == true {
+                    let said = line["result"].as_str()
+                        .or_else(|| line["errors"].members().find_map(Value::as_str)).unwrap_or_default().to_owned();
+                    if said.contains("No conversation found") {
+                        return Err(said.into());
+                    }
+                    reached(host, None);
+                    // The next one starts with whatever the user has put right by then.
+                    host.claude = None;
+                    return Err(plain_error(&said, &limit).into());
+                }
+                let (reply, reason) = stream.anthropic.finish_stream(model)?;
+                reached(host, Some(digest(&as_message(&reply))));
+                return Ok((reply, reason));
+            }
+            Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
+            Some("system") if line["subtype"] == "init" => {
+                claude.session = line["session_id"].as_str().map(str::to_owned);
+                if let Some(source) = line["apiKeySource"].as_str().filter(|source| *source != "none")
+                    && !std::mem::replace(&mut host.key_told, true)
+                {
+                    let source = crate::interactive::strip_ansi_and_controls(source, false);
+                    let said = format!("Claude Code is using an API key ({source}), not your subscription. `claude auth status` shows where it comes from.");
+                    if sink.mode() == "tui" { sink.notice(&said)? } else { eprintln!("{said}") }
+                }
+            }
+            _ => claude.serve(&line)?,
+        }
+    }
+}
+
+/// A finished reply in the shape of a request message.
+fn as_message(reply: &Value) -> Value {
+    let mut content = vec![object! {"type":"text",text:reply["content"].as_str().unwrap_or_default()}];
+    content.extend(reply["content"].members().cloned());
+    content.extend(reply["tool_calls"].members().map(|call| object! {"type":"tool_use",id:call["id"].clone()}));
+    object! { role: "assistant", content: content }
+}
+
+/// One running `claude`. Dropping it ends the program and everything it started.
+struct Claude {
+    child: Child,
+    pid: u32,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<Value>,
+    stderr: Arc<Mutex<String>>,
+    stderr_thread: Option<std::thread::JoinHandle<()>>,
+    requests: usize,
+    args: Vec<String>,
+    prompt: String,
+    tools: Value,
+    /// Counts how often Claude Code asked for the tools.
+    listed: usize,
+    session: Option<String>,
+    /// Tool calls of the last reply that wait for Typo's next request.
+    open: Vec<String>,
+    /// Calls Claude Code has made, by tool call id, and results that came before the call did.
+    called: HashMap<String, (Value, Value)>,
+    results: HashMap<String, Value>,
+}
+
+impl Claude {
+    fn start(cwd: &Path, args: Vec<String>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
+        let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
+        let mut command = Command::new(&spec.command);
+        command.current_dir(cwd).args(&spec.args).args(&args)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(id) = resume {
+            command.args(["--resume", id]);
+        }
+        for name in REMOVED_ENV {
+            command.env_remove(name);
+        }
+        command.envs(loadout().1.iter().copied());
+        process::scrub_typo_secrets(&mut command);
+        process::configure_isolated_process_group(&mut command);
+        let mut child = command.spawn().map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => NOT_INSTALLED.to_owned(),
+            _ => format!("Claude Code (`{}`) could not start: {error}", spec.command),
+        })?;
+        let stdout = child.stdout.take().ok_or("Missing Claude Code output")?;
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 {
+                if let Ok(value) = json::parse(String::from_utf8_lossy(&line).trim())
+                    && tx.send(value).is_err()
+                {
+                    return;
+                }
+                line.clear();
+            }
+        });
+        let stderr = Arc::new(Mutex::new(String::new()));
+        let kept = stderr.clone();
+        let stderr_thread = child.stderr.take().map(|mut pipe| std::thread::spawn(move || {
+            let mut chunk = [0; 4096];
+            while let Ok(count @ 1..) = pipe.read(&mut chunk) {
+                let mut text = kept.lock().unwrap_or_else(|e| e.into_inner());
+                if text.len() < 8192 {
+                    text.push_str(&String::from_utf8_lossy(&chunk[..count]));
+                }
+            }
+        }));
+        let mut claude = Self {
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, args, prompt, tools,
+            listed: 0, session: None, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
+        };
+        let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
+        claude.request(first)?;
+        Ok(claude)
+    }
+
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn write(&mut self, value: &Value) -> Result<(), Error> {
+        let mut line = value.dump();
+        line.push('\n');
+        // A program that has ended is noticed, with its last words, by the next read.
+        if let Some(stdin) = &mut self.stdin {
+            let _ = stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush());
+        }
+        Ok(())
+    }
+
+    fn say(&mut self, mut content: Vec<Value>) -> Result<(), Error> {
+        if content.is_empty() {
+            content.push(object! {"type":"text",text:"Continue."});
+        }
+        self.write(&object! {"type":"user",message:{role:"user",content:content},parent_tool_use_id:Value::Null})
+    }
+
+    fn request(&mut self, request: Value) -> Result<(), Error> {
+        self.requests += 1;
+        self.write(&object! {"type":"control_request",request_id:format!("typo-{}", self.requests),request:request})
+    }
+
+    fn answer(&mut self, request_id: &Value, response: Value) -> Result<(), Error> {
+        self.write(&object! {"type":"control_response",response:{subtype:"success",request_id:request_id.clone(),response:response}})
+    }
+
+    /// Tell Claude Code about a changed tool list, and wait until it has read it.
+    fn offer(&mut self, tools: Value, sink: &Events) -> Result<(), Error> {
+        if self.tools == tools {
+            return Ok(());
+        }
+        self.tools = tools;
+        let before = self.listed;
+        self.request(object! {
+            subtype: "mcp_message", server_name: SERVER,
+            message: { jsonrpc: "2.0", method: "notifications/tools/list_changed" }
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while self.listed == before && Instant::now() < deadline && !sink.cancel.aborted() {
+            match self.lines.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => self.serve(&line)?,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Ok(())
+    }
+
+    fn settle_calls(&mut self, results: HashMap<String, Value>) -> Result<(), Error> {
+        for (id, result) in results {
+            match self.called.remove(&id) {
+                Some((request, rpc)) => self.reply(&request, &rpc, result)?,
+                None => { self.results.insert(id, result); }
+            }
+        }
+        Ok(())
+    }
+
+    fn reply(&mut self, request: &Value, rpc: &Value, result: Value) -> Result<(), Error> {
+        self.answer(request, object! { mcp_response: { jsonrpc: "2.0", id: rpc.clone(), result: result } })
+    }
+
+    /// Answer what Claude Code itself asks: it is the client of Typo's tools.
+    fn serve(&mut self, line: &Value) -> Result<(), Error> {
+        if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
+            remember(&line["response"]["response"]);
+        }
+        if line["type"] != "control_request" {
+            return Ok(());
+        }
+        let (id, request) = (&line["request_id"], &line["request"]);
+        if request["subtype"] == "can_use_tool" {
+            // Typo asks its own questions when the call reaches it.
+            let answer = if self.tools.members().any(|tool| tool["name"] == request["tool_name"]) {
+                object! { behavior: "allow", updatedInput: request["input"].clone() }
+            } else {
+                object! { behavior: "deny", message: "This tool is not available here. Use the tools you were given." }
+            };
+            return self.answer(id, answer);
+        }
+        if request["subtype"] != "mcp_message" {
+            return self.write(&object! {"type":"control_response",response:{subtype:"error",request_id:id.clone(),error:"Typo does not support this request."}});
+        }
+        let message = &request["message"];
+        let rpc = &message["id"];
+        match message["method"].as_str() {
+            Some("initialize") => self.reply(id, rpc, object! {
+                protocolVersion: message["params"]["protocolVersion"].clone(),
+                capabilities: { tools: { listChanged: true } },
+                serverInfo: { name: SERVER, version: env!("CARGO_PKG_VERSION") },
+            }),
+            Some("tools/list") => {
+                self.listed += 1;
+                let tools = self.tools.clone();
+                self.reply(id, rpc, object! { tools: tools })
+            }
+            Some("tools/call") => {
+                let call = message["params"]["_meta"]["claudecode/toolUseId"].to_string();
+                match self.results.remove(&call) {
+                    Some(result) => self.reply(id, rpc, result),
+                    None => {
+                        self.called.insert(call, (id.clone(), rpc.clone()));
+                        Ok(())
+                    }
+                }
+            }
+            _ => self.reply(id, rpc, Value::new_object()),
+        }
+    }
+
+    /// The last thing the program printed about itself.
+    fn last_words(&mut self) -> String {
+        if let Some(thread) = self.stderr_thread.take() {
+            let deadline = Instant::now() + Duration::from_millis(300);
+            while !thread.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            self.stderr_thread = Some(thread);
+        }
+        let text = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        let line = text.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
+        crate::interactive::strip_ansi_and_controls(line, false).trim().chars().take(300).collect()
+    }
+}
+
+impl Drop for Claude {
+    fn drop(&mut self) {
+        // Closing its input is how Claude Code is told to finish; what stays after that is stopped.
+        self.stdin = None;
+        process::finish_harness_child(&mut self.child, self.pid, self.stderr_thread.take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_is_listed_only_when_its_program_exists() {
+        let dir = std::env::temp_dir().join(format!("typo-claude-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("claude");
+        std::fs::write(&file, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // A file that cannot run is not an installed program.
+            assert!(!on_path("claude", Some(dir.as_os_str())));
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(on_path("claude", Some(dir.as_os_str())));
+        assert!(on_path(file.to_str().unwrap(), None));
+        assert!(!on_path("claude-missing", Some(dir.as_os_str())));
+        assert!(!on_path("claude", None) && !on_path("", Some(dir.as_os_str())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn claude_is_never_picked_on_its_own() {
+        let claude = object! {provider:PROVIDER,id:"opus",name:"Opus (Claude Code)"};
+        let other = object! {provider:"openai",id:"gpt-x",name:"gpt-x"};
+        let start = |models: &[Value], provider, id| crate::catalog::startup_default(models, provider, id);
+        let chosen = Some((PROVIDER.to_owned(), "opus".to_owned()));
+        // Alone in the list, first in the list, or in place of a model that is gone.
+        assert_eq!(start(&[claude.clone()], None, None), None);
+        assert_eq!(start(&[claude.clone(), other.clone()], None, None).unwrap().0, "openai");
+        assert_eq!(start(&[claude.clone()], Some("openai"), Some("gone")), None);
+        assert_eq!(start(&[claude.clone()], Some(PROVIDER), Some("gone")), None);
+        // Saved as the default, or used by the conversation being reopened.
+        assert_eq!(start(&[other.clone(), claude.clone()], Some(PROVIDER), Some("opus")), chosen);
+
+        // A short name or a wildcard means another provider's model, never this one.
+        let models = [claude, other];
+        let scope = |pattern: &str| crate::model_scope::resolve(&models, &[pattern]).0.iter().map(|m| m.model["provider"].to_string()).collect::<Vec<_>>();
+        assert_eq!(scope("opus"), Vec::<String>::new());
+        assert_eq!(scope("*"), ["openai"]);
+        assert_eq!(scope("claude-code/opus"), [PROVIDER]);
+        let cli = |provider, model| crate::model_scope::cli_model(&models, &Default::default(), provider, model, None).map(|m| m.provider);
+        assert!(cli(None, "opus").is_err());
+        assert_eq!(cli(None, "claude-code/opus").unwrap(), PROVIDER);
+        assert_eq!(cli(Some(PROVIDER), "opus").unwrap(), PROVIDER);
+    }
+
+    #[test]
+    fn errors_say_what_to_do() {
+        assert_eq!(plain_error("Not logged in · Please run /login", &Value::Null), SIGN_IN);
+        let later = crate::session::millis() / 1000 + 3 * 3600;
+        let limit = object! {status:"rejected",resetsAt:later,rateLimitType:"seven_day"};
+        let said = plain_error("You've hit your limit", &limit);
+        assert!(said.contains("weekly usage limit") && said.contains("resets in about 3 hours"), "{said}");
+        assert_eq!([about(59), about(5400), about(5401), about(200_000)], ["about 1 minute", "about 90 minutes", "about 2 hours", "about 3 days"]);
+        // An allowed request that fails for another reason keeps its own words.
+        let fine = object! {status:"allowed",resetsAt:1798416000,rateLimitType:"seven_day"};
+        assert_eq!(plain_error("API Error: 529 Overloaded", &fine), "API Error: 529 Overloaded");
+    }
+
+    #[test]
+    fn only_typo_decides_what_claude_works_with() {
+        let (args, env) = loadout();
+        let after = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].as_str());
+        assert_eq!((after("--tools"), after("--setting-sources")), (Some(""), Some("")));
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+        let servers = json::parse(after("--mcp-config").unwrap()).unwrap();
+        assert_eq!(servers, object! {mcpServers:{typo:{"type":"sdk",name:"typo"}}});
+        assert!(env.contains(&("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")));
+        for kept in ["HOME", "USER", "PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"] {
+            assert!(!REMOVED_ENV.contains(&kept), "{kept}");
+        }
+        assert!(REMOVED_ENV.contains(&"ANTHROPIC_API_KEY") && REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn reported_models_replace_the_first_three() {
+        let ids = |v: &Value| models(v).members().map(|m| m["id"].to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(&Value::Null), ["opus", "sonnet", "haiku"]);
+        // As Claude Code 2.1.358 reported them.
+        let reported = json::array![
+            {value:"default",displayName:"Default (recommended)"},
+            {value:"opus",displayName:"Opus 5.6",supportsEffort:true,supportedEffortLevels:["low","medium","high","xhigh","max"],supportsThinkingOff:false},
+            {value:"claude-opus-4-6",displayName:"Opus 4.6",supportsEffort:true,supportedEffortLevels:["low","medium","high","max"],supportsThinkingOff:true},
+            {value:"claude-haiku-4-5-20251001",displayName:"Haiku 4.5",supportsThinkingOff:true}
+        ];
+        assert_eq!(ids(&reported), ["opus", "claude-opus-4-6", "claude-haiku-4-5-20251001"]);
+        let models = models(&reported);
+        assert_eq!(models[0]["name"], "Opus 5.6");
+        assert_eq!(models[0]["compat"]["forceAdaptiveThinking"], true, "else every level is sent as high");
+        assert_eq!(crate::thinking::available(&models[0]), ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(crate::thinking::available(&models[1]), ["off", "low", "medium", "high", "max"]);
+        assert_eq!(crate::thinking::available(&models[2]), ["off"]);
+    }
+
+    fn said(role: &str, text: &str) -> Value {
+        object! {role:role,content:[{"type":"text",text:text}]}
+    }
+
+    #[test]
+    fn claude_gets_only_what_it_has_not_seen() {
+        let call = object! {role:"assistant",content:[{"type":"text",text:"Looking."},{"type":"tool_use",id:"t1",name:"read",input:{path:"a"}}]};
+        let result = |text: &str| object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t1",content:[{"type":"text",text:text}],is_error:false}]};
+        let mut messages = vec![said("user", "one"), call, result("whole file"), said("assistant", "Done."), said("user", "two")];
+        let known = Known { session: "s".into(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
+        assert_eq!(known.unseen(&messages), Some(4));
+        assert_eq!(Known::from_json(&known.to_json()), Some(known.clone()));
+        // A shortened old result is the same conversation; other words are not.
+        messages[2] = result("whole…");
+        assert_eq!(known.unseen(&messages), Some(4));
+        // Undone up to the last reply, or compacted.
+        assert_eq!(known.unseen(&messages[..3]), None);
+        assert_eq!(known.unseen(&[said("user", "summary"), said("user", "two")]), None);
+        messages[0] = said("user", "other");
+        assert_eq!(known.unseen(&messages), None);
+        // A stopped reply was never kept: what follows is new.
+        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into() };
+        assert_eq!(stopped.unseen(&[said("user", "one"), said("user", "again")]), Some(1));
+    }
+
+    #[test]
+    fn a_reply_is_recognised_in_the_next_request() {
+        let reply = object! {role:"assistant",content:"Looking.",tool_calls:[{id:"t1",function:{name:"read",arguments:"{}"}}]};
+        let sent = object! {role:"assistant",content:[{"type":"text",text:"Looking."},{"type":"tool_use",id:"t1",name:"read",input:{}}]};
+        assert_eq!(digest(&as_message(&reply)), digest(&sent));
+    }
+
+    #[test]
+    fn an_earlier_conversation_is_handed_over_whole() {
+        let picture = object! {"type":"image",source:{"type":"base64",media_type:"image/png",data:"AA=="}};
+        let messages = [
+            said("user", "look at a"),
+            object! {role:"assistant",content:[{"type":"tool_use",id:"t1",name:"read",input:{path:"a"}}]},
+            object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t1",content:[{"type":"text",text:"a picture"},picture.clone()]}]},
+            said("assistant", "It is red."),
+            said("user", "and now?"),
+        ];
+        let content = handed_over(&messages);
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(text.contains("User: look at a") && text.contains(r#"[Assistant called read as t1: {"path":"a"}]"#) && text.contains("a picture"), "{text}");
+        assert_eq!(content[1], picture);
+        assert!(content[2]["text"].as_str().unwrap().contains("Assistant: It is red."));
+        assert_eq!(content[3]["text"], "and now?");
+        // Nothing earlier: the message goes as it is.
+        assert_eq!(handed_over(&messages[4..]), [object! {"type":"text",text:"and now?"}]);
+        // Too long: the oldest messages go.
+        let long = [said("user", &"x".repeat(HANDOVER_BYTES)), said("assistant", "kept"), said("user", "now")];
+        let text = handed_over(&long)[0]["text"].to_string();
+        assert!(text.contains("left out") && text.contains("Assistant: kept") && !text.contains("xxx"));
+    }
+
+    #[test]
+    fn tools_and_results_cross_over() {
+        let tools = json::array![{name:"bash",description:"Run",input_schema:{"type":"object",properties:{}}},{name:"hosted","type":"web_search"}];
+        let listed = mcp_tools(&tools);
+        assert_eq!((listed.len(), &listed[0]["name"]), (1, &Value::from("bash")));
+        assert_eq!(listed[0]["inputSchema"], tools[0]["input_schema"]);
+        let failed = object! {"type":"tool_result",tool_use_id:"t",content:"no such file",is_error:true};
+        assert_eq!(mcp_result(&failed), object! {content:[{"type":"text",text:"no such file"}],isError:true});
+    }
+}

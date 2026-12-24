@@ -280,6 +280,9 @@ pub(crate) fn display_name(id: &str) -> &str {
     if id == "openai-codex" {
         return "OpenAI Codex";
     }
+    if id == crate::claude_code::PROVIDER {
+        return crate::claude_code::PROVIDER_NAME;
+    }
     PROVIDERS
         .iter()
         .find_map(|&(key, name, _)| (key == id).then_some(name))

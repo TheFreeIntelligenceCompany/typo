@@ -380,7 +380,7 @@ fn model(descriptor: &Value, provider: &str, id: &str, thinking: Option<&str>) -
 }
 
 fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
-    if provider == "kimi-coding" {
+    if provider == "kimi-coding" || provider == crate::claude_code::PROVIDER {
         return true;
     }
     let Ok(dir) = crate::resources::agent_dir() else {
@@ -711,6 +711,12 @@ impl Footer {
                 crate::timp_proxy::balance(),
                 crate::timp_proxy::problem().is_some(),
             ));
+        } else if self.model.as_ref().is_some_and(|m| m.provider == crate::claude_code::PROVIDER) {
+            // What earlier models in this conversation cost stays in sight.
+            if totals.cost != 0. {
+                stats.push(crate::usage::money(totals.cost));
+            }
+            stats.push("Claude subscription".to_owned());
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {

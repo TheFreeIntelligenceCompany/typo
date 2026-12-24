@@ -35,10 +35,11 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 const CACHE: &str = "claude-code.json";
 /// Shown until Claude Code has run once and named its own models.
 const FIRST_MODELS: [(&str, &str); 3] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
-/// An API key or another server would replace the subscription; the rest say that a program runs
+/// An API key, another server or a cloud account would replace the subscription; the rest say that a program runs
 /// inside another Claude Code session.
 const REMOVED_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
     "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_CODE_MESSAGING_SOCKET",

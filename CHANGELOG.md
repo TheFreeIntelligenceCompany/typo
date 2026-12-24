@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.27
+
 - **`/panel` Cost shows one line for agents** instead of three.
 - **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.

@@ -4238,6 +4238,10 @@ fn slash_help_text() -> String {
             let _ = writeln!(out, "{hang}{}", crate::canvas::muted(cont));
         }
     };
+    let scroll = "Scroll with the mouse wheel, or PgUp and PgDn in full screen.";
+    for line in crate::session_picker::wrap_with_hang(scroll, "", "", max_w) {
+        let _ = writeln!(out, "{}", crate::canvas::muted(&line));
+    }
     section(&mut out, "Quick Start & Appearance");
     row(&mut out, "/provider", "Your providers: models, keys, add or remove");
     row(&mut out, "/login", "Connect a provider");
@@ -4265,9 +4269,9 @@ fn slash_help_text() -> String {
     row(&mut out, "/skill:<name> [task]", "Use a skill for your task");
     row(&mut out, "/skills", "Browse your skills");
     row(&mut out, "/undo", "Restore project files");
-    row(&mut out, "/agents", "List configured external agents");
-    row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
-    row(&mut out, "/tasks", "Watch and control agents");
+    row(&mut out, "/agents", "List external agents set up here");
+    row(&mut out, "/panel [section]", "One screen for agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
+    row(&mut out, "/tasks", "Agents at work now: watch, message, stop");
     row(&mut out, "/workflow", "Manage and run saved workflows");
     row(&mut out, "/shells", "Inspect or stop background commands");
     row(&mut out, "/jobs", "Inspect or stop background jobs");
@@ -4300,7 +4304,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/bug", "Report a bug");
     row(&mut out, "/help", "Show this list");
     row(&mut out, "/permissions [mode]", "Run freely (unrestricted), Ask when risky (auto), Ask me first (ask), Look only (read-only), reload");
-    row(&mut out, "/agent", "Switch the agent persona");
+    row(&mut out, "/agent", "Choose the role the model plays with you");
     row(&mut out, "/goal", "Run until an objective is verified");
     row(&mut out, "/loop", "Schedule prompts in this session");
     row(&mut out, "/todo", "The task checklist");
@@ -5064,6 +5068,7 @@ pub fn run(
     let mut unsent_path: Option<String> = None;
     // The message kept in the box while a provider was being connected.
     let mut kept_message: Option<String> = None;
+    let mut asked_to_connect = false;
     // A line held because it looked like a mistyped command; Enter again sends it.
     let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
@@ -5249,6 +5254,11 @@ pub fn run(
                 {
                     pending_commands.pop_front();
                     editor.queue_line(&notice_block(&slash_help_text()));
+                }
+                #[cfg(any(unix, windows))]
+                if asked_to_connect && agent.connection.is_some() {
+                    asked_to_connect = false;
+                    editor.drop_status("Connect a provider to send");
                 }
                 #[cfg(any(unix, windows))]
                 let edited = if let Some(command) = pending_commands.pop_front() {
@@ -6115,7 +6125,10 @@ pub fn run(
                     // Saving a server without a model leaves nothing to send to yet.
                     Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
                     Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
-                    Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
+                    Ok(false) => {
+                        asked_to_connect = true;
+                        emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again.");
+                    }
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
                 if fullscreen {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- "Connect a provider to send your message" goes away once a provider is connected.
+- `/model` with no match says how to add a model by its ID, and at 60 columns narrows the provider column before it shortens "in" and "out".
+- A provider added before its models load reads "Added acme. To load its models, type /provider and choose acme."
+- `/help` says how to scroll, and tells `/agent`, `/agents`, `/tasks` and `/panel` apart.
 - `/resume` search counts only text that is really there (a session's own name may skip letters), and a `/plan` session is listed by what you typed.
 - The trust question leaves out skills when `--no-skills` switches them off.
 - After a resume the model is told which background commands closing Typo stopped.

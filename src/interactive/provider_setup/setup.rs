@@ -1028,7 +1028,10 @@ fn attempt(
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
-                message.push_str(&format!(" It has no models yet: load them from /provider > {name} when it is ready."));
+                if action == Action::Add {
+                    message = format!("Added {name}.");
+                }
+                message.push_str(&format!(" To load its models, type /provider and choose {name}."));
                 if let Some(conn) = &agent.connection {
                     message.push_str(&format!(" You are still on {}.", conn.model));
                 }

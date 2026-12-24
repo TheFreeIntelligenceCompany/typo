@@ -258,7 +258,7 @@ pub struct Agent {
     session_hot_exec_approved: bool,
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
-    /// The assistant message whose change the user allowed while a `/plan` was waiting.
+    /// The `/plan` message whose build the user started by allowing a change.
     build_approved: Option<Value>,
     freepi_recovery: crate::freepi::recovery::Recovery,
     guides: hosted_skills::State,
@@ -6824,8 +6824,8 @@ impl Agent {
         let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
             .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
             .flatten()
-            // One yes covers the other changes of the same step.
-            .filter(|step| self.build_approved.as_ref() != Some(step));
+            // One yes covers the rest of that build.
+            .filter(|plan| self.build_approved.as_ref() != Some(plan));
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,

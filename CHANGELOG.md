@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **`/panel` Cost shows one line for agents** instead of three.
-- **`/plan` asks before the first file change unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
+- **`/plan` asks before the first write or edit unless you said to build,** in every permission mode. Until now only the model's instructions held it back.
 - **`/model` says `default` at every width that has room for it,** before the model's name.
 - **`/panel` keeps `1-7 section` at 80 columns,** and the trust question shows the end of a long path.
 - **Changing a new provider's API format keeps the key you typed,** and the list opens on the format in use.

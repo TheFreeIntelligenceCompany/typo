@@ -218,7 +218,7 @@ typo --no-tools -p "Explain Rust lifetimes in 3 bullets"
 
 ### Delegate work within Typo
 
-To plan before anything changes, type `/plan` and what you want to build. Typo looks at the project, replies with a short plan and builds it once you agree. If the model starts to change a file before you said to build, Typo asks you first, in every permission mode. The footer says `planning` until you say to build or a file changes.
+To plan before anything changes, type `/plan` and what you want to build. Typo looks at the project, replies with a short plan and builds it once you agree. If the model starts to write or edit a file before you said to build, Typo asks you first, in every permission mode. Shell commands and subagents follow the usual permission mode. The footer says `planning` until you say to build or a file changes.
 
 Ask Typo to run independent tasks in parallel or have one agent check another's answer. For a goal that needs both planning and review, request a [subagent workflow](FREEPI.md#subagent-delegation). Open `/panel agents` (or `/tasks`) to follow each agent: **Enter** shows its output, **PgUp** and **PgDn** or the mouse wheel scroll it, **M** sends it a message (a finished agent continues from where it stopped), **X** stops it and **Shift+X** stops all of them (both ask first). Press **Esc** twice to stop the turn and the group, including queued tasks.
 

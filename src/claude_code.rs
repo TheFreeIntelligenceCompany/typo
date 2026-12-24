@@ -421,6 +421,8 @@ pub(crate) struct Host {
     pub(crate) known: Option<Known>,
     /// Claude Code keeps the conversation too, so that it can be continued after a restart.
     saved: bool,
+    /// The last request came to an end that Claude Code reported itself.
+    settled: bool,
     /// How many edits of earlier messages the session had at the last request.
     edits: usize,
 }
@@ -429,7 +431,7 @@ pub(crate) type Shared = Arc<Mutex<Host>>;
 
 impl Host {
     pub(crate) fn new(cwd: PathBuf, saved: bool, edits: usize) -> Self {
-        Self { cwd, claude: None, known: None, saved, edits }
+        Self { cwd, claude: None, known: None, saved, settled: false, edits }
     }
 
     /// After an edit of an earlier message, Claude is given the conversation again.
@@ -476,6 +478,7 @@ impl Host {
         }
         let resume = self.known.as_ref().map(|known| known.session.as_str());
         let mut claude = Claude::start(&self.cwd, args, prompt, tools, resume)?;
+        claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
         Ok(())
@@ -499,6 +502,7 @@ pub(crate) fn complete(
     let mut host = host.lock().unwrap_or_else(|e| e.into_inner());
     let messages = plain_messages(request);
     loop {
+        host.settled = false;
         host.ask(conn, request, &messages, sink)?;
         let resumed = host.known.is_some();
         match follow(&mut host, conn, &messages, start, stream, sink) {
@@ -513,11 +517,21 @@ pub(crate) fn complete(
                 if error.to_string() != ABORTED {
                     host.claude = None;
                 }
+                // Claude's own copy of the conversation may hold half of it: give it Typo's.
+                if !host.settled {
+                    host.known = None;
+                }
                 return Err(error);
             }
             done => return done,
         }
     }
+}
+
+fn subscription_only(key_source: &Value) -> Result<(), Error> {
+    let Some(source) = key_source.as_str().filter(|source| *source != "none") else { return Ok(()) };
+    let source = crate::interactive::strip_ansi_and_controls(source, false);
+    Err(format!("Claude Code is set to use an API key ({source}), not a Claude subscription, so Typo stopped it. Run `claude auth login` and sign in with your subscription. To use an API key, connect it with /login anthropic.").into())
 }
 
 /// Stream one reply: up to its tool calls, or to the end of the turn.
@@ -537,6 +551,7 @@ fn follow(
     let reached = |host: &mut Host, reply: Option<u64>| {
         if let Some(session) = host.claude.as_ref().and_then(|claude| claude.session.clone()) {
             host.known = Some(Known { session, count: messages.len(), sent: digest_all(messages), reply });
+            host.settled = true;
         }
     };
     loop {
@@ -623,10 +638,7 @@ fn follow(
             Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
-                if let Some(source) = line["apiKeySource"].as_str().filter(|source| *source != "none") {
-                    let source = crate::interactive::strip_ansi_and_controls(source, false);
-                    return Err(format!("Claude Code is set to use an API key ({source}), not a Claude subscription, so Typo stopped it. Run `claude auth login` and sign in with your subscription. To use an API key, connect it with /login anthropic.").into());
-                }
+                subscription_only(&line["apiKeySource"])?;
             }
             _ => claude.serve(&line)?,
         }
@@ -716,6 +728,24 @@ impl Claude {
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
         claude.request(first)?;
         Ok(claude)
+    }
+
+    /// Claude Code says how it is signed in before it is given a message.
+    fn wait_until_ready(&mut self, sink: &Events) -> Result<(), Error> {
+        while !sink.cancel.aborted() {
+            match self.lines.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => {
+                    self.serve(&line)?;
+                    if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
+                        return subscription_only(&line["response"]["response"]["account"]["apiKeySource"]);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                // The next read reports its last words.
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+        Err(ABORTED.into())
     }
 
     fn alive(&mut self) -> bool {

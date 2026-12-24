@@ -1054,6 +1054,7 @@ fn complete_inner(
     let observer = options.observer;
     let (key, mut header_options) =
         connection.prepare_headers(options.cache_session(), &sink.cancel)?;
+    let key_hint = crate::connection::forgotten_dollar(&key);
     if crate::freepi::is_freepi_provider(&connection.provider)
         && crate::freepi::is_freepi_url(&connection.url)
     {
@@ -1425,7 +1426,7 @@ fn complete_inner(
                                 server_delay = classifier_http::server_delay(&headers);
                             }
                         }
-                        return Err(if pi_messages {
+                        let error: Error = if pi_messages {
                             stream
                                 .pi_messages
                                 .http_error(status, &reason, &body, &url, model)
@@ -1437,6 +1438,10 @@ fn complete_inner(
                             crate::mistral::http_error(status, &reason, &body).into()
                         } else {
                             native_http_error(model, status, &reason, &body)
+                        };
+                        return Err(match &key_hint {
+                            Some(hint) if matches!(status, 401 | 403) => format!("{error}\n{hint}").into(),
+                            _ => error,
                         });
                     }
                 }

@@ -207,6 +207,12 @@ impl Options {
             return Ok(state("credentials_not_configured"));
         }
         let mut output = object! {status:"ready",provider:provider.as_str(),authType:if record["type"]=="oauth" {"oauth"} else {"api_key"}};
+        let written = if record["type"] == "api_key" { &record["key"] } else { &custom["apiKey"] };
+        if output["authType"] == "api_key"
+            && let Some(warning) = written.as_str().and_then(crate::connection::forgotten_dollar)
+        {
+            output["warning"] = warning.into();
+        }
         if self.credentials || self.refresh {
             // Pi's read-only credential store returns command references as written.
             let command = record["key"].as_str().filter(|key| key.starts_with('!'));
@@ -475,6 +481,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 .as_str()
                 .unwrap_or_else(|| result["status"].as_str().unwrap())
         );
+        if let Some(warning) = result["warning"].as_str() {
+            eprintln!("Warning: {warning}");
+        }
     }
     Ok(ExitCode::from(match result["status"].as_str() {
         Some("ready") => 0,

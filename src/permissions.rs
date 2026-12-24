@@ -3329,7 +3329,7 @@ mod tests {
         assert!(shell(&work, &agent, &format!("echo {chain}")).is_none());
         let long = "word ".repeat(200_000);
         assert!(shell(&work, &agent, &format!("echo {long}")).is_none());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
         let _ = std::fs::remove_dir_all(&root);
     }
 

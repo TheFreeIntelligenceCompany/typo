@@ -626,6 +626,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             result => result,
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
+        let asked = !prompts.is_empty();
         for prompt in prompts {
             // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
             // Nor after the spending limit stopped one.
@@ -652,36 +653,35 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             }
             return Err(spend_limit::Stopped(said).into());
         }
-        if !json_mode {
-            if let Some(session) = &agent.session {
-                let history = session.projected_messages()?;
-                if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
-                    if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
-                        return Err(message["errorMessage"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("Request {reason}"))
-                            .into());
-                    }
-                    for block in message["content"].members().filter(|b| b["type"] == "text") {
-                        println!(
-                            "{}",
-                            crate::unicode::replace_lone(
-                                block["text"].as_str().unwrap_or_default()
-                            )
-                        );
-                    }
-                } else if let Some(err) = last_assistant_failure
-                    // An extension that answers a failed turn with its own
-                    // message has the last word, as in Pi.
-                    && history.last().is_none_or(|m| m["role"] != "custom")
-                {
-                    return Err(err.into());
+        // Scripts read the exit code, so a run that ends in an error fails in JSON mode too.
+        // Pi exits 0 there. A run that recovered after a retry ends in its answer, and a
+        // saved session opened without a question has not failed now.
+        if json_mode && !asked && last_assistant_failure.is_none() {
+            return Ok(());
+        }
+        if let Some(session) = &agent.session {
+            let history = session.projected_messages()?;
+            if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
+                if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
+                    return Err(message["errorMessage"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Request {reason}"))
+                        .into());
                 }
-            } else if let Some(err) = last_assistant_failure {
+                for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+            } else if let Some(err) = last_assistant_failure
+                // An extension that answers a failed turn with its own
+                // message has the last word, as in Pi.
+                && history.last().is_none_or(|m| m["role"] != "custom")
+            {
                 return Err(err.into());
             }
+        } else if let Some(err) = last_assistant_failure {
+            return Err(err.into());
         }
         Ok(())
     })();
@@ -1455,7 +1455,7 @@ pub fn describe_cli() -> JsonValue {
             },
             "json": {
                 "flags": ["--mode", "json"],
-                "description": "Non-interactive run streaming newline-delimited JSON events to stdout.",
+                "description": "Non-interactive run streaming newline-delimited JSON events to stdout. Exits 1 when the run ends in an error, after writing every event.",
                 "subagentsEnabledByDefault": false,
                 "example": "typo --mode json --no-session --subagents 'Run two subagents in parallel'"
             },

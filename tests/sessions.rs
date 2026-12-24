@@ -1222,6 +1222,20 @@ fn list_models_matches_reordered_tokens_and_swapped_numeric_suffixes() {
 }
 
 #[test]
+fn list_models_shows_loose_matches_only_when_nothing_holds_the_text() {
+    let p = Project::new("catalog-order");
+    fs::create_dir(p.0.join("agent")).unwrap();
+    fs::write(p.0.join("agent/models.json"), r#"{"providers":{"alpha":{"apiKey":"k","models":[{"id":"p-a-r-t-i-c-l-e"},{"id":"particle-copy"}]},"particle":{"apiKey":"k","models":[{"id":"one"}]}}}"#).unwrap();
+    let ids = |query: &str| {
+        let out = p.run(&["--list-models", query]);
+        String::from_utf8(out.stdout).unwrap().lines().skip(1)
+            .map(|line| line.split_whitespace().nth(1).unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids("particle"), ["one", "particle-copy"]);
+    assert_eq!(ids("prtcl copy"), ["particle-copy"]);
+}
+
+#[test]
 fn exported_html_uses_terminal_appearance_and_explicit_palettes() {
     let p = Project::new("export-appearance");
     fs::write(

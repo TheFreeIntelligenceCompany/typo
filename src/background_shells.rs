@@ -497,10 +497,12 @@ impl BackgroundShellManager {
                             st.status.is_running() && st.started_at.elapsed() >= timeout
                         })
                     });
-                    if timed_out {
-                        let Some(timeout) = waiter_timeout else {
-                            break;
-                        };
+                    let wants_terminal = waiter_child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .as_ref()
+                        .is_some_and(crate::shell::wants_terminal);
+                    if timed_out || wants_terminal {
                         let Some(child) = take_child(&waiter_child) else {
                             break;
                         };
@@ -508,10 +510,10 @@ impl BackgroundShellManager {
                         wait_for_output_readers(&waiter_readers);
                         finish_shell(
                             &waiter_inner,
-                            ShellStatus::Failed(format!(
-                                "timed out after {:.3}s",
-                                timeout.as_secs_f64()
-                            )),
+                            ShellStatus::Failed(match waiter_timeout {
+                                Some(timeout) if !wants_terminal => format!("timed out after {:.3}s", timeout.as_secs_f64()),
+                                _ => crate::shell::WANTED_TERMINAL.to_owned(),
+                            }),
                             crate::sound::Cue::Error,
                         );
                         break;
@@ -660,6 +662,22 @@ impl BackgroundShellManager {
             ));
         }
         None
+    }
+
+    /// `stop_all` for a run that is ending with nobody at a screen: says which commands
+    /// it stopped, on stderr. A closed stderr is ignored.
+    pub(crate) fn stop_all_reporting(&self) {
+        use std::io::Write as _;
+        let running: Vec<_> = self.list().into_iter().filter(|s| s.status.is_running()).collect();
+        self.stop_all();
+        for shell in running.iter().rev() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Stopped background command {} ({}) because typo is exiting.",
+                number(&shell.id),
+                shell.label
+            );
+        }
     }
 
     /// Stop all running background shells (called on shutdown).

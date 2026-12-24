@@ -316,6 +316,16 @@ fn report(server: Server) -> Value {
     report
 }
 
+/// A server in this file whose tools would be named like `name`'s (`-` and `_` are alike).
+pub(super) fn clashing_name(dir: &Path, scope: &'static str, name: &str) -> Option<String> {
+    let mut entries = Vec::new();
+    load(dir, scope, &mut entries, &mut Vec::new());
+    entries
+        .into_iter()
+        .map(|s| s.name)
+        .find(|other| other != name && other.replace('-', "_") == name.replace('-', "_"))
+}
+
 pub(super) fn definition_in(dir: &Path, scope: &'static str, name: &str) -> Option<String> {
     let mut entries = Vec::new();
     load(dir, scope, &mut entries, &mut Vec::new());
@@ -439,7 +449,19 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
         errors,
         note,
     } = configured()?;
-    let reports = super::map_servers(servers, report);
+    let mut reports = super::map_servers(servers, report);
+    let no_node = matches!(
+        crate::process_env::command("node").arg("--version").output(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    );
+    for r in &mut reports {
+        if no_node
+            && r["enabled"] == true
+            && (r["exposure"] == "codemode" || r["toolExposure"].entries().any(|(_, e)| *e == "codemode"))
+        {
+            r["warning"] = "Its tools run in codemode, which needs Node.js: there is no `node` on PATH. Install Node.js, or add the server again with --exposure direct.".into();
+        }
+    }
     let failed = !errors.is_empty()
         || reports
             .iter()
@@ -496,6 +518,9 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
             }
             if let Some(err) = r["error"].as_str() {
                 println!("  {}", err.replace('\n', "\n  "));
+            }
+            if let Some(warning) = r["warning"].as_str() {
+                println!("  {warning}");
             }
         }
         for e in errors {

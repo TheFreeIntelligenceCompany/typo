@@ -126,6 +126,27 @@ fn send_json(stdin: &mut impl Write, val: &Value) {
     stdin.flush().unwrap();
 }
 
+fn read_note(reader: &mut BufReader<impl std::io::Read>) -> Value {
+    let mut line = String::new();
+    assert!(reader.read_line(&mut line).unwrap() > 0, "EOF instead of a notification");
+    json::parse(line.trim()).expect("valid jsonrpc line")
+}
+
+/// The two notifications that follow a response which changed the permission mode.
+fn assert_settings_updates(reader: &mut BufReader<impl std::io::Read>, mode: &str) {
+    let note = read_note(reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "current_mode_update", "{note}");
+    assert_eq!(note["params"]["update"]["currentModeId"], mode, "{note}");
+    let note = read_note(reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "config_option_update", "{note}");
+    assert!(
+        note["params"]["update"]["configOptions"]
+            .members()
+            .any(|c| c["id"] == "mode" && c["currentValue"] == mode),
+        "{note}"
+    );
+}
+
 fn read_until_id(
     reader: &mut BufReader<impl std::io::Read>,
     want_id: u64,
@@ -217,6 +238,15 @@ print("data: [DONE]\n")
     );
     let set_model = read_until_id(&mut reader, 3, &mut notes);
     assert!(set_model["error"].is_null(), "{set_model}");
+    // The mode did not change, so only the options follow.
+    let note = read_note(&mut reader);
+    assert_eq!(note["params"]["update"]["sessionUpdate"], "config_option_update", "{note}");
+    assert!(
+        note["params"]["update"]["configOptions"]
+            .members()
+            .any(|c| c["id"] == "model" && c["currentValue"] == "local/mock-b"),
+        "{note}"
+    );
 
     // 4. session/prompt -> streams tool_call, tool_call_update, plan, agent_message_chunk
     send_json(
@@ -389,6 +419,7 @@ else:
     );
     let mode_res = read_until_id(&mut reader, 2, &mut notes);
     assert!(mode_res["error"].is_null());
+    assert_settings_updates(&mut reader, "ask");
 
     // Prompt triggers 2 writes -> server sends 2 bidirectional `session/request_permission` requests!
     send_json(
@@ -797,6 +828,7 @@ print("data: [DONE]\n")
             .any(|c| c["id"] == "mode" && c["currentValue"] == "read-only"),
         "expected updated mode configOption: {scfg}"
     );
+    assert_settings_updates(&mut acp_rd, "read-only");
 
     send_json(
         &mut acp_in,
@@ -1098,4 +1130,206 @@ fn a_non_utf8_line_does_not_end_the_acp_or_mcp_server() {
         drop(stdin);
         assert!(child.wait().unwrap().success(), "{args:?}");
     }
+}
+
+/// `typo acp` driven over its pipes: send requests, keep every other frame.
+struct Acp {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    reader: BufReader<std::process::ChildStdout>,
+    notes: Vec<Value>,
+    next: u64,
+}
+
+impl Acp {
+    fn start(env: &TempEnv, initialize: Value) -> Self {
+        let mut child = env
+            .typo_cmd()
+            .args(["acp", "--offline", "--model", "local/mock-a"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut acp = Self {
+            stdin: child.stdin.take(),
+            reader: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            notes: Vec::new(),
+            next: 0,
+        };
+        acp.call("initialize", initialize);
+        acp
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        send_json(
+            self.stdin.as_mut().unwrap(),
+            &object! { jsonrpc: "2.0", id: self.next, method: method, params: params },
+        );
+        read_until_id(&mut self.reader, self.next, &mut self.notes)
+    }
+
+    /// Ends the server and returns the `session/update`s it sent.
+    fn finish(mut self) -> Vec<Value> {
+        drop(self.stdin.take());
+        let mut line = String::new();
+        while self.reader.read_line(&mut line).unwrap() > 0 {
+            self.notes.push(json::parse(line.trim()).unwrap());
+            line.clear();
+        }
+        self.child.wait().unwrap();
+        self.notes
+            .iter()
+            .filter(|n| n["method"] == "session/update")
+            .map(|n| n["params"]["update"].clone())
+            .collect()
+    }
+}
+
+#[test]
+fn acp_session_load_replays_the_images_the_user_sent() {
+    let env = TempEnv::new("acp-image-replay");
+    env.write_mock_models();
+    let file = env.work_dir.join("saved.jsonl");
+    let header = object! { "type": "session", version: 3, id: "img-replay", timestamp: "2026-12-24T00:00:00.000Z", cwd: env.work_dir.to_string_lossy().as_ref() };
+    let entry = object! { "type": "message", id: "a1", parentId: Value::Null, timestamp: "2026-12-24T00:00:01.000Z",
+        message: { role: "user", content: [{ "type": "text", text: "look" }, { "type": "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], timestamp: 1u64 } };
+    fs::write(&file, format!("{}\n{}\n", header.dump(), entry.dump())).unwrap();
+
+    let mut acp = Acp::start(&env, object! { protocolVersion: 1 });
+    let loaded = acp.call(
+        "session/load",
+        object! { sessionId: file.to_string_lossy().as_ref(), cwd: env.work_dir.to_string_lossy().as_ref(), mcpServers: [] },
+    );
+    assert!(loaded["error"].is_null(), "{loaded}");
+    let updates = acp.finish();
+    assert!(
+        updates.iter().any(|u| u["sessionUpdate"] == "user_message_chunk"
+            && u["content"]["type"] == "image"
+            && u["content"]["data"] == "iVBORw0KGgo="
+            && u["content"]["mimeType"] == "image/png"),
+        "{updates:?}"
+    );
+}
+
+#[test]
+fn acp_reports_the_inline_mcp_servers_it_refuses() {
+    let env = TempEnv::new("acp-mcp-refused");
+    env.write_mock_models();
+    fs::write(
+        env.agent_dir.join("mcp.json"),
+        r#"{"mcpServers":{"from-file":{"url":"http://127.0.0.1:1/mcp"}}}"#,
+    )
+    .unwrap();
+    let http = |name: &str| object! { "type": "http", name: name, url: "http://127.0.0.1:1/mcp", headers: [] };
+    // A client that shows notices gets notices; any other gets a message.
+    for notices in [true, false] {
+        let capabilities = if notices {
+            object! { session: { notices: {} } }
+        } else {
+            object! {}
+        };
+        let mut acp = Acp::start(&env, object! { protocolVersion: 1, clientCapabilities: capabilities });
+        let new = acp.call(
+            "session/new",
+            object! { cwd: env.work_dir.to_string_lossy().as_ref(), mcpServers: [
+                http("my-lab"), http("my_lab"), http("from_file"), { name: "empty" }
+            ] },
+        );
+        assert!(new["error"].is_null(), "{new}");
+        let updates = acp.finish();
+        let said = updates.iter().map(Value::dump).collect::<String>();
+        for expected in [
+            r#"\"my_lab\" conflicts with \"my-lab\""#,
+            r#"\"from_file\" conflicts with \"from-file\""#,
+            r#"\"empty\""#,
+        ] {
+            assert!(said.contains(expected), "{expected}: {said}");
+        }
+        let kind = if notices { "notice" } else { "agent_message_chunk" };
+        assert!(updates.iter().all(|u| u["sessionUpdate"] == kind), "{said}");
+    }
+}
+
+#[test]
+fn acp_slow_inline_mcp_server_does_not_stall_session_new() {
+    let env = TempEnv::new("acp-mcp-slow");
+    env.write_mock_models();
+    let mut acp = Acp::start(&env, object! { protocolVersion: 1 });
+    let started = std::time::Instant::now();
+    let new = acp.call(
+        "session/new",
+        object! { cwd: env.work_dir.to_string_lossy().as_ref(), mcpServers: [
+            { name: "slow", command: "/bin/sh", args: ["-c", "cat >/dev/null"], env: [] }
+        ] },
+    );
+    assert!(new["error"].is_null(), "{new}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4), "{:?}", started.elapsed());
+    acp.finish();
+}
+
+#[test]
+fn acp_reports_a_dead_inline_mcp_server() {
+    let env = TempEnv::new("acp-mcp-dead");
+    env.write_mock_models();
+    let mut acp = Acp::start(
+        &env,
+        object! { protocolVersion: 1, clientCapabilities: { session: { notices: {} } } },
+    );
+    let new = acp.call(
+        "session/new",
+        object! { cwd: env.work_dir.to_string_lossy().as_ref(), mcpServers: [
+            { name: "gone", command: "/nonexistent-mcp-server", args: [], env: [] }
+        ] },
+    );
+    let sid = new["result"]["sessionId"].as_str().unwrap().to_owned();
+    // The turn itself fails (nothing answers at the model's address); the report comes first.
+    acp.call("session/prompt", object! { sessionId: sid.as_str(), prompt: "hi" });
+    let updates = acp.finish();
+    let reports = updates
+        .iter()
+        .filter(|u| u["sessionUpdate"] == "notice" && u.dump().contains("gone"))
+        .count();
+    assert_eq!(reports, 1, "{updates:?}");
+}
+
+#[test]
+fn mcp_add_takes_a_bare_address_and_refuses_a_clashing_name() {
+    let env = TempEnv::new("mcp-add");
+    let run = |args: &[&str]| env.typo_cmd().args(args).output().unwrap();
+    let file = || json::parse(&fs::read_to_string(env.agent_dir.join("mcp.json")).unwrap()).unwrap();
+
+    let added = run(&["mcp", "add", "my-lab", "http://127.0.0.1:1/mcp", "--exposure", "direct"]);
+    assert!(added.status.success(), "{added:?}");
+    assert_eq!(file()["mcpServers"]["my-lab"]["url"], "http://127.0.0.1:1/mcp", "{}", file());
+    assert_eq!(file()["mcpServers"]["my-lab"]["exposure"], "direct");
+
+    for args in [&["mcp", "add", "my_lab", "--", "true"][..], &["mcp", "add", "-l", "my_lab", "--", "true"]] {
+        let clash = run(args);
+        assert!(!clash.status.success(), "{clash:?}");
+        let said = String::from_utf8_lossy(&clash.stderr);
+        assert!(said.contains("\"my-lab\""), "{said}");
+    }
+    assert!(!file()["mcpServers"].has_key("my_lab"));
+    // The same name is still replaced.
+    assert!(run(&["mcp", "add", "my-lab", "--", "true"]).status.success());
+}
+
+#[test]
+fn mcp_list_says_a_codemode_server_needs_node() {
+    let env = TempEnv::new("mcp-no-node");
+    fs::write(
+        env.agent_dir.join("mcp.json"),
+        r#"{"mcpServers":{"lab":{"url":"http://127.0.0.1:1/mcp"}}}"#,
+    )
+    .unwrap();
+    let list = |path: &str| {
+        let out = env.typo_cmd().env("PATH", path).args(["mcp", "list"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // Only the folder of curl, which has no `node`.
+    let without = list(&env.dir.to_string_lossy());
+    assert!(without.contains("Node.js"), "{without}");
 }

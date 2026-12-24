@@ -35,7 +35,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                 mark: mark(job.enabled),
                 note: note(job.enabled, job.next_fire_ms, &job.schedule_raw),
                 actions: vec![
-                    Action::open("read"),
+                    Action::open("open"),
                     switch(job.enabled, |on| Act::Loop(job.id.clone(), on)),
                     delete(Act::DropLoop(job.id.clone()), &title),
                     add(),
@@ -54,7 +54,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                 title: job.name.clone(),
                 note: note(job.enabled, job.next_fire_ms, &job.schedule),
                 actions: vec![
-                    Action::open("last run"),
+                    Action::open("open"),
                     switch(job.enabled, |on| Act::Job(job.id.clone(), on)),
                     delete(Act::DropJob(job.id.clone()), &job.name),
                     add(),
@@ -67,7 +67,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Bad, "!"),
             title: "Scheduled jobs can't be read".into(),
             note: (Tone::Bad, e.clone()),
-            actions: vec![Action::open("read")],
+            actions: vec![Action::open("open")],
         }),
     }
     items
@@ -87,7 +87,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
                 lines.push((Tone::Warn, "The scheduler is not installed, so this will not run. In a terminal, run: typo cron install".to_owned()));
                 lines.push(plain(""));
             }
-            let mode = crate::permissions::PermissionMode::parse(&job.permission_mode).map_or("", super::permissions::sentence);
+            let mode = crate::permissions::PermissionMode::parse(&job.permission_mode).map_or("", crate::permissions::PermissionMode::name);
             lines.push(dim(format!("In {} · {mode}", crate::interactive::startup::display_path(&job.cwd))));
             lines.extend([plain(""), head("Prompt"), plain(job.prompt.clone()), plain("")]);
             if job.last.is_none() {

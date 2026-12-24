@@ -894,6 +894,20 @@ pub(crate) fn fit_outbound_request(
     (Some(projected), output_limit, report)
 }
 
+/// `estimate` (four characters a token, tool results in full) as the next request will
+/// send it: less the tool output that fitting the request leaves out.
+pub(crate) fn sent_tokens(
+    estimate: u64,
+    messages: &Value,
+    tools: &Value,
+    policy: &ResolvedPolicy,
+    providers: Option<&crate::catalog::ProviderRegistrations>,
+) -> u64 {
+    let (_, _, report) = fit_outbound_request(messages, tools, policy, providers);
+    let left_out = report.tool_bytes_before.saturating_sub(report.tool_bytes_after);
+    estimate.saturating_sub(left_out as u64 / 4)
+}
+
 fn build_tool_preview(text: &str, share: usize, strategy: TaskStrategy) -> String {
     let omitted_est = text.len().saturating_sub(share);
     let notice = match strategy {
@@ -978,6 +992,19 @@ pub fn fit_summarization_prompt(
 mod tests {
     use super::*;
     use json::array;
+
+    #[test]
+    fn an_estimate_leaves_out_what_the_request_shortens() {
+        let text = "0123456789\n".repeat(4000);
+        let messages = json::array![object! {role:"tool",tool_call_id:"one",content:text.as_str()}];
+        let sent = |window: u64| {
+            let model = object! {contextWindow:window,maxTokens:2048};
+            let policy = super::resolve(&Value::Null, &Value::Null, "local/model", &model).unwrap();
+            super::sent_tokens(20_000, &messages, &json::array![], &policy, None)
+        };
+        assert_eq!(sent(200_000), 20_000);
+        assert!((9_000..15_000).contains(&sent(16_384)), "{}", sent(16_384));
+    }
 
     #[test]
     fn resolver_handles_unknown_override_shipped_and_endpoint_scaling() {

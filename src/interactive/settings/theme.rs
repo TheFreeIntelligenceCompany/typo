@@ -425,7 +425,11 @@ fn draw_automatic(
     let w = layout.width;
     let mut modal = Modal {
         title: "Automatic theme".into(),
-        hint: back_hint(term, "change"),
+        hint: back_hint(term, match selected {
+            0 | 1 => "open",
+            2 => "save",
+            _ => "change",
+        }),
         min_rows: layout.rows,
         ..Modal::default()
     };
@@ -467,7 +471,7 @@ fn nested_theme_menu(
     };
     let items = theme_items(&state.available, current);
     let selected = state.available.iter().position(|name| name == current).unwrap_or(0);
-    let hint = back_hint(term, "select");
+    let hint = back_hint(term, "choose");
     pick_theme(agent, term, title, description, &items, selected, &hint, &|agent, name| {
         preview_theme(agent, name, &state.available)
     })
@@ -535,7 +539,7 @@ pub(super) fn select(
         if state.mode == ThemeMode::Single {
             let items = single_items(&state);
             let selected = items.iter().position(|item| item.value == state.single).unwrap_or(0);
-            let hint = term.selection_hint("select", true);
+            let hint = term.selection_hint("choose", true);
             let pair = state.pair();
             let chosen = pick_theme(
                 agent,
@@ -688,7 +692,7 @@ pub(super) fn onboarding_picker(
         )?;
         match term.key()? {
             Key::Cancel => {
-                // "Esc skip": keep the fullscreen default (obsidian) and save it, so the
+                // Esc: keep the fullscreen default (obsidian) and save it, so the
                 // picker does not come back on every launch.
                 agent.settings.theme_preview = None;
                 agent.settings.color_blind = color_blind_at_start;
@@ -743,15 +747,15 @@ pub(super) fn onboarding_picker(
 /// The footer of the first-start theme screen. When narrow, the move keys go first, so that
 /// pressing `c` still shows what it changed; then its state goes. Esc is last.
 fn first_run_hint(enter: &str, cancel: &str, color_blind: bool, width: usize) -> String {
-    let save = format!("{enter} save");
-    let skip = format!("{cancel} skip");
+    let choose = format!("{enter} choose");
+    let esc = format!("{cancel} cancel");
     let state = format!("c color-blind: {}", if color_blind { "on" } else { "off" });
-    let all = ["↑↓ preview", save.as_str(), state.as_str(), skip.as_str(), "c color-blind"];
+    let all = ["↑↓ preview", choose.as_str(), state.as_str(), esc.as_str(), "c color-blind"];
     [&[0, 1, 2, 3][..], &[1, 2, 3], &[2, 3], &[1, 4, 3], &[1, 3]]
         .iter()
         .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| unicode_width::UnicodeWidthStr::width(hint.as_str()) <= width)
-        .unwrap_or_else(|| skip.clone())
+        .unwrap_or_else(|| esc.clone())
 }
 
 #[cfg(test)]
@@ -759,7 +763,7 @@ mod first_run_hint_tests {
     #[test]
     fn the_color_blind_key_is_shown_at_sixty_columns() {
         let hint = super::first_run_hint("Enter", "Esc", false, 52);
-        assert_eq!(hint, "Enter save   c color-blind: off   Esc skip");
+        assert_eq!(hint, "Enter choose   c color-blind: off   Esc cancel");
         assert!(super::first_run_hint("Enter", "Esc", true, 52).contains("c color-blind: on"));
         assert!(super::first_run_hint("Enter", "Esc", false, 92).contains("c color-blind: off"));
     }

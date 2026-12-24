@@ -305,6 +305,9 @@ impl Store {
             return Ok(Self { jobs: Vec::new() });
         }
         let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        if !(document.is_object() && (document.is_empty() || document.len() == 1 && document["jobs"].is_array())) {
+            return Err(format!("{} is not a list of jobs this version of Typo can read, so it is left alone. Fix or remove it by hand.", path.display()).into());
+        }
         let jobs: Vec<Job> = document["jobs"].members().filter_map(Job::from_json).collect();
         // Saving would drop what this version cannot read (a newer file format, a damaged entry),
         // so refuse to touch the file instead.
@@ -733,7 +736,13 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
     if !cwd.is_dir() {
         return Err(format!("{} is not a directory", cwd.display()).into());
     }
-    let name = new.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
+    let name = match new.name.filter(|n| !n.trim().is_empty()) {
+        Some(name) => {
+            check_name(&name)?;
+            name
+        }
+        None => derived_name(&prompt),
+    };
     let job = Job {
         id: new_id(), name, schedule: new.schedule.trim().to_owned(), prompt, cwd, model: new.model, permission_mode: new.permission_mode,
         tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs.filter(|n| *n > 0), runs: 0, created_ms: now, next_fire_ms: next, last: None,
@@ -747,6 +756,28 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
         Ok(())
     })?;
     Ok(job)
+}
+
+/// `rm all` removes every job, and names are printed to the terminal.
+fn check_name(name: &str) -> Result<(), Error> {
+    if name.trim().eq_ignore_ascii_case("all") {
+        return Err("`all` means every job, so it cannot be a job's name. Choose another name.".into());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("A job name cannot contain control characters.".into());
+    }
+    Ok(())
+}
+
+/// A name from the prompt's first words that `check_name` accepts.
+fn derived_name(prompt: &str) -> String {
+    let words = prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+    let name: String = words.chars().filter(|c| !c.is_control()).collect();
+    match name.trim() {
+        "" => "job".into(),
+        name if name.eq_ignore_ascii_case("all") => format!("{name} job"),
+        name => name.into(),
+    }
 }
 
 fn show_text(key: &str) -> Result<String, Error> {
@@ -841,6 +872,7 @@ fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Resul
             if name.is_empty() {
                 return Err("The name is empty.".into());
             }
+            check_name(name)?;
             if store.jobs.iter().enumerate().any(|(other, job)| other != index && job.name == name) {
                 return Err(format!("A job named `{name}` already exists.").into());
             }
@@ -942,6 +974,9 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
 
 fn next(args: &[String]) -> Result<ExitCode, Error> {
     let count = args.first().and_then(|n| n.parse::<usize>().ok()).unwrap_or(10);
+    if count > 1000 {
+        return Err("typo cron next shows at most 1000 runs. Use a smaller number.".into());
+    }
     let now = crate::session::millis();
     let store = Store::load()?;
     let mut upcoming: Vec<(u64, &Job)> = Vec::new();

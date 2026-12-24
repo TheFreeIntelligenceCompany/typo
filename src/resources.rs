@@ -911,11 +911,21 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let writer = local_writer(dir, name)?;
-    let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
-    let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
-    let path = json_write_path(dir, name)?;
-    update_json_with_indent_locked(&lock, &path, name, read, update)
+    let save = || -> Result<Value, Error> {
+        let writer = local_writer(dir, name)?;
+        let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
+        let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
+        let path = json_write_path(dir, name)?;
+        update_json_with_indent_locked(&lock, &path, name, read, update)
+    };
+    save().map_err(|error| match error.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::PermissionDenied => format!(
+            "Could not save {}: permission denied. Check that you can write to that file and its folder.",
+            dir.join(name).display()
+        )
+        .into(),
+        _ => error,
+    })
 }
 
 /// Write a document while the caller already holds the matching `lock_json`
@@ -1123,6 +1133,11 @@ pub(crate) fn has_claude_settings(cwd: &Path) -> bool {
 /// What a project folder would load and run if trusted, for the trust prompt. Items that run
 /// code come first and are marked.
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
+    // `--no-skills` loads none, so the trust prompt does not promise them.
+    summary(cwd, !std::env::args_os().any(|a| a == "--no-skills" || a == "-ns"))
+}
+
+fn summary(cwd: &Path, skills: bool) -> Vec<(bool, String)> {
     let project = cwd.join(".pi");
     let count_dir = |name: &str| fs::read_dir(project.join(name)).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
     let read = |name: &str| read_regular(&project.join(name)).ok().and_then(|t| json::parse(&String::from_utf8(t).ok()?).ok());
@@ -1179,12 +1194,12 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
         out.push((true, "Claude Code settings, for Claude Code agents".to_owned()));
     }
     for (name, one, many) in [("skills", "skill", "skills"), ("agents", "agent", "agents"), ("prompts", "prompt template", "prompt templates"), ("themes", "theme", "themes")] {
-        let n = count_dir(name);
+        let n = if name == "skills" && !skills { 0 } else { count_dir(name) };
         if n > 0 {
             out.push((false, plural(n, one, many)));
         }
     }
-    for shared in shared_skill_dirs(cwd) {
+    for shared in shared_skill_dirs(cwd).into_iter().filter(|_| skills) {
         let n = fs::read_dir(&shared).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
         if n > 0 {
             out.push((false, format!("{} from {}", plural(n, "skill", "skills"), shared.display())));
@@ -1381,6 +1396,24 @@ impl Resources {
             }
         }
         names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The search tools read-only mode may add: none when the user chose the tools.
+    pub(crate) fn read_only_tool_names(&self, args: &typo::Args) -> Vec<&'static str> {
+        let configured = self.setting("defaultTools");
+        let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
+        if args.tool_allowlist
+            || args.no_tools
+            || args.no_builtin_tools
+            || entries.iter().any(|entry| !entry.starts_with(['+', '-']))
+        {
+            return Vec::new();
+        }
+        let dropped = |name: &str| {
+            args.exclude_tools.iter().any(|x| x == name)
+                || entries.iter().any(|entry| entry.strip_prefix('-') == Some(name))
+        };
+        ["grep", "find", "ls"].into_iter().filter(|name| !dropped(name)).collect()
     }
 
     pub fn load(cwd: &Path, decision: Option<bool>) -> Result<Self, Error> {
@@ -1922,6 +1955,15 @@ mod tests {
             assert!(EnabledSetting::new("retry", &global, &project).get());
         }
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
+    }
+
+    #[test]
+    fn the_trust_summary_leaves_out_skills_that_are_switched_off() {
+        let root = std::env::temp_dir().join(format!("typo-trust-skills-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join(".pi/skills/one")).unwrap();
+        let lists = |skills| super::summary(&root, skills).iter().any(|(_, line)| line.contains("skill"));
+        assert!(lists(true) && !lists(false));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

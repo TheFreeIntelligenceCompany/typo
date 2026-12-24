@@ -15,6 +15,8 @@ pub(crate) struct Display {
     pub endpoint: Option<(String, String)>,
     /// How often a failed request is tried again, so only the last failure is shown.
     pub attempts: u32,
+    /// An editor is drawing the reply, and holds its notices above the prompt.
+    pub pins_notices: bool,
 }
 
 impl Display {
@@ -74,6 +76,26 @@ pub(super) fn custom_entry(
         printable(message["customType"].as_str().unwrap_or("")),
         markdown.render_untransformed(&text, width.saturating_sub(2).max(1))
     ))
+}
+
+/// A branch or compaction summary: one line until Ctrl+O expands it, as in Pi.
+pub(super) fn summary_entry(entry: &Value, expanded: bool, markdown: &super::markdown::Markdown) -> Option<String> {
+    let summary = entry["summary"].as_str().filter(|text| !text.is_empty())?;
+    let (label, title) = match entry["type"].as_str()? {
+        "branch_summary" => ("[branch]", "Branch summary".to_owned()),
+        "compaction" => ("[compaction]", match entry["tokensBefore"].as_u64() {
+            Some(tokens) => format!("Compacted from {tokens} tokens"),
+            None => "Compacted".to_owned(),
+        }),
+        _ => return None,
+    };
+    let text = if expanded {
+        let width = super::terminal_width().saturating_sub(2).max(1);
+        format!("{label}\n{title}\n\n{}", markdown.render_untransformed(&super::strip_ansi_and_controls(summary, true), width))
+    } else {
+        format!("{label}\n{}", crate::canvas::dim(&format!("{title} · Ctrl+O to expand")))
+    };
+    Some(text.split('\n').fold(String::new(), |out, line| out + "\n " + line))
 }
 
 /// Extract a clean human-readable message from provider error strings that
@@ -143,12 +165,24 @@ fn is_transport(lower: &str) -> bool {
         .any(|sign| lower.contains(sign))
 }
 
+/// A model the server cannot give Typo's tools to, said by name.
+pub(crate) fn no_tools(raw: &str, model: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    ["support tool use", "does not support tools"]
+        .iter()
+        .any(|sign| lower.contains(sign))
+        .then(|| format!("{model} cannot use tools, which Typo needs. Choose another model with /model."))
+}
+
 /// Rule 8: a failed request as what happened and what to do, or None to show it as it came.
 pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Option<String> {
     let (name, url) = endpoint?;
     let lower = raw.to_ascii_lowercase();
     let status = status_of(raw);
     let no_model = || format!("This model is not available from {name}. Choose another with /model.");
+    if let Some(text) = no_tools(raw, "This model") {
+        return Some(text);
+    }
     let text = match status {
         Some(401) => format!("{name} refused your key. Replace it in /provider."),
         Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
@@ -179,13 +213,33 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
         }
         _ => return None,
     };
-    Some(text)
+    // Why the key was refused, when Typo knows.
+    match raw.lines().find(|line| line.contains(crate::connection::LOOKS_LIKE_A_NAME)) {
+        Some(hint) => Some(format!("{text} {hint}")),
+        None => Some(text),
+    }
+}
+
+/// A failed save of the conversation, with what to do next. The raw text stays for scripts.
+pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option<String> {
+    if raw == "Session changed in another process" {
+        return Some("Session changed in another process. Close any other Typo using this session, then run /resume and pick it again to load the latest messages.".into());
+    }
+    // A read-only file, or a folder a new file cannot be made in.
+    let locked = |path: &std::path::Path| path.metadata().is_ok_and(|m| m.permissions().readonly());
+    let blocked = locked(session) || session.ancestors().skip(1).find(|p| p.exists()).is_some_and(|p| locked(p));
+    (raw.starts_with("Permission denied") && blocked).then(|| {
+        format!("Could not save this session to {}: permission denied. Check that you can write to that file and its folder.", session.display())
+    })
 }
 
 /// [`plain_error`] for a saved reply, which names the provider that was asked and
 /// not the one in use now. The current address is only known for the current one.
 pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let raw = message["errorMessage"].as_str()?;
+    if let Some(text) = message["model"].as_str().and_then(|model| no_tools(raw, model)) {
+        return Some(text);
+    }
     let Some(id) = message["provider"].as_str() else {
         return plain_error(raw, endpoint);
     };
@@ -241,11 +295,34 @@ pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
         .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
 }
 
+/// An agent's failure in the words the chat uses, never raw JSON.
+pub(crate) fn agent_failure(raw: &str, model: &str, provider: &str) -> String {
+    if let Some(text) = no_tools(raw, model) {
+        text
+    } else if raw.contains("{\"") {
+        error_summary(raw, provider)
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// An unreachable server leaves the message unanswered: say how to send it once more.
+fn how_to_resend(text: String) -> String {
+    if !text.starts_with("Could not reach ") {
+        return text;
+    }
+    match text.strip_suffix("then try again.") {
+        Some(start) => format!("{start}then press ↑ to send your message again."),
+        None => format!("{text} Press ↑ to send your message again."),
+    }
+}
+
 fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let endpoint = sent_to(message, endpoint);
     let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
+        "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
         "length" => Some("Response was truncated before completion.".into()),
         "aborted" => Some(printable(
             detail
@@ -257,7 +334,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
             let detail = detail.unwrap_or("Unknown error");
             Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
-                |text| printable(&text),
+                |text| printable(&how_to_resend(text)),
             )))
         }
         _ => None,
@@ -331,7 +408,9 @@ fn response_stats_line_for_width(
     if parts.is_empty() {
         return None;
     }
-    Some(theme.add_margin(&theme.paint("dim", &parts.join(" · "))))
+    // Wrapped here, so a second row keeps the margin.
+    let line = crate::wrap::wrap_text_with_ansi(&parts.join(" · "), width.saturating_sub(2).max(1));
+    Some(theme.add_margin(&theme.paint("dim", &line.join("\n"))))
 }
 
 fn format_response_duration(ms: u64) -> String {
@@ -481,7 +560,8 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .as_str()
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
-    let bg = args["background"] == true;
+    // A chain or workflow runs in the foreground whatever was asked.
+    let bg = crate::subagent::wants_background(args) && args["chain"].is_empty() && args["workflow"].is_null();
     let harness = args["harness"]
         .as_str()
         .map(str::trim)
@@ -587,6 +667,29 @@ pub(crate) fn render_subagent_card(
     expanded: bool,
     width: usize,
 ) -> String {
+    // Several agents started in the background: one line each.
+    if details["started"].is_array() {
+        let lines: Vec<String> = details["started"]
+            .members()
+            .map(|agent| {
+                let handle = super::strip_ansi_and_controls(agent["handle"].as_str().unwrap_or("agent"), false);
+                let who = agent["subagentId"].as_str().map_or_else(
+                    || handle.clone(),
+                    |id| numbered(id, &agent_name(id, &handle, agent["role"].as_str().unwrap_or(""), "")),
+                );
+                let text = match (agent["error"].as_str(), agent["state"].as_str()) {
+                    (Some(error), _) => format!("{who} was not started: {}", super::strip_ansi_and_controls(error, false)),
+                    (None, Some("completed")) => format!("{who} finished in the background · /panel"),
+                    (None, Some("failed" | "aborted")) => format!("{who} stopped before it finished · /panel"),
+                    (None, Some("cut off")) => format!("{who}: {}", crate::subagent::STOPPED_AT_CLOSE),
+                    (None, Some("prior")) => format!("{who} was started in a prior session"),
+                    (None, _) => format!("{who} is running in the background · /panel"),
+                };
+                crate::canvas::muted(&format!("   ↳ {text}"))
+            })
+            .collect();
+        return lines.join("\n");
+    }
     let box_w = width.saturating_sub(2).clamp(36, 108);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
@@ -644,7 +747,7 @@ pub(crate) fn render_subagent_card(
     let mut label = who;
     if is_group && !role.is_empty() {
         // A group's role is its count, said as the panel says it.
-        label = format!("{label} · {}", role.replace(" completed", " done"));
+        label = format!("{label} · {}", role.replace(" completed", " finished"));
     }
     if let Some(harness) = harness {
         label = format!("{label} [{harness}]");
@@ -704,7 +807,12 @@ pub(crate) fn render_subagent_card(
         )));
     }
 
-    let clean_result = super::strip_ansi_and_controls(result_text, true);
+    let mut clean_result = super::strip_ansi_and_controls(result_text, true);
+    if status == "failed" && clean_result.contains("{\"") {
+        let raw = details["error"].as_str().unwrap_or(&clean_result);
+        let model = details["model"].as_str().unwrap_or("");
+        clean_result = agent_failure(raw, model, details["provider"].as_str().unwrap_or(""));
+    }
     let tool_count = details["toolCalls"].len();
 
     if expanded && details["runs"].is_array() {
@@ -1231,7 +1339,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 }
                 let mut status_parts = Vec::new();
                 if completed > 0 {
-                    status_parts.push(format!("{completed} done"));
+                    status_parts.push(format!("{completed} finished"));
                 }
                 if running > 0 {
                     status_parts.push(format!("{running} working"));
@@ -1843,9 +1951,35 @@ pub(super) fn raw_tool_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Shown under a saved call that has no result: Typo closed while it waited for approval, or crashed.
+pub(super) const NOT_RUN: &str = "Not run: Typo closed before this call finished.";
+
+/// A stand-in result for each saved call that never got one anywhere in the session file, so the
+/// transcript does not show it as done. The model is told when the next request is built.
+pub(super) fn unrun_results(branch: &[&Value], transcript: &[Value]) -> Vec<(usize, Value)> {
+    let answered: std::collections::HashSet<&str> =
+        transcript.iter().filter_map(|entry| entry["message"]["toolCallId"].as_str()).collect();
+    let mut unrun = Vec::new();
+    for (at, entry) in branch.iter().enumerate() {
+        // A reply that was stopped or lost says so itself; its calls were never started.
+        if matches!(entry["message"]["stopReason"].as_str(), Some("error" | "aborted")) {
+            continue;
+        }
+        for call in entry["message"]["content"].members().filter(|part| part["type"] == "toolCall") {
+            if let Some(id) = call["id"].as_str().filter(|id| !answered.contains(id)) {
+                unrun.push((at + 1, json::object! {type:"message",message:{role:"toolResult",toolCallId:id,toolName:call["name"].clone(),isError:true,content:[{type:"text",text:NOT_RUN}]}}));
+            }
+        }
+    }
+    unrun
+}
+
 /// The header of a call the user denied: `● Write b.txt · denied`, over the same preview.
 fn denied_header(name: &str, arguments: &Value, width: usize) -> String {
-    let mark = " · denied";
+    marked_header(" · denied", name, arguments, width)
+}
+
+fn marked_header(mark: &str, name: &str, arguments: &Value, width: usize) -> String {
     let header = render_bus_tool_call(name, arguments, width.saturating_sub(mark.len()))
         .unwrap_or_else(|| generic_header(&name.into(), arguments));
     let start = header.len() - header.trim_start_matches('\n').len();
@@ -2055,6 +2189,30 @@ fn tool_result(
     images.decorate(result, None, fullscreen, width, output)
 }
 
+/// Reasoning rows carry their bar in the text, so a window narrower than the one they
+/// were wrapped for wraps them again, bar and all.
+pub(super) fn rewrap_barred(text: &str, width: usize) -> Option<String> {
+    let too_wide = |line: &str| {
+        let shown = crate::transcript_search::strip_terminal_sequences(line);
+        shown.starts_with(" │ ") && shown.matches('│').count() == 1 && crate::width::visible_width(&shown) > width
+    };
+    if !text.split('\n').any(too_wide) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        match line.split_once('│').filter(|_| too_wide(line)) {
+            Some((head, rest)) => {
+                let rest = rest.replacen(' ', "", 1);
+                let wrapped = crate::wrap::wrap_text_with_ansi(&rest, width.saturating_sub(4).max(1));
+                rows.extend(wrapped.iter().map(|row| format!("{head}│\x1b[39m {row}\x1b[0m")));
+            }
+            None => rows.push(line.to_owned()),
+        }
+    }
+    Some(rows.join("\n"))
+}
+
 /// Reasoning, set apart from the answer in every theme: a heading and a bar down its side.
 fn thinking_text(
     markdown: &super::markdown::Markdown,
@@ -2197,6 +2355,11 @@ fn saved_with_tool_mode(
                         Some(name) if call["denied"] == true && !call["renderCall"].is_string() && name != "subagent" => {
                             denied_header(name, &block["arguments"], super::terminal_width())
                         }
+                        Some(name) if call["unrun"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            // A command may have started before Typo closed.
+                            let mark = if matches!(name, "bash" | "powershell") { " · not finished" } else { " · not run" };
+                            marked_header(mark, name, &block["arguments"], super::terminal_width())
+                        }
                         _ => header,
                     };
                     if !header.is_empty() {
@@ -2290,6 +2453,20 @@ fn saved_with_tool_mode(
                             let mut live_details = message["details"].clone();
                             let mut body_text = raw_tool_text(message);
                             let mut is_err = message["isError"] == true;
+                            if let Some(records) = subagent_records
+                                && live_details["started"].is_array()
+                            {
+                                for index in 0..live_details["started"].len() {
+                                    let agent = &live_details["started"][index];
+                                    let Some(id) = agent["subagentId"].as_str() else { continue };
+                                    let state = match records.iter().find(|r| r.id == id) {
+                                        None => "prior",
+                                        Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_CLOSE) => "cut off",
+                                        Some(r) => r.status.as_str(),
+                                    };
+                                    live_details["started"][index]["state"] = state.into();
+                                }
+                            }
                             if matches!(
                                 live_details["status"].as_str(),
                                 Some("running" | "queued")
@@ -2302,6 +2479,8 @@ fn saved_with_tool_mode(
                                         body_text = out.clone();
                                     } else if !rec.transcript.is_empty() {
                                         body_text = rec.transcript.clone();
+                                    } else if let Some(error) = &rec.error {
+                                        body_text = error.clone();
                                     }
                                     is_err = matches!(
                                         rec.status,
@@ -2468,6 +2647,13 @@ pub(crate) enum Block {
 }
 
 /// The first and last block of a saved message, for the spacing around it.
+/// What `/compact` and an automatic compaction say when done.
+pub(super) fn compacted_notice(result: &Value) -> String {
+    let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
+    let larger = if after.as_f64() >= before.as_f64() && before.as_f64().is_some() { "; the summary did not make the context smaller." } else { "" };
+    format!("Compacted {before} tokens to approximately {after}{larger}")
+}
+
 pub(crate) fn saved_blocks(message: &Value, skip_thinking: bool) -> Option<(Block, Block)> {
     match message["role"].as_str()? {
         "user" => Some((Block::Prompt, Block::Prompt)),
@@ -2535,6 +2721,8 @@ pub(crate) struct Live {
     under_seen: usize,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
+    /// The same reply goes on after a compaction: a message sent meanwhile was not shown yet.
+    goes_on: bool,
     /// The last block printed in this run.
     block: Option<Block>,
     pub(crate) shown_error: Option<String>,
@@ -2749,6 +2937,29 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
+        if fullscreen && kind == "extension_ui_request" && event["method"] == "notify" {
+            super::keep_command_notice(event["message"].as_str().unwrap_or(""));
+        }
+        if kind == "compaction_end" {
+            self.goes_on = event["willRetry"] == true;
+            self.finish_stream(&mut out)?;
+            // Beside an editor, the notice is held above the prompt where it stays in view.
+            if display.pins_notices && event["aborted"] != true && event["result"].is_object() {
+                crate::editor::pin_notice(&compacted_notice(&event["result"]));
+                return Ok(());
+            }
+            let (role, text) = if event["aborted"] == true {
+                ("warning", "Compaction cancelled.".to_owned())
+            } else if let Some(error) = event["errorMessage"].as_str() {
+                ("error", printable(error))
+            } else if event["result"].is_object() {
+                ("warning", compacted_notice(&event["result"]))
+            } else {
+                return Ok(());
+            };
+            writeln!(out, "{}", crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(role, &wrapped(&text)))))?;
+            return out.flush();
+        }
         match kind {
             "auto_retry_start" => {
                 self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
@@ -2773,7 +2984,7 @@ impl Live {
             // Esc while waiting to try again is not a failure to report.
             let cancelled = detail == "Retry cancelled";
             let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
-            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(how_to_resend)).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
             let clean = printable(&text);
@@ -2811,7 +3022,8 @@ impl Live {
             self.gap(Block::Tool, &mut out)?;
         }
         if !fullscreen
-            && !matches!(kind, "message_start" | "message_update" | "message_end")
+            // `agent_start` too: without its reset the next prompt looks steered and prints twice.
+            && !matches!(kind, "agent_start" | "message_start" | "message_update" | "message_end")
             && !(compact_freepi
                 && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
         {
@@ -2847,7 +3059,7 @@ impl Live {
             "agent_start" => {
                 self.block = None;
                 self.shown_error = None;
-                self.seen_user_prompt = false;
+                self.seen_user_prompt = std::mem::take(&mut self.goes_on);
                 self.tool_labels.clear();
                 self.tool_args.clear();
                 self.in_flight_tools.clear();
@@ -3328,6 +3540,22 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_summary_is_collapsed_until_expanded() {
+        let markdown = super::super::markdown::Markdown::default();
+        let shown = |entry: json::JsonValue, expanded| super::summary_entry(&entry, expanded, &markdown);
+        let compaction = json::object! {type:"compaction",summary:"Kept ZEBRA",tokensBefore:21231};
+        let collapsed = shown(compaction.clone(), false).unwrap();
+        assert!(collapsed.contains("[compaction]") && collapsed.contains("Compacted from 21231 tokens"), "{collapsed}");
+        assert!(!collapsed.contains("ZEBRA"));
+        assert!(shown(compaction, true).unwrap().contains("ZEBRA"));
+        let branch = json::object! {type:"branch_summary",summary:"Other path"};
+        assert!(shown(branch.clone(), false).unwrap().contains("Branch summary"));
+        assert!(shown(branch, true).unwrap().contains("Other path"));
+        assert!(shown(json::object! {type:"branch_summary",summary:""}, false).is_none());
+        assert!(shown(json::object! {type:"message"}, false).is_none());
+    }
     use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
 
@@ -3581,6 +3809,32 @@ mod tests {
                 assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
             }
         }
+    }
+
+    #[test]
+    fn a_narrower_window_wraps_reasoning_behind_its_bar() {
+        let text = " │ Thinking\n │ one two three four five six seven\n plain";
+        assert!(super::rewrap_barred(text, 80).is_none());
+        let narrow = crate::interactive::strip_ansi_and_controls(&super::rewrap_barred(text, 20).unwrap(), true);
+        let lines: Vec<_> = narrow.lines().collect();
+        assert!(lines.len() > 3 && lines[..lines.len() - 1].iter().all(|line| line.starts_with(" │ ") && line.len() <= 24), "{narrow}");
+        // A table row has more than one bar and is left alone.
+        assert!(super::rewrap_barred(" │ a long cell indeed │ another long cell │", 20).is_none());
+    }
+
+    #[test]
+    fn automatic_compaction_says_how_it_ended() {
+        let ended = |event: JsonValue| {
+            let mut out = Vec::new();
+            Live::default().render(&event, false, false, &Display::default(), &mut out).unwrap();
+            shown(&out)
+        };
+        let done = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,result:{tokensBefore:21000,estimatedTokensAfter:9000}});
+        assert!(done.contains("Compacted 21000 tokens to approximately 9000"), "{done:?}");
+        let stopped = ended(object! {"type":"compaction_end",reason:"threshold",aborted:true});
+        assert!(stopped.contains("Compaction cancelled."), "{stopped:?}");
+        let failed = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,errorMessage:"Auto-compaction failed: no"});
+        assert!(failed.contains("Auto-compaction failed: no"), "{failed:?}");
     }
 
     #[test]
@@ -3990,7 +4244,7 @@ mod renderer_text_tests {
             100,
         )
         .expect("wait_subagent result");
-        assert!(rendered.contains("2 done"), "{rendered:?}");
+        assert!(rendered.contains("2 finished"), "{rendered:?}");
         assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
         assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
@@ -4156,6 +4410,19 @@ mod renderer_text_tests {
     }
 
     #[test]
+    fn a_model_without_tools_is_named_and_points_to_model() {
+        use json::object;
+        let raw = "404: {\"message\":\"No endpoints found that support tool use. Try disabling \\\"read\\\".\",\"code\":404}";
+        let message = object! {provider:"openrouter",model:"perplexity/sonar",errorMessage:raw};
+        assert_eq!(
+            super::plain_saved_error(&message, None).unwrap(),
+            "perplexity/sonar cannot use tools, which Typo needs. Choose another model with /model."
+        );
+        assert!(super::no_tools("400: registry.ollama.ai/library/x does not support tools", "x").is_some());
+        assert!(super::no_tools("404: model not found", "x").is_none());
+    }
+
+    #[test]
     fn humanize_error_detail_strips_raw_json_and_keeps_status_and_hints() {
         let freepi_403 = r#"403: {"message":"This model needs premium credits. Get premium credits with /buy-credits.","code":"model_requires_credits","type":"free_pi_error"}"#;
         assert_eq!(
@@ -4218,6 +4485,10 @@ mod saved_blocks_tests {
             "Groq refused your key. Replace it in /provider."
         );
         assert_eq!(
+            plain_error("401: {}\nThe API key looks like a variable name. Did you mean $GROQ_API_KEY?", Some(&groq)).unwrap(),
+            "Groq refused your key. Replace it in /provider. The API key looks like a variable name. Did you mean $GROQ_API_KEY?"
+        );
+        assert_eq!(
             plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
             "This model is not available from Groq. Choose another with /model."
         );
@@ -4229,8 +4500,12 @@ mod saved_blocks_tests {
         assert_eq!(plain_error("500: boom", Some(&groq)), None);
         let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
         assert_eq!(
-            super::message_status(&refused, Some(&local)).unwrap(),
-            "Could not reach OpenAI. Check its address in /provider."
+            super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
+            "Could not reach OpenAI. Check its address in /provider. Press ↑ to send your message again."
+        );
+        assert_eq!(
+            super::how_to_resend("Could not reach FreePi (freepi.ai). Check your connection, then try again.".into()),
+            "Could not reach FreePi (freepi.ai). Check your connection, then press ↑ to send your message again."
         );
         assert!(super::retried(&refused, Some(&refused)));
         assert!(!super::retried(&refused, Some(&json::object! {role:"user"})));

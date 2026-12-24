@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as temp:
                 filtered = until(path_hint)
                 assert "→ Zephyr".encode() in filtered and b"Atlas" not in filtered
                 os.write(master, b"\r")
-                missing = until(b"Enter select")
+                missing = until(b"Enter choose")
                 assert b"cwd from session file does not exist" in missing and "→ Continue".encode() in missing, missing
                 os.write(master, b"\r")
                 until(b"history of Zephyr")
@@ -222,7 +222,7 @@ with tempfile.TemporaryDirectory() as temp:
                     os.write(master, b"\tActive")
                     until(b"Search: Active")
                     os.write(master, b"\r")
-                    dialog = until(b"Enter select")
+                    dialog = until(b"Enter choose")
                     assert b"Session cwd not found" in dialog and "→ Yes".encode() in dialog and b"No" in dialog, dialog
                     os.write(master, b"\r" if accept else b"\x1b[B\r")
                     result = until(b"Resumed session in current cwd" if accept else b"Resume cancelled")

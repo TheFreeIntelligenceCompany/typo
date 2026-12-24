@@ -596,6 +596,7 @@ impl Bindings {
     pub(crate) fn action_keys(&self, action: &str) -> Vec<String> {
         let defaults = NON_RESERVED
             .iter()
+            .chain(RESERVED)
             .find(|(name, _)| *name == action)
             .map(|(_, defaults)| *defaults)
             .unwrap_or(&[]);
@@ -610,12 +611,13 @@ impl Bindings {
             .unwrap_or_else(|| "Unbound".to_owned())
     }
     pub(crate) fn matches_action(&self, raw: &[u8], action: &str) -> bool {
+        let normalized = normalized(raw);
         !raw.is_empty()
             && self
                 .action_keys(action)
                 .into_iter()
                 .flat_map(|key| encodings(&key))
-                .any(|encoding| encoding == raw)
+                .any(|encoding| encoding == raw || Some(&encoding) == normalized.as_ref())
     }
     pub fn format_hotkeys(&self, width: usize) -> String {
         use crate::model_scope::Direction;
@@ -771,7 +773,18 @@ impl Bindings {
         let desc_w = max_w.saturating_sub(key_w + 3).max(12);
         let write_row = |out: &mut String, key_str: &str, desc: &str| {
             // Long key names and descriptions wrap; nothing is cut.
-            let keys = crate::session_picker::wrap_with_hang(key_str, "", "", key_w);
+            // Alternatives break after their `/`, so no key name is split.
+            let mut keys: Vec<String> = Vec::new();
+            for part in key_str.split_inclusive('/') {
+                match keys.last_mut() {
+                    Some(last) if crate::width::visible_width(last) + crate::width::visible_width(part) <= key_w => {
+                        last.push_str(part)
+                    }
+                    // Its trailing `/` may use the column gap.
+                    _ if crate::width::visible_width(part.trim_end_matches('/')) <= key_w => keys.push(part.to_owned()),
+                    _ => keys.extend(crate::session_picker::wrap_with_hang(part, "", "", key_w)),
+                }
+            }
             let descs = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
             for row in 0..keys.len().max(descs.len()) {
                 let k = keys.get(row).map_or("", String::as_str);
@@ -881,18 +894,7 @@ impl Bindings {
                 })
                 .map_or(Key::Ignore, |(_, key)| *key);
         }
-        let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
-            crate::terminal::KittyKey::parse_shortcut(seq)
-                .map(|key| key.shortcut_encoding())
-                .or_else(|| {
-                    crate::terminal::normalize_kitty_csi(seq).map(|norm| {
-                        let mut out = Vec::with_capacity(2 + norm.len());
-                        out.extend_from_slice(b"\x1b[");
-                        out.extend_from_slice(&norm);
-                        out
-                    })
-                })
-        });
+        let normalized = normalized(bytes);
         let lookup = |bindings: &HashMap<Vec<u8>, usize>| {
             bindings
                 .get(bytes)
@@ -983,6 +985,22 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// A Kitty key report without its lock bits and event type, as the bindings are written.
+fn normalized(bytes: &[u8]) -> Option<Vec<u8>> {
+    bytes.strip_prefix(b"\x1b[").and_then(|seq| {
+        crate::terminal::KittyKey::parse_shortcut(seq)
+            .map(|key| key.shortcut_encoding())
+            .or_else(|| {
+                crate::terminal::normalize_kitty_csi(seq).map(|norm| {
+                    let mut out = Vec::with_capacity(2 + norm.len());
+                    out.extend_from_slice(b"\x1b[");
+                    out.extend_from_slice(&norm);
+                    out
+                })
+            })
+    })
 }
 
 fn encodings(key: &str) -> Vec<Vec<u8>> {
@@ -1266,6 +1284,10 @@ mod extension_shortcut_tests {
 
     #[test]
     fn extension_shortcuts_block_multi_key_reserved_action() {
+        // An approval asks for this one: Ctrl+C stops the reply there.
+        assert!(bindings(json::object! {}).matches_action(b"\x03", "app.clear"));
+        // Num Lock on, in a terminal with the Kitty protocol.
+        assert!(bindings(json::object! {}).matches_action(b"\x1b[99;133u", "app.clear"));
         let mut keys = bindings(json::object! {"app.clear": ["ctrl+x", "ctrl+y"]});
         keys.set_shortcuts(&[shortcut("ctrl+y")]);
         assert!(!registered(&keys, "ctrl+y"));

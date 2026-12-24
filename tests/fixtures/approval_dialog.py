@@ -81,5 +81,5 @@ def run(cols, rows, hint):
             server.shutdown()
 
 
-run(100, 30, "Enter choose   Esc deny")
+run(100, 30, "Enter choose   Ctrl+C stop the reply   Esc deny")
 run(30, 10, "Enter choose   Esc deny")

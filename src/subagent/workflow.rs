@@ -124,6 +124,16 @@ fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
         .collect()
 }
 
+/// Said when a chain or workflow was asked to run in the background: its steps wait for
+/// each other, so it cannot.
+pub(super) const FOREGROUND: &str = "This ran in the foreground: `background` applies to `tasks` and to a single agent, not to `chain` or `workflow`.";
+
+/// `background: true` on the call, or on every task of a parallel group.
+pub(crate) fn wants_background(args: &Value) -> bool {
+    args["background"] == true
+        || (!args["tasks"].is_empty() && args["tasks"].members().all(|t| t["background"] == true))
+}
+
 /// Validate exactly one FreePi subagent request mode before any work starts.
 pub(super) fn parse(args: &Value) -> Result<Request, Error> {
     if !args.is_object() {

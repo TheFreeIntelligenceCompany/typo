@@ -61,7 +61,7 @@ pub(crate) fn parent_gone() {
 
 /// The child's approval prompt.
 pub(crate) fn child_prompter() -> PermissionPrompter {
-    Arc::new(|tool, arguments, reason, cancel| {
+    Arc::new(|_, tool, arguments, reason, cancel| {
         let id = crate::session::uuid_v4()?;
         let (answer, answered) = channel();
         match waiting().as_mut() {
@@ -104,7 +104,7 @@ mod tests {
 
         let ask = child_prompter();
         parent_gone();
-        let choice = ask("bash", &object! {command:"true"}, "ask mode", &Default::default()).unwrap();
+        let choice = ask(&json::JsonValue::Null, "bash", &object! {command:"true"}, "ask mode", &Default::default()).unwrap();
         assert_eq!(choice, PromptChoice::Deny);
     }
 }

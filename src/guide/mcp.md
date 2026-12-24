@@ -7,7 +7,7 @@ An MCP server gives Typo extra tools. Add and check them without starting a sess
 typo mcp add notes --exposure direct -- npx -y some-notes-mcp
 
 # A remote Streamable HTTP server
-typo mcp add docs --url https://mcp.example.com/mcp
+typo mcp add docs https://mcp.example.com/mcp
 
 # Sign in through the browser for servers that use OAuth
 typo mcp login docs
@@ -17,12 +17,12 @@ typo mcp list
 typo mcp remove notes
 ```
 
-Config is `~/.typo/agent/mcp.json`. Add `-l` to use the project's `.pi/mcp.json` instead (trusted projects only).
+Server names that differ only by `-` and `_` count as the same name, so the second one is refused. Config is `~/.typo/agent/mcp.json`. Add `-l` to use the project's `.pi/mcp.json` instead (trusted projects only).
 
 Options for `add`: `--env KEY=VALUE`, `--cwd DIR`, `--header KEY=VALUE`, `--bearer-token-env-var NAME`, `--description TEXT`, and `--exposure`:
 - `direct`: tools are in the model's tool list from the start
 - `deferred`: found on demand with `tool_search`
-- `codemode`: used from Code Mode scripts (the default)
+- `codemode`: used from Code Mode scripts (the default; needs Node.js)
 - `hidden`: not shown to the model
 
 Tokens: never write a token into `mcp.json`. Store it with `typo secret set NAME` (see `typo guide secrets`) and reference it as `${NAME}`:

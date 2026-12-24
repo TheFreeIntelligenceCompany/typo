@@ -205,13 +205,11 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             modal.rows.push(String::new());
         }
         modal.rows.extend(footer);
-        let esc = if dirty { "discard changes" } else { "close" };
+        let esc = if dirty { "cancel" } else { "close" };
         modal.hint = [
-            format!("↑↓ move   Enter add/remove   {save} save   {cancel} {esc}"),
-            // Short words before the move keys go.
-            format!("↑↓ move   Enter toggle   {save} save   {cancel} {}", if dirty { "discard" } else { "close" }),
-            format!("Enter add/remove   {save} save   {cancel} {esc}"),
-            format!("Enter add/remove   {cancel} {esc}"),
+            format!("↑↓ move   Enter toggle   {save} save   {cancel} {esc}"),
+            format!("Enter toggle   {save} save   {cancel} {esc}"),
+            format!("Enter toggle   {cancel} {esc}"),
         ]
         .into_iter()
         .find(|hint| crate::width::visible_width(hint) <= w)

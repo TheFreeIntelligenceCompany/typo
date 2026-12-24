@@ -40,6 +40,11 @@ fn transcript_uses_freepi(transcript: &[Value], leaf: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Saved when closing the terminal, not the user, ended a reply.
+pub(crate) const CLOSED_ENTRY: &str = "typo.closed";
+/// The background commands that closing Typo stopped.
+pub(crate) const STOPPED_COMMANDS_ENTRY: &str = "typo.commands-stopped";
+
 pub fn timestamp(ms: u64) -> String {
     // Gregorian civil date from Unix days, using 400-year eras.
     let days = ms / 86_400_000 + 719468;
@@ -217,8 +222,13 @@ fn format_uuid(bytes: [u8; 16]) -> String {
         &h[20..]
     )
 }
+fn lines(count: usize) -> String {
+    format!("{count} line{}", if count == 1 { "" } else { "s" })
+}
+
 fn parse_entry(line: &[u8]) -> Option<Value> {
-    json::parse(&String::from_utf8_lossy(line))
+    // Windows editors start a file with a byte order mark.
+    json::parse(String::from_utf8_lossy(line).trim_start_matches('\u{feff}'))
         .ok()
         .filter(Value::is_object)
 }
@@ -254,7 +264,16 @@ pub fn read_header(input: &mut impl BufRead) -> Option<Value> {
     }
 }
 
+/// Refuses a pipe or a device, which would block the read or never end it.
+fn regular_file(path: &Path) -> Result<(), Error> {
+    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) {
+        return Err(format!("Not a session file: {}", path.display()).into());
+    }
+    Ok(())
+}
+
 fn header(path: &Path) -> Option<Value> {
+    regular_file(path).ok()?;
     read_header(&mut BufReader::new(File::open(path).ok()?))
 }
 
@@ -379,6 +398,11 @@ fn discover(
         }
     }
     Ok(best.map(|(_, _, p)| p))
+}
+
+/// A file error with the path it happened at; the kind stays, for callers that test it.
+fn at(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 /// Upgrade historical Pi transcripts before projecting their active branch.
@@ -663,6 +687,8 @@ pub struct Session {
     ids: HashSet<String>,
     size: u64,
     pub history: Vec<Value>,
+    /// What to say when lines of the loaded file could not be read.
+    pub damage: Option<String>,
 }
 impl Session {
     pub(crate) fn begin_run_journal(&mut self) -> RunJournal {
@@ -678,6 +704,7 @@ impl Session {
             ids: std::mem::take(&mut self.ids),
             size: self.size,
             history: Vec::new(),
+            damage: None,
         };
         let journal = RunJournal {
             start: self.transcript.len(),
@@ -776,6 +803,7 @@ impl Session {
             leaf: self.leaf.clone(),
             size: 0,
             history: Vec::new(),
+            damage: None,
         }
     }
     pub fn memory(id: Option<&str>) -> Result<Self, Error> {
@@ -844,6 +872,7 @@ impl Session {
             size: 0,
             transcript: vec![],
             history: vec![],
+            damage: None,
         })
     }
     pub fn successor(
@@ -1073,14 +1102,19 @@ impl Session {
                 )
                 .into());
             }
-            if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
-                || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            {
-                return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
-            }
+            Self::check_id(id)?;
+        }
+        Ok(())
+    }
+    /// An id becomes part of a file name, so it cannot name a path.
+    pub(crate) fn check_id(id: &str) -> Result<(), Error> {
+        if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
         }
         Ok(())
     }
@@ -1317,6 +1351,7 @@ impl Session {
         result
     }
     pub fn read_export(path: PathBuf) -> Result<Self, Error> {
+        regular_file(&path)?;
         let raw = fs::read(&path)?;
         let upgraded = migrate(&raw)?;
         Self::from_raw(
@@ -1325,7 +1360,8 @@ impl Session {
         )
     }
     pub(crate) fn load(path: PathBuf) -> Result<Self, Error> {
-        let raw = fs::read(&path)?;
+        regular_file(&path)?;
+        let raw = fs::read(&path).map_err(|error| at(&path, error))?;
         if raw.is_empty() {
             // An explicitly selected empty file already exists, so initialize it under its lock.
             let mut file = OpenOptions::new().write(true).open(&path)?;
@@ -1352,7 +1388,18 @@ impl Session {
             }
             return Ok(session);
         };
-        let session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        let mut session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        // The upgrade rewrites the file, so lines it cannot read are kept in a copy.
+        let lost = raw.split(|b| *b == b'\n').filter(|line| !line.iter().all(u8::is_ascii_whitespace) && parse_entry(line).is_none()).count();
+        if lost > 0 {
+            let copy = path.with_extension("jsonl.damaged");
+            fs::copy(&path, &copy).map_err(|error| at(&copy, error))?;
+            session.damage = Some(format!(
+                "{} of this session could not be read. The rest was kept; the old file is saved as {}.",
+                lines(lost),
+                copy.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
         let original = File::open(&path)?;
         original.lock()?;
         #[cfg(windows)]
@@ -1425,15 +1472,21 @@ impl Session {
                 entries.insert(id, index);
             }
         }
+        let mut cut = false;
         let mut ancestry: Vec<_> = branch_entries_value(&transcript, Some(leaf.clone())).collect();
         if let Some(last) = ancestry.last() {
             let parent = &last["parentId"];
             if !parent.is_null() && parent != false && parent.as_f64() != Some(0.0) && parent != ""
             {
                 if ancestry.iter().any(|entry| entry["id"] == *parent) {
-                    return Err("Cycle in session tree".into());
+                    return Err(format!(
+                        "Cycle in session tree: {} cannot be opened because its history loops. Start a new session with /new, or run typo without --session or -c.",
+                        path.display()
+                    )
+                    .into());
                 }
                 if skipped_corrupt > 0 {
+                    cut = true;
                     eprintln!(
                         "Warning: session {} skipped {skipped_corrupt} malformed JSONL line(s); branch ancestry stopped at missing parent {}.",
                         path.display(),
@@ -1444,6 +1497,10 @@ impl Session {
         }
         ancestry.reverse();
         let history = session_message::project(ancestry)?;
+        let damage = (skipped_corrupt > 0).then(|| {
+            let kept = if cut { "Messages before the damage are not shown" } else { "The rest was kept" };
+            format!("{} of this session could not be read. {kept}; the file was not rewritten.", lines(skipped_corrupt))
+        });
         Ok(Self {
             journal: None,
             path,
@@ -1460,6 +1517,7 @@ impl Session {
             ids: entries.into_keys().collect(),
             leaf,
             history,
+            damage,
         })
     }
     fn stage(&mut self, mut entry: Value, identity: Option<(String, String)>) -> Result<(), Error> {
@@ -1569,6 +1627,91 @@ impl Session {
             .ok_or("Missing failed assistant message")?;
         self.append_entry(object! {"type":"context_edit",targetId:id,replacement:Value::Null})
     }
+    /// Whether the newest reply was stopped after `ms` (Unix time).
+    pub(crate) fn stopped_since(&self, ms: u64) -> bool {
+        self.branch_entries()
+            .find(|entry| matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")))
+            .is_some_and(|entry| {
+                entry["message"]["stopReason"] == "aborted" && entry["timestamp"].as_str().is_some_and(|at| *at >= *timestamp(ms))
+            })
+    }
+    /// The hidden note the next message carries when the last request was stopped, or
+    /// its reply was lost to an error: neither attempt is replayed to the model, which
+    /// would otherwise take the request up again or know nothing of what was said.
+    /// Only text is carried, so a half-made tool call is never run or replayed.
+    pub(crate) fn cut_off_note(&self) -> Option<Value> {
+        let mut attempts = self
+            .branch_entries()
+            // Only a request, a tool result or a note already given ends the search: `!cmd`,
+            // /undo, a model change or an extension's message is not a new request.
+            .filter(|entry| match entry["type"].as_str() {
+                Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+                Some("custom_message") => entry["customType"] == "cut-off-reply",
+                _ => false,
+            })
+            .map(|entry| &entry["message"])
+            .take_while(|message| message["role"] == "assistant")
+            .peekable();
+        let closed = self
+            .branch_entries()
+            .take_while(|entry| entry["message"]["role"] != "assistant")
+            .any(|entry| entry["customType"] == CLOSED_ENTRY);
+        let note = match attempts.peek()?["stopReason"].as_str()? {
+            "aborted" if closed => "Note from Typo, not written by the user: Typo was closed before the previous request finished. The user did not stop it. Do not continue it unless asked.".to_owned(),
+            "aborted" => "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked.".to_owned(),
+            "error" => {
+                let text = attempts
+                    .take_while(|message| matches!(message["stopReason"].as_str(), Some("error" | "aborted")))
+                    .map(crate::session_message::user_text)
+                    .find(|text| !text.trim().is_empty())?;
+                format!("Note from Typo, not written by the user: an error cut off your previous reply. This is as much of your reply as the user saw:\n\n{text}")
+            }
+            _ => return None,
+        };
+        Some(object! {customType:"cut-off-reply",display:false,content:note})
+    }
+    /// The hidden note that tells the model what closing Typo stopped, until a message
+    /// has carried it once.
+    pub(crate) fn closed_agents_note(&self) -> Option<Value> {
+        let since: Vec<_> = self
+            .branch_entries()
+            .take_while(|entry| entry["customType"] != "agents-stopped-note")
+            .collect();
+        let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
+        let agents: Vec<String> = since
+            .iter()
+            .filter(|entry| entry["customType"] == crate::subagent::STOPPED_ENTRY)
+            .flat_map(|entry| entry["data"]["records"].members())
+            .map(|agent| {
+                let said = if agent["status"] == "completed" {
+                    format!(" It had finished and answered: {}", short(&agent["finalOutput"], 2000))
+                } else if agent["status"] == "failed" {
+                    format!(" It had failed: {}", short(&agent["error"], 500))
+                } else {
+                    " It was stopped and did not finish.".into()
+                };
+                format!("- {}: {}\n {said}", agent["id"].as_str().unwrap_or_default(), short(&agent["task"], 200))
+            })
+            .collect();
+        let commands: Vec<String> = since
+            .iter()
+            .filter(|entry| entry["customType"] == STOPPED_COMMANDS_ENTRY)
+            .flat_map(|entry| entry["data"].members())
+            .map(|command| format!("- {}", short(command, 200)))
+            .collect();
+        let parts: Vec<String> = [
+            ("Typo closed this conversation before you had the results of these agents", agents),
+            ("Closing Typo stopped these background commands, so they are no longer running", commands),
+        ]
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(title, lines)| format!("{title}:\n{}", lines.join("\n")))
+        .collect();
+        (!parts.is_empty()).then(|| {
+            let content = format!("Note from Typo, not written by the user: {}", parts.join("\n"));
+            object! {customType:"agents-stopped-note",display:false,content:content}
+        })
+    }
     pub fn record(&mut self, msg: &Value) -> Result<(), Error> {
         self.with_writer(|writer| {
             let persist =
@@ -1578,7 +1721,7 @@ impl Session {
     }
     fn flush(&mut self) -> Result<(), Error> {
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?
+            fs::create_dir_all(parent).map_err(|error| at(parent, error))?
         }
         let mut options = OpenOptions::new();
         // Windows cannot lock an append-only handle. Seek while holding the
@@ -1607,7 +1750,7 @@ impl Session {
                 self.pending.clear();
                 return Ok(());
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(at(&self.path, error).into()),
         };
         file.lock()?;
         if file.seek(SeekFrom::End(0))? != self.size {
@@ -2452,6 +2595,94 @@ mod discovery_tests {
     }
 
     #[test]
+    fn commands_stopped_by_closing_are_told_once() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.record(&object! {role:"user",content:"start the server"}).unwrap();
+        session.append_custom(STOPPED_COMMANDS_ENTRY, json::array!["npm run dev"]).unwrap();
+        let note = session.closed_agents_note().unwrap();
+        let said = note["content"].as_str().unwrap();
+        assert!(said.contains("background commands") && said.contains("- npm run dev"), "{said}");
+        session.append_custom_message(&note).unwrap();
+        assert!(session.closed_agents_note().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cut_off_or_stopped_reply_is_told_to_the_next_request() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str, text: &str| {
+            object! {role:"assistant",stopReason:stop,content:[
+                {"type":"text",text:text},
+                {"type":"toolCall",id:"half",name:"bash",arguments:{command:"rm -r x"}}
+            ]}
+        };
+        let empty = object! {role:"assistant",stopReason:"error",content:[]};
+        session.record(&object! {role:"user",content:"write an essay"}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&reply("error", "Once upon a time")).unwrap();
+        for _ in 0..2 {
+            session.omit_last_attempt().unwrap();
+            session.record(&empty).unwrap();
+        }
+        let note = session.cut_off_note().unwrap();
+        assert_eq!(note["display"], false);
+        let said = note["content"].as_str().unwrap();
+        assert!(said.ends_with("Once upon a time") && !said.contains("rm -r"), "{said}");
+        // Read back from the file, and only told once.
+        let mut session = Session::load(session.path.clone()).unwrap();
+        assert_eq!(session.cut_off_note().unwrap(), note);
+        session.append_custom_message(&note).unwrap();
+        assert!(session.cut_off_note().is_none());
+        // A retry that succeeds replaces what was lost.
+        session.record(&object! {role:"user",content:"again"}).unwrap();
+        session.record(&reply("error", "lost")).unwrap();
+        session.omit_last_attempt().unwrap();
+        session.record(&reply("stop", "done")).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&object! {role:"user",content:"another"}).unwrap();
+        session.record(&reply("aborted", "")).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("user stopped"));
+        assert!(session.stopped_since(0) && !session.stopped_since(crate::hot_reload::now_ms() + 60_000));
+        // Closing the terminal is not the user stopping it.
+        session.append_custom(CLOSED_ENTRY, Value::Null).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("The user did not stop it"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_request_is_not_forgotten_when_other_entries_follow_it() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str| object! {role:"assistant",stopReason:stop,content:[{"type":"text",text:"x"}]};
+        session.record(&object! {role:"user",content:"write a story"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        // `!ls`, /undo, a tool list change, an extension's message, /model and compaction.
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        session.append_custom_message(&object! {role:"custom",customType:"undo",content:"files put back",display:false}).unwrap();
+        session.record(&object! {role:"system",content:""}).unwrap();
+        session.append_entry(object! {"type":"model_change",provider:"p",modelId:"m"}).unwrap();
+        session.append_entry(object! {"type":"thinking_level_change",thinkingLevel:"low"}).unwrap();
+        let note = session.cut_off_note().expect("the request stays stopped");
+        assert!(note["content"].as_str().unwrap().contains("user stopped"));
+        session.append_custom_message(&note).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none(), "told once");
+        // An older stop that a later request got past is never brought up.
+        session.record(&object! {role:"user",content:"one"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        session.record(&object! {role:"user",content:"two"}).unwrap();
+        session.record(&reply("stop")).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn non_object_jsonl_lines_do_not_wipe_session_leaf() {
         let root = env::temp_dir().join(uuid().unwrap());
         fs::create_dir(&root).unwrap();
@@ -2467,6 +2698,7 @@ mod discovery_tests {
         assert_eq!(loaded.transcript.len(), 1);
         assert_eq!(loaded.leaf.as_str(), Some("u1"));
         assert_eq!(loaded.history.len(), 1);
+        assert_eq!(loaded.damage.as_deref(), Some("3 lines of this session could not be read. The rest was kept; the file was not rewritten."));
         fs::remove_dir_all(&root).unwrap();
     }
 

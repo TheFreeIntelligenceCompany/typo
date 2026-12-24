@@ -10,6 +10,10 @@ static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|429|500|502|503|504|520|524|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
 });
 
+/// Tries when told to slow down while agents share one account's limit.
+const CROWD_RETRIES: u32 = 8;
+static SLOW_DOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rate.?limit|too many requests|429").unwrap());
+
 /// Whether trying again can help with this error.
 pub(crate) fn retryable(error: &str) -> bool {
     // A TIMP answer that broke off is repeated whatever the text says: its key prevents a second payment.
@@ -26,6 +30,10 @@ pub struct Retry {
     pub max: u32,
     base: u64,
     cap: u64,
+    crowd: u32,
+    in_subagent: bool,
+    /// Whether this session's own agents are running and using up the same limit.
+    pub agents_running: bool,
 }
 
 impl Retry {
@@ -35,6 +43,9 @@ impl Retry {
             max: effective["maxRetries"].as_u32().unwrap_or(3),
             base: effective["baseDelayMs"].as_u64().unwrap_or(2000),
             cap: effective["maxAgentDelayMs"].as_u64().unwrap_or(60000),
+            crowd: effective["maxRetries"].as_u32().unwrap_or(CROWD_RETRIES),
+            in_subagent: std::env::var_os(crate::subagent::ENV_SUBAGENT_DEPTH).is_some(),
+            agents_running: false,
         }
     }
 
@@ -43,15 +54,30 @@ impl Retry {
         if self.enabled.get() { self.max } else { 0 }
     }
 
+    fn crowded(&self, error: &str) -> bool {
+        (self.in_subagent || self.agents_running) && self.attempts() > 0 && SLOW_DOWN.is_match(error)
+    }
+
+    /// How many times a request that failed with this error is tried again.
+    pub(crate) fn tries(&self, error: &str) -> u32 {
+        if self.crowded(error) { self.crowd } else { self.attempts() }
+    }
+
     pub fn delay(&self, completed: u32, error: &str) -> Option<u64> {
-        if completed >= self.attempts() || !retryable(error) {
+        if completed >= self.tries(error) || !retryable(error) {
             return None;
         }
-        Some(
-            self.base
-                .saturating_mul(1u64.checked_shl(completed).unwrap_or(u64::MAX))
-                .min(self.cap),
-        )
+        let delay = self
+            .base
+            .saturating_mul(1u64.checked_shl(completed).unwrap_or(u64::MAX))
+            .min(self.cap);
+        if !self.crowded(error) {
+            return Some(delay);
+        }
+        // Spread over half to one and a half times the delay, so that they do not all return at once.
+        let mut random = [0; 2];
+        let _ = getrandom::getrandom(&mut random);
+        Some(delay / 2 + delay.saturating_mul(u16::from_le_bytes(random).into()) / u64::from(u16::MAX))
     }
 }
 
@@ -93,6 +119,16 @@ mod tests {
         ] {
             assert_eq!(policy.delay(0, message), None);
         }
+        // A subagent, or a session whose agents are running, waits longer for its turn, at a
+        // different moment from the others.
+        assert_eq!(policy.delay(3, "429: rate_limit_exceeded"), None);
+        let agent = Retry { crowd: CROWD_RETRIES, agents_running: true, base: 2000, cap: 60000, ..policy.clone() };
+        assert_eq!((agent.tries("429"), agent.tries("HTTP 503")), (8, 3));
+        let waits: Vec<_> = (0..20).map(|_| agent.delay(3, "429: rate_limit_exceeded").unwrap()).collect();
+        assert!(waits.iter().all(|wait| (8000..=24000).contains(wait)), "{waits:?}");
+        assert!(waits.iter().any(|wait| *wait != waits[0]), "{waits:?}");
+        assert_eq!(agent.delay(8, "429"), None);
+        assert_eq!(agent.delay(3, "HTTP 503"), None);
         assert_eq!(
             Retry::load(
                 &Value::Null,

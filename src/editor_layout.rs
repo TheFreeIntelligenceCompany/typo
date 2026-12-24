@@ -327,6 +327,7 @@ impl Layout {
         border_color: Option<(&str, &str)>,
         out: &mut impl Write,
     ) -> io::Result<()> {
+        frame.narrowed(width);
         frame.clear(out)?;
         let (next, col) = self.draw_contents(
             text,
@@ -394,6 +395,7 @@ impl Layout {
                 Frame {
                     rows: above.len() + custom.len().max(1) + below.len() + suggestions.len(),
                     cursor_row: above.len() + cursor_row,
+                    ..Frame::default()
                 },
                 cursor.map(|(_, col)| col),
             ));
@@ -433,11 +435,13 @@ impl Layout {
             if i > 0 {
                 write!(out, "\r\n")?;
             }
-            let row_text = &text[row.clone()];
+            let row_text = &*drawable(&text[row.clone()]);
             let (display, line_width, cursor_in_padding) = if first + i == self.cursor_row {
-                let before = &row_text[..cursor - row.start];
-                let after = &row_text[cursor - row.start..];
-                if after.is_empty() {
+                let before = &*drawable(&text[row.start..cursor]);
+                let after = &text[cursor..row.end];
+                let unit = self.cursor_unit_len.min(after.len());
+                let (grapheme, after) = (drawable(&after[..unit]), drawable(&after[unit..]));
+                if grapheme.is_empty() && after.is_empty() {
                     let width = crate::width::visible_width(row_text) + 1;
                     (
                         format!("{before}\x1b[7m \x1b[0m"),
@@ -445,12 +449,8 @@ impl Layout {
                         width > content_width && padding > 0,
                     )
                 } else {
-                    let grapheme = &after[..self.cursor_unit_len.min(after.len())];
                     (
-                        format!(
-                            "{before}\x1b[7m{grapheme}\x1b[0m{}",
-                            &after[grapheme.len()..]
-                        ),
+                        format!("{before}\x1b[7m{grapheme}\x1b[0m{after}"),
                         crate::width::visible_width(row_text),
                         false,
                     )
@@ -482,6 +482,8 @@ impl Layout {
             );
             write!(out, "{}", crate::canvas::paint_line(&line))?;
         }
+        let col = padding
+            + crate::width::visible_width(&drawable(&text[self.rows[self.cursor_row].start..cursor]));
         let below_rows = self.rows.len() - (first + count);
         let bottom = if below_rows > 0 {
             scroll_border('↓', below_rows, width)
@@ -509,15 +511,33 @@ impl Layout {
                 crate::canvas::paint_line(&crate::width::normalize_terminal_text(line))
             )?;
         }
-        let col =
-            padding + crate::width::visible_width(&text[self.rows[self.cursor_row].start..cursor]);
         Ok((
             Frame {
                 cursor_row: 1 + local + above.len(),
                 rows: 2 + count + above.len() + below.len() + suggestions.len(),
+                width,
+                above: above
+                    .iter()
+                    .map(|line| crate::width::visible_width(line))
+                    // The top border and the draft rows before the cursor fill the width.
+                    .chain(std::iter::repeat_n(width, 1 + local))
+                    .collect(),
+                col,
             },
             Some(col),
         ))
+    }
+}
+
+/// Draft text as it may reach the terminal. A control character that got into a draft, from a
+/// file name, history or an editor, is left out of the drawing so the terminal never runs it.
+/// The draft keeps it, and wrapping already counts it as no cells.
+pub(crate) fn drawable(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = |c: char| c.is_control() && c != '\t' && c != '\n';
+    if text.contains(hidden) {
+        text.chars().filter(|&c| !hidden(c)).collect::<String>().into()
+    } else {
+        text.into()
     }
 }
 
@@ -525,8 +545,29 @@ impl Layout {
 pub struct Frame {
     cursor_row: usize,
     rows: usize,
+    /// The terminal width this was drawn at, the cells of each row above the cursor
+    /// and the cursor's column, to find the top again after the window narrows.
+    width: usize,
+    above: Vec<usize>,
+    col: usize,
 }
 impl Frame {
+    /// Terminals wrap what is on screen again when the window narrows, so each row
+    /// drawn wider than it now is takes several, and the frame's top is higher up.
+    // ponytail: a terminal that cuts rows instead of wrapping them loses a few lines above
+    // the box until the next full redraw.
+    pub fn narrowed(&mut self, width: usize) {
+        if width == 0 || width >= self.width {
+            return;
+        }
+        let extra: usize = self.above.iter().map(|&cells| cells.saturating_sub(1) / width).sum();
+        self.cursor_row += extra + self.col / width;
+        self.rows += extra + self.col / width;
+        self.width = width;
+        self.above.clear();
+        self.col = 0;
+    }
+
     pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
         self.move_to_top(out)?;
         write!(out, "\x1b[J")
@@ -561,6 +602,35 @@ mod tests {
             "\x1b[31m界\x1b[0m..."
         );
         assert_eq!(status_line("A", 1), "A");
+    }
+
+    #[test]
+    fn a_draft_never_sends_its_control_characters_to_the_terminal() {
+        let text = "a\x1b]0;PWNED\x07b\x1b[2Jc\u{9b}1;1Hd\re";
+        for cursor in [0, 1, 2, text.len()] {
+            let mut out = Vec::new();
+            Layout::new(text, cursor, 40, &Pastes::default())
+                .draw_contents(text, cursor, 42, 20, &Widgets::default(), 0, &mut 0, None, &mut out)
+                .unwrap();
+            let out = String::from_utf8(out).unwrap();
+            for sequence in ["\x1b]0", "\x07", "\x1b[2J", "\u{9b}", "\re"] {
+                assert!(!out.contains(sequence), "{sequence:?} at {cursor}: {out:?}");
+            }
+            assert!(out.contains("PWNED"), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn a_narrowed_window_finds_the_top_of_the_box_it_drew_wider() {
+        let mut out = Vec::new();
+        let mut frame = Layout::new("hello", 5, 100, &Pastes::default())
+            .draw_contents("hello", 5, 100, 20, &Widgets::default(), 0, &mut 0, None, &mut out)
+            .unwrap()
+            .0;
+        assert_eq!(frame.cursor_row, 1);
+        // The 100-cell border now wraps onto three rows of 45.
+        frame.narrowed(45);
+        assert_eq!(frame.cursor_row, 3);
     }
 
     #[test]

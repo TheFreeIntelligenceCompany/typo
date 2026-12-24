@@ -29,15 +29,6 @@ pub(crate) fn esc_says(word: &'static str) -> EscWord {
 
 pub(crate) struct EscWord(Option<&'static str>);
 
-/// [`esc_says`] for a screen opened straight from the message box: a caller that opened it
-/// from another screen has already said `back`, and keeps its word.
-#[must_use = "the word lasts as long as the guard"]
-pub(crate) fn esc_says_unless_set(word: &'static str) -> EscWord {
-    let previous = ESC.get();
-    ESC.set(previous.or(Some(word)));
-    EscWord(previous)
-}
-
 impl Drop for EscWord {
     fn drop(&mut self) {
         ESC.set(self.0);
@@ -59,7 +50,7 @@ fn footer_follows_the_rule(hint: &str) -> bool {
             && !item.split(' ').any(|word| word == "to")
     };
     let esc_last = items.iter().enumerate().all(|(i, item)| match item.strip_prefix("Esc ") {
-        Some(word) => i + 1 == items.len() && (!word.contains(' ') || word == "discard changes"),
+        Some(word) => i + 1 == items.len() && ["back", "cancel", "close", "deny"].contains(&word),
         None => true,
     });
     items.iter().all(plain) && esc_last
@@ -69,6 +60,8 @@ fn footer_follows_the_rule(hint: &str) -> bool {
 /// so the next one can clear what it leaves uncovered.
 static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
+/// How many times a dialog has been drawn, so the editor can tell that one covered it.
+pub(crate) static DRAWS: AtomicUsize = AtomicUsize::new(0);
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
@@ -248,6 +241,7 @@ impl Modal {
 
     /// Draw the box in one synchronized frame.
     pub(crate) fn draw(&self, term: &mut Terminal) -> std::io::Result<()> {
+        DRAWS.fetch_add(1, Ordering::Relaxed);
         let layout = Layout::of(term);
         // Very narrow boxes squeeze the gaps to keep both keys (`Terminal::selection_hint`).
         debug_assert!(layout.width < 30 || footer_follows_the_rule(&self.hint), "footer breaks rule 1: {:?}", self.hint);
@@ -389,7 +383,7 @@ mod tests {
                 title: "A title that is much too long for a narrow terminal".into(),
                 counter: "(1/40)".into(),
                 rows: vec!["x".repeat(300); 80],
-                hint: "Enter select   Esc cancel".into(),
+                hint: "Enter choose   Esc cancel".into(),
                 ..Modal::default()
             };
             let short = Modal { rows: vec!["one".into()], ..Modal::new("Short") };
@@ -406,14 +400,14 @@ mod tests {
 
     #[test]
     fn esc_says_what_it_does_while_the_guard_lives() {
-        let hint = "Enter select   Esc cancel";
+        let hint = "Enter choose   Esc cancel";
         {
             let _back = esc_says("back");
             {
                 let _close = esc_says("close");
-                assert_eq!(footer(hint), "Enter select   Esc close");
+                assert_eq!(footer(hint), "Enter choose   Esc close");
             }
-            assert_eq!(footer(hint), "Enter select   Esc back");
+            assert_eq!(footer(hint), "Enter choose   Esc back");
             assert_eq!(footer("Enter choose   Esc deny"), "Enter choose   Esc deny");
         }
         assert_eq!(footer(hint), hint);
@@ -421,7 +415,7 @@ mod tests {
 
     #[test]
     fn footers_are_checked_against_the_rule() {
-        for ok in ["", "Esc cancel", "Enter choose   Esc deny", "↑↓ move   ←→ provider   Enter select   Ctrl+S set default   Esc close"] {
+        for ok in ["", "Esc cancel", "Enter choose   Esc deny", "↑↓ move   ←→ provider   Enter choose   Ctrl+S set default   Esc close"] {
             assert!(footer_follows_the_rule(ok), "{ok}");
         }
         for bad in [
@@ -431,6 +425,7 @@ mod tests {
             "← to go back   Esc close",
             "Enter stop   Esc go back",
             "Enter stop   Esc keep working",
+            "Enter save   Esc skip",
             "Esc cancel   Enter save",
         ] {
             assert!(!footer_follows_the_rule(bad), "{bad}");

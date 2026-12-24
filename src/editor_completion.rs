@@ -12,6 +12,43 @@ pub(crate) const ALIASES: &[&str] = &[
     "status", "rename", "todos", "subagents", "wf", "mode", "clear", "exit", "cost", "price", "shortcuts", "keys",
 ];
 
+/// Whether `name` is one of Typo's own slash commands, aliases included.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    BUILTINS.iter().any(|(builtin, _)| *builtin == name)
+}
+
+/// The built-in command `prompt` starts with, when `commands` (what extensions, templates
+/// and skills registered) does not take the name over.
+pub(crate) fn builtin_in<'a>(prompt: &'a str, commands: &[json::JsonValue]) -> Option<&'a str> {
+    let name = prompt.strip_prefix('/')?.split(crate::ecmascript_whitespace).next()?;
+    (is_builtin(name) && !commands.iter().any(|command| command["name"] == name)).then_some(name)
+}
+
+/// The refusal for programs that drive Typo: the model would only guess at what `/undo`
+/// or `/new` does. `rpc` also names the RPC command that does the same job.
+pub(crate) fn terminal_only(name: &str, rpc: bool) -> String {
+    let command = match name {
+        "new" | "clear" => "new_session",
+        "compact" => "compact",
+        "model" => "set_model",
+        "thinking" => "set_thinking_level",
+        "name" => "set_session_name",
+        "session" | "status" => "get_session_stats",
+        "export" => "export_html",
+        "copy" => "get_last_assistant_text",
+        "resume" => "switch_session",
+        "fork" => "fork",
+        "clone" => "clone",
+        "tree" => "get_tree",
+        _ => "",
+    };
+    let mut said = format!("/{name} works only in the interactive terminal");
+    if rpc && !command.is_empty() {
+        said.push_str(&format!("; send the {command} command instead"));
+    }
+    said
+}
+
 /// The commands suggestions may name, without their other words.
 pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
     BUILTINS
@@ -40,7 +77,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("remote", "[off] — Connect or disconnect Telegram"),
     ("d", "Dismiss the FreePi year recap"),
     ("agents", "List configured external coding agents"),
-    ("undo", "[list|N] — Review or restore a project file checkpoint"),
+    ("undo", "[list|back|N] — Review or restore a project file checkpoint"),
     ("secret-shield", "[on|off|status|clear] — Mask recognized secrets in FreePi messages"),
     ("spend-bonus-credits", "[ask|auto] — Set how FreePi uses saved credits"),
     ("jobs", "[list|output ID|stop ID|clear] — Inspect background jobs"),
@@ -337,6 +374,46 @@ impl Catalog {
     }
 }
 
+/// Built-in commands whose argument completes to one word of a short list.
+const ONE_WORD: &[&str] = &[
+    "theme", "thinking", "permissions", "fast", "provider", "setup", "peers", "panel", "tasks",
+    "subagents", "timp", "wallet", "agent", "mode",
+];
+/// [`ranked`] for a search by name, where Enter runs the selected row. Words first, as in
+/// `--list-models`: scattered letters match half of a large catalog, so those rows are offered
+/// only when no row holds the typed words, and are marked so Enter does not take one.
+fn searched<T>(
+    entries: impl IntoIterator<Item = T>,
+    prefix: &str,
+    search: impl Fn(&T) -> String,
+    item: impl Fn(T) -> Value,
+) -> Vec<Value> {
+    let words = crate::fuzzy::tokens(prefix);
+    let holds = |text: String| {
+        let text = text.to_lowercase();
+        words.iter().all(|word| {
+            // `gpt5` is `gpt-5`, and `deep seek` is `DeepSeek`.
+            let squeezed = crate::fuzzy::squeeze(word);
+            text.contains(word.as_str())
+                || !squeezed.is_empty() && text.split(' ').any(|part| crate::fuzzy::squeeze(part).contains(&squeezed))
+        })
+    };
+    let rows = ranked(
+        entries,
+        prefix,
+        &search,
+        |entry| {
+            let held = holds(search(&entry));
+            let mut row = item(entry);
+            if !held {
+                row["look_alike"] = true.into();
+            }
+            row
+        },
+    );
+    let (held, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row["look_alike"] != true);
+    if held.is_empty() { others } else { held }
+}
 fn ranked<T>(
     entries: impl IntoIterator<Item = T>,
     prefix: &str,
@@ -470,7 +547,7 @@ impl Catalog {
                         })
                     };
                     let models = if self.scoped.is_empty() { all() } else { &self.scoped };
-                    let pick = |models: &Vec<Value>| ranked(
+                    let pick = |models: &Vec<Value>| searched(
                         models,
                         prefix,
                         |m| {
@@ -485,8 +562,11 @@ impl Catalog {
                     );
                     let mut items = pick(models);
                     // Like the picker: nothing among the favourites means look everywhere.
-                    if items.is_empty() && !self.scoped.is_empty() {
-                        items = pick(all());
+                    if !self.scoped.is_empty() && items.iter().all(|item| item["look_alike"] == true) {
+                        let wider = pick(all());
+                        if items.is_empty() || wider.iter().any(|item| item["look_alike"] != true) {
+                            items = wider;
+                        }
                     }
                     let trimmed = prefix.trim();
                     if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
@@ -524,7 +604,7 @@ impl Catalog {
                     if prefix.trim().eq_ignore_ascii_case("claude") {
                         Vec::new()
                     } else {
-                        ranked(
+                        searched(
                             providers,
                             prefix,
                             |v| v.0.clone(),
@@ -1087,10 +1167,15 @@ impl Menu {
             return false;
         }
         let line = before.trim_start();
+        let command = line.strip_prefix('/').and_then(|line| line.split_once(' ')).filter(|&(_, argument)| argument == prefix).map(|(name, _)| name);
+        // `/model` and `/login` are searches: any row that holds the typed words will do.
+        if matches!(command, Some("model" | "login")) {
+            return self.result["items"][self.selected]["look_alike"] == true;
+        }
         let (typed, value) = match prefix.strip_prefix('/') {
             Some(name) if !name.contains([' ', '/']) && line == prefix => (name, value),
-            // Settings named by one word; `/model` and `/login` stay searches.
-            None if ["/theme ", "/thinking ", "/permissions ", "/fast "].iter().any(|c| line.starts_with(c)) => (prefix, value),
+            // Settings and subcommands named by one word.
+            _ if command.is_some_and(|c| ONE_WORD.contains(&c)) => (prefix, value),
             _ => return false,
         };
         let (typed, value) = (typed.to_lowercase(), value.to_lowercase());
@@ -1312,6 +1397,34 @@ mod tests {
         // A built-in comes before a skill that also matches.
         menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
         assert_eq!(menu.result["items"][0]["value"], "theme");
+    }
+
+    #[test]
+    fn enter_never_picks_a_look_alike_argument() {
+        let mut catalog = Catalog::default();
+        catalog.limit = 5;
+        let model = |provider: &str, id: &str, name: &str| object! {provider: provider, id: id, name: name};
+        catalog.models.set(vec![
+            model("openrouter", "moonshotai/kimi-k2", "MoonshotAI: Kimi K2"),
+            model("openrouter", "anthropic/claude-sonnet-5", "Anthropic: Claude Sonnet 5"),
+            model("openrouter", "nousresearch/hermes-3-llama-3.1-405b", "Nous: Hermes 3 405B Instruct, a mighty open one"),
+        ]).unwrap();
+        for (typed, guessed) in [
+            ("/model kimi", false),
+            ("/model sonnet 5", false),
+            ("/model sonnet5", false),
+            ("/model openrouter/moonshotai/kimi-k2", false),
+            ("/model my typo", true),
+            ("/model nosuch/nothing", true),
+            ("/model mnshtkm", true),
+            ("/provider rem", false),
+            ("/provider open", true),
+        ] {
+            let mut menu = Menu::default();
+            menu.update(&catalog, typed, "", false, &Value::Null, None).unwrap();
+            // No rows is as good: Enter then sends what was typed.
+            assert!(!menu.visible() || menu.guesses(typed) == guessed, "{typed}: {}", menu.result);
+        }
     }
 
     #[test]

@@ -354,7 +354,7 @@ impl TodoList {
 
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
-            return "No todos yet. Add one with /todo add <title>.".to_owned();
+            return "No todos yet.".to_owned();
         }
         let done = self
             .items
@@ -472,7 +472,7 @@ pub fn goal_end_notice(goal: &GoalState, capped: bool, tracked: bool) -> String 
     let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
     if capped {
         format!(
-            "Goal mode stopped after {} follow-up turns, its limit: {objective}. Run /goal again to keep going.",
+            "Goal mode stopped after {} follow-up turns, its limit: {objective}. To go on, send the same /goal again (↑ brings it back).",
             goal.max_continuations
         )
     } else if tracked {
@@ -682,6 +682,11 @@ impl ScheduleSpec {
             Self::IntervalMs(step) => after_ms.saturating_add(*step),
             Self::Cron(expr) => expr.next_fire_ms(after_ms),
         }
+    }
+
+    /// The next time in the user's own clock, like `typo cron`: `0 9 * * *` is 9:00 here.
+    fn next_local_ms(&self, raw: &str, after_ms: u64) -> u64 {
+        crate::automation::next_fire(raw, after_ms).unwrap_or_else(|_| self.next_fire_ms(after_ms))
     }
 }
 
@@ -1031,7 +1036,7 @@ impl CronScheduler {
             id: id.clone(),
             name: name.filter(|s| !s.trim().is_empty()),
             schedule_raw: schedule_raw.trim().to_owned(),
-            next_fire_ms: spec.next_fire_ms(now_ms),
+            next_fire_ms: spec.next_local_ms(schedule_raw, now_ms),
             spec,
             prompt: prompt.to_owned(),
             enabled: true,
@@ -1061,7 +1066,7 @@ impl CronScheduler {
         if let Some(raw) = schedule_raw {
             let spec = ScheduleSpec::parse(raw)?;
             job.schedule_raw = raw.trim().to_owned();
-            job.next_fire_ms = spec.next_fire_ms(now_ms);
+            job.next_fire_ms = spec.next_local_ms(raw, now_ms);
             job.spec = spec;
         }
         if let Some(p) = prompt {
@@ -1070,7 +1075,7 @@ impl CronScheduler {
         if let Some(en) = enabled {
             job.enabled = en;
             if en && job.next_fire_ms <= now_ms {
-                job.next_fire_ms = job.spec.next_fire_ms(now_ms);
+                job.next_fire_ms = job.spec.next_local_ms(&job.schedule_raw, now_ms);
             }
         }
         if let Some(max) = max_runs {
@@ -1120,7 +1125,7 @@ impl CronScheduler {
             job.runs += 1;
             let expired = job.max_runs.is_some_and(|max| job.runs >= max);
             if !expired {
-                job.next_fire_ms = job.spec.next_fire_ms(now_ms);
+                job.next_fire_ms = job.spec.next_local_ms(&job.schedule_raw, now_ms);
             }
             (job.prompt.clone(), expired)
         };
@@ -1212,7 +1217,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "type": "function",
             function: {
                 name: "cron_create",
-                description: "Schedule a recurring in-session prompt using an interval (`30s`, `5m`, `2h`) or 5-field UTC cron expression (`*/5 * * * *`). Fires automatically while the Typo session is idle.",
+                description: "Schedule a recurring in-session prompt using an interval (`30s`, `5m`, `2h`) or 5-field cron expression in local time (`*/5 * * * *`). Fires automatically while the Typo session is idle.",
                 parameters: {
                     "type": "object",
                     properties: {
@@ -1544,6 +1549,10 @@ mod tests {
         let (id2, _) = sched.pop_due(now + 60_000).unwrap();
         assert_eq!(id2, "cron-1");
         assert!(sched.is_empty());
+
+        // A time of day is local time, as in `typo cron`.
+        let nine = sched.create("0 9 * * *", "stand-up", None, None, now).unwrap();
+        assert_eq!(nine.next_fire_ms, crate::automation::next_fire("0 9 * * *", now).unwrap());
 
         // 5-field cron expression
         let expr = CronExpr::parse("*/15 * * * *").unwrap();

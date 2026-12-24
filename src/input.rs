@@ -30,6 +30,14 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
             continue;
         }
         if let Some(mime) = image::mime(&bytes) {
+            if !image::readable(&bytes) {
+                eprintln!(
+                    "Warning: {} could not be read as an image; the file may be damaged or incomplete. It was not attached.",
+                    path.display()
+                );
+                writeln!(text, "<file name=\"{}\">{}</file>", path.display(), image::UNREADABLE)?;
+                continue;
+            }
             // Convert formats at ingestion. Apply the selected model's size limits
             // once the prompt and its attachments reach the agent.
             let image = image::process(&bytes, mime, &JsonValue::Null, false);
@@ -44,6 +52,15 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
                 image.hints.join("\n")
             )?;
             continue;
+        }
+        // Pi pastes any other file as text. A NUL byte marks one that is not text,
+        // and pasting it would fill the model's context with noise.
+        if bytes.contains(&0) {
+            return Err(format!(
+                "Error: {} is a binary file, and only text and PNG, JPEG, GIF, WebP or BMP images can be attached",
+                path.display()
+            )
+            .into());
         }
         let content =
             String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes));
@@ -123,7 +140,27 @@ pub(crate) fn normalize_prompt_images(
 
 #[cfg(test)]
 mod tests {
-    use super::prompts;
+    use super::{attachments, prompts};
+
+    #[test]
+    fn a_damaged_image_is_unreadable_and_a_binary_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("typo-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let attach = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            attachments(&[path.to_string_lossy().into_owned()])
+        };
+        let (text, images) = attach("cut.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0").unwrap();
+        assert!(images.is_empty(), "{images:?}");
+        assert!(text.contains("could not be read"), "{text}");
+        let error = attach("scan.tiff", b"II*\0\x08\0\0\0").unwrap_err().to_string();
+        assert!(error.contains("scan.tiff") && error.contains("binary"), "{error}");
+        // A text file in an older encoding is still read, as Pi reads it.
+        assert!(attach("latin1.txt", b"caf\xe9").unwrap().0.contains("caf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn initial_message_cases_from_pi() {
         assert_eq!(

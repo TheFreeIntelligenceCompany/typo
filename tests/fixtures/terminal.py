@@ -189,11 +189,12 @@ module.exports = pi => {
                      b"Tools: 0 calls, 0 results", b"Input: 10", b"Cached: 4 (40.0%)", b"Output: 3", b"Total: 13", b"openrouter/physical-model:", b"(13 tokens)"]:
             assert part in stats, (part, stats)
         (root / "capture-command-input").touch()
-        prompts = [f"/{name} with notes" for name in ("new", "clone", "session", "fork", "tree", "resume")]
-        prompts.append("/name\nheading")
-        for prompt in prompts:
-            assert b"Received prompt" in send(prompt), prompt
-        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
+        # A command that takes no words refuses them here; only the last line is a message.
+        for name in ("new", "clone", "session", "fork", "tree", "resume"):
+            refusal = b"Usage: /resume" if name == "resume" else f'Unexpected arguments for "/{name}"'.encode()
+            assert refusal in send(f"/{name} with notes", refusal), name
+        assert b"Received prompt" in send("/name\nheading")
+        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == ["/name\nheading"]
         (root / "capture-command-input").unlink()
         assert b"Name: morning" in session_report(b" morning\x1b")
         assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")
@@ -312,7 +313,7 @@ module.exports = pi => {
             if missing_cwd_keys is not None:
                 data.clear()
                 deadline = time.monotonic() + 5
-                while b"Enter select" not in data:
+                while b"Enter choose" not in data:
                     assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
                     data.extend(os.read(master, 8192))
                 assert b"Session cwd not found" in data and "→ Yes".encode() in data and b"No" in data, data
@@ -361,14 +362,19 @@ module.exports = pi => {
         # The removed template is now a mistyped command: asked about, not sent.
         send("/review removed", b"Did you mean /preview?")
         os.write(master, b"\x03")
+        read_prompt()
         send("after removal")
-        body = last_request()
+        # The prompt can be ready again before the request is written on a slow machine.
+        deadline = time.monotonic() + 30
+        while (body := last_request())["messages"][-1]["content"][0]["text"] != "after removal" and time.monotonic() < deadline:
+            time.sleep(0.1)
         assert body["messages"][-1]["content"][0]["text"] == "after removal", body["messages"][-1]
         assert "tool_search" in {t["function"]["name"] for t in body["tools"]}
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")
         assert b"New session" in send("/new", b"New session")
-        report = session_report()
+        # Nothing has been asked yet, so there is no cache-warming section to wait for.
+        report = session_report(b"Total:")
         assert str(stored.parent).encode() in report and b"File: In-memory" not in report
         def trust(keys):
             os.write(master, b"/trust\r")
@@ -399,7 +405,13 @@ module.exports = pi => {
         project_config.mkdir(exist_ok=True)
         (project_config / "SYSTEM.md").write_text("trust-reload-marker")
         assert b"Reloaded" in send("/reload", b"Reloaded")
+        before_last = last_request()["messages"][-1]["content"]
         send("test current project decision")
+        # The request follows the checkpoint, which may outlast the returning prompt.
+        deadline = time.monotonic() + 10
+        while last_request()["messages"][-1]["content"] == before_last:
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
         os.write(master, b"\x1bOS/finish\r")
         assert drain_wait(proc, 5, master) == 0

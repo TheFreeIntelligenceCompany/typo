@@ -553,13 +553,36 @@ pub(crate) fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> 
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         match waitid(WaitId::Pid(Pid::from_child(child)), options) {
-            Ok(status) => Ok(status.is_some()),
+            // macOS also reports a child that is only stopped; waiting for that one never ends.
+            Ok(status) => Ok(status.is_some_and(|status| !status.stopped())),
             Err(rustix::io::Errno::INTR) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     child.try_wait().map(|status| status.is_some())
+}
+
+pub(crate) const WANTED_TERMINAL: &str = "The command was stopped because it asked for input in the terminal, which only you can give. Run it in another terminal, or use an option that does not ask.";
+
+/// Whether the system paused the command because it read a password or an answer straight from
+/// the terminal. It would wait for ever: the terminal is Typo's.
+pub(crate) fn wants_terminal(child: &std::process::Child) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
+        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        waitid(WaitId::Pid(Pid::from_child(child)), options)
+            .ok()
+            .flatten()
+            .and_then(|status| status.stopping_signal())
+            .is_some_and(|signal| [Signal::TTIN, Signal::TTOU].iter().any(|s| s.as_raw() == signal))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = child;
+        false
+    }
 }
 
 fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
@@ -804,6 +827,8 @@ fn run_command(
             Some("Command aborted".into())
         } else if let Some((seconds, _)) = remaining.filter(|(_, wait)| wait.is_zero()) {
             Some(format!("Command timed out after {seconds} seconds"))
+        } else if !exited && wants_terminal(&child) {
+            Some(WANTED_TERMINAL.into())
         } else {
             None
         };
@@ -1223,6 +1248,24 @@ mod tests {
                 settings.cwd.display()
             )
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    /// What a password prompt does to a command: the system pauses it. It must not hang Typo.
+    fn a_paused_command_still_ends() {
+        for (signal, said) in [("TTIN", "asked for input in the terminal"), ("STOP", "timed out after 1 seconds")] {
+            let error = tool(
+                false,
+                &Settings::default(),
+                &format!("echo before; kill -{signal} $$; echo after"),
+                Some(1.0),
+                &crate::provider::Cancellation::default(),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("before") && error.contains(said) && !error.contains("after\n"), "{error}");
+        }
     }
 
     #[test]

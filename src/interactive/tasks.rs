@@ -208,7 +208,7 @@ pub(crate) fn state_word(status: SubagentStatus) -> &'static str {
     match status {
         SubagentStatus::Running => "working",
         SubagentStatus::Queued => "queued",
-        SubagentStatus::Completed => "done",
+        SubagentStatus::Completed => "finished",
         SubagentStatus::Failed => "failed",
         SubagentStatus::Aborted => "stopped",
     }
@@ -232,6 +232,12 @@ fn paint(status: SubagentStatus) -> fn(&str) -> String {
     }
 }
 
+/// Why an agent failed: a provider's answer in the words the chat uses, never raw JSON.
+fn failure(r: &SubagentRecord) -> String {
+    let raw = r.error.as_deref().filter(|e| !e.is_empty()).unwrap_or("No reason given.");
+    crate::interactive::transcript::agent_failure(raw, &r.model, &r.provider)
+}
+
 /// What it is doing now, or how it ended.
 fn activity(r: &SubagentRecord) -> String {
     match r.status {
@@ -241,7 +247,15 @@ fn activity(r: &SubagentRecord) -> String {
             if now.is_empty() { "starting".to_owned() } else { now }
         }
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
-        SubagentStatus::Failed => first_line(r.error.as_deref().unwrap_or("")),
+        SubagentStatus::Failed => {
+            let why = first_line(&failure(r));
+            // The full sentence does not fit a row, and the advice is its end.
+            if why.starts_with("This model is not available") {
+                "Model not available. Use another.".to_owned()
+            } else {
+                why
+            }
+        }
         SubagentStatus::Aborted => match first_line(&r.transcript) {
             said if said.is_empty() => "no answer".to_owned(),
             said => said,
@@ -276,24 +290,14 @@ impl Counts {
         c
     }
 
-    /// `2 working · 1 done`, or `All done · 3 done` once nothing is working.
+    /// `2 working · 1 finished · 1 stopped`.
     /// Returns the plain text and the styled text.
     fn summary(&self) -> (String, String) {
         type Style = fn(&str) -> String;
         let mut parts: Vec<(String, Style)> = Vec::new();
-        if self.working == 0 && self.done + self.stopped + self.failed > 0 {
-            let lead = if self.failed > 0 {
-                ("Finished", crate::canvas::error as Style)
-            } else if self.done > 0 {
-                ("All done", crate::canvas::success as Style)
-            } else {
-                ("All stopped", crate::canvas::muted as Style)
-            };
-            parts.push((lead.0.to_owned(), lead.1));
-        }
         for (n, word, style) in [
             (self.working, "working", crate::canvas::warning as Style),
-            (self.done, "done", crate::canvas::success),
+            (self.done, "finished", crate::canvas::success),
             (self.stopped, "stopped", crate::canvas::muted),
             (self.failed, "failed", crate::canvas::error),
         ] {
@@ -307,7 +311,7 @@ impl Counts {
     }
 }
 
-/// `Agents   2 working · 1 done   0:54`.
+/// `Agents   2 working · 1 finished   0:54`.
 fn heading(records: &[SubagentRecord]) -> (String, String) {
     if records.is_empty() {
         return ("Agents".to_owned(), crate::canvas::bold_accent("Agents"));
@@ -519,7 +523,7 @@ pub(crate) fn visible_entries(snap: &SubagentSnapshot, filter: TaskFilter) -> Ve
         .filter(|r| match filter {
             TaskFilter::All => true,
             TaskFilter::Running => is_working(r.status),
-            TaskFilter::Done => !is_working(r.status),
+            TaskFilter::Done => r.status == SubagentStatus::Completed,
             TaskFilter::Peers => false,
         })
         .collect();
@@ -1038,7 +1042,7 @@ fn detail_lines(
     }
 
     if r.status == SubagentStatus::Failed {
-        section("Error", wrap(r.error.as_deref().unwrap_or("No reason given."), "  ", width));
+        section("Error", wrap(&failure(r), "  ", width));
     }
     // The transcript keeps what was said between tool calls; the final output may add to it.
     let transcript = r.transcript.trim_end();
@@ -1257,7 +1261,7 @@ fn render(
         }
         if selected.is_some() {
             keys.push(("↑↓ move", 3));
-            keys.push(("Enter output", 1));
+            keys.push(("Enter open", 1));
             if max_scroll > 0 {
                 keys.push(("PgUp/PgDn scroll", 2));
             }
@@ -1279,7 +1283,7 @@ fn render(
         keys.push(("Shift+X stop all", 4));
     }
     if matches!(selected, Some(BrowserEntry::Subagent(_))) {
-        keys.push(("i details", 6));
+        keys.push(("I details", 6));
     }
     if !state.full_output {
         keys.push(("1-7 section", 7));
@@ -1372,7 +1376,19 @@ mod tests {
     use super::*;
     use crate::bus::AgentAddress;
     use crate::subagent::SubagentUsage;
+
     use std::time::Instant;
+
+    #[test]
+    fn a_failed_agent_says_why_without_raw_json() {
+        let mut record = sample_snapshot().records.remove(0);
+        record.error = Some("429: {\"message\":\"slow down\"}".into());
+        assert_eq!(failure(&record), "OpenRouter is limiting your requests. Wait a minute, or choose another model with /model.");
+        record.error = Some("404: {\"message\":\"No endpoints found that support tool use.\"}".into());
+        assert!(failure(&record).starts_with("deepseek/deepseek-chat cannot use tools"));
+        record.error = Some("Aborted".into());
+        assert_eq!(failure(&record), "Aborted");
+    }
 
     fn sample_snapshot() -> SubagentSnapshot {
         SubagentSnapshot {
@@ -1480,11 +1496,11 @@ mod tests {
     fn counts_and_wording_have_one_source() {
         let snap = sample_snapshot();
         assert_eq!(Counts::of(&snap.records), Counts { working: 1, done: 1, stopped: 0, failed: 0 });
-        assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 done");
+        assert_eq!(Counts::of(&snap.records).summary().0, "1 working · 1 finished");
         let all = Counts { working: 0, done: 3, stopped: 1, failed: 0 };
-        assert_eq!(all.summary().0, "All done · 3 done · 1 stopped");
-        assert_eq!(Counts { failed: 1, ..all }.summary().0, "Finished · 3 done · 1 stopped · 1 failed");
-        assert_eq!(Counts { done: 0, ..all }.summary().0, "All stopped · 1 stopped");
+        assert_eq!(all.summary().0, "3 finished · 1 stopped");
+        assert_eq!(Counts { failed: 1, ..all }.summary().0, "3 finished · 1 stopped · 1 failed");
+        assert_eq!(Counts { done: 0, ..all }.summary().0, "1 stopped");
     }
 
     #[test]
@@ -1582,7 +1598,7 @@ mod tests {
         let mut state = BrowserState::new(TaskFilter::All);
         for (w, h) in [(120, 36), (80, 24), (60, 21)] {
             let text = screen(&snap, &state, w, h);
-            for wanted in ["1 working · 1 done", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
+            for wanted in ["1 working · 1 finished", "researcher-1", "leaf-grep", "working", "Task", "Inspect src/agent.rs", "Esc close", "X stop"] {
                 assert!(text.contains(wanted), "{wanted} at {w}x{h}:\n{text}");
             }
             assert!(!text.contains("depth") && !text.contains("deepseek"), "internals at {w}x{h}");
@@ -1601,9 +1617,9 @@ mod tests {
 
     #[test]
     fn hints_drop_whole_keys_and_keep_escape() {
-        let keys = [("↑↓ move", 3), ("Enter output", 1), ("M message", 2), ("Esc back", 0)];
-        assert_eq!(hints(&keys, 80), "↑↓ move   Enter output   M message   Esc back");
-        assert_eq!(hints(&keys, 36), "Enter output   M message   Esc back");
+        let keys = [("↑↓ move", 3), ("Enter open", 1), ("M message", 2), ("Esc back", 0)];
+        assert_eq!(hints(&keys, 80), "↑↓ move   Enter open   M message   Esc back");
+        assert_eq!(hints(&keys, 36), "Enter open   M message   Esc back");
         assert_eq!(hints(&keys, 10), "Esc back");
     }
 
@@ -1747,7 +1763,7 @@ mod tests {
         }
         assert!(render_live_panel(&late, 80, true)[5].contains(" 8 "), "a working agent is never hidden behind finished ones");
         snap.records[0].status = SubagentStatus::Completed;
-        assert!(render_live_panel(&snap.records, 80, true)[0].contains("All done · 2 done"));
+        assert!(render_live_panel(&snap.records, 80, true)[0].contains("2 finished"));
     }
 
     #[test]

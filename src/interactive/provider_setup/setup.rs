@@ -167,7 +167,7 @@ fn resolve(text: &str) -> Result<Endpoint, Error> {
 fn read_name(current: &str) -> Result<Option<String>, Error> {
     let mut value = String::new();
     let field = Field {
-        title: "Provider name",
+        title: &format!("Name · {current}"),
         subtitle: "What to call it in Typo, such as Acme Server.",
         placeholder: current,
         action: "save",
@@ -208,51 +208,57 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
 }
 
 /// The detected format is nearly always right, so say when to touch it.
-fn read_format(current: &str) -> Result<Option<&'static str>, Error> {
+fn read_format(current: &str, name: &str) -> Result<Option<&'static str>, Error> {
     let items: Vec<_> = FORMATS
         .iter()
         .map(|(api, name)| format!("{} {name}", if *api == current { "✓" } else { " " }))
         .collect();
-    let title = "API format\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.";
+    let title = format!("API format · {name}\nTypo picks this from the address. Change it only if messages fail. Most servers use OpenAI Chat Completions.");
     let now = FORMATS.iter().position(|(api, _)| *api == current);
-    Ok(crate::session_picker::select_provider_at(title, &items, "", now)?.map(|index| FORMATS[index].0))
+    Ok(crate::session_picker::select_provider_at(&title, &items, "", now)?.map(|index| FORMATS[index].0))
 }
 
 /// `keep_format`: the format is a saved provider's, so a new address that names none keeps it.
-fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool) -> Result<(), Error> {
+/// `typed`: an address to put right first, or empty. False when Esc left without a change.
+fn options(ep: &mut Endpoint, name: &mut Option<String>, keep_format: bool, typed: &mut String) -> Result<bool, Error> {
     let shown = name.clone().unwrap_or_else(|| crate::provider_names::display_name(&ep.id).to_owned());
     let choices = [
         format!("Name · {shown}"),
         format!("Address · {}", ep.base),
         format!("API format · {}", format_name(ep.api)),
     ];
-    let picked = select_provider(&format!("Options · {shown}"), &choices, "")?;
-    let _esc = crate::modal::esc_says("back");
-    match picked {
-        Some(0) => {
-            if let Some(typed) = read_name(&shown)? {
-                ep.id = endpoint::provider_id(&typed)?;
-                *name = Some(typed);
+    // Esc in a field goes back to this list; a saved value or Esc on the list leaves it.
+    loop {
+        let _esc = crate::modal::esc_says("back");
+        let picked = if typed.is_empty() { select_provider(&format!("Provider options · {shown}"), &choices, "")? } else { Some(1) };
+        match picked {
+            Some(0) => {
+                if let Some(typed) = read_name(&shown)? {
+                    ep.id = endpoint::provider_id(&typed)?;
+                    *name = Some(typed);
+                    return Ok(true);
+                }
             }
-        }
-        Some(1) => {
-            let mut typed = String::new();
-            if let Some(next) = endpoint_field(&format!("Address · {shown}"), &mut typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
-                // A name the user chose outlives a corrected address.
-                let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
-                let keep = keep_format && !endpoint::names_format(&typed, &next);
-                let next = Endpoint { id, ..next };
-                *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+            Some(1) => {
+                if let Some(next) = endpoint_field(&format!("Address · {shown}"), typed, Some(&ep.base))?.filter(|next| !next.base.is_empty()) {
+                    // A name the user chose outlives a corrected address.
+                    let id = if name.is_some() { ep.id.clone() } else { next.id.clone() };
+                    let keep = keep_format && !endpoint::names_format(typed, &next);
+                    let next = Endpoint { id, ..next };
+                    *ep = if keep { endpoint::with_api(&next, ep.api) } else { next };
+                    return Ok(true);
+                }
+                typed.clear();
             }
-        }
-        Some(2) => {
-            if let Some(api) = read_format(ep.api)? {
-                *ep = endpoint::with_api(ep, api);
+            Some(2) => {
+                if let Some(api) = read_format(ep.api, &shown)? {
+                    *ep = endpoint::with_api(ep, api);
+                    return Ok(true);
+                }
             }
+            _ => return Ok(false),
         }
-        _ => {}
     }
-    Ok(())
 }
 
 fn edit_options(
@@ -263,7 +269,7 @@ fn edit_options(
     name: &mut Option<String>,
 ) -> Result<(), Error> {
     let previous = ep.clone();
-    options(ep, name, false)?;
+    options(ep, name, false, &mut String::new())?;
     // A key typed for one server never goes to another. A new format only moves the path.
     if !same_server(&ep.base, &previous.base) {
         raw.clear();
@@ -276,6 +282,11 @@ fn edit_options(
 
 fn same_server(a: &str, b: &str) -> bool {
     a == b || matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a.has_host() && a.origin() == b.origin())
+}
+
+/// The key typed for an address, unless `base` is now another server.
+fn key_typed_for(base: &str, typed: Option<(String, String)>) -> Option<String> {
+    typed.filter(|(at, _)| same_server(base, at)).map(|(_, key)| key)
 }
 
 /// Whether a `models.json` provider sets headers: its own, a model's or an override's.
@@ -294,44 +305,51 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
         return Err("Change this provider in models.json: it uses a format Typo cannot edit here.".into());
     };
     let name = saved.provider["name"].as_str().unwrap_or_else(|| crate::provider_names::display_name(id)).to_owned();
-    let mut after = before.clone();
-    let mut renamed = Some(name.clone());
-    options(&mut after, &mut renamed, true)?;
-    let new_name = renamed.unwrap_or_else(|| name.clone());
-    if new_name == name && after.base == before.base && after.api == before.api {
-        return Ok(false);
-    }
-    let host = |base: &str| url::Url::parse(base).ok().map(|u| (u.host_str().map(str::to_owned), u.port_or_known_default()));
-    // `key` also finds one in the environment; an account sign-in goes to the address too.
-    let has_key = saved.key(&before).is_some()
-        || saved.auth.is_object()
-        || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
-    // Losing TLS sends the key in the clear, even to the same host and port.
-    let unencrypted = before.base.starts_with("https:") && !after.base.starts_with("https:");
-    // Headers written in models.json can authenticate too, and they go with every message.
-    let sent = if has_key { Some("key") } else { has_headers(&saved.provider).then_some("custom headers") };
-    if let Some(sent) = sent
-        && (unencrypted || host(&after.base) != host(&before.base))
-        && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? {} saved for {}.", after.base, if has_key { "It was" } else { "They were" }, before.base))?
-    {
-        return Ok(false);
-    }
-    // A working address is not replaced by a dead one without saying so. No key is sent here.
-    if after.base != before.base && !resources::offline(args.offline) {
-        let Some(answer) = fetch(&after, "")? else {
-            return Ok(false);
-        };
-        let nothing = match answer {
-            Err(DiscoveryError::Unreachable) => Some("Nothing answered at"),
-            Err(DiscoveryError::WebPage) => Some("There is only a web page at"),
-            _ => None,
-        };
-        if let Some(nothing) = nothing
-            && !crate::session_picker::confirm(&format!("Save this address anyway? {nothing} {}. Esc keeps {}.", after.base, before.base))?
-        {
+    // No to a question about the address goes back to the address, still filled in.
+    let mut typed = String::new();
+    let (after, new_name) = loop {
+        let mut after = before.clone();
+        let mut renamed = Some(name.clone());
+        if !options(&mut after, &mut renamed, true, &mut typed)? {
             return Ok(false);
         }
-    }
+        let new_name = renamed.unwrap_or_else(|| name.clone());
+        if new_name == name && after.base == before.base && after.api == before.api {
+            return Ok(false);
+        }
+        let host = |base: &str| url::Url::parse(base).ok().map(|u| (u.host_str().map(str::to_owned), u.port_or_known_default()));
+        // `key` also finds one in the environment; an account sign-in goes to the address too.
+        let has_key = saved.key(&before).is_some()
+            || saved.auth.is_object()
+            || saved.provider["apiKey"].as_str().is_some_and(|key| key != "local");
+        // Losing TLS sends the key in the clear, even to the same host and port.
+        let unencrypted = before.base.starts_with("https:") && !after.base.starts_with("https:");
+        // Headers written in models.json can authenticate too, and they go with every message.
+        let sent = if has_key { Some("key") } else { has_headers(&saved.provider).then_some("custom headers") };
+        if let Some(sent) = sent
+            && (unencrypted || host(&after.base) != host(&before.base))
+            && !crate::session_picker::confirm(&format!("Send your {name} {sent} to {}? {} saved for {}.", after.base, if has_key { "It was" } else { "They were" }, before.base))?
+        {
+            continue;
+        }
+        // A working address is not replaced by a dead one without saying so. No key is sent here.
+        if after.base != before.base && !resources::offline(args.offline) {
+            let Some(answer) = fetch(&after, "")? else {
+                continue;
+            };
+            let nothing = match answer {
+                Err(DiscoveryError::Unreachable) => Some("Nothing answered at"),
+                Err(DiscoveryError::WebPage) => Some("There is only a web page at"),
+                _ => None,
+            };
+            if let Some(nothing) = nothing
+                && !crate::session_picker::confirm(&format!("Save this address anyway? {nothing} {}. Esc keeps {}.", after.base, before.base))?
+            {
+                continue;
+            }
+        }
+        break (after, new_name);
+    };
     resources::update_json(&dir, "models.json", |doc| {
         let provider = &mut doc["providers"][id];
         if *provider != saved.provider {
@@ -386,7 +404,7 @@ pub(super) fn fetch(
                 );
                 crate::modal::Modal {
                     rows: crate::modal::text(&line, crate::modal::Layout::of(&term).width, canvas::muted),
-                    hint: "Esc stop".into(),
+                    hint: "Esc cancel".into(),
                     ..crate::modal::Modal::new(title.as_str())
                 }
                 .draw(&mut term)?;
@@ -523,16 +541,16 @@ fn key_prompt(
     } else if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
     } else if offline {
-        "Paste your key. You are offline, so it is not checked."
+        "Paste your key.\nYou are offline, so it is not checked."
     } else {
-        "Paste your key. Typo tries it first. If the server does not answer, you choose what to do."
+        "Typo checks the key first. If that fails, you choose what to do."
     };
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
     } else {
         format!("API key · {name}")
     };
-    let page = crate::provider_names::key_page(&ep.id).map_or_else(String::new, |page| format!(" Make one at {page}."));
+    let page = crate::provider_names::key_page(&ep.id).map_or_else(String::new, |page| format!("\nNo key yet? Make one at {page}."));
     let subtitle = format!("{}\n{}\n{instruction}{page}", ep.base, format_name(ep.api));
     let field = Field {
         title: &title,
@@ -633,7 +651,7 @@ fn choose(
             add(if has_key { "Change the key" } else { "Add a key" }, Key);
         }
         if !page {
-            add("Change its name, address or format", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     }
     if !unlisted {
@@ -649,7 +667,7 @@ fn choose(
             None => add("Choose later", Save),
         }
         if action == Action::Add {
-            add("Change its name, address or format", Edit);
+            add("Provider options: name, address, format", Edit);
         }
     } else if action != Action::Models {
         add(if action == Action::Key { "Save the key anyway" } else { "Save without a model" }, Save);
@@ -660,7 +678,8 @@ fn choose(
         };
         if matches!(actions[index], Manual(_)) {
             if let Some(id) = super::prompt_field_validated(
-                "Model ID",
+                "save",
+                &format!("Model ID · {name}"),
                 "Use the ID the provider expects.",
                 "such as qwen3:32b",
                 false,
@@ -762,7 +781,10 @@ fn attempt(
     let mut again = false;
     let mut prompted = false;
     let mut required = false;
-    let saved_name = chosen_name.clone();
+    // The key field was opened from the list of choices: Esc goes back there, with the key
+    // that was typed for this address. It never goes to another server.
+    let mut from_list: Option<(String, String)> = None;
+    let mut saved_name = chosen_name.clone();
     // Servers on this computer rarely need a key. Ask only if this one does.
     let mut ask = action == Action::Key || action == Action::Add && !endpoint::is_local(&ep);
     // An address nobody vouched for is tried without a key first: a typing mistake shows
@@ -826,6 +848,11 @@ fn attempt(
                     format!("{root}-{n}")
                 };
                 saved = Saved::read(&dir, &ep.id)?;
+                // The other provider's name stays with it; one typed here is kept.
+                if chosen_name == saved_name {
+                    saved_name = saved.provider["name"].as_str().map(str::to_owned);
+                    chosen_name = saved_name.clone();
+                }
                 continue;
             }
         }
@@ -834,6 +861,11 @@ fn attempt(
         if ask {
             match key_prompt(&ep, &saved, action, required, &issue, &mut raw, &name, resources::offline(args.offline))? {
                 Answer::Cancel => {
+                    if let Some(before) = key_typed_for(&ep.base, from_list.take()) {
+                        (raw, ask) = (before, false);
+                        issue.clear();
+                        continue;
+                    }
                     // What was typed is gone once this screen closes, so say so first.
                     let lost = match (!raw.is_empty(), chosen_name != saved_name) {
                         (true, true) => "key and name",
@@ -841,7 +873,7 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm_leaving(&format!("Leave without saving {name}? The {lost} you typed will be lost."))? {
+                    if crate::session_picker::confirm_leaving(&format!("Exit without saving {name}? The {lost} you typed will be lost."))? {
                         return Ok(false);
                     }
                     continue;
@@ -945,7 +977,7 @@ fn attempt(
             }
             Choice::Cancel => return Ok(false),
             Choice::Key => {
-                raw.clear();
+                from_list = Some((ep.base.clone(), std::mem::take(&mut raw)));
                 ask = true;
                 probing = false;
                 continue;
@@ -955,7 +987,23 @@ fn attempt(
                 ask = false;
                 continue;
             }
-            Choice::Edit if action != Action::Add => return edit(agent, args, sink, &ep.id),
+            Choice::Edit if action != Action::Add => {
+                if edit(agent, args, sink, &ep.id)? {
+                    return Ok(true);
+                }
+                // Back to these choices, for the provider as it is saved now.
+                saved = Saved::read(&dir, &ep.id)?;
+                let now = configured(&ep.id, &saved)?.unwrap_or_else(|| ep.clone());
+                // A key typed for one server never goes to another.
+                if !same_server(&now.base, &ep.base) {
+                    raw.clear();
+                }
+                ep = now;
+                saved_name = saved.provider["name"].as_str().map(str::to_owned);
+                chosen_name = saved_name.clone();
+                ask = false;
+                continue;
+            }
             Choice::Edit => {
                 let base = ep.base.clone();
                 edit_options(&dir, &mut ep, &mut saved, &mut raw, &mut chosen_name)?;
@@ -1009,7 +1057,10 @@ fn attempt(
         } else {
             agent.update_footer_providers()?;
             if models.is_empty() && selected.is_none() {
-                message.push_str(&format!(" It has no models yet: load them from /provider > {name} when it is ready."));
+                if action == Action::Add {
+                    message = format!("Added {name}.");
+                }
+                message.push_str(&format!(" To load its models, type /provider and choose {name}."));
                 if let Some(conn) = &agent.connection {
                     message.push_str(&format!(" You are still on {}.", conn.model));
                 }
@@ -1089,6 +1140,9 @@ mod spelling_tests {
     #[test]
     fn a_typed_key_stays_only_with_its_server() {
         assert!(super::same_server("https://api.acme.com/v1", "https://api.acme.com"));
+        let typed = || Some(("https://api.acme.com/v1".to_owned(), "key".to_owned()));
+        assert_eq!(super::key_typed_for("https://api.acme.com", typed()).as_deref(), Some("key"));
+        assert_eq!(super::key_typed_for("https://api.other.com/v1", typed()), None);
         for other in ["http://api.acme.com/v1", "https://api.acme.com:8443/v1", "https://acme.com/v1", "acme"] {
             assert!(!super::same_server("https://api.acme.com/v1", other), "{other}");
         }

@@ -98,7 +98,8 @@ Options for add and remove:
   -l, --local             Use .pi/mcp.json in the current project instead of the global file
 
 Options for add:
-  --url <url>             Streamable HTTP server URL (instead of a command)
+  --url <url>             Streamable HTTP server URL (instead of a command; may be
+                          left out before an http:// or https:// address)
   --env <KEY=VALUE>       Environment variable for a stdio server (repeatable)
   --cwd <dir>             Working directory for a stdio server
   --header <KEY=VALUE>    HTTP header (repeatable)
@@ -244,12 +245,14 @@ pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> 
         "exposure",
         "description",
     ];
-    let opts = Options::parse(
-        args,
-        &["local"],
-        if add { allowed } else { &[] },
-        if add { 2 } else { usize::MAX },
-    )?;
+    let parse = |limit| Options::parse(args, &["local"], if add { allowed } else { &[] }, limit);
+    let web = |s: &&str| s.starts_with("http://") || s.starts_with("https://");
+    let mut opts = parse(if add { 2 } else { usize::MAX })?;
+    // An address where the command would be is the server's URL, and options may follow it.
+    let bare_url = add && opts.value("url").is_none() && opts.positional.get(1).is_some_and(web);
+    if bare_url {
+        opts = parse(usize::MAX)?;
+    }
     let local = opts.value("local").is_some();
     let mut config = Value::new_object();
     let mut may_need_login = false;
@@ -257,9 +260,12 @@ pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> 
         let usage = format!(
             "Usage: typo mcp add <server> [options] (--url <url> | -- <command> [args...])\n{HINT}"
         );
-        let (&name, command) = opts.positional.split_first().ok_or_else(|| usage.clone())?;
-        let url = opts.value("url");
-        if name.is_empty() || url.is_some() != command.is_empty() {
+        let (&name, mut command) = opts.positional.split_first().ok_or_else(|| usage.clone())?;
+        let mut url = opts.value("url");
+        if bare_url && let [address] = command {
+            (url, command) = (Some(*address), &[]);
+        }
+        if name.is_empty() || url.is_some() != command.is_empty() || bare_url && !command.is_empty() {
             return Err(usage.into());
         }
         let (misplaced, transport) = if url.is_some() {
@@ -332,6 +338,16 @@ pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> 
     } else {
         std::path::absolute(config_resources::agent_dir()?)?
     };
+    if add {
+        let (other, scope) = if local {
+            (config_resources::agent_dir()?, "global")
+        } else {
+            (cwd.join(".pi"), "project")
+        };
+        if let Some(taken) = list::clashing_name(&other, scope, name) {
+            return Err(clash(name, &taken).into());
+        }
+    }
     let mut said = edit(&dir, name, add.then_some(config), local)?;
     if add && local {
         let store = config_resources::config(&config_resources::agent_dir()?, "trust.json")?;
@@ -348,6 +364,10 @@ pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> 
         said.push_str(&format!("\nIf it requires sign-in: typo mcp login {name}"));
     }
     Ok(said)
+}
+
+fn clash(name: &str, taken: &str) -> String {
+    format!("Server \"{name}\" conflicts with \"{taken}\": their tools would have the same names. Choose another name.")
 }
 
 fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<String, Error> {
@@ -400,6 +420,14 @@ fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<St
                 return Err("expected an object with an \"mcpServers\" object".into());
             }
             let exists = doc["mcpServers"].has_key(name);
+            if config.is_some()
+                && !exists
+                && let Some((taken, _)) = doc["mcpServers"]
+                    .entries()
+                    .find(|(other, _)| other.replace('-', "_") == name.replace('-', "_"))
+            {
+                return Err(clash(name, taken).into());
+            }
             if let Some(config) = config {
                 action = if exists { "Replaced" } else { "Added" };
                 doc["mcpServers"][name] = config;

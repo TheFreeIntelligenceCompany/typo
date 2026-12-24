@@ -183,7 +183,7 @@ const SETTINGS: &[Setting] = &[
         id: "sound",
         path: &["sound"],
         label: "Sound level",
-        description: "Subtle interactive audio cues: off, on (startup, turn end, error, cancel, attention), or max (+ click/toggle)",
+        description: "Sound cues: off, on (start, finish, errors) or max (also clicks).",
         choices: Choices::Static(&["off", "on", "max"]),
         kind: Kind::Text,
     },
@@ -348,10 +348,18 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "spend-limit",
+        path: &[crate::spend_limit::KEY],
+        label: "Spending limit per session",
+        description: "Pause and ask once a session has spent this much. For models billed per token.",
+        choices: Choices::Submenu,
+        kind: Kind::Text,
+    },
+    Setting {
         id: "permission-mode",
         path: &["permissionMode"],
         label: "Permission mode",
-        description: "What runs without asking: everything, only reading (ask), what a safety check clears (auto), or nothing that writes (read-only).",
+        description: "Run freely: no questions. Ask when risky: after a safety check. Ask me first. Look only: no writes.",
         choices: Choices::Static(PERMISSION_MODES),
         kind: Kind::Text,
     },
@@ -456,6 +464,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "fullscreen-bottom-margin" => settings.fullscreen_bottom_margin.to_string(),
         "show-response-stats" => settings.show_response_stats.to_string(),
         "permission-mode" => agent.permissions.mode.as_str().into(),
+        "spend-limit" => settings.spend_limit.map_or_else(|| "No limit".into(), crate::spend_limit::dollars),
         "theme" => agent
             .extension_commands()
             .active_theme()
@@ -484,6 +493,52 @@ fn wheel_choices(current: &str) -> Vec<String> {
     crate::wheel_scroll::WheelScrollLines::parse_label(current).choices()
 }
 
+/// Ask for an amount until it is one, save it, and use it from the next request.
+fn spend_limit(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Result<Option<String>, Error> {
+    use crate::spend_limit::{KEY, dollars, parse};
+    let mut typed = agent.settings.spend_limit.map_or_else(String::new, |n| dollars(n)[1..].to_owned());
+    let mut wrong = None;
+    let limit = loop {
+        let mut head: Vec<crate::session_picker::HeadRow> = vec![
+            (crate::session_picker::plain, "Spending limit per session".into()),
+            (crate::canvas::muted, "An amount in dollars, such as 5 or 0.50. Leave it empty for no limit.".into()),
+        ];
+        head.extend(wrong.take().map(|why| (crate::canvas::warning as fn(&str) -> String, why)));
+        let hint = "Enter save   Esc back";
+        let Some(entered) = crate::session_picker::line_input(term, &head, "› ", hint, &typed, true)? else {
+            return Ok(None);
+        };
+        match parse(&entered) {
+            Ok(limit) => break limit,
+            Err(why) => (wrong, typed) = (Some(why), entered),
+        }
+    };
+    crate::resources::update_global_settings(|settings| {
+        match limit {
+            Some(amount) => settings[KEY] = amount.into(),
+            None => {
+                settings.remove(KEY);
+            }
+        }
+        Ok(())
+    })?;
+    // A trusted project may hold it lower than what was just chosen.
+    let resources = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))?;
+    let lower = crate::spend_limit::from_json(resources.setting(KEY)).ok().flatten();
+    let effective = match (limit, lower) {
+        (Some(mine), Some(theirs)) => Some(mine.min(theirs)),
+        (mine, theirs) => mine.or(theirs),
+    };
+    agent.set_spend_limit(effective);
+    if effective != limit {
+        let markdown = crate::interactive::markdown::Markdown::for_agent(agent);
+        let text = format!("This project's settings set a limit of {}, which wins here.", dollars(effective.unwrap_or_default()));
+        sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+    }
+    agent.tell_spend_gap(sink)?;
+    Ok(Some(effective.map_or_else(|| "No limit".into(), dollars)))
+}
+
 struct Handler<'a> {
     agent: &'a mut Agent,
     sink: &'a Events,
@@ -501,6 +556,7 @@ impl SettingsHandler for Handler<'_> {
                 super::settings_thinking::show(self.agent, self.sink, term)?;
                 Ok(Some(value(self.agent, self.active[index])))
             }
+            "spend-limit" => spend_limit(self.agent, self.sink, term),
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
@@ -715,12 +771,18 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     );
     let key = crate::keybindings::format_keys(if key == "unbound" { "" } else { key }, true);
     let thinking_description = format!("{MODEL_THINKING_DESCRIPTION} {key} cycles in-session.");
+    let freepi_account = crate::resources::agent_dir()
+        .ok()
+        .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
+        .is_some();
     let mut rows: Vec<_> = active
         .iter()
         .map(|setting| SettingRow {
             label: setting.label,
             description: if setting.id == "model-thinking" {
                 &thinking_description
+            } else if setting.id == "free-mode-at-startup" && !freepi_account {
+                "Start with FreePi when you have not chosen a model. Takes effect after you sign in with /free."
             } else {
                 setting.description
             },

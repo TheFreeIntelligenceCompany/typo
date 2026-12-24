@@ -98,6 +98,9 @@ Official Pi reports a JSON `SyntaxError` for the last case; Rust returns
 - Broken `settings.json` in either scope: startup continues with defaults /
   the other scope, prints `Warning: Invalid settings file <path>: …` once,
   and strict writers (`update_json` via `config`) refuse to overwrite it.
+  The permission mode is the exception: without `--permission-mode` the session
+  runs in `ask` (or `read-only`, if chosen elsewhere). A `permissionMode` that
+  is not text does the same.
 - Broken `models.json`: parse/schema error is surfaced as
   `Failed to parse models.json:` / `Invalid models.json schema:` with the
   file path; listing recovers (see Rust test above).

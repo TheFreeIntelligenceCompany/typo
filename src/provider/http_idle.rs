@@ -184,12 +184,19 @@ impl Watch {
         let start = Instant::now();
         let deadline = settings.request_ms();
         let kind = match api {
-            "mistral-conversations" | "llama-cpp-classify" => Some(Phase::Request),
+            // One answer rather than a stream: the limit covers the whole request.
+            "mistral-conversations"
+            | "llama-cpp-classify"
+            | "typesafe-system-one"
+            | "cloudflare-workers-ai-system-one" => Some(Phase::Request),
+            "openrouter-images" if settings.provider.is_some() => Some(Phase::Request),
             "openai-completions"
             | "openai-responses"
             | "azure-openai-responses"
             | "openai-codex-responses"
             | "anthropic-messages" => Some(Phase::Headers),
+            // Every other chat API keeps a limit the user set; without one, only the idle limit.
+            _ if settings.provider.is_some() => Some(Phase::Headers),
             _ => None,
         };
         let absolute = kind
@@ -332,6 +339,42 @@ mod tests {
         state.idle = 0;
         state.reading = true;
         assert!(state.deadline().is_none());
+    }
+
+    /// The configured request limit, against a real process that never answers.
+    #[cfg(unix)]
+    #[test]
+    fn every_provider_kind_keeps_a_configured_time_limit() {
+        for api in [
+            "typesafe-system-one",
+            "cloudflare-workers-ai-system-one",
+            "llama-cpp-classify",
+            "openrouter-images",
+            "openai-completions",
+            "openai-responses",
+            "azure-openai-responses",
+            "openai-codex-responses",
+            "anthropic-messages",
+            "mistral-conversations",
+            "google-generative-ai",
+            "google-vertex",
+            "bedrock-converse-stream",
+            "pi-messages",
+        ] {
+            let child = Arc::new(Mutex::new(
+                std::process::Command::new("/bin/sleep").arg("20").spawn().unwrap(),
+            ));
+            let limit = Timeouts { idle: 0, provider: Some(20) };
+            let watch = Watch::new(child.clone(), limit, api).unwrap();
+            let started = Instant::now();
+            while watch.failure().is_none() && started.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let failure = watch.failure();
+            let _ = child.lock().unwrap().kill();
+            let _ = child.lock().unwrap().wait();
+            assert!(failure.is_some_and(|f| f.contains("20ms")), "{api}");
+        }
     }
 
     #[test]

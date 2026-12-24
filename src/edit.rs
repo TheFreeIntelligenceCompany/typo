@@ -45,7 +45,29 @@ fn fuzzy(s: &str) -> String {
     }
     out
 }
-/// Where the normalized `old` text occurs in `base`. If normalizing dropped whitespace from
+/// Whether byte `at` of `text` lies between a letter and a combining mark that belongs to it.
+fn splits_character(text: &str, at: usize) -> bool {
+    text[at..].chars().next().is_some_and(unicode_normalization::char::is_combining_mark)
+        && text[..at].chars().next_back().is_some_and(|c| c != '\n')
+}
+
+fn whole_characters(text: &str, at: usize, length: usize) -> bool {
+    !splits_character(text, at) && !splits_character(text, at + length)
+}
+
+/// Every place `old` occurs in `base` as written, overlapping ones included.
+fn exact_matches<'a>(base: &'a str, old: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let step = old.chars().next().map_or(1, char::len_utf8);
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = from + base.get(from..)?.find(old)?;
+        from = at + step;
+        Some(at)
+    })
+    .filter(move |&at| whole_characters(base, at, old.len()))
+}
+
+/// Where the normalized `old` text occurs in `base`, overlapping places included. If normalizing dropped whitespace from
 /// the end of `old`, only occurrences that end a line count: `foo ` must not match `foobar`.
 fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 'a {
     let needle = fuzzy(old);
@@ -57,11 +79,11 @@ fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 
         while from <= base.len() {
             let at = from + base[from..].find(&needle)?;
             let end = at + length;
-            if !whole_line || base[end..].is_empty() || base[end..].starts_with('\n') {
-                from = end.max(at + 1);
+            from = at + base[at..].chars().next().map_or(1, char::len_utf8);
+            let ends_line = !whole_line || base[end..].is_empty() || base[end..].starts_with('\n');
+            if ends_line && whole_characters(base, at, length) {
                 return Some(at);
             }
-            from = at + base[at..].chars().next().map_or(1, char::len_utf8);
         }
         None
     })
@@ -156,8 +178,10 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
         return Err(format!("{label} must not be empty in {path}.").into());
     }
     let normalized = fuzzy(original);
-    let fuzzy_needed = edits.iter().any(|e| {
-        !original.contains(&e.old) && fuzzy_matches(&normalized, &e.old).next().is_some()
+    // Matches in the file as written decide; the normalized text is only the fallback.
+    let written: Vec<Vec<usize>> = edits.iter().map(|e| exact_matches(original, &e.old).collect()).collect();
+    let fuzzy_needed = edits.iter().zip(&written).any(|(e, found)| {
+        found.is_empty() && fuzzy_matches(&normalized, &e.old).next().is_some()
     });
     let base = if fuzzy_needed {
         normalized.as_str()
@@ -167,16 +191,22 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
     let mut matches = Vec::new();
     for (i, e) in edits.iter().enumerate() {
         let needle = fuzzy(&e.old);
-        let exact = base.find(&e.old);
-        let (at,len)=exact.map(|a|(a,e.old.len())).or_else(||fuzzy_matches(base,&e.old).next().map(|a|(a,needle.len())))
-            .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
-        let count = if needle.is_empty() {
+        let found = &written[i];
+        let exact = if fuzzy_needed { exact_matches(base, &e.old).next() } else { found.first().copied() };
+        let location = exact.map(|a|(a,e.old.len())).or_else(||fuzzy_matches(base,&e.old).next().map(|a|(a,needle.len())));
+        let count = if found.len() > 1 {
+            found.len()
+        } else if found.len() == 1 && !fuzzy_needed {
+            1
+        } else if needle.is_empty() && location.is_some() {
             normalized.encode_utf16().count().saturating_sub(1)
-        } else if exact.is_some() {
-            normalized.matches(&needle).count()
         } else {
-            fuzzy_matches(&normalized, &e.old).count()
+            let normalized_count = fuzzy_matches(&normalized, &e.old).count();
+            if exact.is_some() { normalized_count.max(exact_matches(&normalized, &e.old).count()) } else { normalized_count }
         };
+        // Several places as written is ambiguous even where the normalized text has none.
+        let (at,len)=location.or((count > 1).then_some((0,0)))
+            .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
         if count > 1 {
             return Err(if single{format!("Found {count} occurrences of the text in {path}. The text must be unique. Please provide more context to make it unique.")}else{format!("Found {count} occurrences of edits[{i}] in {path}. Each oldText must be unique. Please provide more context to make it unique.")}.into());
         }
@@ -331,6 +361,42 @@ fn details(path: &str, old: &str, new: &str) -> Value {
     object! {diff:display.join("\n"),patch:patch,firstChangedLine:first}
 }
 
+/// A replaced file as the approval shows it: `- ` removed, `+ ` added and a few
+/// unchanged lines around them. None when no line differs.
+pub(crate) fn removed_and_added(old: &str, new: &str) -> Option<String> {
+    let old: Vec<_> = old.lines().collect();
+    let new: Vec<_> = new.lines().collect();
+    let groups = group_diff_ops(diff::line_operations(&old, &new), 3);
+    if groups.iter().flatten().all(|op| op.tag() == DiffTag::Equal) {
+        return None;
+    }
+    let mut shown = Vec::new();
+    let mut end = 0;
+    for group in &groups {
+        if group[0].old_range().start > end {
+            shown.push("  ...".to_owned());
+        }
+        for op in group {
+            for change in op.iter_changes(&old, &new) {
+                let sign = match change.tag() {
+                    ChangeTag::Equal => ' ',
+                    ChangeTag::Delete => '-',
+                    ChangeTag::Insert => '+',
+                };
+                shown.push(format!("{sign} {}", change.value()));
+            }
+        }
+        end = group[group.len() - 1].old_range().end;
+    }
+    if end < old.len() {
+        shown.push("  ...".to_owned());
+    }
+    Some(shown.join("\n"))
+}
+
+/// The largest file read into memory to be edited; diffing takes several times its size.
+pub(crate) const MAX_BYTES: u64 = 100 * 1024 * 1024;
+
 pub fn execute(
     cwd: &std::path::Path,
     args: &Value,
@@ -369,6 +435,9 @@ pub fn execute(
     .ok_or_else(|| {
         format!("Could not edit file: {path}. It is not a regular file (a pipe or device).")
     })?;
+    if file.metadata()?.len() > MAX_BYTES {
+        return Err(format!("Could not edit file: {path}. It is larger than 100 MiB. Use bash (sed or a short script) to change it.").into());
+    }
     file.lock()?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -415,6 +484,18 @@ mod tests {
             })
             .collect::<Vec<_>>();
         apply(input, &edits, "file")
+    }
+    #[test]
+    fn a_file_too_large_to_edit_is_refused_before_it_is_read() {
+        let path = std::env::temp_dir().join(format!("typo-edit-large-{}", std::process::id()));
+        // Sparse: takes no room on disk.
+        std::fs::File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
+        let args = json::object! {path: path.to_str().unwrap(), edits: json::array![json::object!{oldText: "a", newText: "b"}]};
+        let error = execute(&std::env::temp_dir(), &args, &Cancellation::default(), None)
+            .unwrap_err()
+            .to_string();
+        std::fs::remove_file(path).unwrap();
+        assert!(error.contains("larger than 100 MiB") && error.contains("bash"), "{error}");
     }
     #[test]
     fn upstream_edits_all_match_the_original_snapshot() {
@@ -477,8 +558,10 @@ mod tests {
             .unwrap(),
             "  A B\nnext\u{a0}row\n"
         );
+        // The one match as written wins over a look-alike.
+        assert_eq!(replace("alpha\nａｌｐｈａ\n", &[("alpha", "b")]).unwrap(), "b\nａｌｐｈａ\n");
         assert!(
-            replace("alpha\nａｌｐｈａ\n", &[("alpha", "b")])
+            replace("ａlpha\nａｌｐｈａ\n", &[("alpha", "b")])
                 .unwrap_err()
                 .to_string()
                 .contains("Found 2 occurrences")
@@ -657,5 +740,51 @@ mod tests {
     fn fuzzy_edit_keeps_a_final_whitespace_line_without_a_newline() {
         assert_eq!(replace("x  \n   ", &[("x\n", "y\n")]).unwrap(), "y\n   ");
         assert_eq!(replace("“x”\n\t", &[("\"x\"", "y")]).unwrap(), "y\n\t");
+    }
+
+    #[test]
+    fn matches_in_the_file_as_written_decide() {
+        let edit = |content, old| replace(content, &[(old, "X")]).map_err(|e| e.to_string());
+        // A letter with a combining mark is not the letter alone.
+        assert_eq!(edit("cafe\u{301} = 1\ncafe = 2\n", "cafe").unwrap(), "cafe\u{301} = 1\nX = 2\n");
+        assert!(edit("e\u{301} e\u{301}\n", "e").unwrap_err().contains("Could not find"));
+        assert_eq!(edit("a\tb\n", "\t").unwrap(), "aXb\n");
+        assert_eq!(edit("foo = 1\nfoobar\n", "foo ").unwrap(), "X= 1\nfoobar\n");
+        assert!(edit("a\nbar\nbar\nz\n", "\nbar\n").unwrap_err().contains("Found 2 occurrences"));
+    }
+
+    #[test]
+    fn random_edits_agree_with_a_plain_model() {
+        const PARTS: [&str; 8] = ["a", "b", "e", " ", "\t", "\n", "\u{301}", "ab"];
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let mut text = |longest: usize, next: &mut dyn FnMut(usize) -> usize| {
+            (0..next(longest) + 1).map(|_| PARTS[next(PARTS.len())]).collect::<String>()
+        };
+        let mark = '\u{301}';
+        for case in 0..5_000 {
+            let content = text(14, &mut next);
+            let old = text(3, &mut next);
+            let found: Vec<usize> = (0..content.len())
+                .filter(|&at| content.is_char_boundary(at) && content[at..].starts_with(&old))
+                .filter(|&at| {
+                    [at, at + old.len()].into_iter().all(|edge| {
+                        !content[edge..].starts_with(mark) || edge == 0 || content[..edge].ends_with('\n')
+                    })
+                })
+                .collect();
+            let result = replace(&content, &[(&old, "X")]).map_err(|e| e.to_string());
+            let context = format!("case {case}: {content:?} {old:?} {result:?}");
+            match found[..] {
+                [at] => assert_eq!(result, Ok(format!("{}X{}", &content[..at], &content[at + old.len()..])), "{context}"),
+                [] => {}
+                _ => assert!(result.is_err_and(|e| e.contains(&format!("Found {} occurrences", found.len()))), "{context}"),
+            }
+        }
     }
 }

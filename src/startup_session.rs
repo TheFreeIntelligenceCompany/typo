@@ -159,6 +159,13 @@ fn select(args: &mut Args, launch_cwd: &Path) -> Result<bool, Error> {
             && args.fork.is_none()
         {
             use std::io::Write;
+            // A script's piped input is its prompt, never the answer. RPC keeps Pi's exchange.
+            if args.mode.as_deref() != Some("rpc") && !io::stdin().is_terminal() {
+                return Err(format!(
+                    "Session found in different project: {other}\nTypo cannot ask whether to fork it, because the input is not a terminal. To copy it into this folder, use --fork {query} instead of --session."
+                )
+                .into());
+            }
             println!("Session found in different project: {other}");
             eprint!("Fork this session into current directory? [y/N] ");
             io::stderr().flush()?;
@@ -207,7 +214,6 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
     }
     const FREE: &str = "Free models with FreePi";
     crate::interactive::markdown::Markdown::startup(settings["theme"].as_str());
-    let _esc = crate::modal::esc_says("skip");
     let Some(choice) = session_picker::select_dialog_with_message(
         "How should Typo start?",
         Some("FreePi is free: it may use conversations for training. With your own account nothing goes to FreePi. Change it later in /settings: Free Mode at startup."),
@@ -228,6 +234,14 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
 
 pub(crate) fn open(args: &mut Args) -> Result<Option<Agent>, Error> {
     let launch_cwd = std::env::current_dir()?;
+    // Before anything is saved: only now can a brand new install be told apart.
+    if args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal())
+        && std::env::var_os("TYPO_SKIP_ONBOARDING").is_none()
+        && std::env::var_os("PI_CODING_AGENT_DIR").is_none()
+    {
+        // Best effort: an agent folder that cannot be written is reported when it is read.
+        let _ = resources::agent_dir().map(|dir| crate::permissions::mark_new_install(&dir));
+    }
     resolve_launch_paths(args, &launch_cwd)?;
     if !select(args, &launch_cwd)? {
         return Ok(None);

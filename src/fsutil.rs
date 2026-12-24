@@ -60,11 +60,16 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     options.create(true).truncate(true).write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)?;
-    Ok(())
+    let written = options.open(&temporary).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
+    });
+    if written.is_err() {
+        // It may hold secrets: a failed write leaves nothing behind.
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(written?)
 }
 
 #[cfg(test)]
@@ -85,6 +90,16 @@ mod tests {
             assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left behind");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("typo-fsutil-fail-{}", std::process::id()));
+        // The rename fails: the target is a folder with something in it.
+        fs::create_dir_all(dir.join("data.json/inside")).unwrap();
+        assert!(write_private(&dir.join("data.json"), b"secret").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

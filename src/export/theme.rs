@@ -140,8 +140,9 @@ pub(super) fn load(
     terminal: &crate::terminal_palette::TerminalColors,
     resolve_defaults: bool,
 ) -> Result<String, Error> {
-    let source = fs::read_to_string(path)?;
-    let theme = json::parse(source.trim_start_matches('\u{feff}'))?;
+    let unreadable = |error: String| format!("Cannot read theme {}: {error}", path.display());
+    let source = fs::read_to_string(path).map_err(|e| unreadable(e.to_string()))?;
+    let theme = json::parse(source.trim_start_matches('\u{feff}')).map_err(|e| unreadable(e.to_string()))?;
     let colors = &theme["colors"];
     let vars = &theme["vars"];
     let mut sheet = String::new();

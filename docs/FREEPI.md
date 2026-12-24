@@ -1,6 +1,18 @@
 # FreePi in Typo
 
-Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference.
+Typo includes FreePi and personal providers in one harness. The [startup preference](CONFIGURATION.md#free-mode-at-startup) is on by default. Choosing a personal model switches off FreePi behavior for that session, regardless of the preference, except [web search](#web-search-with-any-model).
+
+## Web search with any model
+
+Once you have signed in to Freepi with `/login`, every model gets `web_search` and `docs_lookup`: your own OpenRouter or other API key, a sign-in with another provider, or a local model. Typo shows them as **Web search (Freepi)** and **Docs lookup (Freepi)**. A guest trial does not include them.
+
+- **What is sent:** only when the model calls one of these tools, Typo sends Freepi the search query (for docs lookup the library name, query and library ID), the number of results asked for, your Freepi sign-in and the client version. It does not send the conversation, your files or your other provider's key. Secrets that Typo recognizes in the query are masked before it leaves, with Secret Shield on or off. These requests ask for no sponsored results.
+- **Cost:** lookups count against your Freepi account, as they do with a Freepi model.
+- **Failures:** an expired sign-in, no connection or a reached limit shows as a failed tool result that says which, and the reply continues.
+- **Switching it off:** add `"-web_search"` and `"-docs_lookup"` to [`defaultTools`](CONFIGURATION.md), run with `--exclude-tools web_search,docs_lookup` (or `--tools` without them, `--no-tools`, `--offline`), or add a `deny` permission rule (`typo guide permissions`). Ask mode asks before each call and read-only mode refuses it.
+- A tool of your own with the same name (extension or SDK) replaces Freepi's.
+
+No other Freepi tool, ad or account request starts in such a session.
 
 Use `/free` to switch providers in a running session. You can also use `/free on`, `/free off` or `/free MODEL`. The FreePi model picker shows whether a model uses the daily allowance, unlimited free access or paid credits. The usage multiplier comes from the catalog. If a refresh fails, the picker flags the cached list. When switching would resend at least 2,000 tokens to a more expensive model, Typo explains the cost before you send another message. Keyboard cycling stays in the current mode. When you bring an existing personal conversation to FreePi, Typo explains how FreePi uses data and lets you continue, start fresh or cancel.
 
@@ -108,6 +120,8 @@ For a planner-led review, send the goal as the only property inside `workflow`.
 ```
 
 On FreePi, subagent requests are filed under the parent session, so parallel children are not refused as concurrent sessions.
+
+`background: true` with `tasks` starts each task as its own background agent with its own handle and returns at once; tasks over `maxSubagents` are named as not started. `chain` and `workflow` run in the foreground and say so.
 
 Use one mode per call. Empty fields (`null`, `""`, `[]`) are ignored, as are keys that cannot change what a child may do, such as `handle` or `background`. `read_only: true` (or `mode: "read_only"`) limits every child to reading. Anything else that sets scope or runtime (`tools`, `cwd`, `model`, `agent`) is refused on a group, and the error says what to send. `timeout_secs` and `max_turns` are accepted and apply to each child. A grouped task or goal can contain up to 16 KiB of text. Typo limits each reply in the group result to 16 KiB (`wait_subagent` with one `subagent_id` returns the whole report) and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. Each member has a ten-minute limit unless `timeout_secs` says otherwise, never more than the parent's time allowance. Read-only members can inspect git with `git_inspect`, and `send_message` continues a completed member (see the [subagent guide](../src/guide/subagents.md)). The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
 

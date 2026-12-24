@@ -1176,7 +1176,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let title = if crate::freepi::tools::has_web_account() {
             title.to_owned()
         } else {
-            format!("{title}\nSigning in to Freepi with /login adds web search to any model.")
+            format!("{title}\nSigning in to FreePi with /login adds web search to any model.")
         };
         let title = match std::mem::take(&mut note) {
             done if done.is_empty() => title,

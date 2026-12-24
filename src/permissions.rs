@@ -2269,6 +2269,21 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
     Some(text.lines().map(visible_controls).collect::<Vec<_>>().join("\n"))
 }
 
+/// A `write` over a file that exists, shown as what it removes and adds. None for a
+/// new file, or one that is not text, so the content is shown instead.
+// ponytail: files over 1 MiB show only the new content; raise it if that bites.
+fn replacement(cwd: &Path, arguments: &Value) -> Option<String> {
+    let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
+    let path = crate::tools::resolve_path(cwd, path).ok()?;
+    let found = std::fs::metadata(&path).ok()?;
+    if !found.is_file() || found.len() > 1 << 20 {
+        return None;
+    }
+    let old = std::fs::read_to_string(&path).ok()?;
+    let shown = crate::edit::removed_and_added(&old, arguments["content"].as_str()?)?;
+    Some(shown.lines().map(visible_controls).collect::<Vec<_>>().join("\n"))
+}
+
 /// Shows control and text-direction characters as `\xNN` / `\u{NNNN}` so a carriage
 /// return, escape sequence or bidi override in a tool argument cannot hide what the
 /// user is approving.
@@ -2401,13 +2416,15 @@ fn approval(
     if stopped() {
         return Ok(PromptChoice::Deny);
     }
-    let preview = approval_preview(tool_name, arguments).map(|text| crate::session_picker::Preview {
+    let replaced = (tool_name == "write").then(|| replacement(cwd, arguments)).flatten();
+    let replaces = replaced.is_some();
+    let preview = replaced.or_else(|| approval_preview(tool_name, arguments)).map(|text| crate::session_picker::Preview {
         text,
         // A hidden line could change what runs, or hide the replacement text:
         // while one is out of sight the dialog starts on Deny.
-        runs: runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
-        // `approval_preview` marks each row of an edit `- ` or `+ `.
-        diff: tool_name == "edit",
+        runs: replaces || runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
+        // Each row of an edit or a replaced file is marked `- ` or `+ `.
+        diff: replaces || tool_name == "edit",
     });
     let mut message = reason.replace('`', "");
     if let Some(note) = undo_is_off(tool_name, cwd)
@@ -2736,6 +2753,20 @@ mod tests {
         let legacy = approval_preview("edit", &json::object! {path:"a.rs", oldText:"a", newText:"b"}).unwrap();
         assert!(!legacy.contains("edit 1 of"), "{legacy}");
         assert!(legacy.contains("- a") && legacy.contains("+ b"), "{legacy}");
+    }
+
+    #[test]
+    fn replacing_a_file_shows_what_is_removed() {
+        let dir = std::env::temp_dir().join(format!("typo-replacement-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(dir.join("a.txt"), &old).unwrap();
+        let write = |path: &str, content: &str| super::replacement(&dir, &json::object! {path:path, content:content});
+        let shown = write("a.txt", &old.replace("line 10\n", "ten\n")).unwrap();
+        assert!(shown.contains("- line 10\n+ ten") && shown.starts_with("  ...\n  line 7") && shown.ends_with("  line 13\n  ..."), "{shown}");
+        assert_eq!(write("new.txt", "x"), None);
+        assert_eq!(write("a.txt", &old), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

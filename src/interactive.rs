@@ -908,6 +908,27 @@ fn reopen(
     }
 }
 
+/// The model and working folder a conversation continues with.
+fn continues_with(agent: &Agent) -> (Option<String>, std::path::PathBuf) {
+    let model = agent.connection.as_ref().map(|c| crate::freepi::credits::switch_label(&c.descriptor));
+    (model, agent.settings.shell.cwd.clone())
+}
+
+/// `said`, and in the same line what `/resume` or `/fork` changed, if anything.
+fn and_what_changed(said: &str, before: (Option<String>, std::path::PathBuf), after: (Option<String>, std::path::PathBuf)) -> String {
+    let mut changed = String::new();
+    if let Some(model) = after.0.filter(|model| before.0.as_ref() != Some(model)) {
+        changed.push_str(&format!(" Switched to {model}."));
+    }
+    if before.1 != after.1 {
+        changed.push_str(&format!(" Working folder is now {}.", startup::display_path(&after.1)));
+    }
+    if changed.is_empty() {
+        return said.to_owned();
+    }
+    format!("{}.{changed}", said.trim_end_matches('.'))
+}
+
 fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Result<(), Error> {
     if let Some(event) = agent.set_thinking(level)? {
         agent.session_event(event, sink)?;
@@ -2333,17 +2354,16 @@ fn command(
                     emit_notice(fullscreen, "Resume cancelled");
                     return Ok(true);
                 };
+                let before = continues_with(agent);
                 agent.replace_session(resumed, "resume", sink)?;
                 if !fullscreen {
                     show_document(agent);
                 }
-                emit_notice(
-                    fullscreen,
-                    match directory {
-                        SessionDirectory::Stored => "Resumed session",
-                        SessionDirectory::Fallback => "Resumed session in current cwd",
-                    },
-                );
+                let said = match directory {
+                    SessionDirectory::Stored => "Resumed session",
+                    SessionDirectory::Fallback => "Resumed session in current cwd",
+                };
+                emit_notice(fullscreen, and_what_changed(said, before, continues_with(agent)));
                 keep_mode(agent, fullscreen);
             }
         }
@@ -2785,6 +2805,7 @@ fn command(
                 forked.provider = None;
                 forked.model = None;
                 forked.thinking = None;
+                let before = continues_with(agent);
                 agent.replace_session(Agent::load(&forked, Some(branch))?, "fork", sink)?;
                 let mut draft = text
                     .replace("\r\n", "\n")
@@ -2792,7 +2813,7 @@ fn command(
                     .replace('\t', "    ");
                 draft.retain(|c| c == '\n' || !c.is_control());
                 sink.edit_draft(crate::events::EditorChange::Set(draft));
-                emit_notice(fullscreen, "Forked to a new session.");
+                emit_notice(fullscreen, and_what_changed("Forked to a new session.", before, continues_with(agent)));
             }
         }
         "/clone" if arg.is_empty() => {
@@ -2963,11 +2984,27 @@ fn retried_attempts<'a>(entries: &[&'a Value]) -> std::collections::HashSet<&'a 
         .filter(|e| e["message"]["stopReason"] == "error")
         .filter_map(|e| e["id"].as_str())
         .collect();
+    // What the user saw stays when no later attempt at the same request said anything.
+    let mut kept = std::collections::HashSet::new();
+    let mut last_said = None;
+    for message in entries.iter().map(|e| (e["id"].as_str(), &e["message"])) {
+        match (message.1["role"].as_str(), message.1["stopReason"].as_str()) {
+            (Some("assistant"), Some("error" | "aborted")) => {
+                if !crate::session_message::user_text(message.1).trim().is_empty() {
+                    last_said = message.0;
+                }
+            }
+            (Some("assistant"), _) => last_said = None,
+            (Some(_), _) => kept.extend(last_said.take()),
+            (None, _) => {}
+        }
+    }
+    kept.extend(last_said);
     entries
         .iter()
         .filter(|e| e["type"] == "context_edit" && e["replacement"].is_null())
         .filter_map(|e| e["targetId"].as_str())
-        .filter(|id| failed.contains(id))
+        .filter(|id| failed.contains(id) && !kept.contains(id))
         .collect()
 }
 
@@ -3204,6 +3241,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             let status = json::object! {role:"assistant",content:[],stopReason:message["stopReason"].clone(),errorMessage:message["errorMessage"].clone()};
             show(&status, &rendered, &mut output, &mut last_block);
         }
+    }
+    if let Some(damage) = agent.session.as_ref().and_then(|session| session.damage.as_deref()) {
+        output.push((false, format!("\n{}", notice_text(&markdown, damage))));
     }
     output.into_iter()
 }
@@ -6522,6 +6562,19 @@ mod continuation_tests {
 }
 
 #[cfg(test)]
+mod what_changed_tests {
+    #[test]
+    fn a_change_of_model_or_folder_is_said_once_and_in_one_line() {
+        let here = |model: &str, cwd: &str| (Some(model.to_owned()), std::path::PathBuf::from(cwd));
+        assert_eq!(super::and_what_changed("Resumed session", here("a/b", "/w"), here("a/b", "/w")), "Resumed session");
+        assert_eq!(
+            super::and_what_changed("Forked to a new session.", here("a/b", "/w"), here("c/d", "/x")),
+            "Forked to a new session. Switched to c/d. Working folder is now /x."
+        );
+    }
+}
+
+#[cfg(test)]
 mod retried_attempts_tests {
     #[test]
     fn only_failures_that_were_retried_are_left_out() {
@@ -6530,5 +6583,19 @@ mod retried_attempts_tests {
         let entries = [entry("a", "error"), omit("a"), entry("b", "stop"), omit("b"), entry("c", "error"), omit("c")];
         let found = super::retried_attempts(&entries.iter().collect::<Vec<_>>());
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn a_partial_reply_stays_when_every_retry_came_back_empty() {
+        let entry = |id: &str, stop: &str, text: &str| json::object! {type:"message",id:id,message:{role:"assistant",stopReason:stop,content:[{"type":"text",text:text}]}};
+        let omit = |target: &str| json::object! {type:"context_edit",targetId:target,replacement:super::Value::Null};
+        let user = json::object! {type:"message",id:"u",message:{role:"user",content:"go"}};
+        let entries = [
+            entry("a", "error", "seen on screen"), omit("a"), entry("b", "error", ""), omit("b"), entry("c", "error", ""),
+            user, entry("d", "error", "replaced"), omit("d"), entry("e", "stop", "the reply"),
+        ];
+        let mut found: Vec<_> = super::retried_attempts(&entries.iter().collect::<Vec<_>>()).into_iter().collect();
+        found.sort_unstable();
+        assert_eq!(found, ["b", "d"]);
     }
 }

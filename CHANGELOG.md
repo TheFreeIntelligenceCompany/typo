@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A reply cut off by a lost connection stays.** When every retry fails, the part you saw is still there after resuming, and your next message tells the model what it had said.
+- **A request you stopped stays stopped.** Your next message tells the model that you stopped it.
+- **"Could not reach ..." says how to send again:** press ↑.
+- **"Summarize branch?" says what picking a point in `/tree` does,** and `/resume` and `/fork` say when they switch the model or working folder.
+- **A damaged session file says how many lines could not be read.** Upgrading an old damaged session keeps a copy of it.
+- **Approving a write over an existing file shows what is removed,** like an edit.
+- **In a very short window, one step up from "Deny" is "Allow once".**
 - **A full disk or a file size limit no longer ends the run when a large request cannot be saved to its temporary file.** The request is sent without the file, so the model sees the failed write and the run goes on.
 - **Background commands stop when Typo exits,** also after `-p`, `--mode json`, `typo cron` runs and `typo mcp serve`, and on a signal. Typo names the stopped commands on stderr.
 - **`typo mcp serve`, `typo acp` and `--mode rpc` stop the running command on Ctrl+C or a signal.**

@@ -217,6 +217,10 @@ fn format_uuid(bytes: [u8; 16]) -> String {
         &h[20..]
     )
 }
+fn lines(count: usize) -> String {
+    format!("{count} line{}", if count == 1 { "" } else { "s" })
+}
+
 fn parse_entry(line: &[u8]) -> Option<Value> {
     // Windows editors start a file with a byte order mark.
     json::parse(String::from_utf8_lossy(line).trim_start_matches('\u{feff}'))
@@ -678,6 +682,8 @@ pub struct Session {
     ids: HashSet<String>,
     size: u64,
     pub history: Vec<Value>,
+    /// What to say when lines of the loaded file could not be read.
+    pub damage: Option<String>,
 }
 impl Session {
     pub(crate) fn begin_run_journal(&mut self) -> RunJournal {
@@ -693,6 +699,7 @@ impl Session {
             ids: std::mem::take(&mut self.ids),
             size: self.size,
             history: Vec::new(),
+            damage: None,
         };
         let journal = RunJournal {
             start: self.transcript.len(),
@@ -791,6 +798,7 @@ impl Session {
             leaf: self.leaf.clone(),
             size: 0,
             history: Vec::new(),
+            damage: None,
         }
     }
     pub fn memory(id: Option<&str>) -> Result<Self, Error> {
@@ -859,6 +867,7 @@ impl Session {
             size: 0,
             transcript: vec![],
             history: vec![],
+            damage: None,
         })
     }
     pub fn successor(
@@ -1369,7 +1378,18 @@ impl Session {
             }
             return Ok(session);
         };
-        let session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        let mut session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        // The upgrade rewrites the file, so lines it cannot read are kept in a copy.
+        let lost = raw.split(|b| *b == b'\n').filter(|line| !line.iter().all(u8::is_ascii_whitespace) && parse_entry(line).is_none()).count();
+        if lost > 0 {
+            let copy = path.with_extension("jsonl.damaged");
+            fs::copy(&path, &copy).map_err(|error| at(&copy, error))?;
+            session.damage = Some(format!(
+                "{} of this session could not be read. The rest was kept; the old file is saved as {}.",
+                lines(lost),
+                copy.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
         let original = File::open(&path)?;
         original.lock()?;
         #[cfg(windows)]
@@ -1442,6 +1462,7 @@ impl Session {
                 entries.insert(id, index);
             }
         }
+        let mut cut = false;
         let mut ancestry: Vec<_> = branch_entries_value(&transcript, Some(leaf.clone())).collect();
         if let Some(last) = ancestry.last() {
             let parent = &last["parentId"];
@@ -1455,6 +1476,7 @@ impl Session {
                     .into());
                 }
                 if skipped_corrupt > 0 {
+                    cut = true;
                     eprintln!(
                         "Warning: session {} skipped {skipped_corrupt} malformed JSONL line(s); branch ancestry stopped at missing parent {}.",
                         path.display(),
@@ -1465,6 +1487,10 @@ impl Session {
         }
         ancestry.reverse();
         let history = session_message::project(ancestry)?;
+        let damage = (skipped_corrupt > 0).then(|| {
+            let kept = if cut { "Messages before the damage are not shown" } else { "The rest was kept" };
+            format!("{} of this session could not be read. {kept}; the file was not rewritten.", lines(skipped_corrupt))
+        });
         Ok(Self {
             journal: None,
             path,
@@ -1481,6 +1507,7 @@ impl Session {
             ids: entries.into_keys().collect(),
             leaf,
             history,
+            damage,
         })
     }
     fn stage(&mut self, mut entry: Value, identity: Option<(String, String)>) -> Result<(), Error> {
@@ -1589,6 +1616,31 @@ impl Session {
             .map(|entry| entry["id"].clone())
             .ok_or("Missing failed assistant message")?;
         self.append_entry(object! {"type":"context_edit",targetId:id,replacement:Value::Null})
+    }
+    /// The hidden note the next message carries when the last request was stopped, or
+    /// its reply was lost to an error: neither attempt is replayed to the model, which
+    /// would otherwise take the request up again or know nothing of what was said.
+    /// Only text is carried, so a half-made tool call is never run or replayed.
+    pub(crate) fn cut_off_note(&self) -> Option<Value> {
+        let mut attempts = self
+            .branch_entries()
+            .filter(|entry| matches!(entry["type"].as_str(), Some("message" | "custom_message")))
+            .map(|entry| &entry["message"])
+            // Stops at the request, at a tool result, or at a note already given.
+            .take_while(|message| message["role"] == "assistant")
+            .peekable();
+        let note = match attempts.peek()?["stopReason"].as_str()? {
+            "aborted" => "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked.".to_owned(),
+            "error" => {
+                let text = attempts
+                    .take_while(|message| matches!(message["stopReason"].as_str(), Some("error" | "aborted")))
+                    .map(crate::session_message::user_text)
+                    .find(|text| !text.trim().is_empty())?;
+                format!("Note from Typo, not written by the user: an error cut off your previous reply. This is as much of your reply as the user saw:\n\n{text}")
+            }
+            _ => return None,
+        };
+        Some(object! {customType:"cut-off-reply",display:false,content:note})
     }
     pub fn record(&mut self, msg: &Value) -> Result<(), Error> {
         self.with_writer(|writer| {
@@ -2473,6 +2525,46 @@ mod discovery_tests {
     }
 
     #[test]
+    fn a_cut_off_or_stopped_reply_is_told_to_the_next_request() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str, text: &str| {
+            object! {role:"assistant",stopReason:stop,content:[
+                {"type":"text",text:text},
+                {"type":"toolCall",id:"half",name:"bash",arguments:{command:"rm -r x"}}
+            ]}
+        };
+        let empty = object! {role:"assistant",stopReason:"error",content:[]};
+        session.record(&object! {role:"user",content:"write an essay"}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&reply("error", "Once upon a time")).unwrap();
+        for _ in 0..2 {
+            session.omit_last_attempt().unwrap();
+            session.record(&empty).unwrap();
+        }
+        let note = session.cut_off_note().unwrap();
+        assert_eq!(note["display"], false);
+        let said = note["content"].as_str().unwrap();
+        assert!(said.ends_with("Once upon a time") && !said.contains("rm -r"), "{said}");
+        // Read back from the file, and only told once.
+        let mut session = Session::load(session.path.clone()).unwrap();
+        assert_eq!(session.cut_off_note().unwrap(), note);
+        session.append_custom_message(&note).unwrap();
+        assert!(session.cut_off_note().is_none());
+        // A retry that succeeds replaces what was lost.
+        session.record(&object! {role:"user",content:"again"}).unwrap();
+        session.record(&reply("error", "lost")).unwrap();
+        session.omit_last_attempt().unwrap();
+        session.record(&reply("stop", "done")).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&object! {role:"user",content:"another"}).unwrap();
+        session.record(&reply("aborted", "")).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("user stopped"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn non_object_jsonl_lines_do_not_wipe_session_leaf() {
         let root = env::temp_dir().join(uuid().unwrap());
         fs::create_dir(&root).unwrap();
@@ -2488,6 +2580,7 @@ mod discovery_tests {
         assert_eq!(loaded.transcript.len(), 1);
         assert_eq!(loaded.leaf.as_str(), Some("u1"));
         assert_eq!(loaded.history.len(), 1);
+        assert_eq!(loaded.damage.as_deref(), Some("3 lines of this session could not be read. The rest was kept; the file was not rewritten."));
         fs::remove_dir_all(&root).unwrap();
     }
 

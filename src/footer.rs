@@ -440,7 +440,7 @@ impl Footer {
             .or_else(|| connection.map(|connection| connection.descriptor.clone()));
         let context_window = limits
             .as_ref()
-            .map_or(0, |model| model["contextWindow"].as_u64().unwrap_or(0));
+            .map_or(0, |model| model["loadedContext"].as_u64().or_else(|| model["contextWindow"].as_u64()).unwrap_or(0));
         let usage = (context_window > 0)
             .then(|| {
                 session.map(|session| {

@@ -771,12 +771,18 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     );
     let key = crate::keybindings::format_keys(if key == "unbound" { "" } else { key }, true);
     let thinking_description = format!("{MODEL_THINKING_DESCRIPTION} {key} cycles in-session.");
+    let freepi_account = crate::resources::agent_dir()
+        .ok()
+        .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
+        .is_some();
     let mut rows: Vec<_> = active
         .iter()
         .map(|setting| SettingRow {
             label: setting.label,
             description: if setting.id == "model-thinking" {
                 &thinking_description
+            } else if setting.id == "free-mode-at-startup" && !freepi_account {
+                "Start with FreePi when you have not chosen a model. Takes effect after you sign in with /free."
             } else {
                 setting.description
             },

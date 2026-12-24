@@ -291,8 +291,7 @@ mod tests {
             id: id.into(),
             name: None,
             context_window: Some(8192),
-            max_tokens: None,
-        });
+            max_tokens: None, cost: None });
         let updated = initial.entry(&endpoint, None, &models, None);
         assert_eq!(updated["models"].len(), 2);
         assert_eq!(updated["models"][0]["name"], "Manual");
@@ -315,8 +314,7 @@ mod tests {
             id: id.clone(),
             name: None,
             context_window: None,
-            max_tokens: None,
-        };
+            max_tokens: None, cost: None };
         let saved = Saved {
             provider: Value::Null,
             auth: Value::Null,

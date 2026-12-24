@@ -2935,8 +2935,9 @@ impl SubagentManager {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return Err(format!(
-                "Maximum concurrent subagents ({}) already running. Wait for one to finish first. The user can raise maxSubagents in settings.json.",
-                self.config.max_concurrent
+                "Maximum concurrent subagents ({}) already running. Wait for one to finish first. The user can raise maxSubagents in {}.",
+                self.config.max_concurrent,
+                crate::resources::agent_dir().map_or_else(|_| "settings.json".into(), |dir| dir.join("settings.json").display().to_string())
             )
             .into());
         }
@@ -4973,6 +4974,8 @@ mod tests {
         let result = manager.execute_subagent(&args, &[], &provider, &Cancellation::default(), |_| {}).unwrap();
         let said = result["content"][0]["text"].as_str().unwrap();
         assert!(said.contains("Not started: 'Docs'. Maximum concurrent subagents (0)") && said.contains("Not started: 'worker'."), "{said}");
+        let settings = crate::resources::agent_dir().unwrap().join("settings.json");
+        assert!(said.contains(&*settings.to_string_lossy()), "{said}");
         assert_eq!(result["details"]["started"].len(), 2);
         assert_eq!(result["isError"], true);
         let card = crate::interactive::transcript::render_subagent_card(&result["details"], true, said, false, 100);

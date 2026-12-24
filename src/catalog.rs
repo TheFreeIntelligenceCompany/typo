@@ -1,7 +1,7 @@
 //! Bundled chat-completion model metadata, overlaid with agent-directory configuration.
 mod account_models;
 #[cfg(any(unix, windows))]
-pub(crate) use account_models::{DiscoveredModel, discover_endpoint, DiscoveryError};
+pub(crate) use account_models::{DiscoveredModel, DiscoveryError, discover_endpoint, fetch_endpoint};
 mod auth_result;
 mod availability;
 mod remote_cache;

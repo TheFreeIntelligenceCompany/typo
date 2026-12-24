@@ -9,6 +9,7 @@ mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
 mod provider_setup;
+pub(crate) use provider_setup::is_local_host;
 #[cfg(any(unix, windows))]
 pub(crate) mod sign_in;
 #[cfg(any(unix, windows))]
@@ -579,13 +580,16 @@ pub(crate) fn session_info_text(info: &SessionInfo<'_>) -> String {
         format_count(tokens["total"].as_u64().unwrap_or(0))
     )
     .unwrap();
-    writeln!(
-        out,
-        "\nCache Warming\nMode: {}\nStatus: {}",
-        info.cache_mode,
-        crate::cache_warmer::describe(info.cache_status)
-    )
-    .unwrap();
+    // Before the first reply there is no cache to keep warm.
+    if stats["assistantMessages"].as_u64() != Some(0) {
+        writeln!(
+            out,
+            "\nCache Warming\nMode: {}\nStatus: {}",
+            info.cache_mode,
+            crate::cache_warmer::describe(info.cache_status)
+        )
+        .unwrap();
+    }
     let report = info.report;
     if info.cost > 0. || report.misses > 0 {
         writeln!(out, "\nCost\nTotal: ${:.3}", info.cost).unwrap();
@@ -830,13 +834,20 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
     out.flush()
 }
 
-fn path_argument(arg: &str) -> Option<&str> {
-    let arg = arg.trim_start();
-    if let Some(q) = arg.chars().next().filter(|c| matches!(c, '\'' | '"')) {
-        arg[1..].split_once(q).map(|(p, _)| p)
+/// The one file name after a command. More words are refused, not dropped: the first
+/// of them could name another file.
+fn path_argument<'a>(command: &str, arg: &'a str) -> Result<Option<&'a str>, Error> {
+    let arg = arg.trim();
+    let (path, rest) = if let Some(q) = arg.chars().next().filter(|c| matches!(c, '\'' | '"')) {
+        arg[1..].split_once(q).ok_or_else(|| format!("The quote is not closed. Type {command} \"my file\"."))?
     } else {
-        arg.split_whitespace().next()
+        arg.split_once(char::is_whitespace).unwrap_or((arg, ""))
+    };
+    if !rest.trim().is_empty() {
+        let name = printable(arg.trim_matches(['"', '\'']));
+        return Err(format!("{command} takes one file name. Put quotes around a name with spaces: {command} \"{name}\"").into());
     }
+    Ok(Some(path).filter(|path| !path.is_empty()))
 }
 
 pub(crate) enum SessionDirectory {
@@ -1635,6 +1646,21 @@ pub(crate) fn background_commands(count: usize) -> String {
     format!("{count} background command{}", if count == 1 { "" } else { "s" })
 }
 
+/// What leaving would stop, or None when nothing is working.
+pub(crate) fn running_work(agents: usize, shells: usize) -> Option<String> {
+    let agents_text = format!("{agents} agent{}", if agents == 1 { "" } else { "s" });
+    match (agents, shells) {
+        (0, 0) => None,
+        (0, _) => Some(background_commands(shells)),
+        (_, 0) => Some(agents_text),
+        _ => Some(format!("{agents_text} and {}", background_commands(shells))),
+    }
+}
+
+/// Agents that were working when `/quit` stopped a reply to ask: those of that reply are
+/// gone by the time it asks, and still count.
+pub(crate) static AGENTS_AT_EXIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// A message that means "leave", so it is not sent to the model.
 pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
@@ -2095,7 +2121,7 @@ fn command(
         }
         "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref(), fullscreen)?,
         "/export" => {
-            let path = path_argument(arg);
+            let path = path_argument("/export", arg)?;
             let exported = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
                 crate::export::jsonl(agent.session.as_ref().ok_or("Missing session")?, path)
             } else {
@@ -2156,8 +2182,7 @@ fn command(
             }
         }
         "/import" => {
-            let input = path_argument(arg)
-                .filter(|path| !path.is_empty())
+            let input = path_argument("/import", arg)?
                 .ok_or("Usage: /import <path.jsonl>")?;
             // Check the file before asking to replace the session with it.
             let resolved = crate::export::resolve(input)?;
@@ -5577,12 +5602,13 @@ pub fn run(
                     flush_notices(&mut editor);
                 }
                 if exit_word(line) {
-                    // Leaving stops background commands, and stopping asks first.
+                    // Leaving stops agents and background commands, and stopping asks first.
+                    let agents = agent.subagents.running_agents()
+                        .max(AGENTS_AT_EXIT.swap(0, std::sync::atomic::Ordering::SeqCst));
                     let shells = crate::background_shells::manager().running_count();
-                    if shells > 0 && !crate::session_picker::confirm(&format!(
-                        "Exit Typo? {} will be stopped.",
-                        background_commands(shells)
-                    ))? {
+                    if let Some(work) = running_work(agents, shells)
+                        && !crate::session_picker::confirm_leaving(&format!("Exit Typo? {work} will be stopped."))?
+                    {
                         continue;
                     }
                     break;
@@ -6224,6 +6250,7 @@ pub fn run(
             panel::tell_kept("The turn stopped with an error. Esc shows it in the chat.");
             let plain = agent.session.as_ref()
                 .and_then(|session| transcript::session_save_error(&error, &session.path))
+                .or_else(|| transcript::no_tools(&error, &agent.connection.as_ref()?.model))
                 .or_else(|| transcript::plain_error(&error, endpoint(&agent).as_ref()));
             let lower = error.to_ascii_lowercase();
             let next_step = if plain.is_some() || [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
@@ -6503,6 +6530,41 @@ mod help_layout_tests {
 #[cfg(test)]
 mod command_words_tests {
     use super::{canonical_command, closest, exit_word, missing_attachment, shell_script};
+
+    #[test]
+    fn a_command_takes_one_file_name_and_refuses_more_words() {
+        let one = |arg| super::path_argument("/export", arg).unwrap();
+        assert_eq!(one(""), None);
+        assert_eq!(one(" a.html "), Some("a.html"));
+        assert_eq!(one("\"my file.html\""), Some("my file.html"));
+        for words in ["my file.html", "calc.py x.html", "\"a b\" c", "\"open"] {
+            let said = super::path_argument("/export", words).unwrap_err().to_string();
+            assert!(said.contains("\"my file\"") || said.contains("Put quotes"), "{said}");
+        }
+    }
+
+    #[test]
+    fn session_info_leaves_cache_warming_out_until_a_reply() {
+        let report = crate::usage::Report::from_entries(&[], |_, _| 0.0);
+        let status = json::object! {state:"inactive"};
+        let text = |replies: u64| {
+            let stats = json::object! {assistantMessages:replies};
+            super::session_info_block(&super::SessionInfo {
+                stats: &stats, name: None, cache_mode: "streaming", cache_status: &status,
+                report: &report, cost: 0.0, selected: None,
+            })
+        };
+        assert!(!text(0).contains("Cache Warming") && text(1).contains("Cache Warming"));
+    }
+
+    #[test]
+    fn leaving_counts_agents_and_commands() {
+        let said = |a, s| super::running_work(a, s);
+        assert_eq!(said(0, 0), None);
+        assert_eq!(said(0, 1).unwrap(), "1 background command");
+        assert_eq!(said(2, 0).unwrap(), "2 agents");
+        assert_eq!(said(1, 2).unwrap(), "1 agent and 2 background commands");
+    }
 
     #[test]
     fn the_words_people_try_reach_the_right_command() {

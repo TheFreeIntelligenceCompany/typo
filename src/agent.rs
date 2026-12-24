@@ -1240,9 +1240,12 @@ impl Agent {
         } else if let Some(m) = initial {
             Some((m.model["provider"].to_string(), m.model["id"].to_string()))
         } else if let Some(name) = &removed_default {
-            model_fallback_message = Some(format!(
-                "{name}, which Typo started with, was removed. Choose a model with /model."
-            ));
+            let next = if crate::catalog::available(&resources.providers())?.is_empty() {
+                "Add a provider with /provider."
+            } else {
+                "Choose a model with /model."
+            };
+            model_fallback_message = Some(format!("{name}, which Typo started with, was removed. {next}"));
             None
         } else if !existing && private_default
             && (!scope.is_empty() || !args.models.is_empty())
@@ -3763,6 +3766,37 @@ impl Agent {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Take an Ollama server's word for the context it loaded, and say when it is too small.
+    fn check_ollama_context(&mut self, sink: &Events, told: &mut bool) -> Result<(), Error> {
+        // Where a person is reading. Scripts and agents get no extra request to their server.
+        if sink.mode() != "tui" {
+            return Ok(());
+        }
+        let Some(connection) = self.connection.as_mut() else { return Ok(()) };
+        let base = connection.descriptor["baseUrl"].as_str().unwrap_or_default();
+        let Some(size) = crate::ollama::context_size(&connection.provider, base, &connection.model) else {
+            return Ok(());
+        };
+        let config = crate::resources::agent_dir()
+            .and_then(|dir| crate::resources::config(&dir, "models.json"))
+            .unwrap_or(Value::Null);
+        // A size the user wrote in their settings stays the one shown and used.
+        if !crate::ollama::user_sized(&config, &connection.provider, &connection.model) {
+            connection.descriptor["loadedContext"] = size.into();
+            // Too small to work in: compacting and budgeting to it would only do more harm.
+            if size >= crate::ollama::ENOUGH {
+                connection.descriptor["contextWindow"] = size.into();
+            }
+        }
+        if size < crate::ollama::ENOUGH && !std::mem::replace(told, true) {
+            let connection_model = connection.model.clone();
+            let markdown = crate::interactive::markdown::Markdown::for_agent(self);
+            let warning = crate::ollama::too_small(&connection_model, size);
+            sink.notice(&crate::interactive::notice_text(&markdown, &warning))?;
+        }
+        Ok(())
     }
 
     fn compact_before_next_turn(&mut self, sink: &Events) -> Result<(), Error> {
@@ -10505,6 +10539,7 @@ impl Agent {
         let mut think_less = false;
         let mut offered_free_model = false;
         let mut continued_fusion = false;
+        let mut told_small_context = false;
         self.new_spend_run();
         self.tell_spend_gap(sink)?;
         let mut failed_route: Option<(Connection, Value)> = None;
@@ -10540,6 +10575,8 @@ impl Agent {
                     .default_service_tier
                     .clone_from(&self.settings.service_tier);
             }
+            // Already loaded: say it is too small before the model answers.
+            self.check_ollama_context(sink, &mut told_small_context)?;
             let selected = self.selected()?.clone();
             let virtual_model = selected.descriptor["api"] == "pi-virtual";
             let (mut conn, route_error) = if virtual_model {
@@ -11061,6 +11098,10 @@ impl Agent {
                         }
                     }
                 }
+            }
+            // The request just made loaded the model, so now the server can say.
+            if !matches!(stop.as_str(), "error" | "aborted") {
+                self.check_ollama_context(sink, &mut told_small_context)?;
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;

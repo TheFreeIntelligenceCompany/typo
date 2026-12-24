@@ -531,6 +531,15 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     // One message, not two: the note after a change stays quiet once /undo has answered.
     if missing_for_undo(agent).is_some() {
         SAID.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Nothing has been said or done yet, and only trust is missing: no earlier change was lost.
+        let new = agent.session.as_ref().is_some_and(|s| !s.branch_entries().any(|e| e["type"] == "message"));
+        if new
+            && !trusted_for_undo(agent)
+            && agent.permissions.mode != PermissionMode::ReadOnly
+            && checkpoints::unavailable(&agent.settings.shell.cwd).is_none()
+        {
+            return Ok("Nothing to undo yet. Run /trust so later changes can be undone.".into());
+        }
     }
     let session = checkpoint_session(agent)?;
     if let Some(gone) = folder_gone(agent) {

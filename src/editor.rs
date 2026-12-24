@@ -1027,6 +1027,14 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// What leaving now would stop.
+    fn running_work(&self) -> Option<String> {
+        crate::interactive::running_work(
+            self.subagents.as_ref().map_or(0, |agents| agents.running_agents()),
+            crate::background_shells::manager().running_count(),
+        )
+    }
+
     fn finish_prompt(
         &mut self,
         frame: &crate::editor_layout::Frame,
@@ -3504,6 +3512,11 @@ impl Editor {
                     return Ok(None);
                 }
                 Key::Delete if before.is_empty() && after.is_empty() => {
+                    // With work running, Ctrl+D is /quit, which asks first.
+                    if !single_line && self.running_work().is_some() {
+                        self.finish_prompt(&frame, "/quit")?;
+                        return Ok(Some("/quit".into()));
+                    }
                     return Ok(None);
                 }
                 Key::Cancel
@@ -3531,13 +3544,9 @@ impl Editor {
                         return Ok(None);
                     }
                     self.last_interrupt = Some(now);
+                    let work = self.running_work();
                     if self.turn.is_none() {
-                        let shells = crate::background_shells::manager().running_count();
-                        let stops = if shells == 0 {
-                            String::new()
-                        } else {
-                            format!(" That stops {}.", crate::interactive::background_commands(shells))
-                        };
+                        let stops = work.map_or_else(String::new, |work| format!(" That stops {work}."));
                         let hint = if before.is_empty() && after.is_empty() {
                             format!("To exit, press Ctrl+C twice quickly, or Ctrl+D.{stops}")
                         } else {
@@ -3547,11 +3556,8 @@ impl Editor {
                         self.show_status_replacing(replaced, &crate::canvas::dim(&hint));
                     } else if before.is_empty() && after.is_empty() {
                         // Ctrl+C is often meant as "stop": say which key stops what.
-                        let hint = match crate::background_shells::manager().running_count() {
-                            0 => "Esc stops the reply. Ctrl+C twice quickly exits Typo.".to_owned(),
-                            1 => "Esc stops the reply. Ctrl+C twice quickly exits Typo and stops 1 background command.".to_owned(),
-                            n => format!("Esc stops the reply. Ctrl+C twice quickly exits Typo and stops {n} background commands."),
-                        };
+                        let stops = work.map_or_else(String::new, |work| format!(" and stops {work}"));
+                        let hint = format!("Esc stops the reply. Ctrl+C twice quickly exits Typo{stops}.");
                         self.show_status_replacing("Esc stops the reply.", &crate::canvas::dim(&hint));
                     }
                     apply_changes(

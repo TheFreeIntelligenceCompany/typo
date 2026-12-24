@@ -143,12 +143,24 @@ fn is_transport(lower: &str) -> bool {
         .any(|sign| lower.contains(sign))
 }
 
+/// A model the server cannot give Typo's tools to, said by name.
+pub(crate) fn no_tools(raw: &str, model: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    ["support tool use", "does not support tools"]
+        .iter()
+        .any(|sign| lower.contains(sign))
+        .then(|| format!("{model} cannot use tools, which Typo needs. Choose another model with /model."))
+}
+
 /// Rule 8: a failed request as what happened and what to do, or None to show it as it came.
 pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Option<String> {
     let (name, url) = endpoint?;
     let lower = raw.to_ascii_lowercase();
     let status = status_of(raw);
     let no_model = || format!("This model is not available from {name}. Choose another with /model.");
+    if let Some(text) = no_tools(raw, "This model") {
+        return Some(text);
+    }
     let text = match status {
         Some(401) => format!("{name} refused your key. Replace it in /provider."),
         Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
@@ -203,6 +215,9 @@ pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option
 /// not the one in use now. The current address is only known for the current one.
 pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
     let raw = message["errorMessage"].as_str()?;
+    if let Some(text) = message["model"].as_str().and_then(|model| no_tools(raw, model)) {
+        return Some(text);
+    }
     let Some(id) = message["provider"].as_str() else {
         return plain_error(raw, endpoint);
     };
@@ -4222,6 +4237,19 @@ mod renderer_text_tests {
         assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Replace it in /provider.");
         assert_eq!(super::error_summary("curl: (7) Failed to connect", "groq"), "Could not reach Groq.");
         assert_eq!(super::error_summary("boom", ""), "Error: boom");
+    }
+
+    #[test]
+    fn a_model_without_tools_is_named_and_points_to_model() {
+        use json::object;
+        let raw = "404: {\"message\":\"No endpoints found that support tool use. Try disabling \\\"read\\\".\",\"code\":404}";
+        let message = object! {provider:"openrouter",model:"perplexity/sonar",errorMessage:raw};
+        assert_eq!(
+            super::plain_saved_error(&message, None).unwrap(),
+            "perplexity/sonar cannot use tools, which Typo needs. Choose another model with /model."
+        );
+        assert!(super::no_tools("400: registry.ollama.ai/library/x does not support tools", "x").is_some());
+        assert!(super::no_tools("404: model not found", "x").is_none());
     }
 
     #[test]

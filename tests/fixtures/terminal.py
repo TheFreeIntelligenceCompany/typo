@@ -369,7 +369,8 @@ module.exports = pi => {
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")
         assert b"New session" in send("/new", b"New session")
-        report = session_report()
+        # Nothing has been asked yet, so there is no cache-warming section to wait for.
+        report = session_report(b"Total:")
         assert str(stored.parent).encode() in report and b"File: In-memory" not in report
         def trust(keys):
             os.write(master, b"/trust\r")

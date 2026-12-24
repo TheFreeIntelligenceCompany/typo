@@ -33,16 +33,40 @@ fn html_destination(path: &Path) -> Result<PathBuf, Error> {
     Err("Too many symbolic links in the HTML export destination".into())
 }
 
+/// Whether writing to `path` loses nothing: it is free, empty, an HTML export, or the
+/// JSONL export of this same session.
+fn may_replace(path: &Path, session_id: &Value) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    };
+    // The session data every export viewer carries: base64 of `{"header":`.
+    const HTML: &[u8] = br#"<script id="session-data" type="application/json">eyJ"#;
+    bytes.is_empty()
+        || bytes.windows(HTML.len()).any(|part| part == HTML)
+        || bytes.split(|b| *b == b'\n').next()
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .and_then(|line| json::parse(line).ok())
+            .is_some_and(|header| header["type"] == "session" && header["id"] == *session_id)
+}
+
 // Publish the completed export with one rename so an interrupted write cannot truncate it.
 fn publish(
     path: &Path,
     source: &Path,
+    session_id: &Value,
     write: impl FnOnce(&mut BufWriter<fs::File>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if let Ok(file) = source.canonicalize()
         && path.canonicalize().ok().as_ref() == Some(&file)
     {
         return Err("Export path points to the active session file".into());
+    }
+    if !may_replace(path, session_id) {
+        return Err(format!(
+            "{} already exists and is not an export of this session. Choose another name.",
+            path.display()
+        )
+        .into());
     }
     let mut random = [0; 16];
     getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
@@ -519,7 +543,7 @@ pub fn html(
         .renderers
         .map(|(commands, cwd)| commands.render_export_tools(session.entries, cwd))
         .unwrap_or(Value::Null);
-    publish(&html_destination(&output)?, session.path, |out| {
+    publish(&html_destination(&output)?, session.path, &session.header["id"], |out| {
         let vars = theme_vars(theme, std::env::var("COLORFGBG").ok().as_deref(), files)?;
         let color = |prefix: &str| {
             vars.lines()
@@ -626,7 +650,7 @@ pub(crate) fn branch_jsonl(
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
     }
-    publish(&output, &session.path, |out| {
+    publish(&output, &session.path, &session.header["id"], |out| {
         let header = object! {"type":"session",version:3,id:session.header["id"].clone(),timestamp:crate::session::timestamp(crate::session::millis()),cwd:session.header["cwd"].clone()};
         header.write(out)?;
         out.write_all(b"\n")?;
@@ -723,5 +747,28 @@ mod system_css_tests {
         ] {
             assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
         }
+    }
+}
+
+#[cfg(test)]
+mod may_replace_tests {
+    #[test]
+    fn only_an_earlier_export_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("typo-may-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = json::JsonValue::from("s1");
+        let may = |name: &str, text: &str| {
+            std::fs::write(dir.join(name), text).unwrap();
+            super::may_replace(&dir.join(name), &id)
+        };
+        assert!(super::may_replace(&dir.join("new.html"), &id));
+        assert!(may("empty", ""));
+        assert!(may("old.html", "<html><script id=\"session-data\" type=\"application/json\">eyJoZWFkZXIiOnt9</script>"));
+        assert!(may("old.jsonl", "{\"type\":\"session\",\"id\":\"s1\"}\n{}\n"));
+        assert!(!may("other.jsonl", "{\"type\":\"session\",\"id\":\"s2\"}\n"));
+        assert!(!may("calc.py", "print(1)\n"));
+        assert!(!may("template.html", "<script id=\"session-data\" type=\"application/json\">{{SESSION_DATA}}</script>"));
+        assert!(!super::may_replace(&dir, &id));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1681,7 +1681,8 @@ pub fn select_model(
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
             });
-            let priced = shown().any(|item| !item.price.is_empty());
+            // Asked of the whole list: a search that finds unpriced models keeps the column.
+            let priced = items.iter().any(|item| !item.price.is_empty());
             let full = |item: &ModelPickerItem| match item.price.as_str() {
                 "" => "no price".to_owned(),
                 price => align_price(price, amounts),

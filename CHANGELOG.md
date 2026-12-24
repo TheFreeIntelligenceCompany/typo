@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A local Ollama model with a small context says so** instead of answering without its instructions. Typo asks a server on your computer or network what it loaded, shows that size in the footer and uses it for compaction. A size you set in `models.json` wins.
+- **`/export` and `/import` take one file name;** quote a name with spaces. An export no longer replaces a file that is not an export of the session, and `/journal html` keeps other files too.
+- **`/quit`, `/exit` and `Ctrl+D` ask before they stop working agents,** as they do for background commands. Closing the terminal or pressing `Ctrl+C` twice still exits at once.
+- **A model that cannot use tools is named,** with `/model` as the way out, instead of the server's 404.
+- **`/model` keeps the price column while you search,** and models listed by OpenRouter have prices.
+- **Plainer messages:** `/undo` in a new untrusted session, `/usage` before the first reply, a removed provider when none is left, a failed agent's reason, the agent limit's settings file, and **Free Mode at startup** without a FreePi account.
 - **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
 - **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
 - **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.

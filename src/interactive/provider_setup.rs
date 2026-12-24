@@ -1,6 +1,6 @@
 //! Guided interactive setup for adding providers, API keys, and custom models.
 mod endpoint;
-pub(crate) use endpoint::is_local_host;
+pub(crate) use endpoint::{crosses_internet_in_clear, is_local_host};
 mod keys;
 mod save;
 mod setup;

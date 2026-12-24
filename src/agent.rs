@@ -4172,10 +4172,10 @@ impl Agent {
         &self.extensions.commands
     }
     #[cfg(any(unix, windows))]
-    pub(crate) fn extension_shortcut(&mut self, index: usize, sink: &Events) -> Result<(), Error> {
+    pub(crate) fn extension_shortcut(&mut self, index: usize, cancel: &crate::provider::Cancellation, sink: &Events) -> Result<(), Error> {
         let context = self.extension_context(sink)?;
         let commands = self.extensions.commands.clone();
-        commands.shortcut(index, context, sink, &mut |selection| {
+        commands.shortcut(index, context, cancel, sink, &mut |selection| {
             self.handle_extension_action(selection, sink)
         })
     }
@@ -5274,7 +5274,7 @@ impl Agent {
                             && matches!(&request.reply, NestedReply::Extension(_));
                         if report_shell_start {
                             let start = object! {content:[]};
-                            Self::emit_nested_update(
+                            self.emit_nested_update(
                                 &parent_id,
                                 &name,
                                 &request.id,
@@ -5469,10 +5469,22 @@ impl Agent {
                         }
                     }
                     ParallelExtensionMessage::Update(index, mut event) => {
+                        // Partials that queued behind a slow handler: only the newest counts.
+                        if event.has_key("partialResult")
+                            && self.extensions.listens("tool_execution_update")
+                        {
+                            deferred_messages.extend(receiver.try_iter());
+                            if deferred_messages.iter().any(|queued| matches!(queued,
+                                ParallelExtensionMessage::Update(other, newer)
+                                    if *other == index && newer.has_key("partialResult")))
+                            {
+                                continue;
+                            }
+                        }
                         if let Some(child) = nested.get(&index) {
                             if event.has_key("partialResult") {
                                 let partial = event.remove("partialResult");
-                                let result = Self::emit_nested_update(
+                                let result = self.emit_nested_update(
                                     &child.parent_id,
                                     &child.name,
                                     &child.id,
@@ -5497,7 +5509,7 @@ impl Agent {
                                 event["rendered"] = rendered;
                             }
                         }
-                        if let Err(error) = sink.emit(event) {
+                        if let Err(error) = self.emit_lifecycle(event, sink) {
                             failure.get_or_insert_with(|| error.to_string());
                         }
                     }
@@ -5804,6 +5816,7 @@ impl Agent {
     }
 
     fn emit_nested_update(
+        &self,
         parent: &Value,
         name: &str,
         id: &Value,
@@ -5811,9 +5824,10 @@ impl Agent {
         partial: Value,
         sink: &Events,
     ) -> Result<(), Error> {
-        sink.emit(
+        self.emit_lifecycle(
             object! {"type":"tool_execution_update",toolCallId:id.clone(),
             toolName:name,args:args.clone(),partialResult:partial,parentToolCallId:parent.clone()},
+            sink,
         )
     }
 
@@ -6219,8 +6233,21 @@ impl Agent {
             self.apply_mcp_changes(next, sink)?;
         }
         if self.mcp.contains(name) {
+            let extensions = self.extension_commands().clone();
+            let event = |partial: Value| object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial};
+            let context = if self.extensions.listens("tool_execution_update") {
+                Some(self.lifecycle_context(&event(Value::Null), sink)?)
+            } else {
+                None
+            };
             return self.mcp.call(name, arguments.clone(), &sink.cancel, |partial| {
-                sink.emit(object!{"type":"tool_execution_update",toolCallId:call["id"].clone(),toolName:name,args:arguments.clone(),partialResult:partial})
+                let event = event(partial);
+                if let Some(context) = &context
+                    && !sink.cancel.aborted()
+                {
+                    let _ = extensions.lifecycle(&event, context.clone(), &sink.cancel, |update| sink.emit(update));
+                }
+                sink.emit(event)
             });
         }
         if matches!(name, "bash" | "powershell") {
@@ -6874,10 +6901,12 @@ impl Agent {
     ) -> Result<Value, Error> {
         let original_args = json::parse(call["function"]["arguments"].as_str().unwrap_or("{}"))
             .unwrap_or_else(|_| Value::new_object());
-        self.stream_shell_tool(name, arguments, &sink.cancel, |partial| {
-            sink.emit(
+        let newest_only = self.extensions.listens("tool_execution_update");
+        self.stream_shell_tool(name, arguments, &sink.cancel, newest_only, |partial| {
+            self.emit_lifecycle(
                 object! {"type":"tool_execution_update",toolCallId:call["id"].clone(),
                 toolName:name,args:original_args.clone(),partialResult:partial},
+                sink,
             )
         })
     }
@@ -6887,6 +6916,7 @@ impl Agent {
         name: &str,
         arguments: Value,
         cancel: &provider::Cancellation,
+        newest_only: bool,
         update: impl Fn(Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         let args = tools::validate(name, arguments)?;
@@ -6925,9 +6955,20 @@ impl Agent {
                 .map_err(|error| error.to_string());
                 let _ = sender.send(ParallelExtensionMessage::Done(0, result, true));
             });
-            while let Ok(message) = receiver.recv() {
+            let mut held = None;
+            while let Some(message) = held.take().or_else(|| receiver.recv().ok()) {
                 match message {
                     ParallelExtensionMessage::Update(_, mut event) => {
+                        // Partials that queued behind a slow handler: only the newest counts.
+                        while newest_only && let Ok(queued) = receiver.try_recv() {
+                            match queued {
+                                ParallelExtensionMessage::Update(_, newer) => event = newer,
+                                other => {
+                                    held = Some(other);
+                                    break;
+                                }
+                            }
+                        }
                         update(event.remove("partialResult"))?
                     }
                     ParallelExtensionMessage::Done(_, result, _) => {
@@ -7433,6 +7474,12 @@ impl Agent {
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));
             }
+            // The rules and the user's answer were about the input before the change.
+            if updated != input
+                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some())?
+            {
+                return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+            }
             input = updated;
             event["input"] = input.clone();
         }
@@ -7879,10 +7926,11 @@ impl Agent {
         sink: &mut Events,
         new_messages: &mut Value,
     ) -> Result<(), Error> {
-        if !draft["customType"].is_string() {
-            return Ok(());
-        }
         let mut message = Self::custom_message(draft);
+        // Pi sends such a message too; it only has no renderer of its own.
+        if !message["customType"].is_string() {
+            message["customType"] = "extension".into();
+        }
         self.start_message(&message, sink)?;
         self.end_message(&mut message, sink)?;
         self.store_custom_message(&message)?;
@@ -8683,7 +8731,13 @@ impl Agent {
         Ok(context)
     }
     fn emit_lifecycle(&self, mut event: Value, sink: &Events) -> Result<(), Error> {
-        self.notify_lifecycle(&event, sink)?;
+        // An update is only progress: none is delivered after cancellation, and a
+        // failed delivery never replaces the tool's own result.
+        if event["type"] != "tool_execution_update" {
+            self.notify_lifecycle(&event, sink)?;
+        } else if !sink.cancel.aborted() {
+            let _ = self.notify_lifecycle(&event, sink);
+        }
         if sink.fullscreen()
             && !event.has_key("parentToolCallId")
             && matches!(
@@ -8742,6 +8796,19 @@ impl Agent {
         }
         *index += 1;
         sink.emit(object! {"type":"turn_start"})
+    }
+    /// See `Extensions::flush_entries`.
+    pub(crate) fn flush_extension_entries(&mut self, sink: &Events) -> Result<(), Error> {
+        if !self.extensions.listens("session_shutdown") {
+            return Ok(());
+        }
+        let context = self.extension_context(sink)?;
+        let commands = self.extension_commands().clone();
+        commands.flush_entries(
+            context,
+            |update| sink.emit(update),
+            &mut |selection| self.handle_extension_action(selection, sink),
+        )
     }
     fn lifecycle_with_session_actions(
         &mut self,
@@ -9034,7 +9101,8 @@ impl Agent {
             }
             eprintln!(
                 "Extension error ({}): {}",
-                error["extensionPath"], error["error"]
+                error["extensionPath"],
+                crate::interactive::strip_ansi_and_controls(&error["error"].to_string(), true)
             );
             Ok(())
         })

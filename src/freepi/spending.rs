@@ -1247,6 +1247,7 @@ mod tests {
             vision: false,
             usage_x: None,
             healthy: None,
+            prompt_cache: None,
         }
     }
 

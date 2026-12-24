@@ -239,6 +239,7 @@ Pi in the fixture:
 | `registerCommand` validation | Empty/non-string name and missing handler have specific messages | Same checks and messages |
 | `registerShortcut` | Does not validate handler at registration | Validation removed |
 | Action methods during extension load | `appendEntry`, `setSessionName`, `setLabel`, `sendMessage`, `setThinkingLevel` throw `Extension runtime not initialized…` | `requireRuntime()` guard added; same message |
+| `appendEntry` after the handler returned | Works at any time, e.g. from a timer or an unawaited fetch; written to the session file at once | No longer throws `Extension context is no longer active` from a callback of a handler that can write entries (commands, shortcuts, input, tools, and events such as `session_start`, `before_agent_start`, `turn_start`, `message_end`, `agent_end`); callbacks of notification-only events such as `message_start` and tool-execution updates still throw `Session entries are unavailable in this extension callback`. The entry is in the extension's session view at once; the host sends the write, in call order, through the newest running request that can write entries, or else at the start of the next one (Rust parents it to the leaf at that moment). `session_shutdown` is always sent to the host and `/reload-app` sends `flush_entries`, so waiting entries are written to the outgoing session. Each late write carries the session id the extension saw; Rust refuses it in another session, and the refusal is reported as an extension error and removed from the extension's view. An entry left waiting while nothing runs is written to the branch current at that moment. `appendEntry` is also accepted after an abort. `setSessionName` and `setLabel` share the path. A process killed without `session_shutdown` loses waiting entries; a captured `pi` after session replacement or reload still throws the stale-context error |
 | `input` payload shape | `streamingBehavior` key exists with value `undefined` | Host adds the key when absent |
 | `tool_result` payload shape | `usage` key exists with value `undefined` | Host adds the key when absent |
 | `before_agent_start.systemPromptOptions` | `customPrompt`/`forceSystemPrompt` present as `undefined`; `appendSystemPrompt`, `contextFiles`, `skills` present with empty defaults | Host normalizes the key shape before dispatch |
@@ -255,10 +256,6 @@ package's standalone `SessionManager` export is implemented and differentially
 exercised by `tests/reference/session-manager-sdk.py`; the 15-method
 `ctx.sessionManager` snapshot is intentionally unchanged. A few corners remain:
 
-- `navigateTree(..., {summarize: true})` without an extension-provided summary
-  needs the provider-backed branch summarizer. The port returns the explicit
-  `Branch summarization is unavailable for this extension navigation` error;
-  extension summaries via `session_before_tree` work.
 - `newSession({setup})` runs the callback on the new command context, but the
   host's `sessionManager` exposes the 15 read/label methods compared by the
   surface fixture rather than Pi's full mutation surface, and the port does not
@@ -273,6 +270,37 @@ exercised by `tests/reference/session-manager-sdk.py`; the 15-method
   then reports the small-session error). Command contexts and
   `session_start`, `session_before_switch`, and `session_before_fork` handlers
   support hook compaction.
+
+## SDK module exports
+
+Beyond `pi.*`, the `@earendil-works/pi-coding-agent` replacement module (and
+the `@mariozechner` alias, which re-exports it) also exports these helpers and
+components that Pi 1.0.0 publishes through `dist/index.js`:
+
+- `parseSkillBlock(text)` parses a `<skill name="…" location="…">…</skill>`
+  block (the `/skill:` expansion format) into `{name, location, content,
+  userMessage}` and returns `null` for non-matching text.
+- `copyToClipboard(text)` copies through `pbcopy` on macOS;
+  `termux-clipboard-set`, `wl-copy`, `xclip` or `xsel` on Linux, then
+  `powershell.exe` under WSL; and PowerShell `Set-Clipboard`, then `clip.exe`,
+  on Windows — text on stdin, 5 s per command, and the first command that
+  takes all the text and exits 0 wins. It throws Pi's `Clipboard unavailable…`
+  errors when nothing works. The Windows tools are run by absolute path under
+  `%SystemRoot%\System32`, so a `clip.exe` in the project directory is never
+  run. Extensions cannot emit OSC 52 themselves: the host's stdout is the
+  newline-delimited JSON protocol pipe, so SSH/Mosh clipboard is unavailable
+  to extension code.
+- `UserMessageComponent(text, markdownTheme?, outputPad?)` renders a prompt as
+  a user message: Markdown on the `userMessageBg` background in
+  `userMessageText`, with one blank row above and below, and no rows for
+  blank text. Pi's fourth argument, `markdownTransformers`, is ignored.
+- `SkillInvocationMessageComponent(skillBlock, markdownTheme?)` renders a
+  parsed skill block on the `customMessageBg` background, collapsed to
+  `[skill] name (key to expand)` until `setExpanded(true)`.
+
+Both components are built on typo's `Box` and `Markdown`. Unlike Pi's, they
+have no click-to-expand (typo's `pi-tui` module has no `MouseRegion`) and emit
+no OSC 133 zone marks.
 
 ## Remaining work
 

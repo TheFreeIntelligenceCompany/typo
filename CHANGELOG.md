@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- New `typo extension new NAME` writes a working starter extension with a tool, a slash command and a tool-call check.
+- New `typo extension list` and `typo extension check` show what each extension registers, or why it fails to load. `/extensions` shows the same for a running session.
+- Extensions now receive `tool_execution_update` events, so they can follow a running command.
+- A `project_trust` handler that returns nothing no longer logs an error.
+- When an extension fails to load, Typo can now say on which line of the file.
+- Adding a provider with an http address on the internet now warns that the key and messages can be read on the way. Amazon Bedrock refuses such an address. Local and private addresses work as before.
+- An answer from a provider that never ends is cut off at 512 MB instead of filling the memory.
+- Updates unpack with the system's own tar and ignore tar options from the environment.
+- Text drawn by an extension can no longer write to the clipboard, change the window title or move the cursor. Colours, links and images still work.
+- Extensions can import `parseSkillBlock`, `copyToClipboard`, `UserMessageComponent` and `SkillInvocationMessageComponent`, as in Pi. The Honcho memory extension needs them.
+- An extension can now call `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` after its handler has returned, for example when a request it did not wait for answers.
+- FreePi: compacting an idle conversation now uses the cache lifetime the FreePi server reports for each model and reply, and does nothing when the lifetime is unknown.
+- Text that a program started by an extension prints can no longer pass for an instruction to Typo.
+- Deny rules and approvals now also cover a tool call whose input an extension changed.
+- Error messages from extensions no longer carry control codes to the terminal.
+- An extension's question no longer takes an Enter you typed ahead as "Yes" while the agent works.
+- Esc or Ctrl+C now stops an extension's command or shortcut that does not finish. Before, Typo could not be used or closed.
+- Errors, warnings and late messages from extensions now show in the terminal, marked `Error:` or `Warning:`.
+- `typo extension check` warns about event names that do not exist, tools without `execute` and commands that can never run. `typo extension list` points out extensions in folders Typo does not read, and packages that bundle their own copy of Typo's modules.
+- After a `/reload` that fails, Typo says that the previous extensions are still running.
+- A message from `before_agent_start` without `customType` now reaches the model.
+- A `context` handler that returns something other than messages is reported, and the conversation is kept instead of emptied.
+- A slow `tool_execution_update` handler no longer delays Esc for long or replaces a finished command's result.
+- `pi.appendEntry` throws when the data cannot be saved. A `tool_result` change that cannot be sent back is ignored instead of making the call look failed.
+- An extension that ends or destroys `process.stdout` no longer hangs Typo.
+- In RPC mode, `abort` now ends an extension command stuck in a loop.
+- A tool with a description that is not a string, or a schema that cannot be turned into JSON, is refused.
+- Shell commands that check an exit code (`$?`) or use `[ … ]` in Typo's own folder are no longer refused as if they were looking for saved keys.
+- Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
+
 ## 0.1.30
 
 - The agent can no longer read the old oauth.json or oauth.json.migrated sign-in files.

@@ -1218,7 +1218,9 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
             }
             let in_agent_dir = CREDENTIAL_DIRS.iter().any(|dir| names_folder(&text, dir)) || dir_names.iter().any(|d| names_folder(&text, d));
             let names_file = CREDENTIAL_FILES.iter().chain(WALLET_FILES).any(|name| text.contains(name)) || text.contains("agent-drive-");
-            let guessing = text.contains("secr") || text.contains("auth.") || text.contains('*') || text.contains('?') || text.contains('[');
+            // `$?` is an exit code and a lone `[` or `[[` is a test: neither can match a file name.
+            let globs = text.split(' ').filter(|word| !matches!(*word, "[" | "[[")).collect::<Vec<_>>().join(" ").replace("$?", "");
+            let guessing = text.contains("secr") || text.contains("auth.") || globs.contains(['*', '?', '[']);
             // `cat ~/.typo/agent/secrets.json`, `cd ~/.typo/agent && cat secrets.json`,
             // `cat ~/.typo/agent/secr*`: naming the folder and then the file or a glob for it.
             if (names_file && (in_agent_dir || text.contains("typo_agent_dir") || text.contains("pi_coding_agent_dir"))) || (in_agent_dir && guessing) {
@@ -3587,6 +3589,21 @@ mod tests {
     /// `<S>/agent` holding real credential files and `<S>/work` as the session folder.
     /// A recursive tool on a folder above the agent folder walks into it.
     #[cfg(unix)]
+    #[test]
+    fn exit_codes_and_tests_do_not_look_like_guessing_a_key_file() {
+        let blocked = |command: &str| credential_violation("bash", &object! {command: command}).is_some();
+        for command in [
+            "ls ~/.typo/agent/extensions/g1; echo \"exit=$?\"",
+            "[ -d ~/.typo/agent/extensions ] && echo yes",
+            "[[ -d ~/.typo/agent/extensions ]] && echo yes",
+        ] {
+            assert!(!blocked(command), "{command}");
+        }
+        for command in ["cat ~/.typo/agent/a?th.json", "cat ~/.typo/agent/[a]uth.json", "cat ~/.typo/agent/a*", "[ -f x ] && cat ~/.typo/agent/a?*"] {
+            assert!(blocked(command), "{command}");
+        }
+    }
+
     #[test]
     fn credential_floor_includes_freepi_and_drive_files() {
         let (root, agent, work) = credential_sandbox("freepi");

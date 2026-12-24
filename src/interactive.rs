@@ -9,7 +9,7 @@ mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
 mod provider_setup;
-pub(crate) use provider_setup::is_local_host;
+pub(crate) use provider_setup::{crosses_internet_in_clear, is_local_host};
 #[cfg(any(unix, windows))]
 pub(crate) mod sign_in;
 #[cfg(any(unix, windows))]
@@ -245,6 +245,27 @@ fn cancellable<T>(cancel: &crate::provider::Cancellation, work: impl FnOnce() ->
 #[cfg(not(any(unix, windows)))]
 fn cancellable<T>(_: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
     work()
+}
+
+/// Run an extension's command or shortcut. Esc stops it, and the working line appears once it
+/// takes long enough to look like a freeze.
+#[cfg(any(unix, windows))]
+fn run_extension<T>(label: &str, cancel: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError::Timeout;
+            if finished.recv_timeout(std::time::Duration::from_millis(700)) == Err(Timeout) {
+                let before = crate::working_indicator::swap_message(label);
+                let _ = crate::working_indicator::active(true);
+                let _ = finished.recv();
+                let _ = crate::working_indicator::active(false);
+                crate::working_indicator::swap_message(&before);
+            }
+        });
+        let _done = done;
+        cancellable(cancel, work)
+    })
 }
 
 /// Read the keyboard until `done`. Other keys are handed back to the editor.
@@ -2330,6 +2351,9 @@ fn command(
             let msg = workflow_command(agent, arg, &sink.cancel);
             emit_notice(fullscreen, printable(&msg));
         }
+        "/extensions" if arg.trim().is_empty() => {
+            emit_notice(fullscreen, crate::extension_command::session_list(agent)?);
+        }
         "/hooks" if arg.trim().is_empty() => {
             let hooks = &agent.prompt_resources.hooks;
             let lines = hooks.describe();
@@ -2815,7 +2839,16 @@ fn command(
                 });
                 return Ok(true);
             }
-            agent.reload(args, sink)?;
+            agent.reload(args, sink).map_err(|error| -> Error {
+                let error = error.to_string();
+                if error.contains("Failed to load extension") {
+                    let error = error.replace("\": Failed to load extension: ", "\": ");
+                    let error = error.split("\nHint:").next().unwrap_or_default();
+                    format!("{error}\nNothing was reloaded: the extensions from before are still running. Fix the file and run /reload again.").into()
+                } else {
+                    error.into()
+                }
+            })?;
             // Fullscreen prints the notice (including any models.json error) into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
@@ -4207,6 +4240,7 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
             | "peers"
             | "fast"
             | "hooks"
+            | "extensions"
             | "clear"
             | "changelog"
             | "hotkeys"
@@ -4386,6 +4420,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/mcp", "Add, remove and check MCP servers");
     row(&mut out, "/reload", "Reload settings, skills and context files");
     row(&mut out, "/hooks", "List configured hooks");
+    row(&mut out, "/extensions", "List loaded extensions");
     row(&mut out, "/hotkeys", "Show keyboard shortcuts");
     row(&mut out, "/changelog", "Show release notes");
     row(&mut out, "/bug", "Report a bug");
@@ -5457,8 +5492,17 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::Shortcut(index) => {
-                                if let Err(error) = agent.extension_shortcut(index, &sink) {
-                                    eprintln!("{}", printable(&error.to_string()));
+                                // The last prompt may have been stopped, and its signal with it.
+                                let cancel = crate::provider::Cancellation::default();
+                                let ran = run_extension("Running a shortcut · Esc to stop", &cancel, || {
+                                    agent.extension_shortcut(index, &cancel, &sink)
+                                });
+                                if let Err(error) = ran {
+                                    editor.show_status(&if cancel.aborted() {
+                                        "Stopped the shortcut".to_owned()
+                                    } else {
+                                        printable(&error.to_string())
+                                    });
                                 }
                             }
                             crate::terminal::EditorEvent::SessionCommand(_)
@@ -5991,6 +6035,8 @@ pub fn run(
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
                             };
+                            // The new process reads the session file: write waiting entries first.
+                            agent.flush_extension_entries(&sink)?;
                             let handoff_path = handoff.write_secure()?;
                             let reexec_args = crate::hot_reload::build_reexec_args(
                                 &args.raw_args,
@@ -6133,6 +6179,7 @@ pub fn run(
                                 | "hotkeys"
                                 | "reload"
                                 | "hooks"
+                                | "extensions"
                                 | "reload-app"
                                 | "hot-reload"
                                 | "reexec"
@@ -6249,7 +6296,21 @@ pub fn run(
         #[cfg(any(unix, windows))]
         IN_COMMAND.set(true);
         #[cfg(any(unix, windows))]
-        let handled = agent.handle_prompt_command(&line, &mut sink);
+        let command = agent.extension_commands().resolve(&line).map(|(name, _)| format!("Running /{} · Esc to stop", printable(name)));
+        #[cfg(any(unix, windows))]
+        let handled = match command {
+            Some(label) => {
+                let cancel = sink.cancel.clone();
+                let handled = run_extension(&label, &cancel, || agent.handle_prompt_command(&line, &mut sink));
+                if cancel.aborted() && handled.is_err() {
+                    emit_notice(fullscreen, label.replacen("Running", "Stopped", 1).replace(" · Esc to stop", ""));
+                    Ok(true)
+                } else {
+                    handled
+                }
+            }
+            None => agent.handle_prompt_command(&line, &mut sink),
+        };
         #[cfg(any(unix, windows))]
         IN_COMMAND.set(false);
         #[cfg(any(unix, windows))]
@@ -6541,6 +6602,8 @@ pub fn run(
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
                     };
+                    // The new process reads the session file: write waiting entries first.
+                    agent.flush_extension_entries(&sink)?;
                     let handoff_path = handoff.write_secure()?;
                     let reexec_args = crate::hot_reload::build_reexec_args(
                         &args.raw_args,

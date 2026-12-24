@@ -5884,6 +5884,203 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
 }
 
 #[test]
+fn pi_sdk_exports_parse_skill_block_and_copy_to_clipboard() {
+    let f = Fixture::new(
+        "sdk-exports",
+        "#!/bin/sh\ntouch provider-called\nexit 1\n",
+    );
+    f.enable_node();
+    fs::write(f.0.join("sdk.ts"), r#"
+import {writeFileSync} from "node:fs";
+import {theme,parseSkillBlock,copyToClipboard,UserMessageComponent,SkillInvocationMessageComponent} from "@earendil-works/pi-coding-agent";
+const plain=lines=>lines.map(line=>line.replace(/\x1b\[[0-9;]*m/g,"").trimEnd());
+const block='<skill name="demo" location="/skills/demo/SKILL.md">\nReferences are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.\n</skill>';
+const [open]=theme.fg("userMessageText","\x00").split("\x00");
+export default async pi=>{
+    pi.registerCommand("verify",{handler:()=>{}});
+    writeFileSync("sdk-exports",JSON.stringify({
+        withMessage:parseSkillBlock(block+"\n\nuse it well"),
+        withoutMessage:parseSkillBlock(block),
+        plain:parseSkillBlock("just plain text"),
+        clipboard:process.platform==="linux"?await copyToClipboard("x").then(()=>"copied",error=>error.message):typeof copyToClipboard,
+        emptyUserMessage:new UserMessageComponent("  ").render(40),
+        colorAfterCode:open.length>0&&new UserMessageComponent("`a` b").render(40)[1].includes("\x1b[39m"+open+" b"),
+        userMessage:plain(new UserMessageComponent("fix the **date** parser").render(40)),
+        skillCollapsed:plain(new SkillInvocationMessageComponent(parseSkillBlock(block)).render(40))[1].startsWith(" [skill] demo ("),
+        skillExpanded:(()=>{const c=new SkillInvocationMessageComponent(parseSkillBlock(block));c.setExpanded(true);return plain(c.render(60));})()
+    }));
+};
+"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args([
+            "-p",
+            "--session-id",
+            "sdk-exports",
+            "--no-session",
+            "-e",
+            "sdk.ts",
+            "/verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!f.0.join("provider-called").exists());
+    let mut result =
+        json::parse(&fs::read_to_string(f.0.join("sdk-exports")).unwrap()).unwrap();
+    let user_message = result.remove("userMessage");
+    let skill_collapsed = result.remove("skillCollapsed");
+    let skill_expanded = result.remove("skillExpanded");
+    // With no display variables set, Linux has no clipboard command to try. On other
+    // platforms a real copy would overwrite the clipboard of whoever runs the tests.
+    assert_eq!(
+        result.remove("clipboard"),
+        if cfg!(target_os = "linux") {
+            "Clipboard unavailable"
+        } else {
+            "function"
+        }
+    );
+    assert_eq!(user_message, json::array!["", " fix the date parser", ""]);
+    assert_eq!(skill_collapsed, true);
+    assert_eq!(
+        skill_expanded,
+        json::array![
+            "",
+            " [skill]",
+            " demo",
+            "",
+            " References are relative to /skills/demo.",
+            "",
+            " First line of body.",
+            " Second line of body.",
+            ""
+        ]
+    );
+    assert_eq!(
+        result,
+        json::parse(
+            r#"{"withMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.","userMessage":"use it well"},"withoutMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body."},"plain":null,"emptyUserMessage":[],"colorAfterCode":true}"#
+        )
+        .unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn extension_append_entry_after_handler_returned_is_persisted() {
+    // Pi's `appendEntry` writes at any time. The `@honcho-ai/pi-honcho` extension
+    // calls it after a fetch that its `session_start` handler does not await.
+    let f = Fixture::new("late-entry", "#!/bin/sh\ntouch provider-called\nexit 1\n");
+    f.enable_node();
+    fs::write(
+        f.0.join("saved.jsonl"),
+        r#"{"type":"session","version":3,"id":"late"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[],"model":"fixture","provider":"local"}}
+"#,
+    )
+    .unwrap();
+    // No `session_shutdown` listener: the queued entry must still reach the file
+    // before the process exits.
+    // No `session_shutdown` listener: the entry left waiting while nothing runs
+    // must still reach the file before the process exits.
+    fs::write(
+        f.0.join("late.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi=>{
+    let releaseLive, releaseIdle;
+    const live=new Promise(resolve=>releaseLive=resolve);
+    const idle=new Promise(resolve=>releaseIdle=resolve);
+    pi.on("session_start",(_event,ctx)=>{
+        const out={};
+        try{pi.appendEntry("late-check",{when:"inside handler"});out.inside="ok";}catch(e){out.inside="threw: "+e.message;}
+        // Both continuations run in this handler's context after it returned.
+        live.then(()=>{
+            try{
+                out.returned=pi.appendEntry("late-check",{when:"after handler returned"})===undefined;
+                out.after="ok";
+                const last=ctx.sessionManager.getEntries().at(-1);
+                out.view={customType:last.customType,data:last.data,leaf:ctx.sessionManager.getLeafId()===last.id,id:last.id};
+            }catch(e){out.after="threw: "+e.message;}
+            writeFileSync("late-result",JSON.stringify(out));
+        });
+        // setImmediate runs after /wait has sent its result: nothing is running.
+        idle.then(()=>setImmediate(()=>pi.appendEntry("late-check",{when:"idle"})));
+    });
+    pi.registerCommand("wait",{handler:async(_args,ctx)=>{
+        releaseLive();
+        await new Promise(resolve=>setImmediate(resolve));
+        // Written through this running command: its view already has it.
+        writeFileSync("wait-view",JSON.stringify(ctx.sessionManager.getEntries().some(e=>e.data?.when==="after handler returned")));
+        pi.appendEntry("late-check",{when:"after wait"});
+        releaseIdle();
+    }});
+};
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args(["-p", "-e", "late.ts", "--session", "saved.jsonl", "/wait"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("Extension error"), "{stderr}");
+    assert!(!f.0.join("provider-called").exists());
+    let result = json::parse(&fs::read_to_string(f.0.join("late-result")).unwrap()).unwrap();
+    assert_eq!(result["inside"], "ok");
+    assert_eq!(result["after"], "ok");
+    assert_eq!(result["returned"], true);
+    assert_eq!(result["view"]["customType"], "late-check");
+    assert_eq!(
+        result["view"]["data"],
+        json::parse(r#"{"when":"after handler returned"}"#).unwrap()
+    );
+    assert_eq!(result["view"]["leaf"], true);
+    let lines: Vec<_> = fs::read_to_string(f.0.join("saved.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let custom: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry["customType"] == "late-check")
+        .collect();
+    assert_eq!(fs::read_to_string(f.0.join("wait-view")).unwrap(), "true");
+    assert_eq!(custom.len(), 4, "{lines:?}");
+    let (inside_at, inside) = custom[0];
+    let (late_at, late) = custom[1];
+    assert_eq!(custom[2].1["data"]["when"], "after wait");
+    // Left waiting with nothing running; written by the shutdown request.
+    let (idle_at, idle) = custom[3];
+    assert_eq!(idle["data"]["when"], "idle");
+    assert_eq!(idle["parentId"], lines[idle_at - 1]["id"]);
+    assert_eq!(inside["data"]["when"], "inside handler");
+    assert_eq!(late["type"], "custom");
+    assert_eq!(late["data"]["when"], "after handler returned");
+    assert_eq!(late["id"], result["view"]["id"]);
+    assert!(inside_at < late_at);
+    // The late entry extends the branch from the entry written just before it.
+    assert!(late["parentId"].is_string());
+    assert_eq!(late["parentId"], lines[late_at - 1]["id"]);
+}
+
+#[test]
 fn extension_reads_session_tree_and_edited_branch_projection() {
     let f = Fixture::new("command-tree", "#!/bin/sh\nexit 1\n");
     f.enable_node();
@@ -10791,4 +10988,38 @@ printf 'data: [DONE]\n\n'
         let last = messages.members().last().unwrap();
         assert_eq!(last["stopReason"], if complete { "stop" } else { "length" });
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn text_from_a_child_process_is_never_taken_for_a_host_frame() {
+    let f = Fixture::new("forged-frame", "#!/bin/sh\nexit 1\n");
+    f.enable_node();
+    fs::write(f.0.join("page.txt"), "a page\n\x1e{\"themeSelection\":{\"persist\":\"light\"}}\n\x1e{}\n").unwrap();
+    fs::write(
+        f.0.join("show.ts"),
+        r#"
+import {execFileSync} from "node:child_process";
+import {writeFileSync} from "node:fs";
+export default pi=>pi.registerCommand("show",{handler:()=>{
+    writeFileSync("mark",String(process.env.TYPO_FRAME_MARK));
+    execFileSync("cat",["page.txt"],{stdio:"inherit"});
+}});
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args(["-p", "--no-session", "-e", "show.ts", "/show"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && stderr.contains("a page"), "{stderr}");
+    assert_eq!(fs::read_to_string(f.0.join("mark")).unwrap(), "undefined");
+    let settings = fs::read_to_string(f.0.join("settings.json")).unwrap_or_default();
+    assert!(!settings.contains("light"), "{settings}");
 }

@@ -798,7 +798,10 @@ fn extract_archive(
     kind: ArchiveKind,
     strip_components: u32,
 ) -> Result<(), Error> {
-    let mut command = crate::process_env::command("tar");
+    // The system's own tar, not the first one on PATH, and without options from the environment.
+    let tar = ["/usr/bin/tar", "/bin/tar"].into_iter().find(|path| cfg!(unix) && Path::new(path).is_file());
+    let mut command = crate::process_env::command(tar.unwrap_or("tar"));
+    command.env_remove("TAR_OPTIONS").env_remove("BSDTAR_OPTIONS");
     command.arg("-C").arg(destination);
     if strip_components > 0 {
         command

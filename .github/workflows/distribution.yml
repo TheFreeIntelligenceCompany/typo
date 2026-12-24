@@ -237,10 +237,13 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
+            # Only this version's section: the whole file outgrows GitHub's limit for notes.
+            awk -v head="## $VERSION" '/^## /{on=($0==head); next} on' CHANGELOG.md > notes.md
+            test -s notes.md
             gh release create "$TAG" dist/* \
               --target "$GITHUB_SHA" \
               --title "Typo (FreePi) ${TAG}" \
-              --notes-file CHANGELOG.md
+              --notes-file notes.md
           fi
       - name: Update Homebrew tap (optional when HOMEBREW_TAP_TOKEN is set)
         if: startsWith(github.ref, 'refs/tags/freepi-v') || inputs.publish_release == true

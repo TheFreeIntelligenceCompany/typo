@@ -481,7 +481,7 @@ pub fn harness_tool_definitions() -> Vec<Value> {
             type: "function",
             function: {
                 name: "save_capability",
-                description: "Save a reusable self-improvement for Typo as a `skill` (SKILL.md), `plugin` (TypeScript/JavaScript extension with custom tools/commands/hooks), `agent` (Claude-style agent/mode persona with frontmatter + instructions), or `prompt` (slash template). Validates naming and frontmatter and writes atomically to `.pi/` (project) or `~/.typo/agent/` (user). Call `reload_harness` afterwards to activate immediately.",
+                description: "Save a reusable self-improvement for Typo as a `skill` (SKILL.md), `plugin` (TypeScript/JavaScript extension with custom tools/commands/hooks), `agent` (Claude-style agent/mode persona with frontmatter + instructions), or `prompt` (slash template). Validates naming and frontmatter and writes atomically to `.pi/` (project) or `~/.typo/agent/` (user). Before writing a `plugin`, read `typo guide extensions`; after saving it, run `typo extension check NAME`. Call `reload_harness` afterwards to activate immediately.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -553,7 +553,7 @@ pub fn harness_tool_definitions() -> Vec<Value> {
 pub fn validate_slug(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
-        return Err("Capability `name` must be 1..=64 characters".to_owned());
+        return Err("Capability `name` must be 1 to 64 characters".to_owned());
     }
     if trimmed.starts_with('.') || trimmed.starts_with('-') || trimmed.contains("..") {
         return Err(format!("Invalid capability name `{trimmed}`"));
@@ -660,8 +660,7 @@ pub fn write_capability(
             (
                 path,
                 raw_content.to_owned(),
-                "Call `reload_harness(mode: \"resources\")` to load this plugin and register its tools/commands."
-                    .to_owned(),
+                format!("Run `typo extension check {name}` (if it says the folder is not trusted, ask the user whether to trust it), then call `reload_harness(mode: \"resources\")` to load this plugin."),
             )
         }
         "agent" => {

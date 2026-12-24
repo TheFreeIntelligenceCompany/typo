@@ -523,6 +523,18 @@ pub(crate) fn is_local_host(host: &str) -> bool {
     }
 }
 
+/// Whether requests would cross the internet readable: plain http to an address that is
+/// not on this computer, the local network or a private one such as Tailscale.
+pub(crate) fn crosses_internet_in_clear(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    let shared = host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64);
+    url.scheme() == "http"
+        && !shared
+        && !is_local_host(host)
+        && host.contains(['.', ':'])
+        && ![".lan", ".home", ".home.arpa", ".ts.net"].iter().any(|end| host.ends_with(end))
+}
+
 fn slug(value: &str) -> String {
     let mut result = String::new();
     let mut dash = false;
@@ -824,6 +836,13 @@ mod tests {
         assert_eq!(super::alternatives(&parse("https://api.example.com/v1").unwrap()).len(), 1);
         assert!(super::alternatives(&builtin("openai").unwrap()).is_empty());
         assert!(super::is_local(&parse("localhost:8080").unwrap()) && !super::is_local(&bare));
+        for (url, clear) in [
+            ("http://203.0.113.7:8000/v1", true), ("http://api.example.com/v1", true), ("http://[2001:db8::1]/v1", true),
+            ("https://api.example.com/v1", false), ("http://localhost:1234", false), ("http://192.168.1.5:11434", false),
+            ("http://100.64.0.1:8000", false), ("http://gpu-box:8000", false), ("http://nas.lan", false), ("http://[::1]:80", false),
+        ] {
+            assert_eq!(super::crosses_internet_in_clear(&url::Url::parse(url).unwrap()), clear, "{url}");
+        }
     }
 
     #[test]

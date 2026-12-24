@@ -187,7 +187,6 @@ pub(crate) fn missing_extension_paths(resources: &Resources) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(test)]
 pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
     discover_reporting(resources, args, &mut Vec::new())
 }
@@ -207,7 +206,11 @@ fn discover_reporting(resources: &Resources, args: &Args, errors: &mut Vec<Strin
             }
             if candidates.is_empty()
                 && root.source != "cli"
-                && let Ok(dir) = root.path.read_dir()
+                && let Ok(dir) = root.path.read_dir().inspect_err(|error| {
+                    // Once: the folders are read several times, later with the screen open.
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| eprintln!("Warning: extensions in {} were not loaded: {error}", root.path.display()));
+                })
             {
                 let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
                 entries.sort();
@@ -950,6 +953,9 @@ impl Host {
     fn new(cwd: &Path) -> Result<Self, Error> {
         let host = include_str!("extensions/host.cjs");
         let tool_html = include_str!("extensions/tool-html.cjs");
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|error| error.to_string())?;
+        let secret: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         // Read the embedded modules before handing stdin to the request loop.
         // The source itself can exceed the platform's command line limits.
         let mut child = crate::process_env::command("node")
@@ -971,12 +977,13 @@ for (let offset = 0; offset < source.length;) {
 eval(source.toString('utf8'));"#,
                 &(tool_html.len() + host.len()).to_string(),
             ])
+            .env("TYPO_FRAME_MARK", &secret)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js, or start without extensions using \"typo -ne\".".into(),
+                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js 24 or newer, or start without extensions using \"typo -ne\".".into(),
                 _ => Error::from(error),
             })?;
         let mut input = BufWriter::new(child.stdin.take().unwrap());
@@ -1024,19 +1031,20 @@ eval(source.toString('utf8'));"#,
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
             let mut output = BufReader::new(stdout);
             let mut bytes = Vec::new();
+            let mark = format!("\x1e{secret}").into_bytes();
             loop {
                 bytes.clear();
                 if !matches!(output.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
                     break;
                 }
                 // Anything before the frame marker is stray output.
-                let marker = bytes.iter().rposition(|&byte| byte == 0x1e);
+                let marker = bytes.windows(mark.len()).rposition(|part| part == mark);
                 let noise = &bytes[..marker.unwrap_or(bytes.len())];
                 if !noise.is_empty() {
                     let _ = std::io::stderr().write_all(noise);
                 }
                 let Some(marker) = marker else { continue };
-                let Ok(line) = std::str::from_utf8(&bytes[marker + 1..]) else {
+                let Ok(line) = std::str::from_utf8(&bytes[marker + mark.len()..]) else {
                     continue;
                 };
                 let Ok(mut frame) = json::parse(line.trim_end()) else {
@@ -1088,6 +1096,13 @@ eval(source.toString('utf8'));"#,
                     {
                         eprintln!("Could not save theme: {error}");
                     }
+                    continue;
+                }
+                if let Some(text) = frame["lateNotice"].as_str() {
+                    #[cfg(any(unix, windows))]
+                    crate::editor::pin_notice(&crate::interactive::strip_ansi_and_controls(text, true));
+                    // A new widget revision makes the editor draw again.
+                    widget_updates.lock().unwrap().0 += 1;
                     continue;
                 }
                 if frame["widgetLayout"].is_object() {
@@ -1971,6 +1986,7 @@ eval(source.toString('utf8'));"#,
                     && since.elapsed() > LOAD_LIMIT
                 {
                     let _ = self.child.lock().unwrap().kill();
+                    let path = crate::interactive::strip_ansi_and_controls(&path, false);
                     return Err(format!("Error: Failed to load extension \"{path}\": it did not finish loading in {} seconds.\nHint: Start without extensions using \"typo -ne\".", LOAD_LIMIT.as_secs()).into());
                 }
                 let poll_ms = 50;
@@ -2083,7 +2099,10 @@ eval(source.toString('utf8'));"#,
                             );
                             if let Some(selection) = selection {
                                 let message_error_event = selection.message_error_event();
-                                let result = if cancel.aborted() {
+                                // Pi's appendEntry is a plain session write, also after an abort.
+                                let appends =
+                                    matches!(selection, SessionAction::AppendEntry(_));
+                                let result = if cancel.aborted() && !appends {
                                     Err("Extension operation aborted".into())
                                 } else if let Some(select) = &mut select_session {
                                     select(selection)
@@ -2179,7 +2198,7 @@ eval(source.toString('utf8'));"#,
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => {
                         return Err(match self.loading.lock().unwrap().as_ref() {
-                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{path}\".\nHint: Start without extensions using \"typo -ne\".").into(),
+                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{}\".\nHint: Start without extensions using \"typo -ne\".", crate::interactive::strip_ansi_and_controls(path, false)).into(),
                             None => EXITED.into(),
                         });
                     }
@@ -2290,6 +2309,21 @@ impl Commands {
         };
         report["warnings"] = self.warnings.clone().into();
         Ok(report)
+    }
+
+    /// The files this session loaded, with their sources, and what each registered.
+    pub(crate) fn loaded_extensions(&self) -> Result<(Vec<Value>, Value), Error> {
+        let Some(host) = &self.host else {
+            return Ok((Vec::new(), object! {extensions:[],errors:[]}));
+        };
+        let ask = |registrations: bool| {
+            host.request(
+                object! {op:"report_extensions", registrations:registrations},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )
+        };
+        Ok((ask(false)?["extensions"].members().cloned().collect(), ask(true)?))
     }
 
     #[cfg(any(unix, windows))]
@@ -2468,6 +2502,16 @@ impl Commands {
             .any(|c| c["name"] == name)
             .then_some((name, args))
     }
+    /// Ends a host whose event loop is blocked: a command stuck there never
+    /// reads the abort. A host that answers keeps running its commands.
+    pub(crate) fn end_if_blocked(&self) {
+        let Some(host) = self.host.clone() else { return };
+        std::thread::spawn(move || {
+            if !host.responds() {
+                let _ = host.child.lock().unwrap().kill();
+            }
+        });
+    }
     pub fn invoke(
         &self,
         name: &str,
@@ -2494,6 +2538,7 @@ impl Commands {
         &self,
         index: usize,
         context: Value,
+        cancel: &Cancellation,
         sink: &crate::events::Events,
         select_session: &mut HandleSessionAction<'_>,
     ) -> Result<(), Error> {
@@ -2507,7 +2552,7 @@ impl Commands {
             .ok_or("Missing extension host")?
             .request_with_session_actions(
                 object! {op:"shortcut", key:key, context:context},
-                &sink.cancel,
+                cancel,
                 |event| sink.emit(event),
                 Some(select_session),
                 None,
@@ -2547,6 +2592,27 @@ impl Commands {
         )
     }
 
+    /// Writes `appendEntry` calls made after a handler returned that still wait in
+    /// the host. Paths that end the process without `session_shutdown` (an
+    /// in-place restart) call this first. Not cancellable.
+    pub(crate) fn flush_entries(
+        &self,
+        context: Value,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<(), Error> {
+        let Some(host) = self.host.as_ref() else {
+            return Ok(());
+        };
+        host.request_with_session_actions(
+            object! {op:"flush_entries",context:context},
+            &Cancellation::default(),
+            update,
+            Some(select_session),
+            None,
+        )?;
+        Ok(())
+    }
     pub(crate) fn lifecycle_with_session_actions(
         &self,
         event: Value,
@@ -2993,6 +3059,22 @@ impl Extensions {
         Ok(trusted)
     }
 
+    /// What a session here would load, for `typo extension`: the host's report of each
+    /// file's registrations and errors, and every load error.
+    pub(crate) fn inspect(resources: &Resources, args: &Args) -> Result<(Value, Vec<String>), Error> {
+        let (host, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        let report = match host {
+            Some(host) => host.request(
+                object! {op:"report_extensions", registrations:true},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?,
+            None => object! {extensions:[],errors:[]},
+        };
+        let errors = all["errors"].members().filter_map(Value::as_str).map(str::to_owned).collect();
+        Ok((report, errors))
+    }
+
     pub fn help(resources: &Resources, args: &Args) -> Result<String, Error> {
         use std::fmt::Write;
         let (_, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
@@ -3317,6 +3399,9 @@ impl Extensions {
                 .host
                 .as_ref()
                 .is_some_and(|host| host.late_events.lock().unwrap().contains(event))
+            // The host writes `appendEntry` calls made after a handler returned that are
+            // still waiting while it handles `session_shutdown`, so it always gets one.
+            || (event == "session_shutdown" && self.host.is_some())
     }
     pub fn emit(
         &self,

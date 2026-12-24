@@ -140,6 +140,14 @@ pub fn catalog_model_to_json(provider: &str, base_url: &str, m: &api::CatalogMod
             supportsDeveloperRole: false,
         },
     };
+    if let Some(ref cache) = m.prompt_cache {
+        for (tier, seconds) in [("short", cache.short), ("long", cache.long)] {
+            if let Some(seconds) = seconds {
+                entry["promptCache"][tier] = seconds.into();
+            }
+        }
+        entry["compat"]["supportsLongCacheRetention"] = cache.supports_long_retention.into();
+    }
     if let Some(ref tier) = m.tier {
         entry["freepiTier"] = tier.as_str().into();
     }
@@ -185,6 +193,7 @@ pub fn fallback_model(base_url: &str, model_id: Option<&str>) -> Value {
         unavailable: false,
         vision: false,
         healthy: None,
+        prompt_cache: None,
     };
     catalog_model_to_json(freepi::PROVIDER_ID, base_url, &m)
 }
@@ -247,6 +256,13 @@ pub fn split_catalog_models(
             main.push(fallback_model(base_url, fallback_id));
         }
     }
+    // A server that publishes cache metadata for any model also reports each reply's cache, and
+    // leaves the report out when it does not know. No model may then fall back to a default.
+    if info.models.iter().any(|m| m.prompt_cache.is_some()) {
+        for entry in main.iter_mut().chain(&mut defense) {
+            entry["freepiCacheReports"] = true.into();
+        }
+    }
     (main, defense)
 }
 
@@ -254,6 +270,11 @@ pub fn split_catalog_models(
 pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
     let base = freepi::base_url();
     let completions_base = freepi::completions_base_url(&base);
+    // What the server can report holds for every FreePi model, also one only models.json lists. The
+    // main section tells: each refresh writes it, while the defense section can be missing or old.
+    let reports = store[freepi::PROVIDER_ID]["models"]
+        .members()
+        .any(|m| m["freepiCacheReports"] == true);
 
     for provider_id in [
         freepi::PROVIDER_ID,
@@ -288,6 +309,13 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
             }
         }
         if cached.is_empty() {
+            // Indexing a missing section to change it would create it.
+            let local = &config["providers"][provider_id]["models"];
+            if reports && local.is_array() {
+                for m in config["providers"][provider_id]["models"].members_mut() {
+                    m["freepiCacheReports"] = true.into();
+                }
+            }
             continue;
         }
         let cfg = &mut config["providers"][provider_id];
@@ -303,6 +331,11 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
             m["baseUrl"] = cfg["baseUrl"].clone();
         }
         cached.extend(cfg["models"].members().cloned());
+        if reports {
+            for m in &mut cached {
+                m["freepiCacheReports"] = true.into();
+            }
+        }
         cfg["models"] = cached.into();
     }
     Ok(())
@@ -465,6 +498,7 @@ mod tests {
                     unavailable: false,
                     vision: false,
                     healthy: None,
+                    prompt_cache: None,
                 },
                 api::CatalogModel {
                     id: "defense/secure".into(),
@@ -481,6 +515,7 @@ mod tests {
                     unavailable: false,
                     vision: false,
                     healthy: None,
+                    prompt_cache: None,
                 },
                 api::CatalogModel {
                     id: "private/enclave".into(),
@@ -497,6 +532,7 @@ mod tests {
                     unavailable: false,
                     vision: false,
                     healthy: None,
+                    prompt_cache: None,
                 },
                 api::CatalogModel {
                     id: "offline/model".into(),
@@ -513,6 +549,7 @@ mod tests {
                     unavailable: true,
                     vision: false,
                     healthy: None,
+                    prompt_cache: None,
                 },
             ],
             ..Default::default()
@@ -526,6 +563,8 @@ mod tests {
         // Neither plaintext route may claim a private model.
         assert!(main.iter().all(|m| m["id"] != "private/enclave"));
         assert!(defense.iter().all(|m| m["id"] != "private/enclave"));
+        assert!(main[0]["promptCache"].is_null());
+        assert!(main[0]["freepiCacheReports"].is_null());
     }
 
     #[test]
@@ -581,6 +620,7 @@ mod tests {
             unavailable: false,
             vision,
             healthy: None,
+            prompt_cache: None,
         };
         let entry =
             catalog_model_to_json(freepi::PROVIDER_ID, "https://api.freepi.ai", &model(true));
@@ -596,5 +636,66 @@ mod tests {
             .map(|v| v.as_str().unwrap())
             .collect();
         assert_eq!(inputs, ["text"]);
+    }
+
+    #[test]
+    fn cache_metadata_reaches_the_model_descriptor_of_both_providers() {
+        let info = api::parse_client_version(
+            json::parse(
+                r#"{"models":[
+                    {"id":"short","name":"Short","prompt_cache":{"supported":true,"short":300,"supports_long_retention":false}},
+                    {"id":"long","name":"Long","section":"defense","prompt_cache":{"supported":true,"short":300,"long":3600,"supports_long_retention":true}},
+                    {"id":"none","name":"None","prompt_cache":{"supported":false}},
+                    {"id":"unpublished","name":"Unpublished","prompt_cache":{"supported":true}},
+                    {"id":"unknown","name":"Unknown"}
+                ]}"#,
+            )
+            .unwrap(),
+        );
+        let (main, defense) = split_catalog_models("https://api.freepi.ai", &info);
+        assert_eq!(main[0]["promptCache"]["short"], 300);
+        assert_eq!(main[0]["compat"]["supportsLongCacheRetention"], false);
+        assert_eq!(defense[0]["provider"], freepi::DEFENSE_PROVIDER_ID);
+        assert_eq!(defense[0]["promptCache"]["long"], 3600);
+        assert_eq!(defense[0]["compat"]["supportsLongCacheRetention"], true);
+        for model in &main[1..] {
+            assert_eq!(crate::cache_warmer::lifetime(model), 0, "{}", model["id"]);
+        }
+        assert_eq!(main[2]["freepiCacheReports"], true);
+        assert_eq!(main[3]["freepiCacheReports"], true);
+        assert_eq!(defense[0]["freepiCacheReports"], true);
+        assert!(main[3]["compat"]["supportsLongCacheRetention"].is_null());
+
+        // A models.json entry with the same id keeps its own lifetime and the server's capability.
+        let local = || json::object! {providers:{"free-pi":{models:[{id:"unknown",promptCache:{short:300}}]}}};
+        let find = |config: &Value| {
+            config["providers"]["free-pi"]["models"]
+                .members()
+                .find(|m| m["id"] == "unknown")
+                .unwrap()
+                .clone()
+        };
+        let mut config = local();
+        let store = json::object! {"free-pi":{models:main}};
+        restore(Path::new("."), &store, &mut config).unwrap();
+        assert_eq!(find(&config)["promptCache"]["short"], 300);
+        assert_eq!(find(&config)["freepiCacheReports"], true);
+        assert!(config["providers"]["free-pi-defense"].is_null());
+        // So does a local defense model, whether or not the server lists any defense model.
+        for saved in [Value::Null, json::object! {models:defense}] {
+            let mut config = json::object! {providers:{"free-pi-defense":{models:[{id:"mine",promptCache:{short:300}}]}}};
+            let mut store = store.clone();
+            store["free-pi-defense"] = saved;
+            restore(Path::new("."), &store, &mut config).unwrap();
+            let mine = config["providers"]["free-pi-defense"]["models"]
+                .members()
+                .find(|m| m["id"] == "mine")
+                .unwrap();
+            assert_eq!(mine["freepiCacheReports"], true);
+        }
+        let mut config = local();
+        restore(Path::new("."), &json::object! {}, &mut config).unwrap();
+        assert!(config["providers"]["free-pi-defense"].is_null());
+        assert!(find(&config)["freepiCacheReports"].is_null());
     }
 }

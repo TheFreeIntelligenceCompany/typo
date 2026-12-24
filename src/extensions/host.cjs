@@ -5,20 +5,45 @@ const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
 const { createInterface } = require("node:readline");
-const { isDeepStrictEqual } = require("node:util");
+const { isDeepStrictEqual, stripVTControlCharacters } = require("node:util");
+const plain = text => stripVTControlCharacters(String(text)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 // Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
-// starts with a record separator, which JSON text never contains unescaped.
+// starts with a record separator and a value only Typo and this process know, so
+// text that a child process prints is never taken for a frame.
+const frameMark = "\x1e" + process.env.TYPO_FRAME_MARK;
+delete process.env.TYPO_FRAME_MARK;
 const rawWrite = process.stdout.write.bind(process.stdout);
-const write = frame => rawWrite("\x1e" + frame);
+const write = frame => rawWrite(frameMark + frame);
 process.stdout.write = process.stderr.write.bind(process.stderr);
+// The protocol pipe stays open: ending or destroying stdout only finishes the
+// caller's side, so `stream.pipeline` into it still resolves.
+process.stdout.end = function (chunk, encoding, callback) {
+    const done = [chunk, encoding, callback].find(value => typeof value === "function");
+    if (chunk != null && typeof chunk !== "function")
+        process.stderr.write(chunk, typeof encoding === "string" ? encoding : undefined);
+    process.nextTick(() => { done?.(); this.emit("finish"); });
+    return this;
+};
+process.stdout.destroy = process.stdout.destroySoon = function () { return this; };
 const {randomBytes,randomUUID} = require("node:crypto");
 const tools = new Map();
 let reportExtensions = [];
 let reportExtensionErrors = [];
-function rememberExtensionError(path,error) {
+// The events of docs/EXTENSIONS.md. Pi accepts any name, so a misspelled one is only a warning.
+const EVENT_NAMES = new Set(`after_provider_response agent_before_settle agent_end agent_settled agent_start before_agent_start before_provider_headers before_provider_request cache_warming_decision context context_with_system input mcp_servers_change message_end message_start message_update model_select project_trust provider_stream_event resources_discover session_before_compact session_before_fork session_before_switch session_before_tree session_compact session_compact_failed session_info_changed session_shutdown session_start session_tree thinking_level_select tool_call tool_execution_end tool_execution_start tool_execution_update tool_result turn_end turn_start ui_prompt_end ui_prompt_start user_bash`.split(" "));
+function rememberExtensionError(path,error,line=errorLine(path,error)) {
     const message=String(error instanceof Error ? error.message : error);
     if (reportExtensionErrors.length >= 100) reportExtensionErrors.shift();
-    reportExtensionErrors.push({path,error:message});
+    reportExtensionErrors.push({path,error:message,...(line && {line})});
+}
+// The first line of the extension's own file that the error's stack names.
+function errorLine(path,error) {
+    const stack = String(error?.stack ?? "");
+    for (const name of [pathToFileURL(path).href,path]) {
+        const at = stack.indexOf(name + ":");
+        const line = at < 0 ? 0 : parseInt(stack.slice(at + name.length + 1),10);
+        if (line > 0) return line;
+    }
 }
 const toolSources = new Map();
 const toolRenderState = new Map();
@@ -324,7 +349,7 @@ async function queryCompletion(request) {
             const args=[request.lines,request.cursorLine,request.cursorCol];
             if(!request.force || (state.provider.shouldTriggerFileCompletion?.(...args) ?? true))
                 return await completionContext.run(state,()=>state.provider.getSuggestions(...args,{signal:controller.signal,force:request.force}));
-        } catch(error) {if(!controller.signal.aborted)console.error("Autocomplete provider failed:",error);}
+        } catch(error) {if(!controller.signal.aborted)terminalNotice("Autocomplete provider failed: "+(error?.message ?? error),"error");}
         return null;
     };
     lastCompletionTask=task();
@@ -559,21 +584,89 @@ function assertActive(requestId) {
 let uiPromptDepth = 0;
 let activeUIPrompt;
 
+// Standard error is drawn over in the terminal interface, so what must be seen is a notice.
+// After its handler has returned an extension has no request to send it with; Typo then
+// shows the notice above the message box.
+function terminalNotice(message, notifyType, update) {
+    const text = notifyType === "error" ? "Error: " + message : notifyType === "warning" ? "Warning: " + message : String(message);
+    if (!update || update({type:"extension_ui_request",id:randomUUID(),method:"notify",message:text,notifyType}) === false)
+        write(JSON.stringify({lateNotice:plain(text)}) + "\n");
+}
 function reportError(path,event,err,ctx,update) {
     rememberExtensionError(path,err);
     const error = err instanceof Error ? err.message : String(err);
     if (ctx.mode === "rpc") update({type:"extension_error",extensionPath:path,event,error});
-    else console.error("Extension error (" + path + "): " + error);
+    else if (ctx.mode === "tui") terminalNotice(`Extension error (${path}): ${plain(error)}`,"error",update);
+    else console.error("Extension error (" + path + "): " + plain(error));
+}
+
+// Pi writes `appendEntry` at any time, including from a timer or an unawaited
+// promise after the handler returned. Rust services session writes only while a
+// request is in flight, so such entries go out, in call order, through the newest
+// running request that can write session entries, or else at the start of the
+// next one. `session_shutdown` is always sent to the host, and an in-place restart
+// sends `flush_entries`, so entries waiting at the end of a session are written
+// into it. Each late write names the session the extension saw; Rust refuses it
+// in another session, and the refusal is reported. Rust parents a written entry
+// to the leaf at that moment.
+// ponytail: a process killed without session_shutdown loses waiting entries; a
+// standalone write channel from the host would remove that window.
+const lateEntries = [];
+// Requests that can write session entries, while they run, oldest first.
+const liveSessionStores = new Set();
+function hideEntry(view, entry, previousLeaf) {
+    if (!view || !Array.isArray(view.entries)) return;
+    view.entries = view.entries.filter(item => item !== entry);
+    if (view.leafId === entry.id) view.leafId = previousLeaf;
+    const projectedIds = view.projection?.ids;
+    const index = Array.isArray(projectedIds) ? projectedIds.lastIndexOf(entry.id) : -1;
+    if (index >= 0) projectedIds.splice(index, 1);
+}
+function flushLateEntries(context, data) {
+    if (!lateEntries.length || !context?.sessionActions || !controllers.has(context.requestId)
+        || !Array.isArray(data?.entries)) return;
+    const {ctx, update, requestId} = context;
+    for (const {path, entry, view, expect} of lateEntries.splice(0)) {
+        const shown = !data.entries.some(item => item.id === entry.id);
+        const previousLeaf = data.leafId;
+        if (shown) {
+            data.entries.push(entry);
+            if (Object.hasOwn(data, "leafId")) data.leafId = entry.id;
+            const projectedIds = data.projection?.ids;
+            if (Array.isArray(projectedIds) && !projectedIds.includes(entry.id)) projectedIds.push(entry.id);
+        }
+        void registryOperation("session.appendEntry", {...entry, expect}).then(saved => {
+            Object.assign(entry, saved);
+        }).catch(error => {
+            if (shown) hideEntry(data, entry, previousLeaf);
+            // The view of the callback that made the call no longer shows it either.
+            if (view !== data) hideEntry(view, entry, expect.parentId);
+            // The flushing request may have finished; stderr still shows the loss.
+            if (controllers.has(requestId)) reportError(path,"append_entry",error,ctx,update);
+            else reportError(path,"append_entry",error,{mode:"print"},()=>{});
+        });
+    }
 }
 
 function appendExtensionEntry(path, fields) {
     requireRuntime();
+    // The write happens later, so data that cannot be saved is the caller's error now.
+    try { JSON.stringify(fields); }
+    catch (error) { throw Error(`Session entry data cannot be saved: ${error.message}`); }
     const context = extensionContext.getStore();
     if (!context?.sessionActions) {
         throw Error("Session entries are unavailable in this extension callback");
     }
-    assertActive(context.requestId);
+    let late = false;
+    try { assertActive(context.requestId); }
+    catch (error) {
+        // A captured `pi` after session replacement or reload stays stale.
+        if (staleMessage) throw error;
+        late = true;
+    }
     const session = context.sessionData;
+    // Entries that waited while this request was already running go first.
+    if (!late) flushLateEntries(context, session);
     let id;
     do { id = randomBytes(4).toString("hex"); }
     while (session.entries.some(entry => entry.id === id));
@@ -584,6 +677,16 @@ function appendExtensionEntry(path, fields) {
     // Labels, session names and custom entries extend the leaf without adding messages.
     const projectedIds = session.projection?.ids;
     if (Array.isArray(projectedIds) && !projectedIds.includes(id)) projectedIds.push(id);
+    if (late) {
+        lateEntries.push({path, entry, view:session, expect:{sessionId:session.header?.id, parentId:entry.parentId}});
+        // A running request's result has not been sent while it is in `controllers`,
+        // so Rust reads this append before that result. The newest one is the one
+        // Rust is waiting on when requests nest (a session switch inside a command).
+        const live = [...liveSessionStores].reverse()
+            .find(store => store.sessionData && controllers.has(store.requestId));
+        if (live) extensionContext.run(live, () => flushLateEntries(live, live.sessionData));
+        return entry;
+    }
     void registryOperation("session.appendEntry", entry).then(saved => {
         Object.assign(entry, saved);
     }).catch(error => {
@@ -659,6 +762,8 @@ async function transformContext(event,data,ctx,update) {
         reportError("<runtime>", "context", "Typo could not copy this transcript for extensions. Skipping context transforms for this request. Use /compact or /new to shorten it.", ctx, update);
         return original;
     }
+    const isMessages = value => Array.isArray(value) && value.every(message => typeof message?.role === "string");
+    const invalid = "Handler returned messages that are not an array of objects with a string `role`; the previous messages are kept.";
     for (const type of ["context","context_with_system"]) {
         for (const {path,handler} of [...(hooks.get(type) ?? [])]) {
             try {
@@ -667,13 +772,18 @@ async function transformContext(event,data,ctx,update) {
                     const before = visible.slice();
                     const result = await handler({type,messages:visible},ctx);
                     const next = result?.messages ?? visible;
+                    if (!isMessages(next)) { reportError(path,type,invalid,ctx,update); continue; }
                     if (next.length === before.length && next.every((message,i) => message === before[i])) continue;
                     const system = transcriptApi.getCurrentSystemMessage(messages);
                     messages = system ? [system,...next] : next;
                 } else {
                     const hadSystem = messages[0]?.role === "system";
+                    // The handler gets the list itself and may change it in place.
+                    const previous = messages.slice();
                     const result = await handler({type,messages},ctx);
-                    messages = result?.messages ?? messages;
+                    const next = result?.messages ?? messages;
+                    if (!isMessages(next)) { messages = previous; reportError(path,type,invalid,ctx,update); continue; }
+                    messages = next;
                     if (hadSystem && messages[0]?.role !== "system")
                         reportError(path,type,"Handler removed the leading system message; the request has no prompt or initial tool declarations. Keep it at index 0 or replace a dropped prefix with getCurrentSystemMessage().",ctx,update);
                 }
@@ -1483,6 +1593,8 @@ export default exports_value;
         ["@mariozechner/pi-agent-core", `export * from "@earendil-works/pi-agent-core";`],
         ["typo:footer-component", request.footerComponent],
         ["@earendil-works/pi-coding-agent", `
+            import {spawn as clipboardSpawn} from "node:child_process";
+            import {Box as TuiBox, Markdown as TuiMarkdown, Text as TuiText} from "@earendil-works/pi-tui";
             export {FooterComponent} from "typo:footer-component";
             export const {Theme,theme}=globalThis[Symbol.for("typo.extension-themes")];
             export const {CustomEditor}=globalThis[Symbol.for("typo.editor-components")];
@@ -1565,6 +1677,95 @@ export default exports_value;
             export const isFindToolResult = e => e.toolName === "find";
             export const isGrepToolResult = e => e.toolName === "grep";
             export const isLsToolResult = e => e.toolName === "ls";
+            export function parseSkillBlock(text) {
+                const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\\n([\\s\\S]*?)\\n<\\/skill>(?:\\n\\n([\\s\\S]+))?$/);
+                if (!match) return null;
+                return {name:match[1],location:match[2],content:match[3],userMessage:match[4]?.trim()||undefined};
+            }
+            // ponytail: platform commands only, no OSC 52 (host stdout is the protocol pipe); route through Rust crate::clipboard::copy if extensions need SSH/Mosh clipboard
+            const clipboardCommand = (command, args, text) => new Promise(resolve => {
+                const child = clipboardSpawn(command, args, {stdio:["pipe","ignore","ignore"]});
+                let wrote = true;
+                const settle = ok => { clearTimeout(timer); resolve(ok); };
+                const timer = setTimeout(() => { child.kill("SIGKILL"); settle(false); }, 5000);
+                child.once("error", () => settle(false));
+                child.once("close", code => settle(code === 0 && wrote));
+                child.stdin.once("error", () => { wrote = false; });
+                child.stdin.end(text);
+            });
+            // Absolute paths: Node on Windows looks for a bare command name in the working directory (the project) first.
+            const windowsTool = tail => (process.env.SystemRoot || "C:\\\\Windows") + "\\\\System32\\\\" + tail;
+            // Same command as crate::clipboard::copy. Base64 on stdin because clip.exe and PowerShell decode piped bytes with the console code page.
+            const powershellArgs = ["-NoProfile", "-NonInteractive", "-Command",
+                "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())))"];
+            export async function copyToClipboard(text) {
+                const commands = [];
+                const base64 = Buffer.from(text).toString("base64");
+                if (process.platform === "darwin") {
+                    commands.push(["pbcopy", []]);
+                } else if (process.platform === "win32") {
+                    commands.push([windowsTool("WindowsPowerShell\\\\v1.0\\\\powershell.exe"), powershellArgs, base64]);
+                    commands.push([windowsTool("clip.exe"), []]);
+                } else {
+                    if (process.env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
+                    if (process.env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
+                    if (process.env.DISPLAY) {
+                        commands.push(["xclip", ["-selection", "clipboard"]]);
+                        commands.push(["xsel", ["--clipboard", "--input"]]);
+                    }
+                    if (process.env.WSL_DISTRO_NAME) commands.push(["powershell.exe", powershellArgs, base64]);
+                }
+                for (const [command, args, input = text] of commands) {
+                    if (await clipboardCommand(command, args, input)) return;
+                }
+                if (process.platform !== "darwin" && process.platform !== "win32") {
+                    if (process.env.TERMUX_VERSION) throw new Error("Clipboard unavailable: install the Termux:API app and \`termux-api\` package");
+                    if (process.env.WAYLAND_DISPLAY) throw new Error("Clipboard unavailable: install \`wl-clipboard\` (\`wl-copy\`) or check Wayland access");
+                    if (process.env.DISPLAY) throw new Error("Clipboard unavailable: install \`xclip\` or \`xsel\`, or check X11 access");
+                }
+                throw new Error("Clipboard unavailable");
+            }
+            // ponytail: built on typo's Box/Markdown, so no click-to-expand (typo's pi-tui has no MouseRegion), no OSC 133 zone marks, and UserMessageComponent ignores Pi's fourth markdownTransformers argument; add them if an extension needs one
+            const tinted = (component, color) => ({
+                render: width => {
+                    // Markdown spans such as inline code end with a foreground reset; reopen the message color after each.
+                    const [open] = theme.fg(color, "\\x00").split("\\x00");
+                    return component.render(width).map(line => theme.fg(color, line.replaceAll("\\x1b[39m", "\\x1b[39m" + open)));
+                },
+                invalidate() { component.invalidate?.(); },
+            });
+            export class UserMessageComponent extends TuiBox {
+                constructor(text, markdownTheme = getMarkdownTheme(), outputPad = 1) {
+                    super(outputPad, 1, line => theme.bg("userMessageBg", line));
+                    this.text = text;
+                    this.markdownTheme = markdownTheme;
+                    this.addChild(tinted(new TuiMarkdown(text, 0, 0, markdownTheme), "userMessageText"));
+                }
+                setOutputPad(padding) { this.paddingX = padding; }
+                render(width) { return this.text.trim() ? super.render(width) : []; }
+            }
+            export class SkillInvocationMessageComponent extends TuiBox {
+                expanded = false;
+                constructor(skillBlock, markdownTheme = getMarkdownTheme()) {
+                    super(1, 1, line => theme.bg("customMessageBg", line));
+                    this.skillBlock = skillBlock;
+                    this.markdownTheme = markdownTheme;
+                    this.updateDisplay();
+                }
+                setExpanded(expanded) { this.expanded = expanded; this.updateDisplay(); }
+                invalidate() { super.invalidate(); this.updateDisplay(); }
+                updateDisplay() {
+                    this.clear();
+                    const label = theme.fg("customMessageLabel", "\\x1b[1m[skill]\\x1b[22m");
+                    if (this.expanded) {
+                        this.addChild(new TuiText(label, 0, 0));
+                        this.addChild(tinted(new TuiMarkdown("**" + this.skillBlock.name + "**\\n\\n" + this.skillBlock.content, 0, 0, this.markdownTheme), "customMessageText"));
+                    } else {
+                        this.addChild(new TuiText(label + " " + theme.fg("customMessageText", this.skillBlock.name)
+                            + theme.fg("dim", " (" + keyText("app.tools.expand") + " to expand)"), 0, 0));
+                    }
+                }
+            }
         `],
         ["@mariozechner/pi-coding-agent", `
             export * from "@earendil-works/pi-coding-agent";
@@ -3029,6 +3230,16 @@ async function initialize(request) {
                     if (!tool || typeof tool.parameters !== "object" || tool.parameters === null || Array.isArray(tool.parameters)) {
                         throw Error(`Tool "${tool?.name}" registered by extension "${path}" must define an object parameter schema.`);
                     }
+                    if (typeof tool.name !== "string" || tool.name.length === 0)
+                        throw Error(`Tool registered by extension "${path}" must have a non-empty string name.`);
+                    if (tool.description !== undefined && typeof tool.description !== "string")
+                        throw Error(`Tool "${tool.name}" registered by extension "${path}" must have a string description.`);
+                    try { JSON.stringify(tool.parameters); }
+                    catch (error) {
+                        throw Error(`Tool "${tool.name}" registered by extension "${path}" has a parameter schema that cannot be serialized: ${error.message}`);
+                    }
+                    if (typeof tool.execute !== "function")
+                        rememberExtensionError(path,`Tool "${tool.name}" has no execute(toolCallId, params, signal, onUpdate, ctx) function, so every call will fail.`,null);
                     registered.set(tool.name, tool);
                 }, registerMessageRenderer(type, renderer) {
                     localMessages.set(type, renderer);
@@ -3137,6 +3348,8 @@ async function initialize(request) {
                     if (typeof definition?.handler !== "function") {
                         throw Error(`Command "/${name}" registered by extension "${path}" must define handler().`);
                     }
+                    if (/^\/|\s/.test(name))
+                        rememberExtensionError(path,`Command "${name}" cannot be typed. Write the name without a slash or spaces.`,null);
                     localCommands.set(name, {...definition, name, sourceInfo});
                 }, registerShortcut(key, definition) {
                     localShortcuts.set(key.toLowerCase(), {...definition, path});
@@ -3154,6 +3367,8 @@ async function initialize(request) {
                         if (publicContext) args[1] = publicContext;
                         return handler(...args);
                     };
+                    if (!EVENT_NAMES.has(name))
+                        rememberExtensionError(path,`There is no event called "${name}", so its handler never runs. docs/EXTENSIONS.md lists the events.`,null);
                     const registration = [name, registeredHandler];
                     listeners.push(registration);
                     // During load, initialize() copies each extension's listeners
@@ -3182,9 +3397,9 @@ async function initialize(request) {
                 providers.clear();
                 for (const [name,config] of previousProviders) providers.set(name,config);
                 for (const name of localServers.keys()) mcpServers.delete(name);
-                const message = err instanceof Error ? err.message : String(err);
+                const message = plain(err instanceof Error ? err.message : String(err));
                 const detail = err instanceof InvalidExtensionFactoryError ? message : "Failed to load extension: " + message;
-                registration = {error:`Failed to load extension "${path}": ${detail}`};
+                registration = {error:`Failed to load extension "${path}": ${detail}`,line:errorLine(path,err)};
             }
             loadedFactories.set(path, registration);
             write(JSON.stringify({loading:null}) + "\n");
@@ -3192,7 +3407,7 @@ async function initialize(request) {
         if (registration.error) {
             activeExtensions.delete(path);
             errors.push(registration.error);
-            rememberExtensionError(path,registration.error);
+            rememberExtensionError(path,registration.error,registration.line);
             continue;
         }
         reportExtensions.push(sourceInfo);
@@ -3353,8 +3568,18 @@ async function emit(event, ctx, update) {
     // until the next event. This also makes nested dispatches independent.
     const listeners = [...(hooks.get(event.type) ?? [])];
     if (event.type === "tool_call") {
-        for (const {handler} of listeners) {
-            const decision = await handler(event, ctx);
+        for (const {path,handler} of listeners) {
+            let decision;
+            try { decision = await handler(event, ctx); }
+            catch (err) {
+                // The model gets Pi's bare message; the user is told which file it came from.
+                if (ctx.mode !== "rpc") reportError(path,event.type,err,ctx,update);
+                throw err;
+            }
+            if (decision && decision.block === undefined && !(typeof decision === "object" && Object.keys(decision).length === 0) && !oddDecisions.has(path)) {
+                oddDecisions.add(path);
+                if (ctx.mode !== "rpc") reportError(path,event.type,Error("a tool_call handler returned something without `block`, so the call was not stopped. Return { block: true, reason } to stop it."),ctx,update);
+            }
             if (decision?.block) return {decision, input:event.input};
         }
         return {input:event.input};
@@ -3364,6 +3589,8 @@ async function emit(event, ctx, update) {
         try {
             const patch = await handler(event, ctx);
             if (!patch) continue;
+            // A change that cannot be sent back would turn the real result into an error.
+            JSON.stringify(["content","details","structuredContent","isError","usage"].map(key => patch[key]));
             if (patch.content !== undefined && patch.structuredContent === undefined) {
                 delete event.structuredContent;
                 delete changes.structuredContent;
@@ -3379,6 +3606,7 @@ async function emit(event, ctx, update) {
     return changes;
 }
 
+const oddDecisions = new Set();
 function sessionTree(data) {
     const nodes = new Map();
     for (const entry of data.entries) {
@@ -3466,6 +3694,7 @@ function commandContext(data,signal,update,terminalDialog) {
     }
     const active = extensionContext.getStore();
     if (active) Object.assign(active,{ctx,update,sessionData:data});
+    flushLateEntries(active, data);
     return ctx;
 }
 function buildCommandContext(data, signal, update, terminalDialog) {
@@ -3519,8 +3748,13 @@ function buildCommandContext(data, signal, update, terminalDialog) {
             signal.addEventListener("abort", cancel, {once:true});
             opts.signal?.addEventListener("abort", cancel, {once:true});
             if (opts.timeout) timer = setTimeout(cancel, opts.timeout);
-            if (terminal) terminalDialog({id,method,...fields,timeout:opts.timeout,externalEditor:data.externalEditor});
-            else uiRequest(method, {...fields,timeout:opts.timeout}, id);
+            const sent = terminal
+                ? terminalDialog({id,method,...fields,timeout:opts.timeout,externalEditor:data.externalEditor,busy:data.busy === true})
+                : uiRequest(method, {...fields,timeout:opts.timeout}, id);
+            if (sent === false) {
+                if (terminal) terminalNotice(`An extension wanted to ask "${plain(fields.title)}" after its handler had returned. Dialogs open only while a handler runs.`,"warning");
+                finish(fallback);
+            }
         });
     };
     return {
@@ -3619,7 +3853,10 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                     terminal:data.terminalSize ?? widgetTerminal,signal,send:terminalDialog,bindings:componentBindings,
                     matchesKey:componentTools.matchesKey,truncateToWidth:componentTools.truncateToWidth})
                 : Promise.resolve()),
-            notify:(message,notifyType)=>{if(rpc || data.mode==="tui") uiRequest("notify",{message,notifyType});},
+            notify:(message,notifyType)=>{
+                if(rpc) uiRequest("notify",{message,notifyType});
+                else if(data.mode==="tui") terminalNotice(message,notifyType,update);
+            },
             select:(title,options,opts)=>uiPrompt("select",title,()=>dialog("select",{title,options},opts)),
             input:(title,placeholder,opts)=>uiPrompt("input",title,()=>dialog("input",{title,placeholder},opts)),
             confirm:(title,message,opts)=>uiPrompt("confirm",title,()=>dialog("confirm",{title,message},opts)),
@@ -4202,7 +4439,7 @@ async function handle(request) {
             const extensions = request.registrations ? reportExtensions.map(({path}) => {
                 const registration = loadedFactories.get(path);
                 return {
-                    path, commands: [...registration.localCommands.keys()], tools: [...registration.registered.keys()],
+                    path, commands: [...registration.localCommands.values()].map(command => [...commands].find(([, known]) => known === command)?.[0] ?? command.name), tools: [...registration.registered.keys()],
                     handlers: registration.listeners.map(([name]) => name), shortcuts: [...registration.localShortcuts.keys()],
                     flags: [...registration.localFlags.keys()], markdownTransformer: typeof registration.markdownTransformer === "function",
                     messageRenderers: [...registration.localMessages.keys()], entryRenderers: [...registration.localEntries.keys()],
@@ -4302,11 +4539,13 @@ async function handle(request) {
             const active = new AbortController();
             if (request.aborted) active.abort();
             controllers.set(requestId, active);
+            if (request.sessionActions === true) liveSessionStores.add(extensionContext.getStore());
             if ((request.context || request.contextId) && pendingProviderRefreshes.size && !active.signal.aborted) {
                 await refreshPendingProviders(undefined, active.signal);
             }
-            const terminalDialog = dialog => { if (controllers.has(requestId)) send({terminalDialog:dialog}); };
-            const update = partial => { if (controllers.has(requestId)) send({update:partial}); };
+            // `false`: the handler has returned, so nobody reads this request any more.
+            const terminalDialog = dialog => controllers.has(requestId) && void send({terminalDialog:dialog});
+            const update = partial => controllers.has(requestId) && void send({update:partial});
             if (request.op === "prepare_loadout") {
                 send({result:prepareToolLoadout(request.declared, request.context, update)});
                 return;
@@ -4437,14 +4676,20 @@ async function handle(request) {
                 for (const {handler,path} of hooks.get("project_trust") ?? []) {
                     try {
                         const result = await handler({type:"project_trust",cwd},ctx);
-                        if (result.trusted === "undecided") continue;
+                        if (!result || result.trusted === "undecided") continue;
                         decision = result;
                         break;
                     } catch (err) {
-                        console.error('Extension "' + path + '" project_trust error: ' + (err?.message ?? err));
+                        console.error('Extension "' + path + '" project_trust error: ' + plain(err?.message ?? err));
                     }
                 }
                 send({result:decision});
+                return;
+            }
+            if (request.op === "flush_entries") {
+                // Writes waiting late `appendEntry` calls before an in-place restart.
+                commandContext(request.context,active.signal,update,terminalDialog);
+                send({result:true});
                 return;
             }
             if (request.op === "lifecycle" || request.op === "notification") {
@@ -4697,7 +4942,8 @@ async function handle(request) {
                 catch(err) {
                     const message = err instanceof Error ? err.message : String(err);
                     if (ctx.mode==="rpc") update({type:"extension_error",extensionPath:"command:"+request.name,event:"command",error:message});
-                    else console.error("Extension command /" + request.name + ": " + message);
+                    else if (ctx.mode==="tui") terminalNotice(`Extension command /${request.name}: ${plain(message)}`,"error",update);
+                    else console.error("Extension command /" + request.name + ": " + plain(message));
                 }
                 send({result:true}); return;
             }
@@ -4743,13 +4989,14 @@ async function handle(request) {
                 if(component) delete component.refresh;
                 if(refreshHandle) clearImmediate(refreshHandle);
             }
-            if (!Array.isArray(result?.content)) throw Error("Extension tool result must contain content");
+            if (!Array.isArray(result?.content)) throw Error(`Extension tool result must contain content: "${request.name}" must return { content: [{ type: "text", text }] }`);
             send({result});
         }
     } catch (error) {
         send({error:error?.message ?? String(error)});
     } finally {
         controllers.delete(requestId);
+        liveSessionStores.delete(extensionContext.getStore());
         for (const [id,pending] of managedToolRequests) {
             if (pending.requestId !== requestId) continue;
             managedToolRequests.delete(id);
@@ -4760,6 +5007,19 @@ async function handle(request) {
             // Compaction is fire-and-forget: ctx.compact() returns before its
             // callbacks run, so let it finish after the originating hook returns.
             if (operation.name === "session.compact") continue;
+            // Rust answers an append before it reads this request's result, so
+            // wait for the real outcome instead of reporting a false failure. If
+            // no answer comes in 30 s (Rust abandoned the request, or a slow
+            // listener holds it), stop waiting without reporting either way.
+            if (operation.name === "session.appendEntry") {
+                setTimeout(() => {
+                    if (modelOperations.get(id) !== operation) return;
+                    modelOperations.delete(id);
+                    operation.cleanup();
+                    operation.resolve(undefined);
+                }, 30000).unref();
+                continue;
+            }
             modelOperations.delete(id);
             operation.cleanup();
             operation.reject(Error("Extension context is no longer active"));

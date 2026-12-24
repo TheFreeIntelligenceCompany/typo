@@ -105,6 +105,12 @@ module.exports = pi => pi.on("session_before_compact", async (event, ctx) => {
             (root / "ask").touch()
             os.write(master, b"/compact\r")
             expect(b"Answer while compacting", 30)
+            # Enter right after typing was meant for the message box, so it answers nothing.
+            settle(0.6)
+            os.write(master, b"\r")
+            settle(0.6)
+            assert not (root / "answer").exists(), mode
+            os.write(master, b"\x1b[B")
             settle(0.3)
             os.write(master, b"\r")
             expect(b"Compaction cancelled", 10)

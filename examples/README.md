@@ -30,6 +30,23 @@ python3 examples/run_all.py target/debug/typo
 | [05_custom_provider_and_mcp.py](05_custom_provider_and_mcp.py) | Custom provider configuration (`models.json`), `--append-system-prompt`, and calling a stdio MCP server ([mcp_echo_server.py](mcp_echo_server.py)) |
 | [06_js_extension_tool.py](06_js_extension_tool.py) | Loading a JS extension ([extensions/word_count.mjs](extensions/word_count.mjs)) via `-e` with a custom tool and `tool_call` permission guard *(requires Node.js)* |
 
+## Extension recipes
+
+One idea per file, to copy from. [docs/EXTENSIONS.md](../docs/EXTENSIONS.md) explains them.
+
+| Recipe | What it does |
+|---|---|
+| [extensions/tool.ts](extensions/tool.ts) | A tool the model can call |
+| [extensions/command.ts](extensions/command.ts) | A slash command that asks you through `ctx.ui` |
+| [extensions/guard.ts](extensions/guard.ts) | Blocks a force push unless you approve it |
+| [extensions/context.ts](extensions/context.ts) | Tells the model the git branch before a turn |
+| [extensions/state.ts](extensions/state.ts) | Keeps notes in the session |
+| [extensions/word_count.mjs](extensions/word_count.mjs) | A tool and a guard in one file |
+
+```sh
+typo -e examples/extensions/command.ts
+```
+
 ## Running Against a Real Provider
 
 Every CLI invocation shown in these examples works identically with a real model—just drop the local `models.json` and pass your provider/model:

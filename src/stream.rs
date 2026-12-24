@@ -99,6 +99,11 @@ pub struct Stream {
     pub(crate) timp_failed: bool,
     /// Written to the message as `usage.timpUnknown`, see [`crate::timp::unknown`].
     pub(crate) timp_unknown: i64,
+    /// Seconds from a FreePi reply's own cache report; 0 means it could not give an expiry.
+    cache_seconds: Option<u64>,
+    /// When the attempt now being read was sent. A retry sends again later than the message's own
+    /// timestamp, and the cache lifetime counts from the attempt that was served.
+    pub(super) sent_at: u64,
     raw_stop_reason: Option<String>,
     last_finish_error: Option<String>,
     secret_shield: Option<Arc<Mutex<crate::freepi::shield::SecretShield>>>,
@@ -442,6 +447,15 @@ impl Stream {
         {
             self.timp_charge = Some(charge);
         }
+        if chunk.has_key("freepi_cache")
+            && model["provider"]
+                .as_str()
+                .is_some_and(crate::freepi::is_freepi_provider)
+        {
+            self.cache_seconds = Some(crate::freepi::api::effective_cache_seconds(
+                &chunk["freepi_cache"],
+            ));
+        }
         if model["api"] != "openai-completions" && !chunk["error"].is_null() {
             return Err(chunk["error"]["message"]
                 .as_str()
@@ -701,6 +715,10 @@ impl Stream {
             message["usage"]["timpUnknown"] = self.timp_unknown.into();
         }
         restore_message(shield.as_ref(), message);
+        if let Some(seconds) = self.cache_seconds {
+            message["cacheSeconds"] = seconds.into();
+            message["cacheSentAt"] = self.sent_at.into();
+        }
     }
 
     fn publish_updates(
@@ -1242,4 +1260,38 @@ pub fn read(
     };
     stream.publish_updates(model, events, result.as_ref().err())?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_freepi_cache_report_is_kept_with_the_message_and_ignored_elsewhere() {
+        let seconds = |provider: &str, report: &str| {
+            let model = json::object! {provider:provider, id:"m", api:"openai-completions"};
+            let chunk = json::parse(&format!(
+                r#"{{"id":"g",{report}"choices":[],"usage":{{"prompt_tokens":9,"completion_tokens":1}}}}"#
+            ))
+            .unwrap();
+            let mut stream = Stream {
+                sent_at: 7,
+                ..Stream::default()
+            };
+            stream.delta(&chunk, &model, &Events::new(false)).unwrap();
+            let mut message = json::object! {};
+            stream.finish_message(&mut message, &model);
+            let reported = message["cacheSeconds"].as_u64();
+            assert_eq!(message["cacheSentAt"].as_u64(), reported.map(|_| 7));
+            reported
+        };
+        let dated = r#""freepi_cache":{"ttl_seconds":300,"expires_at":"2026-12-13T00:05:00.000Z","expiry_estimated":true,"refreshes_on_hit":true},"#;
+        let undated = r#""freepi_cache":{"ttl_seconds":300,"expires_at":null},"#;
+        assert_eq!(seconds("free-pi", dated), Some(300));
+        assert_eq!(seconds("free-pi-defense", dated), Some(300));
+        assert_eq!(seconds("free-pi", undated), Some(0));
+        assert_eq!(seconds("free-pi", r#""freepi_cache":"soon","#), Some(0));
+        assert_eq!(seconds("free-pi", ""), None);
+        assert_eq!(seconds("openai", dated), None);
+    }
 }

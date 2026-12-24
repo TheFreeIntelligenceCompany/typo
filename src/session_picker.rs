@@ -461,6 +461,8 @@ pub struct ExtensionSelector {
     /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
     /// extension dialogs keep Pi's hint).
     approval: bool,
+    /// Keys typed ahead do not answer it.
+    guarded: bool,
     /// The user was writing when this approval opened, or has typed since.
     typing: bool,
     /// Nothing is selected, so Enter answers nothing.
@@ -485,7 +487,9 @@ impl ExtensionSelector {
             .filter(|&i| i < options.len())
             .unwrap_or(0);
         let approval = request["approval"] == true;
-        let typing = approval
+        // An extension's question that opens during a reply can also catch someone typing.
+        let guarded = approval || request["busy"] == true;
+        let typing = guarded
             && (DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst)
                 || !KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
                 || crate::terminal::typed_within(std::time::Duration::from_secs(1)));
@@ -503,6 +507,7 @@ impl ExtensionSelector {
             displayed_seconds: None,
             term: Terminal::open(crate::terminal::Mode::Selector)?,
             approval,
+            guarded,
             request,
             options,
             index: initial,
@@ -728,7 +733,12 @@ impl ExtensionSelector {
         Ok(Some(Key::Ignore))
     }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
-        let Some(key) = self.term.poll_key()? else {
+        let key = if self.guarded {
+            self.approval_key(std::time::Duration::ZERO)?
+        } else {
+            self.term.poll_key()?
+        };
+        let Some(key) = key else {
             if self.displayed_seconds != self.seconds_left()
                 || self.backdrop != crate::modal::backdrop_version()
                 || self.settle_due()
@@ -798,7 +808,7 @@ impl ExtensionSelector {
                 return Ok(None);
             }
         }
-        if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
+        if self.guarded && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
             if key == Key::Enter && !self.unpicked && !self.early {
                 self.early = true;
                 self.render()?;
@@ -3418,6 +3428,7 @@ mod approval_typing_tests {
             settled: true,
             backdrop: 0,
             approval: true,
+            guarded: true,
             typing,
             unpicked: typing,
             order: Vec::new(),

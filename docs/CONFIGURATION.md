@@ -138,7 +138,9 @@ The standalone journal command covers all saved sessions in the requested time w
 
 In the terminal, **Idle compaction** is on by default. Switch it off in `/settings` or set `"idleCompaction": false` in the global settings file. This leaves ordinary context-limit compaction alone. Turning off **Auto-compact** disables both.
 
-After a successful turn that reports a cache read or write, Typo uses the selected model's `promptCache.short` or `promptCache.long` lifetime in seconds. It checks once near 90% of that lifetime, at least ten seconds before expiry, after a minute without terminal input, including time spent waiting for a reply. If the model rejects extended retention, Typo uses its short lifetime. With a five-minute lifetime, the check becomes eligible four minutes and thirty seconds after the request started. Typo skips expired or unknown lifetimes, in-memory sessions, Freehand, and sessions configured for idle cache warming. The built-in FreePi models currently have no published cache lifetime in the catalog, so they skip idle compaction.
+After a successful turn that reports a cache read or write, Typo uses the selected model's `promptCache.short` or `promptCache.long` lifetime in seconds. It checks once near 90% of that lifetime, at least ten seconds before expiry, after a minute without terminal input, including time spent waiting for a reply. If the model rejects extended retention, Typo uses its short lifetime. With a five-minute lifetime, the check becomes eligible four minutes and thirty seconds after the request started. Typo skips expired or unknown lifetimes, in-memory sessions, Freehand, and sessions configured for idle cache warming.
+
+For FreePi models the lifetime comes from the server. Each reply can carry its own report (`freepi_cache`), because one model can be served from places with different cache lifetimes; Typo uses that report first. If a server that sends these reports leaves it out, or gives no expiry, the lifetime is unknown and Typo skips idle compaction for that turn. Many FreePi models have no known cache lifetime today, including the free default models, so they skip it. An older FreePi server sends none of this, and nothing changes. Cache warming never runs on FreePi models, so with a server that sends reports the idle cache warming setting does not stop idle compaction there. After a retry, the lifetime counts from the attempt that was answered.
 
 Typo keeps the normal recent context budget and only compacts when the older part contains at least 4,096 estimated tokens. It saves a Markdown work log under `handoffs/` in the agent directory and displays its path. The checkpoint includes the relative log filename so later turns can locate it. The log includes excerpts of requests and responses, file paths, tool outcomes and recent work. Shell commands excluded with `!!` do not count toward compaction or appear in the log. Treat it as private session data. It can omit details from long conversations. The original session entries remain in the JSONL file.
 
@@ -221,6 +223,8 @@ If you remove the provider your default model is on, `settings.json` records `re
   }
 }
 ```
+
+Use `https` for an address on the internet: with `http`, the key and your messages can be read on the way. `/provider` warns about it, and Amazon Bedrock refuses it. `http` is fine for this computer, your local network and private networks such as Tailscale.
 
 `baseUrl` may end in `/v1`, or in the full route, for any `api`. Typo does not repeat that part when it builds the request address.
 
@@ -387,6 +391,41 @@ typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
 
 Output is shortened and has vault values replaced by their names. `--no-skills` leaves out the `typo` skill and `--no-prompt-templates` leaves out the personal-provider `/dream` template. Both are kept in `<agent folder>/builtin/` and rewritten when Typo is updated, so do not edit them: to change one, create your own skill named `typo` or template named `dream`, which wins.
 
+## Long-term memory with Honcho (`@honcho-ai/pi-honcho`)
+
+Typo does not keep memory between sessions on its own. [Honcho](https://honcho.dev) is a memory service that stores conversations and derives facts about you from them, and its official Pi extension runs on Typo. It needs Node.js 24+, like every JS/TS extension.
+
+```sh
+typo install npm:@honcho-ai/pi-honcho
+```
+
+What the extension does:
+
+- **At session start** it adds what Honcho knows about you (your "peer card") and a summary of earlier sessions to the system prompt.
+- **Before each answer** it asks Honcho about your message and adds the reply under it. This waits at most 30 seconds, then the turn continues without it.
+- **After each run** it saves your messages and the agent's replies to Honcho. Tool output is not saved.
+- **Tools and commands:** the agent gets `honcho_chat` and `honcho_search`; you get `/honcho` (status), `/honcho login`, `/honcho logout`, `/honcho config`, `/honcho on` and `/honcho off`.
+
+Settings are kept in `~/.honcho/config.json` (edit them with `/honcho config`). Environment variables win over that file: `HONCHO_API_KEY`, `HONCHO_BASE_URL`, `HONCHO_WORKSPACE`, `HONCHO_PEER_NAME`, `HONCHO_AI_PEER`, `HONCHO_SESSION_STRATEGY`, `HONCHO_ENABLED=false` and `HONCHO_CONFIG_PATH`. The extension's own README lists every setting.
+
+**Where your conversations go.** By default the extension sends them to Honcho's hosted service (`https://api.honcho.dev`), which is a paid service run by another company; sign in with `/honcho login` and read its privacy policy first. To keep the text on your own machines, run the open-source Honcho server yourself and point the extension at it:
+
+```sh
+export HONCHO_BASE_URL=http://127.0.0.1:8000   # your Honcho server
+export HONCHO_API_KEY=local                    # any value when the server runs with AUTH_USE_AUTH=false
+```
+
+A self-hosted server needs its own chat model with tool calling and an embedding model; local models served through an OpenAI-compatible API work.
+
+Things to know:
+
+- With the default session mapping (`per-directory`), every Typo session started in the same directory shares one Honcho session. Use `chat-instance` for one Honcho session per Typo session.
+- `/honcho` commands show their output in the TUI and in RPC mode. In print mode (`-p`) they print nothing.
+- After `/honcho off`, `/honcho on` does not reconnect until Typo is restarted (extension 1.0.1).
+- Memory quality depends on the model behind the Honcho server. Check what it has stored with `/honcho` and `honcho_search` before relying on it.
+
+Tested with `@honcho-ai/pi-honcho` 1.0.1 against a self-hosted Honcho server 3.8.0: saving, session-start memory, per-turn recall, both tools and recall in a new session all worked. Honcho's hosted service has not been tested with Typo.
+
 ## Context Files, Templates, and Skills
 
 - **Context files:** Loaded automatically from `~/.typo/agent/` and ancestor project directories (`AGENTS.md`, `CLAUDE.md`, etc.). Disable with `--no-context-files` (`-nc`). This also skips these files for native subagents.
@@ -394,6 +433,10 @@ Output is shortened and has vault values replaced by their names. `--no-skills` 
 - **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands.
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
 - **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`. In the main session a `tools` list limits every tool call, including calls made in a batch and calls made from Code Mode scripts or extension tools.
+
+## Extensions
+
+JavaScript and TypeScript files in `~/.typo/agent/extensions/` and in a trusted project's `.pi/extensions/` load at start. `extensions` in either `settings.json` adds more files or folders, `-e PATH` adds one for a run and `-ne` skips all but those. `typo extension new|list|check` creates, lists and tests them, and `/extensions` shows what a session loaded. See [EXTENSIONS.md](EXTENSIONS.md) for load order, trust, the API and troubleshooting.
 
 ## Hot-Reload & Self-Extending Harness
 

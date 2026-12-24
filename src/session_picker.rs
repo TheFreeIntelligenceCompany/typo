@@ -1674,7 +1674,7 @@ pub fn select_model(
             let hint = if elsewhere > 0 {
                 format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
             } else {
-                "No models match. Ctrl+U clears the search; ← connects a provider.\nMissing one? Add it by its ID in /provider.".to_owned()
+                "No models match. Ctrl+U clears the search.\n← connects a provider; /provider adds a model ID.".to_owned()
             };
             modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
         } else {
@@ -1686,7 +1686,7 @@ pub fn select_model(
             let mark_w = if current.is_some() { 2 } else { 0 };
             let room = inner_w.saturating_sub(2 + mark_w);
             let width_of = |text: &str| crate::width::visible_width(text);
-            let mut provider_w = if on_all && room >= 40 {
+            let provider_w = if on_all && room >= 40 {
                 shown().map(|item| width_of(&item.provider_label)).max().unwrap_or(0).min(20)
             } else {
                 0
@@ -1695,14 +1695,6 @@ pub fn select_model(
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
             });
-            // Before `in` and `out` are given up, the provider column is narrowed.
-            let needed = shown().fold((0, 0), |(id, price), item| {
-                (id.max(width_of(short_model_id(&item.display_id))), price.max(width_of(&align_price(&item.price, amounts))))
-            });
-            let spare = room.saturating_sub(needed.0 + needed.1 + 4);
-            if needed.1 > 0 && spare >= 10 {
-                provider_w = provider_w.min(spare);
-            }
             let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
             let widest = |id: fn(&str) -> &str| {
                 shown().map(|item| width_of(id(&item.display_id))).max().unwrap_or(0).min(id_room)
@@ -1750,7 +1742,8 @@ pub fn select_model(
             if price_w > 0 {
                 name_w = name_w.saturating_sub(price_w + 2);
                 // Said once, above the list, not on every row.
-                modal.title = "Select model · prices per million tokens".into();
+                // The short form drops `in` and `out` from the rows, so the title says them.
+                modal.title = if is_brief { "Select model · in/out per million tokens" } else { "Select model · prices per million tokens" }.into();
             }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);

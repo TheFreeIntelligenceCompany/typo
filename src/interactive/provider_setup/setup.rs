@@ -533,7 +533,7 @@ fn key_prompt(
     } else if allow_blank {
         "Paste your key, or leave this blank if the server needs none."
     } else if offline {
-        "Paste your key. You are offline, so it is not checked."
+        "Paste your key.\nYou are offline, so it is not checked."
     } else {
         "Typo checks the key first. If that fails, you choose what to do."
     };
@@ -542,7 +542,7 @@ fn key_prompt(
     } else {
         format!("API key · {name}")
     };
-    let page = crate::provider_names::key_page(&ep.id).map_or_else(String::new, |page| format!(" Make one at {page}."));
+    let page = crate::provider_names::key_page(&ep.id).map_or_else(String::new, |page| format!("\nNo key yet? Make one at {page}."));
     let subtitle = format!("{}\n{}\n{instruction}{page}", ep.base, format_name(ep.api));
     let field = Field {
         title: &title,

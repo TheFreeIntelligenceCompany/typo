@@ -126,7 +126,7 @@ pub(super) fn read_checked_key(
 ) -> Result<Option<(String, bool)>, Error> {
     let endpoint = setup::known_endpoint(providers, provider)?.filter(|_| !offline);
     let mut subtitle = if endpoint.is_some() {
-        "Typo checks the key before saving it. If nothing answers, it is saved unchecked."
+        "Typo checks the key before saving it.\nIf nothing answers, it is saved unchecked."
     } else {
         "Paste your key."
     }

@@ -5017,7 +5017,7 @@ mod tests {
             before.records.lock().unwrap().push(record);
         }
         // The conversation has the first one's answer; nobody has heard of the failed one.
-        before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::new()).unwrap();
+        before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::default()).unwrap();
         let entry = before.stopped_at_close(None).expect("one agent was running");
         before.records.lock().unwrap().clear();
         let after = open();

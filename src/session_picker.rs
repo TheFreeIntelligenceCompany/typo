@@ -1123,7 +1123,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
             summary.truncate(layout.rows.saturating_sub(shown));
             let explanation = modal::text(
-                "Trusting it lets Typo load and run what is in it.",
+                "Trusting it lets Typo run what is in it, and turns on /undo.",
                 w,
                 crate::canvas::muted,
             );

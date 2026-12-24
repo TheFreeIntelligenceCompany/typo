@@ -3457,10 +3457,8 @@ impl SubagentManager {
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
-        spec.policy.mode = match (spec.policy.mode, now.mode) {
-            (Some(was), Some(is)) => Some(was.stricter(is)),
-            (was, is) => was.or(is),
-        };
+        // A follow-up is a new run, with the rights the session has now.
+        spec.policy.mode = now.mode.or(spec.policy.mode);
         if now.mode == Some(crate::permissions::PermissionMode::ReadOnly) && !spec.read_only {
             spec.read_only = true;
             spec.allowed_tools.retain(|t| READ_ONLY_BUILTINS.contains(&t.as_str()) || is_subagent_tool(t));

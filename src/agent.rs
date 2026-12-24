@@ -1522,8 +1522,8 @@ impl Agent {
             pending_goal_prompt: None,
             permissions: {
                 let agent_dir = resources::agent_dir().unwrap_or_default();
-                // A native RPC child gets the session's live mode as a floor.
-                // Its own settings and project can still tighten that mode.
+                // A native RPC child gets the session's live mode as a flag. It replaces
+                // the saved mode; rules and this folder's project can still tighten it.
                 let child = subagent_cfg.is_child();
                 let mut policy = crate::permissions::PermissionPolicy::load(
                     &agent_dir,
@@ -1534,10 +1534,17 @@ impl Agent {
                     resources.setting("permissionClassifierModel").as_str(),
                     resources.setting("permissionClassifierThreshold").as_f64(),
                 );
+                // A flag outranks project settings in this session, but not in its agents.
+                if project_trusted
+                    && let Some(mode) = resources.project_settings["permissionMode"].as_str()
+                        .and_then(crate::permissions::PermissionMode::parse)
+                {
+                    policy.project_mode = Some(policy.project_mode.map_or(mode, |was| was.stricter(mode)));
+                }
                 if child && let Some(mode) = args.permission_mode.as_deref()
                     .and_then(crate::permissions::PermissionMode::parse)
                 {
-                    policy.mode = policy.mode.stricter(mode);
+                    policy.inherit_mode(mode);
                 }
                 // A child is given its parent's mode as the flag, so this is the parent's job.
                 use std::io::IsTerminal as _;

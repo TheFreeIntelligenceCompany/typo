@@ -2069,13 +2069,7 @@ fn command(
                 crate::session_picker::select_trust(&agent.settings.shell.cwd, Some(current))?
             {
                 decisions.insert(agent.settings.shell.cwd.clone(), current);
-                emit_notice(
-                    fullscreen,
-                    format!(
-                        "Saved trust decision: {}. Restart typo for this to take effect.",
-                        if trusted { "trusted" } else { "untrusted" }
-                    ),
-                );
+                emit_notice(fullscreen, freepi::trust_saved(agent, trusted));
             }
         }
         "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref(), fullscreen)?,

@@ -176,6 +176,23 @@ pub fn execute(
     execute_prepared(name, &args, cancel, model, resize, shell, None)
 }
 
+/// The session's folder was renamed or deleted: a path in it is refused, as `bash` does,
+/// so that `write` does not build an empty copy of the project. Paths elsewhere still work.
+pub(crate) fn require_session_folder(cwd: &Path, path: Option<&str>) -> Result<(), Error> {
+    if cwd.as_os_str().is_empty() || cwd.is_dir() {
+        return Ok(());
+    }
+    let target = resolve_path(cwd, path.unwrap_or("."))?;
+    if target.starts_with(resolve_path(cwd, ".")?) {
+        return Err(format!(
+            "Working directory does not exist: {}\nCannot read or write files in it.",
+            cwd.display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Execute validated tool arguments.
 ///
 /// Parallel batches reserve the file mutation queue while preparing, in source
@@ -191,6 +208,9 @@ pub(crate) fn execute_prepared(
     shell: &crate::shell::Settings,
     reservation: Option<&crate::file_mutation::Reservation>,
 ) -> Result<JsonValue, Error> {
+    if matches!(name, "read" | "write" | "edit" | "ls" | "grep" | "find") {
+        require_session_folder(&shell.cwd, args["path"].as_str())?;
+    }
     if name == "edit" {
         return crate::edit::execute(&shell.cwd, args, cancel, reservation);
     }
@@ -693,5 +713,43 @@ mod tests {
             Ok(ok) => object! {ok:ok},
             Err(error) => object! {error:error.to_string()},
         }
+    }
+}
+
+#[cfg(test)]
+mod session_folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_session_folder_is_refused_and_not_recreated() {
+        let base = std::env::temp_dir().join(format!("typo-gone-{}", std::process::id()));
+        let (work, other) = (base.join("work"), base.join("other"));
+        fs::create_dir_all(&work).unwrap();
+        let mut shell = crate::shell::Settings::default();
+        shell.cwd = work.clone();
+        let run = |name: &str, args: JsonValue| {
+            execute(name, args, &Default::default(), &JsonValue::Null, false, &shell)
+        };
+        run("write", object! {path: "new/sub/a.txt", content: "a"}).unwrap();
+        fs::rename(&work, base.join("moved")).unwrap();
+        let inside = work.join("a.txt");
+        for (name, args) in [
+            ("write", object! {path: "a.txt", content: "a"}),
+            ("write", object! {path: inside.to_str().unwrap(), content: "a"}),
+            ("read", object! {path: "a.txt"}),
+            ("edit", object! {path: "a.txt", edits: json::array![object!{oldText: "a", newText: "b"}]}),
+            ("ls", object! {}),
+            ("find", object! {pattern: "*"}),
+            ("grep", object! {pattern: "a"}),
+        ] {
+            let error = run(name, args).unwrap_err().to_string();
+            assert!(error.starts_with("Working directory does not exist: "), "{name}: {error}");
+            assert!(!work.exists(), "{name} recreated the folder");
+        }
+        let elsewhere = other.join("b.txt");
+        run("write", object! {path: elsewhere.to_str().unwrap(), content: "b"}).unwrap();
+        run("write", object! {path: "../other/c.txt", content: "c"}).unwrap();
+        assert!(other.join("c.txt").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 }

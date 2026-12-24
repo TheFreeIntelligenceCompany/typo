@@ -6,13 +6,13 @@ use std::process::Command;
 const TERMINAL: &str = r##"
 import fcntl, json, os, pathlib, pty, re, select, struct, subprocess, sys, tempfile, termios, time
 exe = sys.argv[1]
-def start(*more):
+def start(*more, approve=("--approve",)):
     global m, p
     m, s = pty.openpty()
     fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
     buf.clear(); asked.clear()
     args = list(more) or ["--provider", "local", "--model", "m"]
-    p = subprocess.Popen([exe, "--approve", *args], stdin=s, stdout=s, stderr=s, env=env, cwd=work, preexec_fn=os.setsid, close_fds=True)
+    p = subprocess.Popen([exe, *approve, *args], stdin=s, stdout=s, stderr=s, env=env, cwd=work, preexec_fn=os.setsid, close_fds=True)
     os.close(s)
 def stop():
     if p.poll() is None: p.kill(); p.wait()
@@ -139,6 +139,46 @@ with tempfile.TemporaryDirectory() as temp:
 #[test]
 fn undo_works_in_a_folder_without_git() {
     drive(PLAIN);
+}
+
+const TRUST_LATER: &str = r##"
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp).resolve()
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian","retry":{"enabled":false}}')
+    # Nothing listens on port 9: every send fails for real, after its checkpoint.
+    (agent / "models.json").write_text(json.dumps({"providers": {"local": {"baseUrl": "http://127.0.0.1:9/v1", "api": "openai-completions", "apiKey": "none", "models": [{"id": "m"}]}}}))
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    (work / "one.txt").write_text("one\n")
+    (work / ".pi").mkdir(); (work / ".pi" / "settings.json").write_text("{}")
+    start(approve=())
+    try:
+        wait("Trust this folder?", "/undo")
+        time.sleep(0.5)
+        send("\r", "/help commands")
+        run("/undo", "Can't undo", "run /trust")
+        run("/trust", "Trust this folder")
+        time.sleep(0.5)
+        send("\r", "Undo is on from your next message.")
+        run("first request", "Could not reach")
+        # A checkpoint's time is in whole seconds.
+        time.sleep(1.5)
+        run("second request", "Could not reach")
+        (work / "one.txt").write_text("two\n")
+        run("/undo list", "File checkpoints", "#1", 'before "second request"')
+        assert 'before "first request"' not in plain(), plain()[-3000:]
+        work.rename(root / "moved")
+        run("third request", "Checkpoint skipped. This session's folder is gone")
+        run("/undo", "This session's folder is gone")
+        assert not work.exists()
+    finally:
+        stop()
+"##;
+
+#[test]
+fn trusting_later_turns_undo_on_and_each_checkpoint_names_its_request() {
+    drive(TRUST_LATER);
 }
 
 fn drive(script: &str) {

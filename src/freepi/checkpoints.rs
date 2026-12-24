@@ -109,6 +109,10 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         && last.tree_sha == snapshot.tree_sha
         && read_record(&root, &last.commit_sha)?.as_ref() == Some(&snapshot.record)
     {
+        // Nothing changed since: move its time to now, so /undo list names the request
+        // about to run and not an earlier one that changed nothing.
+        let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;
+        update_ref(&root, &last.reference, &commit)?;
         return Ok(None);
     }
     let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;

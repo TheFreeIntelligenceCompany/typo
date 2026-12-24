@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A renamed or deleted session folder is no longer recreated.** `read`, `write`, `edit`, `ls`, `find`, `grep` and the media tools refuse, as `bash` does, and Typo says the folder is gone.
+- **`/trust` turns undo on at once** for later messages. What the folder would load still waits for a restart. The trust question says that undo needs trust.
+- **Agents run in the session's current permission mode,** also after `/permissions`, instead of the stricter of it and the saved one. Project files and permission rules can still tighten it.
+- **`/undo list` names the request whose changes each checkpoint takes back,** also after requests that changed no files.
 - **A full disk or a file size limit no longer ends the run when a large request cannot be saved to its temporary file.** The request is sent without the file, so the model sees the failed write and the run goes on.
 - **A terminal command such as `/undo` or `/new` sent over RPC, ACP or `typo mcp serve` is refused** with an error, naming the RPC command for the job where there is one, instead of going to the model as a message.
 - **RPC says why an accepted prompt failed** (for example the session could not be saved, or the extension host exited) with an assistant message before `agent_settled`.

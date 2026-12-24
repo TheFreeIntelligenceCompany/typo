@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as folder:
             key(s.encode()+b"\r")
         def scope():
             command("/scoped-models")
-            expect(b"Model Configuration")
+            expect(b"Favourite models")
         def close():
             key(b"\x1b")
             expect(b"\x1b[7m \x1b[0m")
@@ -55,15 +55,19 @@ with tempfile.TemporaryDirectory() as folder:
                 expect("✓ alpha [p]".encode())
                 key(b"\x03beta\r") # Ctrl+C clears search
                 expect("✓ beta [p]".encode())
-                close()
+                close() # Esc discards: Ctrl+P still walks every model
                 assert "enabledModels" not in json.loads(settings.read_text())
                 key(b"\x10")
                 expect(b"Switched to BETA")
-                scope()
+                command("/favorites")
+                expect(b"Favourite models")
+                expect(b"0 chosen")
+                key(b"alpha\r\x03beta\r\x03")
+                expect("✓ beta [p]".encode())
                 key(b"\x1b[B\x1b[1;3A") # Reorder beta before alpha
                 expect(b"Unsaved changes")
                 key(b"\x13")
-                expect(b"Model selection saved")
+                expect(b"Favourites saved.")
                 assert json.loads(settings.read_text())["enabledModels"]==["p/beta","p/alpha"]
                 close()
                 key(b"\x10")
@@ -75,10 +79,10 @@ with tempfile.TemporaryDirectory() as folder:
                 key(b"other\x10") # Toggle all models of provider q
                 expect("✓ other [q]".encode())
                 key(b"\x13")
-                expect(b"Model selection saved")
+                expect(b"Favourites saved.")
                 assert json.loads(settings.read_text())["enabledModels"]==["p/beta","p/alpha","q/other"]
                 key(b"\x03\x01\x13") # Enable all and save resets enabledModels
-                expect(b"Model selection saved")
+                expect(b"Favourites saved.")
                 close()
                 assert "enabledModels" not in json.loads(settings.read_text())
                 assert json.loads(settings.read_text())["custom"] is True
@@ -86,9 +90,9 @@ with tempfile.TemporaryDirectory() as folder:
                 scope()
                 expect(b"gone/original [unavailable]")
                 key(b"original\r")
-                expect(b"No matching models")
+                expect(b"No models match.")
                 key(b"\x1a")
-                expect(b"Model selection saved")
+                expect(b"Favourites saved.")
                 close()
                 assert json.loads(settings.read_text())["enabledModels"] == []
             command("/quit")
@@ -96,3 +100,33 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             if proc.poll() is None:proc.kill();proc.wait()
             os.close(master)
+
+    # Reordering while a search hides the neighbour keeps the cursor on the moved model.
+    kappa={**models,"models":[{"id":i,"name":i.upper()} for i in ("kappa-one","zed","kappa-two")]}
+    (root/"models.json").write_text(json.dumps({"providers":{"r":kappa}}))
+    (root/"keybindings.json").unlink()
+    settings.write_text(json.dumps({"defaultProvider":"r","defaultModel":"zed",
+        "enabledModels":["r/kappa-one","r/zed","r/kappa-two"]}))
+    master,slave=pty.openpty()
+    proc=subprocess.Popen(args,cwd=root,env=env,stdin=slave,stdout=slave,stderr=slave)
+    os.close(slave)
+    buf=bytearray()
+    try:
+        expect(b"\x1b[7m \x1b[0m",60)
+        command("/scoped-models")
+        expect(b"Favourite models")
+        key(b"kappa")
+        expect("→ ✓ kappa-one [r]".encode())
+        key(b"\x1b[B")
+        expect("→ ✓ kappa-two [r]".encode())
+        key(b"\x1b[1;3A") # Past the hidden zed
+        expect(b"Unsaved changes")
+        key(b"\r\x13") # Toggle the row under the cursor and save
+        expect(b"Favourites saved.")
+        assert json.loads(settings.read_text())["enabledModels"]==["r/kappa-one","r/zed"],settings.read_text()
+        close()
+        command("/quit")
+        assert drain_wait(proc, 10, master) == 0
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait()
+        os.close(master)

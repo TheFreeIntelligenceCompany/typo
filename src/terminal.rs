@@ -82,6 +82,7 @@ pub(crate) fn install_signal_handler(
             } else if signal == SIGINT && interrupts >= 2 {
                 // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
                 // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
+                crate::proc::kill_running();
                 std::process::exit(130);
             }
         }
@@ -419,6 +420,17 @@ pub(crate) struct Terminal {
     pub height: usize,
     pub width: usize,
 }
+static TYPED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn typed_within(window: std::time::Duration) -> bool {
+    TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < window)
+}
+
+/// What was pressed so far was not writing: it opened the question that follows.
+pub(crate) fn forget_typed() {
+    *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Read shell interrupts while retaining the remaining bytes for the editor.
 /// The outer editor already owns the terminal mode and screen.
 #[cfg(any(unix, windows))]
@@ -524,6 +536,12 @@ impl Terminal {
         return Self::dimensions(&self.file);
         #[cfg(windows)]
         return self.output.dimensions();
+    }
+    /// The terminal's size now, without taking the resize away from the next read.
+    pub(crate) fn size_now(&self) -> (usize, usize) {
+        self.current_dimensions()
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or((self.width, self.height))
     }
     pub(crate) fn refresh_dimensions(&mut self) {
         if let Some((w, h)) = self.current_dimensions() {
@@ -835,10 +853,10 @@ impl Terminal {
             // reason and re-enables it when leaving.
             write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
         }
+        // Selectors bracket pastes too: unmarked, a pasted line break is Enter.
+        write!(self.output, "\x1b[?2004h")?;
         if self.mode.is_selector() {
-            write!(self.output, "\x1b[?2004l\x1b[?25l")?;
-        } else {
-            write!(self.output, "\x1b[?2004h")?;
+            write!(self.output, "\x1b[?25l")?;
         }
         if parent.is_none() {
             // The outermost terminal owns the one physical console; nested
@@ -1093,6 +1111,20 @@ impl Terminal {
         }
         Ok(key.map(|key| (key, raw)))
     }
+    /// The next key and the bytes it arrived as, so a dialog can hand them on.
+    pub(crate) fn recorded_key(&mut self, timeout: std::time::Duration) -> Result<Option<(Key, Vec<u8>)>, Error> {
+        self.key_bytes = Some(Vec::new());
+        let key = self.wait_key(timeout);
+        let mut raw = self.key_bytes.take().unwrap_or_default();
+        let Some(mut key) = key? else { return Ok(None) };
+        if key == Key::Paste {
+            raw.extend(self.paste_bytes()?);
+            raw.extend_from_slice(b"\x1b[201~");
+        } else if !raw.is_empty() {
+            key = self.bindings.resolve(&raw, key);
+        }
+        Ok(Some((key, raw)))
+    }
     pub(crate) fn replay_component_input(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
@@ -1132,7 +1164,8 @@ impl Terminal {
         let cancel = self.bindings.label(Key::Cancel, "Esc");
         hint.push_str(&format!("{confirm} {verb}   "));
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
-            hint.push_str(&format!("{} set default   ", self.bindings.label(Key::Sort, "Ctrl+S")));
+            let save = self.bindings.label(Key::Sort, "Ctrl+S");
+            hint.push_str(&format!("{save} default   "));
         }
         hint.push_str(&format!("{cancel} cancel"));
         let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);
@@ -1252,14 +1285,43 @@ impl Terminal {
                     return Ok(NextInput::Resize);
                 }
             }
+            // An expired deadline only says nothing was read in time, not that
+            // nothing arrived: a busy or stopped process finds the rest of the
+            // sequence still waiting. Read it before giving up on the partial.
+            let now = Self::now_micros();
+            let (stale, undecoded) = {
+                let input = self.input.lock().unwrap();
+                let stale = !input.eof && input.stdin.deadline().is_some_and(|due| due <= now);
+                (stale, input.decoded.is_empty())
+            };
+            let reply_due = crate::keyboard_protocol::global()
+                .lock()
+                .unwrap()
+                .deadline()
+                .is_some_and(|due| due <= Instant::now());
+            let waiting = (stale || reply_due) && self.wait_input(Duration::ZERO)?;
+            if stale && waiting {
+                let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
+                if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
+                    return Ok(NextInput::Idle);
+                }
+                let board = keyboard();
+                if !self.dialog.is_some_and(|id| board.covers(id)) {
+                    self.read_transport(now)?;
+                }
+                continue;
+            }
             // A buffered reply prefix that never completed is ordinary input.
-            let timed_out = {
+            // Keys already decoded or waiting may be the rest of the reply.
+            let timed_out = if reply_due && undecoded && !waiting {
                 let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
                 let timed_out = protocol.flush_due(Instant::now());
                 let kitty_active = protocol.kitty_active();
                 drop(protocol);
                 update_keyboard_protocol(kitty_active);
                 timed_out
+            } else {
+                None
             };
             if let Some(sequence) = timed_out {
                 self.input
@@ -1268,7 +1330,6 @@ impl Terminal {
                     .negotiation
                     .push_back(InputEvent::Data(sequence));
             }
-            let now = Self::now_micros();
             let (event, due, generation) = {
                 let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
                 if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
@@ -1346,6 +1407,12 @@ impl Terminal {
         }
     }
     fn decode_input_event(&mut self, event: InputEvent) -> Key {
+        // What the user writes, as opposed to the arrows, Enter and Esc that answer things.
+        if matches!(&event, InputEvent::Paste(_))
+            || matches!(&event, InputEvent::Data(data) if !data.starts_with(['\x1b', '\r', '\n']))
+        {
+            *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         match event {
             InputEvent::Paste(content) => {
                 self.record_bytes(b"\x1b[200~");
@@ -1384,6 +1451,12 @@ impl Terminal {
     }
     pub fn paste(&mut self) -> Result<String, Error> {
         Ok(Self::normalize_paste(&self.paste_bytes()?))
+    }
+    /// A paste for a one-line search field. Pi's `Input` drops the line breaks.
+    pub(crate) fn paste_line(&mut self) -> Result<String, Error> {
+        let mut text = self.paste()?;
+        text.retain(|c| c != '\n');
+        Ok(text)
     }
     pub(crate) fn normalize_paste(bytes: &[u8]) -> String {
         static CONTROL_LETTER: std::sync::LazyLock<regex_lite::Regex> =
@@ -1955,9 +2028,8 @@ impl Terminal {
             }
             if parent.is_none() {
                 let _ = write!(self.output, "\x1b[0m");
-            }
-            let _ = write!(self.output, "\x1b[?25h{end}");
-            if parent.is_none() {
+                // Kitty keeps a flag stack per screen: pop before leaving the
+                // alternate screen, where `enter` pushed.
                 let (writes, kitty_active) = {
                     let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
                     let writes = protocol.stop();
@@ -1967,6 +2039,9 @@ impl Terminal {
                 for write in writes {
                     let _ = self.output.write_all(write.as_bytes());
                 }
+            }
+            let _ = write!(self.output, "\x1b[?25h{end}");
+            if parent.is_none() {
                 let _ = self.output.flush();
             }
             #[cfg(windows)]
@@ -2427,6 +2502,99 @@ mod tests {
         let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
         assert!(key == Some(Key::Text('b')));
         assert_eq!(bytes, b"b");
+    }
+
+    /// Leave an unfinished unit buffered, let its deadline pass while the rest
+    /// is already waiting in the PTY (a busy or stopped process), then read.
+    #[test]
+    fn an_expired_partial_sequence_is_completed_by_bytes_already_waiting() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[1;");
+        let (key, _) = next_key(&mut term, Duration::ZERO);
+        assert!(key.is_none());
+        send(&mut master, b"5D");
+        std::thread::sleep(Duration::from_millis(80));
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert_eq!(bytes, b"\x1b[1;5D");
+        assert!(key == Some(Key::Edit(EditKey::WordLeft)));
+    }
+
+    #[test]
+    fn an_expired_partial_behind_decoded_keys_still_waits_for_its_tail() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"ab\x1b[1;");
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('a')));
+        send(&mut master, b"5D");
+        std::thread::sleep(Duration::from_millis(80));
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('b')));
+        let (_, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert_eq!(bytes, b"\x1b[1;5D");
+    }
+
+    #[test]
+    fn an_expired_paste_is_completed_by_bytes_already_waiting() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[200~hel");
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        send(&mut master, b"lo\x1b[201~");
+        std::thread::sleep(Duration::from_millis(1600));
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Paste));
+        assert_eq!(term.paste_bytes().expect("paste content"), b"hello");
+    }
+
+    /// The Kitty negotiation state is process-wide, so a test that depends on
+    /// it runs alone in a child. True in the parent, which has then finished.
+    fn ran_in_child(test: &str) -> bool {
+        const CHILD: &str = "PI_TEST_TERMINAL_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return false;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("terminal::tests::{test}"), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && text.contains("1 passed"), "{text}");
+        true
+    }
+
+    #[test]
+    fn keyboard_modes_are_popped_on_the_screen_that_pushed_them() {
+        if ran_in_child("keyboard_modes_are_popped_on_the_screen_that_pushed_them") {
+            return;
+        }
+        let written = pty_output(Mode::FullscreenEditor);
+        let push = written.find("\x1b[>7u").expect("kitty flags pushed");
+        let pop = written.find("\x1b[<u").expect("kitty flags popped");
+        let enter = written.find("\x1b[?1049h").expect("alternate screen entered");
+        let leave = written.find("\x1b[?1049l").expect("alternate screen left");
+        assert!(enter < push && pop < leave, "{written:?}");
+    }
+
+    #[test]
+    fn a_late_negotiation_reply_already_waiting_is_not_typed() {
+        if ran_in_child("a_late_negotiation_reply_already_waiting_is_not_typed") {
+            return;
+        }
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[?");
+        // Past the reassembly timeout, so the negotiation buffers the prefix.
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key.is_none());
+        send(&mut master, b"7u");
+        std::thread::sleep(Duration::from_millis(250));
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(100));
+        assert!(key.is_none(), "reply was delivered as input: {bytes:?}");
+        assert!(crate::keyboard_protocol::is_kitty_protocol_active());
     }
 
     #[test]

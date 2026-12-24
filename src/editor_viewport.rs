@@ -361,16 +361,32 @@ impl KittyCache {
     }
 }
 
-/// Insert each note after the messages of the turn it followed: before the next user
-/// prompt, or at the end.
+/// What the user started: a prompt, or a `!command`, which the session records like a
+/// message. A note belongs before whichever of these came after it.
+fn starts_turn((prompt, text): &(bool, String)) -> bool {
+    *prompt
+        || (text.contains('!')
+            && crate::transcript_search::strip_terminal_sequences(text)
+                .trim_start_matches('\n')
+                .starts_with(" ! "))
+}
+
+/// Insert each note after the messages of the turn it followed: before the next
+/// prompt or shell command, or at the end.
 fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(bool, String)> {
     let mut out = Vec::with_capacity(messages.len() + notes.len());
     let mut pending = notes.iter().peekable();
     let mut prompts = 0;
-    for message in messages {
-        if message.0 {
+    for mut message in messages {
+        if starts_turn(&message) {
+            let mut noted = false;
             while let Some((_, text)) = pending.next_if(|(at, _)| *at <= prompts) {
                 out.push((false, text.clone()));
+                noted = true;
+            }
+            // A prompt brings its own leading row; a shell command needs one here.
+            if noted && !message.0 && !message.1.starts_with('\n') {
+                message.1.insert(0, '\n');
             }
             prompts += 1;
         }
@@ -378,6 +394,49 @@ fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(
     }
     out.extend(pending.map(|(_, text)| (false, text.clone())));
     out
+}
+
+fn laid_out(text: &str, width: usize) -> Option<String> {
+    #[cfg(any(unix, windows))]
+    return crate::interactive::laid_out(text, width);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (text, width);
+        None
+    }
+}
+
+/// The rows of one transcript entry, laid out again if it is marked for that.
+fn rows_of(text: &str, width: usize) -> Vec<DisplayRow> {
+    let width = width.max(1);
+    display_rows(laid_out(text, width).as_deref().unwrap_or(text), width)
+}
+
+/// The last messages of a transcript, kept for [`Recent::tail`].
+pub(crate) struct Recent {
+    messages: Vec<(bool, String)>,
+    scrollbar: Scrollbar,
+}
+
+impl Recent {
+    /// The newest `count` rows of the transcript wrapped at `width`, without touching
+    /// what is on screen.
+    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
+        let width = self.scrollbar.content_width(width.max(1));
+        let mut rows = Vec::new();
+        for (_, text) in self.messages.iter().rev() {
+            if rows.len() >= count {
+                break;
+            }
+            let help = laid_out(text, width);
+            let source = help.as_deref().unwrap_or(text);
+            let wrapped = display_rows(source, width);
+            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+        }
+        rows.truncate(count);
+        rows.reverse();
+        rows
+    }
 }
 
 pub struct Viewport {
@@ -395,6 +454,9 @@ pub struct Viewport {
     /// Width used to wrap transcript rows.
     layout_width: usize,
     height: usize,
+    /// Transcript rows the last draw put on screen (0 before any draw); fewer
+    /// than `height` when the jump pill has its own row.
+    painted: usize,
     top: usize,
     follow: bool,
     scrollbar: Scrollbar,
@@ -434,6 +496,7 @@ impl Viewport {
             width: 0,
             layout_width: 0,
             height: 0,
+            painted: 0,
             top: 0,
             follow: true,
             scrollbar,
@@ -468,11 +531,23 @@ impl Viewport {
             if *prompt {
                 self.prompts.push(self.rows.len());
             }
-            self.rows
-                .extend(display_rows(text, width).into_iter().map(|content| Row {
-                    message: i,
-                    content,
-                }));
+            let own = laid_out(text, width);
+            self.rows.extend(display_rows(own.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
+                message: i,
+                // Rows are read from the stored message, so a new layout carries its own text.
+                content: match (&own, content) {
+                    (Some(own), DisplayRow::Plain(range)) => DisplayRow::Styled(own[range].to_owned()),
+                    (_, content) => content,
+                },
+            }));
+        }
+    }
+
+    /// The end of the transcript, to wrap later for a size not known yet.
+    pub(crate) fn recent(&self) -> Recent {
+        Recent {
+            messages: self.messages[self.messages.len().saturating_sub(200)..].to_vec(),
+            scrollbar: self.scrollbar,
         }
     }
 
@@ -518,7 +593,7 @@ impl Viewport {
             }
             return Ok(true);
         }
-        if !mouse.left_press() || mouse.y >= self.height {
+        if !mouse.left_press() || mouse.y >= self.painted_rows() {
             return Ok(false);
         }
         self.media_drag = None;
@@ -551,6 +626,29 @@ impl Viewport {
         kitty.uploaded.clear();
         kitty.order.clear();
         self.kitty_started = false;
+    }
+
+    /// Notices are painted when they are printed. After a theme change they are kept
+    /// without their colours, in the new theme's text colour, rather than dropped.
+    pub fn uncolour_notes(&mut self) {
+        for (_, note) in &mut self.notes {
+            // The mark says how the notice is laid out, so it is not a colour to lose.
+            #[cfg(any(unix, windows))]
+            let mark = [crate::interactive::HELP_MARK, crate::interactive::NOTE_MARK, crate::interactive::TIP_MARK]
+                .into_iter()
+                .find(|mark| note.contains(mark));
+            #[cfg(not(any(unix, windows)))]
+            let mark: Option<&str> = None;
+            let text = crate::transcript_search::strip_terminal_sequences(note);
+            *note = match mark {
+                Some(mark) => {
+                    let body = text.trim_start_matches('\n');
+                    format!("{}{mark}{body}", &text[..text.len() - body.len()])
+                }
+                None => text,
+            };
+        }
+        self.keep_notes = true;
     }
 
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
@@ -590,13 +688,13 @@ impl Viewport {
     /// Record a notice already shown as part of a turn's output, so a resize reload
     /// puts it back after that turn.
     pub fn remember_note(&mut self, text: &str) {
-        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
         self.notes.push((prompts, text.replace('\r', "")));
     }
 
     /// Append a command notice that a resize must not lose.
     pub fn append_note(&mut self, text: &str) {
-        let prompts = self.messages.iter().filter(|(prompt, _)| *prompt).count();
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
         self.push(false, text);
         if let Some((_, pushed)) = self.messages.last() {
             self.notes.push((prompts, pushed.clone()));
@@ -668,7 +766,7 @@ impl Viewport {
             .truncate(self.rows.partition_point(|row| row.message < changed));
         if let Some((_, text)) = self.messages.get(changed) {
             self.rows.extend(
-                display_rows(text, self.layout_width.max(1))
+                rows_of(text, self.layout_width.max(1))
                     .into_iter()
                     .map(|content| Row {
                         message: changed,
@@ -726,7 +824,7 @@ impl Viewport {
             self.rows
                 .truncate(self.rows.partition_point(|row| row.message < idx));
             if self.layout_width > 0 {
-                let rows = display_rows(&self.messages[idx].1, self.layout_width);
+                let rows = rows_of(&self.messages[idx].1, self.layout_width);
                 self.rows.extend(rows.into_iter().map(|content| Row {
                     message: idx,
                     content,
@@ -755,7 +853,7 @@ impl Viewport {
             if prompt {
                 self.prompts.push(self.rows.len());
             }
-            let rows = display_rows(&self.messages[index].1, self.layout_width);
+            let rows = rows_of(&self.messages[index].1, self.layout_width);
             self.rows.extend(rows.into_iter().map(|content| Row {
                 message: index,
                 content,
@@ -1088,12 +1186,16 @@ impl Viewport {
         self.dirty = true;
     }
 
+    fn painted_rows(&self) -> usize {
+        if self.painted == 0 { self.height } else { self.painted }
+    }
+
     /// Content row under `screen_row` (zero-based terminal row), clamped to the
     /// transcript like upstream `getScrollSelectionPoint`.
     fn content_row(&self, screen_row: usize) -> usize {
         let row = self
             .top
-            .saturating_add(screen_row.min(self.height.saturating_sub(1)));
+            .saturating_add(screen_row.min(self.painted_rows().saturating_sub(1)));
         row.min(self.rows.len().saturating_sub(1))
     }
 
@@ -1318,6 +1420,7 @@ impl Viewport {
             .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
             .collect();
         let should_reveal = self.search.selection_mode != SearchSelectionMode::Retain;
+        let shown = self.visible_height(self.height);
         let target = {
             let search = &mut self.search;
             let result = search.index.search(&lines, &search.query);
@@ -1384,7 +1487,7 @@ impl Viewport {
                     let first = selected.segments.first()?;
                     let last = selected.segments.last()?;
                     let before = self.top;
-                    let visible_bottom = before + self.height - 1;
+                    let visible_bottom = before + shown - 1;
                     (first.row < before || last.row > visible_bottom)
                         .then(|| first.row.saturating_sub(self.height / 3))
                 })
@@ -1395,6 +1498,16 @@ impl Viewport {
             true
         } else {
             false
+        }
+    }
+
+    /// Transcript rows shown in a view `height` rows tall: while scrolled up, the
+    /// bottom row belongs to the "Jump to latest message" pill.
+    fn visible_height(&self, height: usize) -> usize {
+        if !self.follow && self.rows.len() > height && height >= 10 {
+            height - 1
+        } else {
+            height
         }
     }
 
@@ -1621,12 +1734,9 @@ impl Viewport {
         self.layout_search_overlay(width, height);
 
         let show_jump_pill = !self.follow && self.rows.len() > height;
-        let reserve_jump_row = show_jump_pill && height >= 10;
-        let visible_height = if reserve_jump_row {
-            height - 1
-        } else {
-            height
-        };
+        let visible_height = self.visible_height(height);
+        let reserve_jump_row = visible_height < height;
+        self.painted = visible_height;
         let selection = self.selection.and_then(Selection::bounds);
         let search = self.search_ranges(visible_height, layout_width);
         let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
@@ -2308,6 +2418,33 @@ fn background_sequence(params: &str) -> Option<Option<String>> {
 }
 
 #[cfg(test)]
+mod help_reflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_help_layout_is_not_read_from_the_old_message() {
+        let help = crate::interactive::help_notice();
+        let stored = format!("{}x", crate::interactive::HELP_MARK);
+        let mut viewport = Viewport::new(vec![(false, stored.clone())], Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        viewport.reflow(60);
+        let shown: Vec<_> = viewport.rows.iter().map(|row| row.content.text(&stored).to_owned()).collect();
+        let expected: Vec<_> = display_rows(&help, 60).iter().map(|row| row.text(&help).to_owned()).collect();
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn a_notice_keeps_its_margin_after_a_theme_change() {
+        let mut view = Viewport::new(Vec::new(), Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        view.append_note(&format!("\n{}\x1b[2mNew session started.\x1b[0m\n", crate::interactive::NOTE_MARK));
+        view.uncolour_notes();
+        view.replace_messages(Vec::new());
+        view.reflow(60);
+        let rows = view.rows.iter().map(|row| crate::transcript_search::strip_terminal_sequences(row.content.text(&view.messages[row.message].1))).collect::<Vec<_>>();
+        assert!(rows.iter().any(|row| row == " New session started."), "{rows:?}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn notes_return_to_their_turn_after_a_reload() {
@@ -2525,6 +2662,37 @@ mod tests {
         short.scroll_lines(-5);
         assert_eq!(short.top, 0);
         assert!(short.follow);
+    }
+
+    #[test]
+    fn search_reveals_a_match_hidden_under_the_jump_pill() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.top, 10);
+        // Row 19 is the tenth of ten rows: the pill's row, so it is not on screen.
+        viewport.open_search();
+        viewport.search_insert("line-19");
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_ne!(viewport.top, 10, "the match must be scrolled into view");
+        assert!((viewport.top..viewport.top + 9).contains(&19), "top {}", viewport.top);
+    }
+
+    #[test]
+    fn dragging_onto_the_jump_pill_does_not_copy_the_line_under_it() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        // Screen rows 0..9 show lines 10..18; row 9 is the pill, line 19 is not shown.
+        viewport.start_selection(8, 0);
+        viewport.extend_selection(9, 50);
+        assert_eq!(viewport.selection_text().as_deref(), Some("line-18"));
     }
 
     #[test]
@@ -2871,4 +3039,17 @@ mod tests {
         assert!(previous < next);
     }
 
+}
+
+#[cfg(test)]
+mod note_order_tests {
+    use super::with_notes;
+
+    #[test]
+    fn a_shell_command_stays_below_the_notices_printed_before_it() {
+        let messages = vec![(false, "header".to_owned()), (false, " \x1b[1m! ls\x1b[0m\n   a.txt".to_owned())];
+        let out = with_notes(messages, &[(0, " help".to_owned())]);
+        let texts: Vec<_> = out.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["header", " help", "\n \x1b[1m! ls\x1b[0m\n   a.txt"]);
+    }
 }

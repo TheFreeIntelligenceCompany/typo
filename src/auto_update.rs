@@ -70,7 +70,7 @@ pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
         .parent()
         .and_then(Path::parent)
         .is_some_and(|root| root.join(".crates2.json").is_file());
-    if pair("target", "debug") || pair("target", "release") {
+    if crate::hot_reload::is_development_build(executable) {
         Kind::Development
     } else if has("Cellar") || has("linuxbrew") || has("homebrew") {
         Kind::Homebrew

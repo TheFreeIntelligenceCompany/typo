@@ -61,6 +61,15 @@ impl Section {
         }
     }
 
+    /// The name on a tab when the full names do not fit.
+    pub(crate) fn short_name(self) -> &'static str {
+        match self {
+            Self::Schedule => "Sched",
+            Self::Permissions => "Perms",
+            other => other.name(),
+        }
+    }
+
     pub(crate) fn about(self) -> &'static str {
         match self {
             Self::Now => "What needs you and what is running",
@@ -155,7 +164,8 @@ struct GitView {
 
 enum Dialog {
     Confirm { title: String, body: String, yes: &'static str, act: Act },
-    Commit { text: String },
+    /// `refused` says why the last try did not commit.
+    Commit { text: String, refused: Option<String> },
 }
 
 /// How the panel was left.
@@ -280,6 +290,12 @@ impl Panel {
                         let mut state = git.state();
                         if let Some(notice) = state.notice.take() {
                             self.notice = Some(notice);
+                        }
+                        // A refused commit comes back with what was typed and why.
+                        if self.section == Section::Changes && self.dialog.is_none()
+                            && let Some(why) = state.refused.take()
+                        {
+                            self.dialog = Some(Dialog::Commit { text: state.draft.clone(), refused: Some(why) });
                         }
                         GitView { status: state.status.clone(), working: state.working }
                     },
@@ -472,9 +488,9 @@ impl Panel {
             keys.push(("/ find".into(), 4));
         }
         if !self.full {
-            keys.push(("1-7 or ←→ section".into(), 6));
+            keys.push(("1-7 section".into(), 6));
         }
-        keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc chat" }.into(), 0));
+        keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc close" }.into(), 0));
         keys
     }
 
@@ -657,11 +673,13 @@ impl Panel {
             Act::Draft(text) => return Ok(Some(Outcome::Draft(text))),
             Act::Answer => crate::permissions::answer_next_question(),
             Act::ClearGoal => {
-                src.goal.lock().unwrap().take();
-                self.notice = Some((Tone::Good, "Goal cleared.".to_owned()));
+                crate::tasks_loop::cancel_goal(&src.todos, &src.goal);
+                self.notice = Some((Tone::Good, "Goal cleared. Its task list is removed.".to_owned()));
             }
             Act::StopShell(id) => {
-                self.notice = said(crate::background_shells::manager().stop(&id).map(|was| if was { "Stopped.".to_owned() } else { "It had already ended.".to_owned() }));
+                let shells = crate::background_shells::manager();
+                let name = shells.get(&id).map_or_else(|| id.clone(), |s| now::first(&s.command));
+                self.notice = said(shells.stop(&id).map(|was| if was { format!("Stopped {name}.") } else { format!("{name} had already ended.") }));
             }
             Act::Loop(id, on) => {
                 let result = src.crons.lock().unwrap().update(&id, None, None, Some(on), None, crate::session::millis());
@@ -669,7 +687,7 @@ impl Panel {
             }
             Act::DropLoop(id) => {
                 let result = src.crons.lock().unwrap().delete(&id);
-                self.notice = said(result.map(|_| "Deleted.".to_owned()));
+                self.notice = said(result.map(|_| "Deleted the scheduled prompt.".to_owned()));
             }
             Act::Job(id, on) => self.notice = said(crate::automation::set_enabled(&id, on)),
             Act::DropJob(id) => self.notice = said(crate::automation::remove(&id)),
@@ -677,7 +695,10 @@ impl Panel {
             Act::AskCommit if git.state().working.is_some() => {
                 self.notice = Some((Tone::Warn, "The last commit is still running.".to_owned()));
             }
-            Act::AskCommit => self.dialog = Some(Dialog::Commit { text: String::new() }),
+            Act::AskCommit => {
+                let text = git.state().draft.clone();
+                self.dialog = Some(Dialog::Commit { text, refused: None });
+            }
         }
         Ok(None)
     }
@@ -689,11 +710,11 @@ impl Panel {
         Some(match self.dialog.as_ref()? {
             Dialog::Confirm { title, body, yes, .. } => Modal {
                 rows: modal::text(&crate::interactive::strip_ansi_and_controls(body, true), width, str::to_owned),
-                hint: format!("Enter {yes}   Esc go back"),
+                hint: format!("Enter {yes}   Esc cancel"),
                 tone: modal::Tone::Caution,
                 ..Modal::new(crate::interactive::strip_ansi_and_controls(title, false))
             },
-            Dialog::Commit { text } => {
+            Dialog::Commit { text, refused } => {
                 let state = git.state();
                 let (staged, all, names, branch) = match &state.status {
                     Some(Ok(s)) => {
@@ -712,6 +733,10 @@ impl Panel {
                 let mut rows = modal::text(&format!("> {text}\u{2588}"), width, str::to_owned);
                 rows.drain(..rows.len().saturating_sub(4));
                 rows.push(String::new());
+                if let Some(why) = refused {
+                    rows.extend(modal::text(why, width, crate::canvas::warning));
+                    rows.push(String::new());
+                }
                 rows.extend(names.iter().take(6).map(|name| crate::canvas::muted(&crate::session_picker::tail_ellipsis(name, width))));
                 if n > 6 {
                     rows.push(crate::canvas::muted(&format!("and {} more", n - 6)));
@@ -733,6 +758,9 @@ impl Panel {
         }
         let Some(mut dialog) = self.dialog.take() else { return Ok(()) };
         if matches!(key, Key::Cancel | Key::Interrupt | Key::Eof) {
+            if let Dialog::Commit { text, .. } = dialog {
+                git.state().draft = text;
+            }
             return Ok(());
         }
         match &mut dialog {
@@ -748,10 +776,12 @@ impl Panel {
                 }
                 _ => {}
             },
-            Dialog::Commit { text } => match key {
+            Dialog::Commit { text, .. } => match key {
                 Key::Enter if !text.trim().is_empty() => {
+                    git.state().draft.clone_from(text);
                     git.state().working = Some("Committing…");
-                    git.ask(git::Job::Commit(text.trim().to_owned()));
+                    let staged_only = matches!(&git.state().status, Some(Ok(s)) if s.files.iter().any(git::File::staged));
+                    git.ask(git::Job::Commit(text.trim().to_owned(), staged_only));
                     return Ok(());
                 }
                 key => type_into(text, term, key)?,

@@ -352,6 +352,22 @@ fn chat_tools(
     Ok(tools)
 }
 
+/// Text-only content as one string, where `compat.requiresStringContent` asks for it.
+fn plain_text(parts: &[json::JsonValue], model: &json::JsonValue) -> Option<String> {
+    if model["compat"]["requiresStringContent"] != true {
+        return None;
+    }
+    let texts = parts
+        .iter()
+        .map(|part| {
+            (part["type"] == "text" && part.entries().count() == 2)
+                .then(|| part["text"].as_str())
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(texts.join("\n"))
+}
+
 fn wire_messages(
     messages: &json::JsonValue,
     model: &json::JsonValue,
@@ -383,9 +399,11 @@ fn wire_messages(
                         };
                         let arguments =
                             json::parse(call["function"]["arguments"].as_str().unwrap_or(""))?;
-                        let input = arguments[property].as_str().ok_or_else(|| {
-                            format!("Grammar tool call \"{name}\" requires argument \"{property}\" to be a string.")
-                        })?;
+                        // A call made without the grammar (another model, or one
+                        // that failed validation) stays a function call.
+                        let Some(input) = arguments[property].as_str() else {
+                            continue;
+                        };
                         *call = object! {id:call["id"].clone(),"type":"custom",custom:{name:name.clone(),input:input}};
                     }
                 }
@@ -419,7 +437,11 @@ fn wire_messages(
                 if parts.is_empty() {
                     continue;
                 }
-                wire["content"] = parts.into();
+                // Some servers people run themselves fail on a list of parts.
+                wire["content"] = match plain_text(&parts, model) {
+                    Some(text) => text.into(),
+                    None => parts.into(),
+                };
             }
             out.push(wire);
             continue;
@@ -1323,6 +1345,7 @@ fn complete_inner(
         let mut retry = false;
         let mut server_delay = None;
         let mut saw_http_error = false;
+        let mut response_accepted = false;
         let mut response_skill_profile = None;
         let response;
         {
@@ -1333,6 +1356,7 @@ fn complete_inner(
                 let accepted = head
                     .as_ref()
                     .is_some_and(|(status, _, _)| (200..300).contains(status));
+                response_accepted |= accepted;
                 if let Some((status, reason, headers)) = head {
                     response_skill_profile = freepi_skill_profile_from_response(
                         &connection.provider,
@@ -1499,7 +1523,10 @@ fn complete_inner(
         if response.is_ok() {
             return response;
         }
-        if !retry && !(codex && !saw_http_error && attempt < max_retries) {
+        if !retry
+            && !(codex
+                && codex_transport_retry(saw_http_error, response_accepted, attempt, max_retries))
+        {
             return response;
         }
         let max_delay = connection.provider_retries.max_delay_ms;
@@ -1808,10 +1835,25 @@ fn post_with_headers<T>(
     })();
     let mut c = child.lock().unwrap();
     // Release transports that finish at a terminal event while their server keeps the socket open.
-    let terminal_event_received = matches!(
-        connection.descriptor["api"].as_str(),
-        Some("openai-codex-responses" | "pi-messages")
-    ) && response.is_ok();
+    // Other SSE parsers stop at `[DONE]` or a final event, or else read to the end of the
+    // transport, where curl's exit status still counts.
+    let stopped_early = private_session.is_none()
+        && !watch.reached_eof()
+        && matches!(
+            connection.descriptor["api"].as_str(),
+            Some(
+                "openai-completions"
+                    | "openai-responses"
+                    | "azure-openai-responses"
+                    | "mistral-conversations"
+            )
+        );
+    let terminal_event_received = (stopped_early
+        || matches!(
+            connection.descriptor["api"].as_str(),
+            Some("openai-codex-responses" | "pi-messages")
+        ))
+        && response.is_ok();
     if response.is_err() || terminal_event_received {
         let _ = c.kill();
     }
@@ -1874,6 +1916,18 @@ fn post_with_headers<T>(
 
 #[cfg(test)]
 mod upstream_tool_choice_tests;
+
+/// Codex retries a request whose response never arrived. Once a response was
+/// accepted, its events are already in the reply (and may hold tool calls), so
+/// a second attempt would append to them and run those calls twice.
+fn codex_transport_retry(
+    saw_http_error: bool,
+    response_accepted: bool,
+    attempt: u32,
+    max_retries: u32,
+) -> bool {
+    !saw_http_error && !response_accepted && attempt < max_retries
+}
 
 /// curl names the proxy URL in some errors, with or without a `scheme://` and sometimes in
 /// quotes; hide everything before the last `@` of any word, so `user:password@` never shows.
@@ -2094,5 +2148,80 @@ mod transcript_tests {
         }
         drop(first);
         assert!(!first_path.exists());
+    }
+}
+
+#[cfg(test)]
+mod codex_retry_tests {
+    use super::codex_transport_retry;
+
+    #[test]
+    fn a_reply_that_started_streaming_is_not_requested_again() {
+        assert!(codex_transport_retry(false, false, 0, 1));
+        assert!(!codex_transport_retry(false, true, 0, 1));
+        assert!(!codex_transport_retry(true, false, 0, 1));
+        assert!(!codex_transport_retry(false, false, 1, 1));
+    }
+}
+
+#[cfg(test)]
+mod grammar_replay_tests {
+    #[test]
+    fn a_call_without_the_grammar_argument_stays_a_function_call() {
+        let messages = json::array![json::object! {role:"assistant",tool_calls:[{id:"call_1",type:"function",function:{name:"codemode",arguments:"{}"}}]}];
+        let properties = [("codemode".to_owned(), "code".to_owned())].into();
+        let model = json::object! {api:"openai-completions",id:"fixture"};
+        let wire = super::wire_messages(&messages, &model, false, false, &properties).unwrap();
+        assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod open_response_tests {
+    use std::io::{BufRead, Write};
+
+    #[test]
+    fn a_completed_reply_does_not_wait_for_the_response_to_close() {
+        let dir = std::env::temp_dir().join(format!("typo-open-response-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("response");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let writer_path = fifo.clone();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        // curl reads a real pipe that stays open after the last event.
+        let writer = std::thread::spawn(move || {
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(writer_path).unwrap();
+            pipe.write_all(b"data: [DONE]\n\n").unwrap();
+            let _ = held.recv_timeout(std::time::Duration::from_secs(8));
+        });
+        let connection = crate::connection::Connection::for_upstream_test(
+            json::object! {api:"openai-completions",provider:"test",id:"fixture"},
+            "off",
+            None,
+        );
+        let started = std::time::Instant::now();
+        let result = super::post_with_headers(
+            &connection,
+            &format!("file://{}", fifo.display()),
+            &json::JsonValue::new_object(),
+            Vec::new(),
+            None,
+            false,
+            &Default::default(),
+            |reader, _| {
+                for line in reader.lines() {
+                    if line? == "data: [DONE]" {
+                        return Ok(());
+                    }
+                }
+                Err("Stream ended".into())
+            },
+        );
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        writer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
     }
 }

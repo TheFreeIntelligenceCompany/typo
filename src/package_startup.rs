@@ -12,6 +12,9 @@ impl Preparation {
         &mut self,
         resources: &mut Resources,
         args: &typo::Args,
+        // Package commands must work, to repair or remove it, when a source
+        // cannot be installed.
+        required: bool,
     ) -> Result<(), Error> {
         if resources.user_settings["packages"].is_empty()
             && resources.project_settings["packages"].is_empty()
@@ -43,7 +46,14 @@ impl Preparation {
                 resources.setting("npmCommand"),
                 crate::resources::offline(args.offline),
                 redirect,
-            )?;
+            );
+            let installed = match installed {
+                Err(error) if !required => {
+                    eprintln!("Warning: Could not install package: {error}");
+                    None
+                }
+                result => result?,
+            };
             if installed.is_none() {
                 resources
                     .unavailable_packages

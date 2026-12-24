@@ -200,15 +200,114 @@ thread_local! {
 /// `editor.show_status(...)` *after* redrawing the fullscreen transcript,
 /// preventing repaints from wiping confirmation banners.
 pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
-    let text = notice_block(&text.into());
+    let text = text.into();
     if fullscreen {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
     } else {
-        println!("{text}");
+        println!("{}", notice_block(&text));
     }
 }
 
+/// Run long work started by a command while Escape or Ctrl+C can still cancel it.
+#[cfg(any(unix, windows))]
+fn cancellable<T>(cancel: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let done = std::sync::atomic::AtomicBool::new(false);
+    // The watcher nests under the editor on its own thread, so a dialog the work
+    // opens on this thread still sees the editor as its parent.
+    let console = crate::terminal::ParentTerminal::capture();
+    std::thread::scope(|scope| {
+        let _done = Done(&done);
+        let done = &done;
+        scope.spawn(move || {
+            console.enter_turn_thread();
+            watch_for_cancel(cancel, done);
+        });
+        work()
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn cancellable<T>(_: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+/// Read the keyboard until `done`. Other keys are handed back to the editor.
+#[cfg(any(unix, windows))]
+fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::atomic::AtomicBool) {
+    use crate::terminal::{Key, Mode, Terminal};
+    let Ok(mut terminal) = Terminal::open(Mode::InlineEditor) else {
+        return;
+    };
+    let mut typed = Vec::new();
+    let finished = || done.load(std::sync::atomic::Ordering::SeqCst);
+    'watch: while !finished() {
+        // A dialog opened by the work reads its own keys.
+        while !finished() && crate::working_indicator::open_dialogs() == 0 {
+            match terminal.component_input() {
+                Ok(Some((Key::Cancel | Key::Interrupt, _))) => cancel.abort(),
+                Ok(Some((Key::Eof, _))) => {
+                    cancel.abort();
+                    break 'watch;
+                }
+                Ok(Some((_, raw))) => typed.extend(raw),
+                Ok(None) => break,
+                Err(_) => break 'watch,
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    terminal.replay_component_input(typed);
+}
+
+/// The draft a hot reload hands to the new program.
+/// Messages still waiting to be sent come first, as when dequeued.
+fn reload_draft(context: &Value, queued: &std::collections::VecDeque<String>) -> String {
+    let draft = ["before", "after"]
+        .map(|part| context[part].as_str().unwrap_or_default())
+        .concat();
+    let mut queued: Vec<&str> = queued.iter().map(String::as_str).collect();
+    if !draft.trim().is_empty() || queued.is_empty() {
+        queued.push(&draft);
+    }
+    queued.join("\n\n")
+}
+
 /// Whether a provider is connected, even if no model is chosen yet.
+const MODE_ENTRY: &str = "typo.permission-mode";
+
+fn saved_mode(agent: &Agent) -> Option<crate::permissions::PermissionMode> {
+    let session = agent.session.as_ref()?;
+    let entry = session.transcript.iter().rev().find(|e| e["type"] == "custom" && e["customType"] == MODE_ENTRY)?;
+    crate::permissions::PermissionMode::parse(entry["data"]["mode"].as_str()?)
+}
+
+/// Remember the permission mode a turn ran in, so reopening the conversation can keep it.
+fn remember_mode(agent: &mut Agent) -> Result<(), Error> {
+    use crate::permissions::PermissionMode::Unrestricted;
+    let mode = agent.permissions.mode;
+    if saved_mode(agent).unwrap_or(Unrestricted) != mode
+        && let Some(session) = &mut agent.session
+    {
+        session.append_custom(MODE_ENTRY, json::object! {mode: mode.as_str()})?;
+    }
+    Ok(())
+}
+
+/// A reopened conversation never runs with fewer questions than it did before.
+fn keep_mode(agent: &mut Agent, fullscreen: bool) {
+    let Some(saved) = saved_mode(agent) else { return };
+    if saved.stricter(agent.permissions.mode) != agent.permissions.mode {
+        agent.permissions.mode = saved;
+        emit_notice(fullscreen, format!("This conversation used {} mode, so it still does. /permissions changes it.", saved.as_str()));
+    }
+}
+
 fn has_models(agent: &Agent) -> bool {
     crate::catalog::available(&agent.prompt_resources.providers).is_ok_and(|models| !models.is_empty())
 }
@@ -217,22 +316,74 @@ fn has_models(agent: &Agent) -> bool {
 /// (paths, ids) instead of letting the terminal edge cut them off. Lines that are
 /// already indented keep their indent; continuation rows hang two columns deeper.
 pub(crate) fn notice_block(text: &str) -> String {
-    let width = terminal_width().saturating_sub(1).max(20);
+    notice_block_at(text, terminal_width())
+}
+
+/// [`notice_block`] for a terminal `columns` wide. Every row of a notice keeps one margin.
+pub(crate) fn notice_block_at(text: &str, columns: usize) -> String {
+    let width = columns.saturating_sub(1).max(20);
     text.split('\n')
         .flat_map(|line| {
             if line.is_empty() {
                 return vec![String::new()];
             }
-            let lead = &line[..line.len() - line.trim_start_matches(' ').len()];
-            let first = if lead.is_empty() { " " } else { lead };
-            if line.contains('\x1b') || crate::width::visible_width(line) + (lead.is_empty() as usize) <= width {
-                return vec![format!("{}{}", if lead.is_empty() { " " } else { "" }, line)];
+            // A coloured line may open with an escape, so its indent is read without them.
+            let shown = crate::transcript_search::strip_terminal_sequences(line);
+            let lead = " ".repeat(shown.len() - shown.trim_start_matches(' ').len());
+            let margin = if lead.is_empty() { " " } else { "" };
+            // Wrapping inside a URL would break copying it; the terminal's own wrap does not.
+            let long_url = || shown.split_whitespace().any(|word| word.contains("://") && crate::width::visible_width(word) + 4 > width);
+            if crate::width::visible_width(line) + margin.len() <= width || long_url() {
+                return vec![format!("{margin}{line}")];
             }
-            let hang = format!("{first}  ");
-            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), first, &hang, width)
+            // A coloured line wraps with its colour, inside the same margin.
+            if line.contains('\x1b') {
+                let hang = if lead.is_empty() { " " } else { lead.as_str() };
+                return crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(hang.len()))
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, text)| format!("{}{text}", if row == 0 { margin } else { hang }))
+                    .collect();
+            }
+            let (first, hang) = if lead.is_empty() {
+                (" ".to_owned(), " ".to_owned())
+            } else {
+                (lead.clone(), format!("{lead}  "))
+            };
+            crate::session_picker::wrap_with_hang(line.trim_start_matches(' '), &first, &hang, width)
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Marks a notice the full-screen view lays out again at its current width.
+pub(crate) const NOTE_MARK: &str = "\x1b]typo-note\x07";
+/// Marks a one-line tip that is cut at the current width instead of wrapped.
+pub(crate) const TIP_MARK: &str = "\x1b]typo-tip\x07";
+
+/// A marked transcript entry laid out for `width` columns; `None` for any other text.
+pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
+    if text.contains(HELP_MARK) {
+        return Some(help_notice());
+    }
+    // Styled rows own their text, so the result must hold an escape.
+    if text.contains(NOTE_MARK) {
+        return Some(format!("\x1b[0m{}", notice_block_at(&text.replace(NOTE_MARK, ""), width + 1)));
+    }
+    if text.contains(TIP_MARK) {
+        let lines: Vec<String> = text
+            .replace(TIP_MARK, "")
+            .split('\n')
+            .map(|line| crate::footer::truncate(line, width.saturating_sub(1).max(1), "…\""))
+            .collect();
+        return Some(format!("\x1b[0m{}", lines.join("\n")));
+    }
+    // The echo of a `!command` wraps inside its margin too.
+    let shown = crate::transcript_search::strip_terminal_sequences(text);
+    shown
+        .trim_start_matches('\n')
+        .starts_with(" ! ")
+        .then(|| format!("\x1b[0m{}", notice_block_at(text, width + 1)))
 }
 
 #[cfg(any(unix, windows))]
@@ -734,6 +885,25 @@ fn select_thinking_level(agent: &mut Agent, level: &str, sink: &Events) -> Resul
     Ok(())
 }
 
+/// A level the user picks is the level this model starts with next time. It is saved for the
+/// model alone, so it never changes the default `Ctrl+S` set for the others.
+fn remember_thinking(agent: &mut Agent) -> Result<(), Error> {
+    let Some(connection) = agent.connection.as_mut().filter(|c| c.descriptor["reasoning"] == true) else {
+        return Ok(());
+    };
+    let key = format!("{}/{}", connection.provider, connection.model);
+    let level = connection.thinking;
+    connection.model_default_thinking = Some(level.to_owned());
+    let settings = crate::resources::update_global_settings(|s| {
+        if !s["modelThinkingLevels"].is_object() {
+            s["modelThinkingLevels"] = Value::new_object();
+        }
+        s["modelThinkingLevels"][key.as_str()] = level.into();
+        Ok(())
+    })?;
+    agent.extension_commands().settings_changed(settings, &[&["modelThinkingLevels"]])
+}
+
 fn freepi_switch_notice(agent: &Agent, target: &Value) -> Option<String> {
     if agent.connection.as_ref().is_some_and(|current| {
         target["provider"] == current.provider.as_str() && target["id"] == current.model.as_str()
@@ -1052,6 +1222,7 @@ fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -
     let settings = crate::resources::update_global_settings(|settings| {
         settings["defaultProvider"] = model["provider"].clone();
         settings["defaultModel"] = model["id"].clone();
+        settings.remove("removedDefaultProvider");
         let reference = format!("{}/{}", model["provider"], model["id"]);
         if extend_scope
             && settings["enabledModels"].is_array()
@@ -1216,7 +1387,7 @@ fn select_model(
                 let provider_label = if is_free_provider {
                     "🔥 FreePi".to_owned()
                 } else {
-                    crate::provider_names::display_name(provider).to_owned()
+                    crate::provider_names::shown_name(provider)
                 };
                 let default_tag = if is_default(m) { " · default" } else { "" };
                 let picker_id = crate::freepi::catalog::picker_id(provider, id);
@@ -1236,12 +1407,13 @@ fn select_model(
                     };
                     (
                         format!("{prefix}{defense_prefix}{picker_id}"),
-                        format!("{name}{cost_tag}{default_tag}"),
+                        if default_tag.is_empty() { format!("{name}{cost_tag}") } else { format!("default · {name}{cost_tag}") },
                     )
                 } else if name.is_empty() || name == id {
                     (format!("{id}{default_tag}"), String::new())
                 } else {
-                    (id.to_owned(), format!("{name}{default_tag}"))
+                    // First, so a narrow list cuts the name and not this.
+                    (id.to_owned(), if default_tag.is_empty() { name.to_owned() } else { format!("default · {name}") })
                 };
                 crate::session_picker::ModelPickerItem {
                     provider_key,
@@ -1250,6 +1422,8 @@ fn select_model(
                     search_name,
                     display_id,
                     display_name,
+                    // FreePi says what a model costs in credits, in its badge.
+                    price: if is_free_provider { String::new() } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                 }
             })
@@ -1269,8 +1443,15 @@ fn select_model(
             Some(crate::session_picker::ModelPick::AddProvider) => {
                 #[cfg(any(unix, windows))]
                 {
-                    let _ = provider_setup::connect(agent, args, sink)?;
+                    let connected = {
+                        let _esc = crate::modal::esc_says("back");
+                        provider_setup::connect(agent, args, sink)?
+                    };
                     let _ = agent.update_footer_providers();
+                    // Esc goes back one screen, to the models.
+                    if !connected {
+                        return select_model(agent, args, fullscreen, query, sink);
+                    }
                 }
                 return Ok(());
             }
@@ -1309,10 +1490,27 @@ fn select_model(
             };
             emit_notice(fullscreen, format!("Default model: {label}"));
         } else if !target_is_freepi {
-            emit_notice(
-                fullscreen,
-                format!("Model: {}", printable(&agent.selected()?.model)),
+            // Two providers can serve a model of the same name.
+            let provider = model["provider"].as_str().unwrap_or("");
+            let mut note = format!(
+                "Model: {} on {}.",
+                printable(&agent.selected()?.model),
+                printable(&crate::provider_names::shown_name(provider))
             );
+            // A switch lasts for this session, so say so before someone relies on it.
+            let settings = crate::resources::config(&crate::resources::agent_dir()?, "settings.json");
+            if let Ok(settings) = settings
+                && let (Some(default_provider), Some(default_model)) =
+                    (settings["defaultProvider"].as_str(), settings["defaultModel"].as_str())
+                && (default_provider != provider || default_model != agent.selected()?.model)
+            {
+                note.push_str(&format!(
+                    " Next start uses {} on {}; Ctrl+S in /model makes this one the default.",
+                    printable(default_model),
+                    printable(&crate::provider_names::shown_name(default_provider))
+                ));
+            }
+            emit_notice(fullscreen, note);
         }
     }
     Ok(())
@@ -1350,11 +1548,321 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
     let mut entries: Vec<_> = session.branch_entries().collect();
     entries.reverse();
     let messages = crate::session_message::project(entries)?;
-    let text = crate::session_message::last_assistant_text(messages.iter())
-        .ok_or("No agent messages to copy yet.")?;
+    // Nothing to copy is an empty state, not a failure: no error colour.
+    let Some(text) = crate::session_message::last_assistant_text(messages.iter()) else {
+        emit_notice(fullscreen, "No agent messages to copy yet.");
+        return Ok(());
+    };
     crate::clipboard::copy(&text)?;
-    emit_notice(fullscreen, "Copied last agent message to clipboard");
+    emit_notice(fullscreen, "Copied last agent message to clipboard.");
     Ok(())
+}
+
+/// The provider's display name and address, for errors in plain words.
+fn endpoint(agent: &Agent) -> Option<(String, String)> {
+    let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
+    let name = crate::provider_names::shown_name(&c.provider);
+    Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
+}
+
+/// Words people try for a command that has another name.
+pub(crate) fn canonical_command(line: &str) -> &str {
+    match line.trim() {
+        "/skills" => "/panel skills",
+        "/cost" | "/price" => "/usage",
+        "/shortcuts" | "/keys" => "/hotkeys",
+        _ => line,
+    }
+}
+
+pub(crate) fn background_commands(count: usize) -> String {
+    format!("{count} background command{}", if count == 1 { "" } else { "s" })
+}
+
+/// A message that means "leave", so it is not sent to the model.
+pub(crate) fn exit_word(line: &str) -> bool {
+    matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
+}
+
+/// The kept message, when `/login` and the like were typed onto the end of it. Any other
+/// line is the message, however it ends.
+fn without_typed_command<'a>(line: &'a str, kept: Option<&str>) -> &'a str {
+    match kept.and_then(|kept| Some((kept, line.strip_prefix(kept)?))) {
+        Some((kept, "/login" | "/provider" | "/model")) => &line[..kept.len()],
+        _ => line,
+    }
+}
+
+/// A reload's continuation is the model's text: it is sent, never run as a `!` or `/` command.
+fn continuation_as_prompt(text: String) -> String {
+    if text.trim_start().starts_with(['!', '/']) || exit_word(&text) {
+        format!("Continue: {text}")
+    } else {
+        text
+    }
+}
+
+/// The script of a `!command` or `!!command` line, and whether to keep it from the model.
+fn shell_script(line: &str) -> Option<(&str, bool)> {
+    let (script, exclude) = match line.strip_prefix("!!") {
+        Some(script) => (script, true),
+        None => (line.strip_prefix('!')?, false),
+    };
+    Some((script.trim(), exclude)).filter(|(script, _)| !script.is_empty())
+}
+
+/// Run a `!command`, handing its output to `show` as it arrives, and record it in the session.
+pub(crate) fn run_shell(
+    agent: &mut Agent,
+    line: &str,
+    sink: &Events,
+    show: impl Fn(&str) + Send + Sync + Clone + 'static,
+) -> Result<(), Error> {
+    let Some((script, exclude)) = shell_script(line) else { return Ok(()) };
+    let hook = if agent.listens("user_bash") {
+        Some(crate::user_bash::Hook::new(
+            agent.extension_commands(),
+            agent.extension_context(sink)?,
+            &agent.settings.shell,
+            script,
+            exclude,
+        ))
+    } else {
+        None
+    };
+    let chunks = show.clone();
+    let execution = crate::user_bash::run(
+        &agent.settings.shell,
+        script,
+        hook,
+        &sink.cancel,
+        move |chunk: &str| chunks(&printable(chunk)),
+        |event| sink.emit(event),
+    )?;
+    if let crate::user_bash::Execution::Supplied(data) = &execution
+        && let Some(output) = data["output"].as_str()
+    {
+        show(&printable(output));
+    }
+    show("\n");
+    let result = execution.into_result();
+    for status in transcript::bash_status(&result) {
+        show(&format!("{status}\n"));
+    }
+    agent.record_bash(&crate::user_bash::message(script, &result, Some(exclude)))
+}
+
+/// Edit distance, counting two swapped letters as one change.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    rows[0] = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let mut best = (rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]))
+                .min(rows[i - 1][j] + 1)
+                .min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
+/// The name a mistyped `word` most likely meant, if one is close. The first of equals wins.
+pub(crate) fn closest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let word = word.to_ascii_lowercase();
+    let limit = if word.chars().count() <= 3 { 1 } else { 2 };
+    names
+        .map(|name| (distance(&word, &name.to_ascii_lowercase()), name))
+        .filter(|(d, _)| *d <= limit)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, name)| name)
+}
+
+/// The suggestion for `/word` when nothing has that name.
+fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
+    // Words a letter count cannot connect.
+    if ["colour", "color", "colours", "colors"].contains(&word.to_ascii_lowercase().as_str()) {
+        return Some(format!("Unknown command \"/{word}\". Did you mean /theme?"));
+    }
+    let commands = agent.commands();
+    let others: Vec<&str> = commands.iter().filter_map(|c| c["name"].as_str()).collect();
+    let skill = format!("skill:{word}");
+    let found = others
+        .iter()
+        .copied()
+        .find(|name| *name == skill)
+        .or_else(|| closest(word, crate::editor_completion::builtin_names().map(|name| name as &str).chain(others.iter().copied()).chain(["exit"])))
+        .map(|name| format!("Unknown command \"/{word}\". Did you mean /{name}?"));
+    found
+}
+
+/// The first `@path` in a message that names no file. Handles, e-mail addresses and npm scopes
+/// are not paths.
+fn missing_attachment(text: &str, cwd: &std::path::Path) -> Option<String> {
+    const EXTENSIONS: &str = " txt md json jsonl yaml yml toml csv tsv log xml html css js mjs cjs ts tsx jsx rs py go rb java kt swift c h cpp hpp sh zsh sql png jpg jpeg gif webp apng svg heic pdf mp3 wav mp4 mov zip lock env conf ini ";
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        let starts = c == '@' && before.is_whitespace();
+        before = c;
+        if !starts {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let path = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or(""),
+            None => {
+                let word = rest.split_whitespace().next().unwrap_or("");
+                let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '`']);
+                match word.split_once(':') {
+                    Some((path, line)) if line.chars().all(|c| c.is_ascii_digit() || c == ':') => path,
+                    _ => word,
+                }
+            }
+        };
+        let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+        let looks_like_path = ["/", "~/", "./", "../"].iter().any(|start| path.starts_with(start) && path.len() > start.len())
+            || extension.is_some_and(|e| EXTENSIONS.contains(&format!(" {e} ")));
+        if !looks_like_path {
+            continue;
+        }
+        let full = match (path.strip_prefix("~/"), crate::path_input::home_dir()) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => cwd.join(path),
+        };
+        if !full.exists() {
+            return Some(full.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// How full the conversation is, for `/context`.
+fn context_line(agent: &Agent) -> String {
+    let window = agent.model_description()["contextWindow"].as_u64().unwrap_or(0);
+    let Some(session) = agent.session.as_ref().filter(|_| window > 0) else {
+        return "The size of this model's context is unknown. /compact still shortens the conversation.".to_owned();
+    };
+    let percent = crate::context::session_usage(&session.transcript, window)["percent"].as_f64().unwrap_or(0.);
+    format!(
+        "Context: {percent:.1}% of {} used. /compact shortens the conversation.",
+        crate::usage::format_tokens(window)
+    )
+}
+
+/// `/mcp add <name> <command or URL>` and `/mcp remove <name>`.
+fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &Events) -> Result<(), Error> {
+    let mut words = crate::workflows::split_shell_words(arg);
+    // The shell command's `--` or `--url` before the target is allowed here too.
+    if words.first().is_some_and(|w| w == "add") && words.get(2).is_some_and(|w| w == "--" || w == "--url") {
+        words.remove(2);
+    }
+    let mut added = None;
+    let message = match (words.first().map(String::as_str), words.get(1), words.get(2)) {
+        (Some("add"), Some(name), Some(option))
+            if ["--env", "--cwd", "--header", "--bearer-token-env-var", "--exposure", "--description"].contains(&option.as_str()) =>
+        {
+            return Err(format!("/mcp add takes a name and a command or URL. For {option}, run in your shell: typo mcp add {name} {option} …").into());
+        }
+        // The name was left out, so the program was read as the name.
+        (Some("add"), Some(name), Some(target)) if name.starts_with('-') || target.starts_with('-') => {
+            let typed = words[1..].join(" ");
+            return Err(format!("Give the server a name first: /mcp add <name> {typed}").into());
+        }
+        (Some("add"), Some(_), Some(target))
+            if target.contains("://") && !target.starts_with("http://") && !target.starts_with("https://") =>
+        {
+            return Err(format!("\"{target}\" is not a web address. Use http:// or https://. Nothing added.").into());
+        }
+        (Some("add"), Some(name), Some(target)) => {
+            added = Some(name.clone());
+            let separator = if target.starts_with("http://") || target.starts_with("https://") { "--url" } else { "--" };
+            let mut edit = vec![name.clone(), separator.to_owned()];
+            edit.extend_from_slice(&words[2..]);
+            crate::mcp::edit_command(&edit, true)?
+        }
+        (Some("remove"), Some(name), scope) if matches!(scope.map(String::as_str), None | Some("--local")) => {
+            #[cfg(any(unix, windows))]
+            // A name that is not there is answered at once, not asked about.
+            if (agent.mcp_view().0.iter().any(|server| server.name == *name) || crate::mcp::defined(scope.is_some(), name)?)
+                && !crate::session_picker::confirm(&format!(
+                    "Remove {name}? Typo forgets this MCP server and its tools. To get it back, add it again with /mcp add."
+                ))?
+            {
+                return Ok(());
+            }
+            crate::mcp::edit_command(&words[1..], false)?
+        }
+        (Some("add"), ..) => return Err("Usage: /mcp add <name> <command or URL>".into()),
+        _ => return Err("Usage: /mcp remove <name>".into()),
+    };
+    agent.reload(args, sink)?;
+    agent.settle_mcp(sink)?;
+    let mut message = message;
+    // Whether it works is the next thing to know.
+    if let Some(name) = added {
+        // The shell's sign-in hint is replaced by what this server actually answered.
+        if let Some(at) = message.find("\nIf it requires sign-in:") {
+            message.truncate(at);
+        }
+        // A few seconds covers a server that fails or answers at once; a slower one is left to start.
+        let since = std::time::Instant::now();
+        let server = loop {
+            let server = agent.mcp_view().0.into_iter().find(|server| server.name == name);
+            if server.as_ref().is_none_or(|server| server.state != "starting") || since.elapsed().as_secs() >= 3 {
+                break server;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            agent.settle_mcp(sink)?;
+        };
+        if let Some(server) = server {
+            if server.state == "starting" {
+                message.push_str(&format!("\n{name} is still starting. /mcp shows its state."));
+            } else if let Some(error) = server.error {
+                message.push_str(&format!("\n{name}: {error}"));
+            } else if server.state == "needs sign-in" {
+                message.push_str(&format!("\n{name} needs sign-in. Run /mcp login {name}."));
+            }
+        }
+    }
+    emit_notice(fullscreen, message);
+    Ok(())
+}
+
+/// Skills that were found but could not be loaded, named with the reason.
+fn skill_failures(agent: &Agent) -> Option<String> {
+    let skills = &agent.prompt_resources.skills;
+    let loaded = skills.metadata();
+    let failed: Vec<String> = skills
+        .diagnostics()
+        .iter()
+        .filter(|d| d.collision.is_none() && !loaded.iter().any(|skill| skill["filePath"] == d.path.to_string_lossy().as_ref()))
+        .map(|d| {
+            let path = if d.path.file_name().is_some_and(|n| n == "SKILL.md") { d.path.parent() } else { Some(d.path.as_path()) };
+            let name = path.and_then(std::path::Path::file_stem).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let reason = match d.message.split_once(" at line ") {
+                Some((head, at)) if head.contains("Nested mappings") => {
+                    format!("a value containing \":\" needs quotes, line {}", at.split(',').next().unwrap_or(at))
+                }
+                _ => d.message.clone(),
+            };
+            format!("{} ({})", printable(&name), printable(&reason))
+        })
+        .collect();
+    match failed.len() {
+        0 => None,
+        n => Some(format!(
+            "{n} skill{} did not load: {}. Press Ctrl+R, then 6, for details.",
+            if n == 1 { "" } else { "s" },
+            failed.join(", ")
+        )),
+    }
 }
 
 const RELOADED: &str = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
@@ -1371,6 +1879,7 @@ fn reload_notice(agent: &Agent) -> String {
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(models_error)
+        .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
         .collect()
 }
@@ -1404,6 +1913,27 @@ fn command(
                 && agent.extension_commands().resolve(line).is_none() =>
         {
             llama::run()?
+        }
+        "/context" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
+            emit_notice(fullscreen, context_line(agent));
+        }
+        "/mcp"
+            if matches!(arg.split_whitespace().next(), Some("add" | "remove"))
+                && agent.mcp_status().is_some()
+                && agent.extension_commands().resolve(line).is_none() =>
+        {
+            mcp_edit(agent, args, arg, fullscreen, sink)?;
+        }
+        "/mcp"
+            if arg.is_empty()
+                && agent.mcp_status().is_some()
+                && agent.extension_commands().resolve(line).is_none() =>
+        {
+            match agent.mcp_command("", sink)? {
+                Some(("remove", edit)) => mcp_edit(agent, args, &edit, fullscreen, sink)?,
+                Some((_, said)) if !said.is_empty() => emit_notice(fullscreen, said),
+                _ => {}
+            }
         }
         #[cfg(any(unix, windows))]
         // FreePi takes text reports at its own endpoint, as free-pi-cli does.
@@ -1449,8 +1979,8 @@ fn command(
         }
         #[cfg(any(unix, windows))]
         "/undo" | "/secret-shield" | "/spend-bonus-credits" => {
-            if !freepi::active(agent) {
-                return Err("Use /free to switch to a FreePi account first.".into());
+            if name != "/undo" && !freepi::active(agent) {
+                return Err("This needs FreePi. Run /free on.".into());
             }
             let output = match name {
                 "/undo" => freepi::undo(agent, arg)?,
@@ -1461,7 +1991,7 @@ fn command(
         }
         "/drive" => {
             if !agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
-                return Err("Use /free to select your FreePi account first.".into());
+                return Err("This needs FreePi. Run /free on.".into());
             }
             if args.offline { return Err("Agent Drive requires an online session.".into()); }
             let output = crate::freepi::drive::command(arg, &agent.settings.shell.cwd, &crate::freepi::base_url(),
@@ -1491,7 +2021,7 @@ fn command(
             let free = agent.connection.as_ref()
                 .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
             if !free && !matches!(bare, "update" | "tools" | "tos" | "privacy-policy") {
-                emit_notice(fullscreen, "This command is for FreePi. Run /free on to switch to it.");
+                emit_notice(fullscreen, "This needs FreePi. Run /free on.");
             } else if let Some(output) = crate::freepi::commands::handle_for_mode(bare, arg, free)? {
                 emit_notice(fullscreen, output);
             }
@@ -1513,7 +2043,7 @@ fn command(
                 );
             }
         }
-        "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref())?,
+        "/share" if arg.trim().is_empty() => share::run(agent, args.use_theme.as_deref(), fullscreen)?,
         "/export" => {
             let path = path_argument(arg);
             let exported = if let Some(path) = path.filter(|p| p.ends_with(".jsonl")) {
@@ -1528,7 +2058,7 @@ fn command(
             })?;
             emit_notice(
                 fullscreen,
-                format!("Session exported to: {}", printable(&file.to_string_lossy())),
+                format!("Session exported to: {}.", printable(&file.to_string_lossy())),
             );
         }
         #[cfg(any(unix, windows))]
@@ -1564,7 +2094,7 @@ fn command(
                 else { return Ok(true) };
             let Some(index) = labels.iter().position(|s| *s == choice) else { return Ok(true) };
             if agent.session_event_result(Agent::before_switch(None), sink)?["cancel"] == true {
-                emit_notice(fullscreen, "Import cancelled");
+                emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             }
             let directory = Session::directory(args, &cwd.to_string_lossy())?;
@@ -1595,7 +2125,7 @@ fn command(
             #[cfg(not(any(unix, windows)))]
             let confirmed = crate::session_picker::confirm(&message)?;
             if !confirmed {
-                emit_notice(fullscreen, "Import cancelled");
+                emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             }
             let cwd = std::env::current_dir()?;
@@ -1616,14 +2146,15 @@ fn command(
             )
             .map_err(|e| format!("Cannot import {}: {e}", printable(input)))?
             else {
-                emit_notice(fullscreen, "Import cancelled");
+                emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             };
             let Some((imported, _)) = reopen(startup_args, session, decisions)? else {
-                emit_notice(fullscreen, "Import cancelled");
+                emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             };
             agent.replace_session(imported, "resume", sink)?;
+            keep_mode(agent, fullscreen);
             if !fullscreen {
                 show_document(agent);
             }
@@ -1635,8 +2166,8 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
         #[cfg(any(unix, windows))]
-        "/panel" | "/tasks" | "/subagents" | "/peers" if let Some(target) = panel::parse(line) => match target {
-            Ok((section, filter)) => panel::idle(agent, sink, section, filter, |agent, line| {
+        "/panel" | "/tasks" | "/subagents" | "/peers" | "/shells" if let Some(target) = panel::parse(line) => match target {
+            Ok((section, filter)) if agent.settle_mcp(sink).is_ok() => panel::idle(agent, sink, section, filter, |agent, line| {
                 if let Some(args) = crate::mcp::command_arguments(line) {
                     return match agent.mcp_command(args, sink)? {
                         Some(("error", text)) => Err(text.into()),
@@ -1646,6 +2177,7 @@ fn command(
                 command(line, agent, startup_args, decisions, true, sink)?;
                 Ok(PENDING_NOTICES.with(|q| std::mem::take(&mut *q.borrow_mut())).join("\n").trim().to_owned())
             })?,
+            Ok(_) => return Err("MCP changes could not be applied. Run /reload.".into()),
             Err(usage) => emit_notice(fullscreen, crate::canvas::warning(usage)),
         },
         #[cfg(any(unix, windows))]
@@ -1718,9 +2250,13 @@ fn command(
                 "off" | "exit" | "stop" | "quit" | "default"
             ) {
                 agent_command(agent, "off", args, fullscreen, sink)?;
+            } else if agent.connection.is_none() {
+                // The coach is a model: without one the switch would only look like nothing happened.
+                let step = if has_models(agent) { "/model to choose one" } else { "/login to connect one" };
+                emit_notice(fullscreen, format!("The tour needs a model. Type {step}, then /tutorial."));
             } else {
                 agent_command(agent, "tutorial", args, fullscreen, sink)?;
-                if agent.connection.is_some() {
+                {
                     let kickoff = if trimmed.is_empty() {
                         "Start the Typo interactive tutorial and show me the track menu."
                             .to_owned()
@@ -1778,6 +2314,7 @@ fn command(
                         SessionDirectory::Fallback => "Resumed session in current cwd",
                     },
                 );
+                keep_mode(agent, fullscreen);
             }
         }
         "/thinking" => {
@@ -1804,7 +2341,7 @@ fn command(
                         } else {
                             "  "
                         };
-                        let badge = if level == default { " default" } else { "" };
+                        let badge = if level == default { " · default" } else { "" };
                         format!(
                             "{check}{level:<7}  {}{badge}",
                             crate::thinking::description(level)
@@ -1829,6 +2366,7 @@ fn command(
             };
             if let Some((level, persist)) = selection {
                 select_thinking_level(agent, level, sink)?;
+                remember_thinking(agent)?;
                 if persist {
                     let settings = crate::resources::update_global_settings(|s| {
                         s["defaultThinkingLevel"] = level.into();
@@ -1844,7 +2382,7 @@ fn command(
             }
         }
         #[cfg(any(unix, windows))]
-        "/scoped-models" if arg.trim().is_empty() => {
+        "/scoped-models" | "/favorites" | "/favourites" if arg.trim().is_empty() => {
             scoped_models::show(agent)?;
             agent.update_footer_providers()?;
         }
@@ -1853,10 +2391,8 @@ fn command(
         #[cfg(any(unix, windows))]
         "/theme" => {
             if let Some(theme) = settings::theme_command(agent, sink, arg)? {
-                emit_notice(
-                    fullscreen,
-                    crate::canvas::success(&format!("Theme: {theme}")),
-                );
+                // Unpainted: a colour baked in here would outlive the theme.
+                emit_notice(fullscreen, format!("Theme: {theme}."));
             }
         }
         #[cfg(any(unix, windows))]
@@ -1864,7 +2400,9 @@ fn command(
             let _ = provider_setup::run(agent, args, arg, sink)?;
         }
         "/help" | "/?" if builtin_help(line, agent) => {
-            emit_notice(fullscreen, slash_help_text());
+            // Marked, so the full-screen view can lay it out again when the width changes.
+            let mark = if fullscreen { HELP_MARK } else { "" };
+            emit_notice(fullscreen, format!("{mark}{}", slash_help_text()));
         }
         #[cfg(any(unix, windows))]
         "/login" => {
@@ -1943,15 +2481,13 @@ fn command(
                         state.max_continuations,
                         todos.format_summary()
                     ),
-                    None => format!(
-                        "No active goal. Start one with `/goal <objective>` (optional `--max N`).\n{}",
-                        todos.format_summary()
-                    ),
+                    None => crate::tasks_loop::NO_GOAL.to_owned(),
                 };
                 emit_notice(fullscreen, msg);
             } else if crate::tasks_loop::is_goal_clear(trimmed) {
-                let had = agent.goal.lock().unwrap().take().is_some();
-                emit_notice(fullscreen, if had { "Goal cleared." } else { "No active goal." });
+                let had = crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                agent.save_cancelled_goal()?;
+                emit_notice(fullscreen, if had { "Goal cleared. Its task list is removed." } else { crate::tasks_loop::NO_GOAL });
             } else {
                 let mut max_cont = crate::tasks_loop::DEFAULT_GOAL_MAX_CONTINUATIONS;
                 let mut objective = trimmed;
@@ -1973,6 +2509,9 @@ fn command(
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
+                if agent.goal.lock().unwrap().is_none() {
+                    agent.todos.lock().unwrap().remember_before_goal();
+                }
                 if let Some(old) = agent.goal.lock().unwrap().replace(state) {
                     emit_notice(
                         fullscreen,
@@ -2026,7 +2565,7 @@ fn command(
                 emit_notice(
                     fullscreen,
                     format!(
-                        "Loop {} scheduled [{}] (next in {}s): {}",
+                        "Loop {} scheduled [{}] (next in {}s): {}\nStop it in /panel > 4 Schedule > X.",
                         job.id,
                         job.schedule_raw,
                         job.next_fire_ms.saturating_sub(now_ms) / 1000,
@@ -2075,8 +2614,7 @@ fn command(
                     &agent.settings.shell.cwd,
                     Some(agent.prompt_resources.trusted),
                 )?;
-                let session_allowed = agent.permissions.session_allowed_tools.clone();
-                agent.permissions = crate::permissions::PermissionPolicy::load(
+                let loaded = crate::permissions::PermissionPolicy::load(
                     &agent_dir,
                     &agent.settings.shell.cwd,
                     agent.prompt_resources.trusted,
@@ -2085,11 +2623,8 @@ fn command(
                     res.setting("permissionClassifierModel").as_str(),
                     res.setting("permissionClassifierThreshold").as_f64(),
                 );
-                agent.permissions.session_allowed_tools = session_allowed;
-                emit_notice(
-                    fullscreen,
-                    format!("Reloaded permissions.\n{}", agent.permissions.format_summary()),
-                );
+                let said = agent.permissions.reloaded(loaded);
+                emit_notice(fullscreen, said);
             } else if trimmed.eq_ignore_ascii_case("save") {
                 let mode = agent.permissions.mode.as_str();
                 crate::resources::update_global_settings(|s| {
@@ -2106,7 +2641,7 @@ fn command(
                     msg.push_str(&format!("\nThis project's settings set permissionMode to `{project}`, which wins here."));
                 }
                 if let Some(flag) = agent.args.permission_mode.as_deref().filter(|m| *m != mode) {
-                    msg.push_str(&format!("\nThis run's --permission-mode `{flag}` still applies on /permissions reload."));
+                    msg.push_str(&format!("\nThis run was started with --permission-mode `{flag}`."));
                 }
                 emit_notice(fullscreen, msg);
             } else if let Some(tool) = trimmed.strip_prefix("forget ").map(str::trim) {
@@ -2163,7 +2698,9 @@ fn command(
             let label = crate::working_indicator::swap_message("Compacting context");
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(true)?;
-            let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+            let compacted = cancellable(&sink.cancel, || {
+                agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink)
+            });
             #[cfg(any(unix, windows))]
             {
                 crate::working_indicator::active(false)?;
@@ -2192,7 +2729,7 @@ fn command(
             let session = agent.session.as_ref().ok_or("Missing session")?;
             let messages = crate::session_message::fork_messages(&session.transcript);
             if messages.is_empty() {
-                emit_notice(fullscreen, "No messages to fork from");
+                emit_notice(fullscreen, "No messages yet. Send one, then /fork can branch from it.");
             } else if let Some(index) = crate::session_picker::select_fork(&messages)? {
                 if agent.session_event_result(Agent::before_fork(messages[index].0, false), sink)?["cancel"]
                     == true
@@ -2214,7 +2751,7 @@ fn command(
                     .replace('\t', "    ");
                 draft.retain(|c| c == '\n' || !c.is_control());
                 sink.edit_draft(crate::events::EditorChange::Set(draft));
-                emit_notice(fullscreen, "Forked to new session");
+                emit_notice(fullscreen, "Forked to a new session.");
             }
         }
         "/clone" if arg.is_empty() => {
@@ -2231,7 +2768,7 @@ fn command(
                 cloned.model = None;
                 cloned.thinking = None;
                 agent.replace_session(Agent::load(&cloned, Some(branch))?, "fork", sink)?;
-                emit_notice(fullscreen, "Cloned to new session");
+                emit_notice(fullscreen, "Cloned to a new session.");
             } else {
                 emit_notice(fullscreen, "Nothing to clone yet");
             }
@@ -2273,9 +2810,9 @@ fn command(
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
-                emit_notice(fullscreen, "New session started (stopped running subagents)");
+                emit_notice(fullscreen, "New session started. Running agents were stopped.");
             } else {
-                emit_notice(fullscreen, "New session started");
+                emit_notice(fullscreen, "New session started.");
             }
         }
         "/name" | "/rename" if arg.trim().is_empty() => {
@@ -2292,7 +2829,7 @@ fn command(
                 json::object! {"type":"session_info_changed",name:name.as_str()},
                 sink,
             )?;
-            emit_notice(fullscreen, format!("Session name set: {}", printable(&name)));
+            emit_notice(fullscreen, format!("Session name set: {}.", printable(&name)));
         }
         "/session" | "/status" | "/usage" if arg.is_empty() => {
             // Save what a background agent spent since the last turn, so it is counted here.
@@ -2348,13 +2885,7 @@ fn command(
             );
         }
         _ if line.starts_with('!') => {
-            let (script, exclude) = if let Some(s) = line.strip_prefix("!!") {
-                (s, true)
-            } else {
-                (&line[1..], false)
-            };
-            let script = script.trim();
-            if script.is_empty() {
+            if shell_script(line).is_none() {
                 if !line.starts_with("!!") && line.trim() == "!" {
                     // Preserve upstream Pi behavior when a prompt sends bare "!"
                     return Ok(false);
@@ -2365,41 +2896,11 @@ fn command(
                 );
                 return Ok(true);
             }
-            let hook = if agent.listens("user_bash") {
-                Some(crate::user_bash::Hook::new(
-                    agent.extension_commands(),
-                    agent.extension_context(sink)?,
-                    &agent.settings.shell,
-                    script,
-                    exclude,
-                ))
-            } else {
-                None
-            };
-            let chunks = |chunk: &str| {
+            run_shell(agent, line, sink, |chunk| {
                 let mut stdout = io::stdout().lock();
-                let _ = write!(stdout, "{}", printable(chunk));
+                let _ = write!(stdout, "{chunk}");
                 let _ = stdout.flush();
-            };
-            let execution = crate::user_bash::run(
-                &agent.settings.shell,
-                script,
-                hook,
-                &sink.cancel,
-                chunks,
-                |event| sink.emit(event),
-            )?;
-            if let crate::user_bash::Execution::Supplied(data) = &execution
-                && let Some(output) = data["output"].as_str()
-            {
-                chunks(output);
-            }
-            println!();
-            let result = execution.into_result();
-            for status in transcript::bash_status(&result) {
-                println!("{status}");
-            }
-            agent.record_bash(&crate::user_bash::message(script, &result, Some(exclude)))?;
+            })?;
         }
         _ => return Ok(false),
     }
@@ -2408,6 +2909,25 @@ fn command(
 
 pub(crate) fn tool_display(agent: &Agent) -> Value {
     json::object! {session:agent.session.as_ref().map(|s|s.header["id"].clone()),width:terminal_width(),expanded:agent.settings.transcript_display.lock().unwrap().expanded,theme:agent.settings.theme.as_deref(),showImages:agent.settings.show_images,imageWidthCells:agent.settings.image_width_cells,cwd:agent.settings.shell.cwd.to_string_lossy().as_ref()}
+}
+
+/// Failed replies that a retry left out of the context.
+fn retried_attempts<'a>(entries: &[&'a Value]) -> std::collections::HashSet<&'a str> {
+    // Recovery also leaves out a failure it then could not get past: without a later
+    // reply, that error is all the user has to read.
+    let last_reply = entries.iter().rposition(|e| e["message"]["role"] == "assistant");
+    let failed: std::collections::HashSet<&str> = entries
+        .iter()
+        .take(last_reply.unwrap_or(0))
+        .filter(|e| e["message"]["stopReason"] == "error")
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    entries
+        .iter()
+        .filter(|e| e["type"] == "context_edit" && e["replacement"].is_null())
+        .filter_map(|e| e["targetId"].as_str())
+        .filter(|id| failed.contains(id))
+        .collect()
 }
 
 fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, String)> {
@@ -2452,6 +2972,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     let mut display = agent.settings.transcript_display.lock().unwrap().clone();
     display.freepi = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+    display.endpoint = endpoint(agent);
     let compact = !display.expanded && crate::freepi::tool_view::mode(display.freepi)
         != crate::freepi::tool_view::Mode::Full;
     let markdown = markdown::Markdown::for_agent(agent);
@@ -2474,6 +2995,9 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
     }
+    // A failed attempt that was retried showed only as "trying again" while it
+    // happened; a redraw must not turn each one into another error.
+    let retried = retried_attempts(&entries);
     let mut output = Vec::new();
     let subagent_snap = agent.subagents.snapshot();
     let mut last_block = None;
@@ -2491,6 +3015,12 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             && !renderers.renders_tool(name)
             && results.get(id).is_none_or(|result| !transcript::has_card(name, result, id, images, fullscreen))
     };
+    // A replayed header says `· denied` as the live one does.
+    for (id, result) in &results {
+        if transcript::denial(&transcript::raw_tool_text(result)).is_some() {
+            rendered[*id]["denied"] = true.into();
+        }
+    }
     let show = |message: &Value, rendered: &Value, output: &mut Vec<(bool, String)>, last_block: &mut Option<transcript::Block>| {
         let Some(mut item) = transcript::saved(
             message,
@@ -2516,7 +3046,21 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
     };
     // The rows that may still count up, and where they are in `output`.
     let mut rows = (usize::MAX, "", tool_rows::ToolRows::default());
-    for entry in entries {
+    // Failed attempts that were tried again say nothing: only the last one is shown.
+    let superseded: std::collections::HashSet<*const Value> = {
+        let messages: Vec<&Value> = entries.iter().map(|entry| &entry["message"]).filter(|m| m["role"].is_string()).collect();
+        messages
+            .windows(2)
+            .filter(|pair| transcript::retried(pair[0], Some(pair[1])))
+            .map(|pair| std::ptr::from_ref(pair[0]))
+            .collect()
+    };
+    // Results already printed under their calls.
+    let mut placed = std::collections::HashSet::<*const Value>::new();
+    for (at, &entry) in entries.iter().enumerate() {
+        if placed.contains(&std::ptr::from_ref(&entry["message"])) {
+            continue;
+        }
         if let Some(cost) = summary_costs.remove(&std::ptr::from_ref(entry)) {
             output.push((false, notice_text(&markdown, &cost)));
         }
@@ -2538,7 +3082,17 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
             continue;
         }
-        let message = &entry["message"];
+        let mut message = &entry["message"];
+        if entry["id"].as_str().is_some_and(|id| retried.contains(id)) {
+            continue;
+        }
+        let without_error;
+        if superseded.contains(&std::ptr::from_ref(message)) {
+            let mut copy = message.clone();
+            copy.remove("stopReason");
+            without_error = copy;
+            message = &without_error;
+        }
         if compact {
             crate::freepi::tool_view::remember_saved_args(&mut rendered, message);
         }
@@ -2551,23 +3105,16 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             part["type"] == "toolCall"
                 && in_row(part["name"].as_str().unwrap_or(""), part["id"].as_str().unwrap_or(""))
         };
-        let split = message["role"] == "assistant" && message["content"].members().any(shares_row);
-        // What the model wrote, then the shared rows, then the calls with their own card.
-        let part = |calls: bool| {
-            let mut part = json::object! {role:"assistant",content:[]};
-            for block in message["content"].members() {
-                if (block["type"] == "toolCall") == calls && !shares_row(block) {
-                    let _ = part["content"].push(block.clone());
-                }
-            }
-            if calls {
-                part["stopReason"] = message["stopReason"].clone();
-                part["errorMessage"] = message["errorMessage"].clone();
-            }
-            part
-        };
+        let calls = || message["content"].members().filter(|part| part["type"] == "toolCall");
+        // With a shared row or several calls, what the model wrote comes first and then
+        // each call in the order it was made, its result right under it.
+        let split = message["role"] == "assistant" && (calls().any(shares_row) || calls().nth(1).is_some());
         let shown = if split {
-            show(&part(false), &rendered, &mut output, &mut last_block)
+            let mut said = json::object! {role:"assistant",content:[]};
+            for block in message["content"].members().filter(|part| part["type"] != "toolCall") {
+                let _ = said["content"].push(block.clone());
+            }
+            show(&said, &rendered, &mut output, &mut last_block)
         } else {
             show(message, &rendered, &mut output, &mut last_block)
         };
@@ -2586,21 +3133,35 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             }
         }
         if split {
-            if rows.0.checked_add(1) != Some(output.len()) {
-                let gap = last_block.is_some_and(|last| last != transcript::Block::Tool);
-                rows = (output.len(), if gap { "\n" } else { "" }, Default::default());
-                output.push((false, String::new()));
-                last_block = Some(transcript::Block::Tool);
-            }
-            for call in message["content"].members().filter(|part| shares_row(part)) {
+            for call in calls() {
                 let id = call["id"].as_str().unwrap_or("");
-                rows.2.start(id, call["name"].as_str().unwrap_or("tool"), &call["arguments"]);
-                if let Some(result) = results.get(id) {
-                    rows.2.end(id, result, result["isError"] == true);
+                // This reply's own result: some providers reuse call ids.
+                let result = entries[at + 1..]
+                    .iter()
+                    .map(|entry| &entry["message"])
+                    .find(|m| m["role"] == "toolResult" && m["toolCallId"] == id);
+                if shares_row(call) {
+                    if rows.0.checked_add(1) != Some(output.len()) {
+                        let gap = last_block.is_some_and(|last| last != transcript::Block::Tool);
+                        rows = (output.len(), if gap { "\n" } else { "" }, Default::default());
+                        output.push((false, String::new()));
+                        last_block = Some(transcript::Block::Tool);
+                    }
+                    rows.2.start(id, call["name"].as_str().unwrap_or("tool"), &call["arguments"]);
+                    if let Some(result) = result {
+                        rows.2.end(id, result, result["isError"] == true);
+                    }
+                    output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
+                } else {
+                    show(&json::object! {role:"assistant",content:[call.clone()]}, &rendered, &mut output, &mut last_block);
+                    if let Some(result) = result {
+                        show(result, &rendered, &mut output, &mut last_block);
+                        placed.insert(std::ptr::from_ref(result));
+                    }
                 }
             }
-            output[rows.0].1 = format!("{}{}", rows.1, rows.2.lines(terminal_width()).join("\n"));
-            show(&part(true), &rendered, &mut output, &mut last_block);
+            let status = json::object! {role:"assistant",content:[],stopReason:message["stopReason"].clone(),errorMessage:message["errorMessage"].clone()};
+            show(&status, &rendered, &mut output, &mut last_block);
         }
     }
     output.into_iter()
@@ -2796,7 +3357,10 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     inputs.insert(k.to_owned(), v.to_owned());
                 }
             }
-            match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
+            let run = cancellable(cancel, || {
+                agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
+            });
+            match run {
                 Ok(run) => format!(
                     "{}\n  Tip: run `/workflow status {}` for full step outputs.",
                     run.format_report(),
@@ -3112,6 +3676,7 @@ fn agent_command(
         return Ok(());
     }
 
+    let had_chat = agent.has_conversation_turns() && agent.session.as_ref().is_some_and(|s| !s.path.as_os_str().is_empty());
     // Default: start a clean fresh session with the new agent's dedicated system prompt & tools.
     // With `--compact` / `--carry`, carry over a factual-only summary of what was being worked on.
     let handoff = if compact_handoff {
@@ -3157,6 +3722,12 @@ fn agent_command(
         " · fresh session + factual context carried over"
     } else {
         " · fresh session"
+    };
+    // The chat leaves the screen, so say where it went.
+    let ctx_note = if had_chat && handoff.is_none() {
+        format!("{ctx_note}. Your earlier chat is saved: /resume")
+    } else {
+        ctx_note.to_owned()
     };
     let notice = match activated {
         None => crate::canvas::muted(&format!("Agent mode: default (off){ctx_note}")),
@@ -3207,16 +3778,18 @@ fn journal_command(
         if account.is_none() {
             config.model = None;
         }
-        crate::journal::generate_and_save(
-            stats,
-            &window_label,
-            None,
-            &config,
-            account.map(|(provider, _)| provider),
-            account,
-            &agent.prompt_resources.providers,
-            cancel,
-        )
+        cancellable(cancel, || {
+            crate::journal::generate_and_save(
+                stats,
+                &window_label,
+                None,
+                &config,
+                account.map(|(provider, _)| provider),
+                account,
+                &agent.prompt_resources.providers,
+                cancel,
+            )
+        })
     };
 
     match sub.to_ascii_lowercase().as_str() {
@@ -3397,8 +3970,11 @@ pub(crate) fn rejects_extra_args_command(bare: &str) -> bool {
         bare.to_ascii_lowercase().as_str(),
         "help"
             | "?"
+            | "context"
             | "settings"
             | "scoped-models"
+            | "favorites"
+            | "favourites"
             | "status"
             | "usage"
             | "panel"
@@ -3470,6 +4046,13 @@ pub(crate) fn reject_invalid_typo_command_args(trimmed: &str) -> Option<String> 
     }
 }
 
+pub(crate) const HELP_MARK: &str = "\x1b]typo-help\x07";
+
+/// The `/help` notice laid out for the current width.
+pub(crate) fn help_notice() -> String {
+    format!("\n{}", notice_block(&slash_help_text()))
+}
+
 fn slash_help_text() -> String {
     use std::fmt::Write as _;
     let max_w = terminal_width().saturating_sub(2).max(16);
@@ -3509,60 +4092,99 @@ fn slash_help_text() -> String {
         }
     };
     section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider, /setup", "Your providers: models, keys, add or remove");
-    row(&mut out, "/login, /logout", "Connect a provider, or sign out");
-    row(&mut out, "/model, /scoped-models", "Select/add model or choose Ctrl+P cycle list");
+    row(&mut out, "/provider", "Your providers: models, keys, add or remove");
+    row(&mut out, "/login", "Connect a provider");
+    row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
+    row(&mut out, "/model", "Choose or add a model");
+    row(&mut out, "/favourites", "Choose the models Ctrl+P switches between");
     row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
-    row(&mut out, "/settings, /trust", "Open settings menu or manage project folder trust");
+    row(&mut out, "/settings", "Open the settings menu");
+    row(&mut out, "/trust", "Manage trust for this project folder");
     section(&mut out, "Sessions, Agents & Peers");
-    row(&mut out, "/new, /clear, /resume", "Fresh session or resume/search saved sessions");
-    row(&mut out, "/session, /status", "Session info, token counts, and cost (/usage)");
-    row(&mut out, "/tree, /fork, /clone", "Browse branches (Shift+L label), fork, or clone");
-    row(&mut out, "/name, /compact, /share", "Rename session, compact context, or share (/export, /import)");
-    row(&mut out, "/preview <file> [images]", "View images, video, audio or 3D. /preview --help lists controls");
-    row(&mut out, "/skill:<id> [task]", "Use a local skill or FreePi guide for your task");
-    row(&mut out, "/undo, /copy-code", "Restore project files or copy a code block by number or picker");
+    row(&mut out, "/new", "Start a fresh conversation");
+    row(&mut out, "/resume", "Search and reopen saved sessions");
+    row(&mut out, "/session", "Session info, token counts and cost");
+    row(&mut out, "/usage", "Cost of this session, and FreePi credits");
+    row(&mut out, "/context", "How full the conversation is");
+    row(&mut out, "/compact", "Shorten the conversation");
+    row(&mut out, "/tree", "Browse branches (Shift+L labels one)");
+    row(&mut out, "/fork", "Start a new session from an earlier message");
+    row(&mut out, "/clone", "Copy this session as it is");
+    row(&mut out, "/name <name>", "Name this session");
+    row(&mut out, "/export", "Save the session as HTML or JSONL");
+    row(&mut out, "/import", "Import a session or project history");
+    row(&mut out, "/share", "Share the session as a secret gist");
+    row(&mut out, "/preview <file>", "View images, video, audio or 3D");
+    row(&mut out, "/skill:<name> [task]", "Use a skill for your task");
+    row(&mut out, "/skills", "Browse your skills");
+    row(&mut out, "/undo", "Restore project files");
     row(&mut out, "/agents", "List configured external agents");
-    row(&mut out, "/hive, /remote, /d", "Share a session, link Telegram or dismiss the yearly recap");
-    row(&mut out, "/secret-shield", "Mask recognized secrets before sending messages to FreePi");
-    row(&mut out, "/spend-bonus-credits", "Choose when FreePi can use saved credits");
+    row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
+    row(&mut out, "/tasks", "Watch and control agents");
+    row(&mut out, "/workflow", "Manage and run saved workflows");
+    row(&mut out, "/shells", "Inspect or stop background commands");
+    row(&mut out, "/jobs", "Inspect or stop background jobs");
+    row(&mut out, "/peers [on|off|ui]", "Message other Typo sessions in this folder");
+    row(&mut out, "/fast", "Change the speed tier");
+    row(&mut out, "/freehand", "Minimal mode: bash only, editable context");
+    row(&mut out, "/hive", "Share this session");
+    row(&mut out, "/remote", "Link Telegram");
+    row(&mut out, "/d", "Dismiss the yearly recap");
+    row(&mut out, "/secret-shield", "Mask secrets before they are sent to FreePi");
+    row(&mut out, "/spend-bonus-credits", "Choose when FreePi uses saved credits");
     #[cfg(any(unix, windows))]
     if freepi::byo_enabled() {
-        row(&mut out, "/connect, /disconnect", "Add or remove a personal provider key");
+        row(&mut out, "/connect", "Add your own provider key");
+        row(&mut out, "/disconnect", "Remove that key");
     }
-    row(&mut out, "/panel [section]", "See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)");
-    row(&mut out, "/tasks, /workflow", "Watch and control agents (/subagents) or savable workflows (/wf)");
-    row(&mut out, "/shells, /jobs", "Inspect, tail or stop background shell tasks");
-    row(&mut out, "/drive", "Set up Agent Drive or list files and manage recovery");
-    row(&mut out, "/peers [on|off|ui]", "Toggle same-folder peer bus or inspect peers");
-    row(&mut out, "/fast, /freehand", "Toggle speed tier or minimal Freehand mode (bash + editable context)");
+    row(&mut out, "/drive", "Set up Agent Drive, list files, manage recovery");
     section(&mut out, "Tools, Shortcuts & Utilities");
-    row(&mut out, "@<file>, !<cmd>", "Attach files (@) or run shell (! in context, !! hidden)");
-    row(&mut out, "/thinking, /copy", "Reasoning level (Shift+Tab) or copy reply (Ctrl+X)");
-    row(&mut out, "/mcp, /reload, /hooks", "Manage MCP servers, reload settings, or list configured hooks");
-    row(&mut out, "/hotkeys, /changelog", "Show shortcuts or release changelog (/bug, /help, /?)");
-    row(&mut out, "/goal, /loop, /todo", "Verified completion loop, scheduled prompts, task checklist");
+    row(&mut out, "@<file>", "Attach a file");
+    row(&mut out, "!<command>", "Run a shell command; the model sees the output");
+    row(&mut out, "!!<command>", "Run a shell command the model does not see");
+    row(&mut out, "/thinking", "Reasoning level (Shift+Tab cycles it)");
+    row(&mut out, "/copy", "Copy the last reply (Ctrl+X)");
+    row(&mut out, "/copy-code", "Copy a code block by number or picker");
+    row(&mut out, "/mcp", "Add, remove and check MCP servers");
+    row(&mut out, "/reload", "Reload settings, skills and context files");
+    row(&mut out, "/hooks", "List configured hooks");
+    row(&mut out, "/hotkeys", "Show keyboard shortcuts");
+    row(&mut out, "/changelog", "Show release notes");
+    row(&mut out, "/bug", "Report a bug");
+    row(&mut out, "/help", "Show this list");
     row(&mut out, "/permissions [mode]", "Tool permissions: unrestricted, ask, auto, read-only, reload");
-    row(&mut out, "/agent, /mode", "Switch the agent persona");
-    row(&mut out, "/tutorial [topic|off]", "Interactive hands-on Typo Tutorial Coach");
-    row(&mut out, "/journal [now|off]", "Periodic/on-demand cheap-model session journal (/journal html)");
-    row(&mut out, "/sound [on|off|max]", "Toggle subtle interface sounds (off, on, or max)");
+    row(&mut out, "/agent", "Switch the agent persona");
+    row(&mut out, "/goal", "Run until an objective is verified");
+    row(&mut out, "/loop", "Schedule prompts in this session");
+    row(&mut out, "/todo", "The task checklist");
+    row(&mut out, "/tutorial [topic|off]", "Interactive hands-on tutorial");
+    row(&mut out, "/journal [now|off]", "Periodic session journal (/journal html)");
+    row(&mut out, "/sound [on|off|max]", "Toggle interface sounds");
     row(&mut out, "/plan <what>", "Plan a change with you first; nothing is built until you say so");
     row(&mut out, "/dream", "Review past sessions. On FreePi use status, apply, discard, --dry-run or --reset");
     row(&mut out, "/tools", "Choose compact, full or hidden tool output in FreePi sessions");
-    row(&mut out, "/reload-app", "Hot-reload the Typo binary, keeping running subagents");
-    row(&mut out, "/exit, /quit, /q", "Exit Typo (or press Ctrl+D on empty prompt)");
+    row(&mut out, "/reload-app", "Restart Typo in place, keeping running agents");
+    row(&mut out, "/quit", "Leave Typo (or Ctrl+D on an empty box)");
     if crate::timp::enabled() {
         section(&mut out, "TIMP (TEE Inference)");
-        row(&mut out, "/wallet, /timp [qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");
+        row(&mut out, "/wallet [qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");
         row(&mut out, "/proof", "TEE attestation, pinned provider, active channel, and latest receipt");
         row(&mut out, "/keeper", "Settlement keeper telemetry or Base Sepolia contract events");
     }
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Switch between FreePi and your own provider for this session");
-    row(&mut out, "/usage, /buy-credits", "Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals");
-    row(&mut out, "/whats-new, /gift", "FreePi release notes, gift codes, /close-other-session");
-    row(&mut out, "/update, /feedback", "CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy");
+    row(&mut out, "/buy-credits", "Top-up packs");
+    row(&mut out, "/dashboard", "Your account page");
+    row(&mut out, "/redeem", "Redeem a code");
+    row(&mut out, "/invite", "Your referral code");
+    row(&mut out, "/referrals", "Referral counts and bonuses");
+    row(&mut out, "/gift", "Gift codes");
+    row(&mut out, "/whats-new", "Release notes");
+    row(&mut out, "/update", "Check for CLI updates");
+    row(&mut out, "/feedback", "Send feedback");
+    row(&mut out, "/close-other-session", "Release another active FreePi session");
+    row(&mut out, "/tos", "Terms of Service");
+    row(&mut out, "/privacy-policy", "Privacy Policy");
     out.trim_end().to_owned()
 }
 
@@ -3643,9 +4265,11 @@ fn builtin_header(agent: &Agent) -> String {
             }
         });
     let subtitle = if agent.connection.is_some() {
-        "Fast, lightweight Rust coding-agent harness."
+        "A terminal coding assistant."
+    } else if has_models(agent) {
+        "Type /model to choose a model."
     } else {
-        "Type /login to connect a provider."
+        "Coding assistant. Run /login."
     };
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
@@ -3670,7 +4294,13 @@ fn builtin_header(agent: &Agent) -> String {
     let key = |label: &str| md.paint("muted", &format!("{label:<11}"));
 
     // Most useful first: whole hints drop off the end on a narrow terminal.
-    let first = if agent.connection.is_some() { ("/model", "switch") } else { ("/login", "connect") };
+    let first = if agent.connection.is_some() {
+        ("/model", "switch")
+    } else if has_models(agent) {
+        ("/model", "choose")
+    } else {
+        ("/login", "connect")
+    };
     let mut hint_bar = String::new();
     let mut used = 0;
     for (name, label) in [
@@ -3695,7 +4325,8 @@ fn builtin_header(agent: &Agent) -> String {
         padded_card_row(&format!(" {badge_top}   {welcome}")),
         padded_card_row(&format!(" {badge_bot}   {}", md.paint("muted", subtitle))),
         padded_card_row(""),
-        padded_card_row(&format!(" {} {}", key("Directory:"), printable(&cwd))),
+        // The end of a path names the project, so the start is what gets cut.
+        padded_card_row(&format!(" {} {}", key("Directory:"), crate::session_picker::tail_ellipsis(&printable(&cwd), inner.saturating_sub(14)))),
         padded_card_row(&format!(" {} {model_value}", key("Model:"))),
         padded_card_row(&format!(" {} {theme_value}", key("Theme:"))),
         bottom,
@@ -3775,7 +4406,16 @@ fn write_debug_log(
     let dir = crate::resources::agent_dir()?;
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("pi-debug.log");
-    let mut out = io::BufWriter::new(std::fs::File::create(&path)?);
+    // The log holds the whole conversation: only its owner may read it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path)?;
+    // An existing file keeps its old mode unless it is changed.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let mut out = io::BufWriter::new(file);
     writeln!(
         out,
         "Debug output at {}",
@@ -4176,11 +4816,16 @@ pub fn run(
     }
     #[cfg(any(unix, windows))]
     let mut idle_plan: Option<crate::idle_compaction::Plan> = None;
+    if agent.args.permission_mode.is_none() {
+        keep_mode(&mut agent, fullscreen);
+        #[cfg(any(unix, windows))]
+        flush_notices(&mut editor);
+    }
     if let Some(draft) = handoff_draft {
         sink.edit_draft(crate::events::EditorChange::Set(draft));
     }
     if let Some(cont) = handoff_continue {
-        pending_commands.push_back(cont);
+        pending_commands.push_back(continuation_as_prompt(cont));
     }
     // The first-run choice leads straight to connecting that provider.
     if agent.connection.is_none()
@@ -4210,23 +4855,38 @@ pub fn run(
     {
         if let Ok(agent_dir) = crate::resources::agent_dir() {
             let marker = agent_dir.join(".tutorial-offered");
-            if !marker.exists() {
+            let current = agent.session.as_ref().map(|s| s.path.clone());
+            let earlier = crate::session_list::scan(args, false).ok().and_then(|items| {
+                items.into_iter().find(|i| i.message_count > 0 && Some(&i.path) != current.as_ref())
+            });
+            let resume = earlier.map(|item| {
+                let title = if item.name.is_empty() { &item.first } else { &item.name };
+                let title = crate::session_list::clean(title.lines().next().unwrap_or(""));
+                format!(
+                    "{} {}",
+                    crate::canvas::accent("Type /resume to continue"),
+                    // Cut where the line is drawn, so a resize keeps it on one line.
+                    crate::canvas::muted(&format!("\"{}\"", title.trim()))
+                )
+            });
+            // The tour needs a model, so it is not offered before there is one.
+            if resume.is_some() || (!marker.exists() && agent.connection.is_some()) {
                 if let Some(parent) = marker.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let _ = std::fs::write(&marker, "1\n");
-                let tip = format!(
-                    "{} {}",
-                    crate::canvas::accent("First time in Typo?"),
-                    crate::canvas::muted(
-                        "Type /tutorial for a hands-on tour."
+                let tip = resume.unwrap_or_else(|| {
+                    format!(
+                        "{} {}",
+                        crate::canvas::accent("First time in Typo?"),
+                        crate::canvas::muted("Type /tutorial for a hands-on tour.")
                     )
-                );
+                });
                 #[cfg(any(unix, windows))]
                 if fullscreen {
-                    editor.show_status(&tip);
+                    editor.show_status(&format!("{TIP_MARK}{tip}"));
                 } else {
-                    println!(" {tip}");
+                    println!("{}", crate::footer::truncate(&format!(" {tip}"), terminal_width().saturating_sub(1), "…\""));
                 }
                 #[cfg(not(any(unix, windows)))]
                 println!(" {tip}");
@@ -4246,6 +4906,13 @@ pub fn run(
     #[cfg(any(unix, windows))]
     let mut dream_tips = crate::freepi::dream::Suggestions::default();
     let mut last_journal_tick = std::time::Instant::now();
+    // The message held back because its `@path` names no file; sent if submitted again.
+    #[cfg(any(unix, windows))]
+    let mut unsent_path: Option<String> = None;
+    // The message kept in the box while a provider was being connected.
+    let mut kept_message: Option<String> = None;
+    // A line held because it looked like a mistyped command; Enter again sends it.
+    let mut held_command: Option<String> = None;
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
     let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -4372,6 +5039,9 @@ pub fn run(
             pending_commands.push_back("/panel".to_owned());
         }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
+        let mut run_as_shell = false;
+        // A prompt from the command line is text for the model, even when it starts with `!`.
+        let from_command_line = initial_prompt.is_some();
         let line = match initial_prompt {
             Some(prompt) => prompt,
             None => {
@@ -4434,10 +5104,12 @@ pub fn run(
                     editor.flush_erase();
                     Some(command)
                 } else {
-                    editor.read(
+                    // The event callback borrows `sink` mutably.
+                    let shutdown = sink.shutdown_handle();
+                    let typed_line = editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
-                    || sink.shutdown_requested() || crate::terminal::process_signal() != 0,
+                    || shutdown.load(std::sync::atomic::Ordering::Relaxed) || crate::terminal::process_signal() != 0,
                     agent.cache_warmer.monitor(),
                     idle_plan.as_ref().map(|plan| plan.window),
                     |editor, event, before, after| {
@@ -4493,6 +5165,8 @@ pub fn run(
                                     crate::terminal::EditorEvent::SessionCommand(name) => {
                                         Some(name)
                                     }
+                                    // Someone leaving menus with Esc has nothing to go back to yet.
+                                    _ if !agent.has_conversation_turns() => None,
                                     _ => match agent.settings.double_escape_action.as_str() {
                                         "none" => None,
                                         "fork" => Some("/fork"),
@@ -4604,7 +5278,16 @@ pub fn run(
                                 if let Some(plan) = idle_plan.take()
                                     && Some(plan) == crate::idle_compaction::Plan::for_turn(&agent)
                                 {
-                                    match agent.compact_idle(&sink) {
+                                    let cancel = sink.cancel.clone();
+                                    let compacted = cancellable(&cancel, || agent.compact_idle(&sink));
+                                    if cancel.aborted() {
+                                        sink.cancel = Default::default();
+                                        #[cfg(unix)]
+                                        {
+                                            *signal_cancel.lock().unwrap() = sink.cancel.clone();
+                                        }
+                                    }
+                                    match compacted {
                                         Ok(Some(path)) => editor.show_status(&format!(
                                             "Compacted idle context. Work log saved to {}", printable(&path)
                                         )),
@@ -4695,7 +5378,9 @@ pub fn run(
                                     .as_ref()
                                     .and_then(|c| crate::thinking::next(&c.descriptor, c.thinking));
                                 if let Some(level) = level {
-                                    match select_thinking_level(&mut agent, level, &sink) {
+                                    match select_thinking_level(&mut agent, level, &sink)
+                                        .and_then(|()| remember_thinking(&mut agent))
+                                    {
                                         Ok(_) => {
                                             if fullscreen {
                                                 editor.show_status_replacing(
@@ -4736,7 +5421,10 @@ pub fn run(
                         }
                         sink.take_editor_changes()
                     },
-                    )?
+                    )?;
+                    // The editor is empty now; what its events last reported is stale.
+                    sink.set_editor_cursor(String::new(), String::new());
+                    typed_line
                 };
                 #[cfg(not(any(unix, windows)))]
                 let edited = {
@@ -4751,7 +5439,7 @@ pub fn run(
                     let _ = writeln!(io::stdout());
                     break;
                 };
-                let line = line.trim_end_matches(['\r', '\n']);
+                let line = canonical_command(line.trim_end_matches(['\r', '\n']));
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -4772,13 +5460,38 @@ pub fn run(
                     flush_notices(&mut editor);
                     continue;
                 }
-                if matches!(line.trim(), "/quit" | "/exit" | "/q") {
+                // A bare /plan has nothing to plan yet: ask here, not through the model.
+                if line.trim() == "/plan" {
+                    emit_notice(fullscreen, "What should Typo plan? Type /plan and then what to build.");
+                    flush_notices(&mut editor);
+                    continue;
+                }
+                if line.trim().starts_with("/plan ") {
+                    emit_notice(fullscreen, "Planning first: Typo is asked to change nothing until you agree. Then say \"build it\", or what to change.");
+                    flush_notices(&mut editor);
+                }
+                if exit_word(line) {
+                    // Leaving stops background commands, and stopping asks first.
+                    let shells = crate::background_shells::manager().running_count();
+                    if shells > 0 && !crate::session_picker::confirm(&format!(
+                        "Exit Typo? {} will be stopped.",
+                        background_commands(shells)
+                    ))? {
+                        continue;
+                    }
                     break;
                 }
                 #[cfg(any(unix, windows))]
                 let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
-                let handled = command(line, &mut agent, args, &mut decisions, fullscreen, &sink);
-                if line.starts_with('!') && sink.cancel.aborted() {
+                #[cfg(any(unix, windows))]
+                let theme_before = agent.settings.theme.clone();
+                // In the editor a `!command` runs like a turn: live, inside the conversation.
+                let handled = if cfg!(any(unix, windows)) && shell_script(line).is_some() {
+                    Ok(false)
+                } else {
+                    command(line, &mut agent, args, &mut decisions, fullscreen, &sink)
+                };
+                if sink.cancel.aborted() {
                     sink.cancel = Default::default();
                     #[cfg(unix)]
                     {
@@ -4830,7 +5543,12 @@ pub fn run(
                                     show_history(&agent, fullscreen);
                                 }
                             } else if fullscreen {
-                                editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                // What was printed (/help, a notice) stays through the settings screen.
+                                if theme_before == agent.settings.theme {
+                                    editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
+                                } else {
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
+                                }
                                 flush_notices(&mut editor);
                             }
                         }
@@ -4906,10 +5624,12 @@ pub fn run(
                                     cmd_name,
                                     "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
-                                if same_transcript {
+                                if !same_transcript {
+                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                } else if theme_before == agent.settings.theme {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
                                 } else {
-                                    editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
+                                    editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
                                 }
                                 flush_notices(&mut editor);
                             } else if fullscreen {
@@ -4946,7 +5666,7 @@ pub fn run(
                                 original_args: args.raw_args.clone(),
                                 subagent_state_path,
                                 active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
-                                composer_draft: String::new(),
+                                composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                                 scroll_offset: 0,
                                 continue_prompt: req.continue_prompt,
                                 reload_reason: req.reason,
@@ -4984,6 +5704,8 @@ pub fn run(
                                     | "/logout"
                                     | "/model"
                                     | "/scoped-models"
+                                    | "/favorites"
+                                    | "/favourites"
                                     | "/dream"
                                     | "/resume"
                                     | "/tree"
@@ -5038,6 +5760,8 @@ pub fn run(
                                 | "logout"
                                 | "model"
                                 | "scoped-models"
+                                | "favorites"
+                                | "favourites"
                                 | "settings"
                                 | "theme"
                                 | "thinking"
@@ -5119,6 +5843,7 @@ pub fn run(
                             continue;
                         }
                         let known_command = is_builtin_name
+                            || crate::editor_completion::builtin_names().any(|name| name == bare)
                             || agent.accepts_guide_command(trimmed)
                             || agent
                                 .commands()
@@ -5128,21 +5853,30 @@ pub fn run(
                             && trimmed == cmd_word
                             && !bare.is_empty()
                             && !bare.contains('/');
-                        if (agent.connection.is_none() || bare_single_slash)
+                        let suggestion = (!known_command && !trimmed.contains('\n') && !bare.is_empty() && !bare.contains('/'))
+                            .then(|| unknown_command(bare, &agent))
+                            .flatten();
+                        let confirmed = held_command.take().as_deref() == Some(line);
+                        if (agent.connection.is_none() || bare_single_slash || suggestion.is_some())
+                            && !confirmed
                             && trimmed.starts_with('/')
                             && !trimmed.starts_with("//")
                             && !known_command
                             && agent.extension_commands().resolve(trimmed).is_none()
                         {
-                            let msg = if agent.connection.is_none() {
-                                format!(
-                                    "Unknown command \"{cmd_word}\". Type /help to see commands, /provider to add a model, or /exit to quit."
-                                )
-                            } else {
-                                format!(
-                                    "Unknown command \"{cmd_word}\". Type /help to see available commands."
-                                )
-                            };
+                            // What was typed after it stays in the box to be corrected.
+                            if trimmed != cmd_word {
+                                sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                            }
+                            let mut msg = suggestion.unwrap_or_else(|| {
+                                format!("Unknown command \"{cmd_word}\". Type /help to see commands.")
+                            });
+                            // More than a name may be a message that happens to start with a
+                            // slash: it is held once, and a second Enter sends it as it is.
+                            if trimmed != cmd_word && agent.connection.is_some() {
+                                held_command = Some(line.to_owned());
+                                msg.push_str(" Press Enter again to send it as a message.");
+                            }
                             let warning = crate::canvas::warning(&msg);
                             #[cfg(any(unix, windows))]
                             if fullscreen {
@@ -5154,15 +5888,40 @@ pub fn run(
                             eprintln!("{warning}");
                             continue;
                         }
+                        #[cfg(any(unix, windows))]
+                        if !line.starts_with(['/', '!'])
+                            && unsent_path.as_deref() != Some(line)
+                            && let Some(path) = missing_attachment(line, &agent.settings.shell.cwd)
+                        {
+                            unsent_path = Some(line.to_owned());
+                            sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                            let warning = crate::canvas::warning(&notice_block(&format!(
+                                "No file at {}. Fix the path, or press Enter again to send it as plain text.",
+                                printable(&path)
+                            )));
+                            if fullscreen {
+                                editor.show_status(&warning);
+                            } else {
+                                eprintln!("{warning}");
+                            }
+                            continue;
+                        }
+                        run_as_shell = cfg!(any(unix, windows)) && shell_script(line).is_some();
                         line.to_string()
                     }
                 }
             }
         };
+        let tour_opening = line.starts_with("Start the Typo interactive tutorial");
         sink.hide_thinking = agent.settings.hide_thinking;
         sink.transcript_display = agent.settings.transcript_display.clone();
         sink.transcript_display.lock().unwrap().freepi = agent.connection.as_ref()
             .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
+        {
+            let mut display = sink.transcript_display.lock().unwrap();
+            display.endpoint = endpoint(&agent);
+            display.attempts = agent.settings.retry.attempts();
+        }
         sink.set_transcript_renderers(&agent);
         // Upstream resets the abort controller for every prompt, so a turn
         // escaped earlier must not poison this one.
@@ -5189,6 +5948,52 @@ pub fn run(
                     flush_notices(&mut editor);
                 }
                 Err(error)
+            }
+            // With nothing connected the message cannot go anywhere yet: connect first, keep it.
+            // A `!command` needs no provider.
+            Ok(false) if !run_as_shell && agent.connection.is_none() && !has_models(&agent)
+                && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
+            {
+                let connected = provider_setup::connect(&mut agent, args, &sink);
+                // `/login` typed after the kept message was meant for this list, not the model.
+                let kept = without_typed_command(&line, kept_message.as_deref()).to_owned();
+                sink.edit_draft(crate::events::EditorChange::Set(kept.clone()));
+                kept_message = Some(kept);
+                match connected {
+                    // Saving a server without a model leaves nothing to send to yet.
+                    Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
+                    Ok(true) => emit_notice(fullscreen, "Your message is still in the box. Press Enter to send it."),
+                    Ok(false) => emit_notice(fullscreen, "Connect a provider to send your message. Press Enter to see the list again."),
+                    Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
+                }
+                if fullscreen {
+                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                continue;
+            }
+            // Connected, but no model chosen: nothing is sent, so nothing joins the chat.
+            Ok(false) if !run_as_shell && !line.trim_start().starts_with('/') && agent.connection.is_none() && has_models(&agent)
+                && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
+            {
+                sink.edit_draft(crate::events::EditorChange::Set(line));
+                emit_notice(fullscreen, "Your message is still in the box. Choose a model with Ctrl+L, then press Enter.");
+                if fullscreen {
+                    let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                continue;
+            }
+            Ok(false) if run_as_shell => {
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);
+                if fullscreen {
+                    let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
+                    flush_notices(&mut editor);
+                }
+                turn.and_then(|turn| {
+                    pending_commands.extend(turn.commands);
+                    turn.result
+                })
             }
             Ok(false) => {
                 if let Some(h) = &herdr { h.blocked(); }
@@ -5234,7 +6039,7 @@ pub fn run(
                 }
                 let unsent = agent.connection.is_none().then(|| line.clone());
                 let expanded = agent.settings.transcript_display.lock().unwrap().expanded;
-                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, std::mem::take(&mut images), prepared);
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, !from_command_line, std::mem::take(&mut images), prepared);
                 // Ctrl+O during the turn changed only later calls. Apply it to the earlier ones.
                 if agent.settings.transcript_display.lock().unwrap().expanded != expanded {
                     let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
@@ -5263,6 +6068,15 @@ pub fn run(
         };
         #[cfg(any(unix, windows))]
         if ran_turn {
+            // A session that cannot be written must not take the typed text down with it.
+            // `/goal clear` typed during the turn.
+            if let Err(error) = agent.save_cancelled_goal() {
+                emit_notice(fullscreen, printable(&format!("Could not save the cleared goal: {error}")));
+            }
+            if let Err(error) = remember_mode(&mut agent) {
+                emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
+            }
+            freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
             // review. Do not open a selector over the resumed editor.
             if crate::freepi::dream::ready() {
@@ -5272,11 +6086,17 @@ pub fn run(
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
             }
+            // An answer proves the key, whatever could be checked when it was pasted.
+            if result.is_ok() && !sink.cancel.aborted() && let Some(connection) = &agent.connection {
+                let _ = provider_setup::mark_key(&connection.provider, true);
+            }
             idle_plan = if result.is_ok() && !sink.cancel.aborted() && pending_commands.is_empty() {
                 crate::idle_compaction::Plan::for_turn(&agent)
             } else {
                 None
             };
+            // Fullscreen queues notices; show them now, not after the next command.
+            flush_notices(&mut editor);
         }
         let was_cancelled = sink.cancel.aborted();
         if let Err(e) = result {
@@ -5298,8 +6118,9 @@ pub fn run(
             };
             #[cfg(any(unix, windows))]
             panel::tell_kept("The turn stopped with an error. Esc shows it in the chat.");
+            let plain = transcript::plain_error(&error, endpoint(&agent).as_ref());
             let lower = error.to_ascii_lowercase();
-            let next_step = if [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
+            let next_step = if plain.is_some() || [" /model", " /login", " /provider"].iter().any(|command| lower.contains(command)) {
                 None
             } else if lower.contains("401")
                     || lower.contains("unauthorized")
@@ -5317,11 +6138,18 @@ pub fn run(
                 None
             };
             if crate::terminal::process_signal() == 0 && !sink.already_rendered_error(&error) {
+                let shown = printable(plain.as_deref().unwrap_or(&error));
                 #[cfg(any(unix, windows))]
-                editor.show_turn_error(&printable(&error));
+                editor.show_turn_error(&shown);
                 #[cfg(not(any(unix, windows)))]
-                eprintln!("{}", printable(&error));
+                eprintln!("{shown}");
             }
+            // The tour's opening message was not typed by the reader: say what became of the tour.
+            let next_step = if tour_opening {
+                Some("The tour needs a working model. Start it or pick another with /model, then type /tutorial again. /tutorial off leaves the tour.")
+            } else {
+                next_step
+            };
             if crate::terminal::process_signal() == 0
                 && let Some(next_step) = next_step
             {
@@ -5368,7 +6196,7 @@ pub fn run(
                         original_args: args.raw_args.clone(),
                         subagent_state_path,
                         active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
-                        composer_draft: String::new(),
+                        composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                         scroll_offset: 0,
                         continue_prompt: req.continue_prompt,
                         reload_reason: req.reason,
@@ -5407,6 +6235,12 @@ pub fn run(
     )?;
     #[cfg(any(unix, windows))]
     drop(editor);
+    let stopped: Vec<String> = crate::background_shells::manager()
+        .list()
+        .into_iter()
+        .filter(|shell| shell.status.is_running())
+        .map(|shell| strip_ansi_and_controls(&shell.command, false))
+        .collect();
     crate::background_shells::manager().stop_all();
     // Upstream signal shutdown exits after terminal restore without the
     // resume hint or exit transcript printed by an interactive quit.
@@ -5429,6 +6263,9 @@ pub fn run(
     // stdout must not turn an ordinary quit into a panic.
     if !signalled {
         let _ = writeln!(io::stdout(), "Bye from Typo!");
+        if !stopped.is_empty() {
+            let _ = writeln!(io::stdout(), "Stopped {}: {}", background_commands(stopped.len()), stopped.join(", "));
+        }
     }
     if !signalled
         && let Some(session) = &agent.session
@@ -5494,6 +6331,10 @@ mod help_layout_tests {
     /// instead of running past the terminal edge.
     #[test]
     fn notice_block_indents_and_wraps_long_paths() {
+        let long = format!("\x1b[32m{}\x1b[39m", "word ".repeat(terminal_width() / 2));
+        for row in notice_block(&long).lines() {
+            assert!(row.starts_with(' ') && crate::width::visible_width(row) < terminal_width(), "{row:?}");
+        }
         let width = terminal_width();
         let path = format!("/{}", "segment/".repeat(width / 4));
         let block = notice_block(&format!("Session Info\n\nFile: {path}\n  Cached: 1"));
@@ -5501,16 +6342,34 @@ mod help_layout_tests {
         assert_eq!(lines[0], " Session Info");
         assert_eq!(lines[1], "");
         assert!(lines[2].starts_with(" File: /segment/"), "{lines:?}");
-        assert!(lines[3].starts_with("   /segment") && !lines[3].starts_with("    "), "{lines:?}");
+        assert!(lines[3].starts_with(" /segment"), "{lines:?}");
         assert_eq!(*lines.last().unwrap(), "  Cached: 1");
         assert!(lines.iter().all(|l| crate::width::visible_width(l) < width), "{lines:?}");
+    }
+
+    #[test]
+    fn reload_draft_keeps_the_live_draft_and_queued_messages() {
+        let context = json::object! {before:"half ",after:"typed"};
+        assert_eq!(reload_draft(&context, &Default::default()), "half typed");
+        let queued = ["first".to_owned(), "/second".to_owned()].into();
+        assert_eq!(reload_draft(&context, &queued), "first\n\n/second\n\nhalf typed");
+        let empty = json::object! {before:"",after:""};
+        assert_eq!(reload_draft(&empty, &queued), "first\n\n/second");
+        assert_eq!(reload_draft(&empty, &Default::default()), "");
+    }
+
+    #[test]
+    fn notice_block_never_splits_a_url() {
+        let url = format!("https://example.invalid/{}", "a".repeat(terminal_width()));
+        let block = notice_block(&format!("Share URL: {url}"));
+        assert!(block.lines().any(|line| line.ends_with(&url)), "{block}");
     }
 
     /// Every `/help` row starts its description in the same column.
     #[test]
     fn help_descriptions_share_one_column() {
         let text = strip_ansi_and_controls(&slash_help_text(), true);
-        assert!(text.contains("/skill:<id> [task]"), "guide command missing from /help");
+        assert!(text.contains("/skill:<name> [task]"), "guide command missing from /help");
         let starts: std::collections::BTreeSet<usize> = text
             .lines()
             .filter(|line| line.starts_with("  ") && line.trim_start().starts_with(['/', '@']))
@@ -5522,5 +6381,80 @@ mod help_layout_tests {
             })
             .collect();
         assert_eq!(starts.len(), 1, "description columns differ: {starts:?}\n{text}");
+    }
+}
+
+#[cfg(test)]
+mod command_words_tests {
+    use super::{canonical_command, closest, exit_word, missing_attachment, shell_script};
+
+    #[test]
+    fn the_words_people_try_reach_the_right_command() {
+        assert_eq!(canonical_command("/skills"), "/panel skills");
+        assert_eq!(canonical_command("/cost"), "/usage");
+        assert_eq!(canonical_command("/keys "), "/hotkeys");
+        assert_eq!(canonical_command("keys"), "keys");
+        for word in ["exit", "quit", " :q ", "bye", "/quit"] {
+            assert!(exit_word(word), "{word}");
+        }
+        assert!(!exit_word("exit the loop") && !exit_word("Bye the way"));
+        assert_eq!(shell_script("!! ls"), Some(("ls", true)));
+        assert_eq!(shell_script("!ls"), Some(("ls", false)));
+        assert_eq!(shell_script("!"), None);
+    }
+
+    #[test]
+    fn a_near_miss_is_suggested_and_a_far_one_is_not() {
+        let names = ["theme", "thinking", "model", "tree"];
+        assert_eq!(closest("thema", names.into_iter()), Some("theme"));
+        assert_eq!(closest("modle", names.into_iter()), Some("model"));
+        assert_eq!(closest("blorp", names.into_iter()), None);
+    }
+
+    #[test]
+    fn only_a_path_that_names_no_file_is_held_back() {
+        let dir = std::env::temp_dir().join(format!("typo-at-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("real.md"), "x").unwrap();
+        for fine in ["mail me@example.com", "ask @sam", "install @types/node", "read @real.md, please", "@real.md:12"] {
+            assert_eq!(missing_attachment(fine, &dir), None, "{fine}");
+        }
+        for (text, path) in [("read @nope.md.", "nope.md"), ("see @./gone", "./gone"), (r#"@"a b.txt""#, "a b.txt")] {
+            assert_eq!(missing_attachment(text, &dir), Some(dir.join(path).to_string_lossy().into_owned()));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    #[test]
+    fn a_message_that_ends_like_a_command_is_kept_whole() {
+        for line in ["explain src/provider", "what is in docs/model"] {
+            assert_eq!(super::without_typed_command(line, None), line);
+            assert_eq!(super::without_typed_command(line, Some("hello")), line);
+        }
+        assert_eq!(super::without_typed_command("hello/login", Some("hello")), "hello");
+    }
+
+    #[test]
+    fn a_reload_continuation_is_never_a_command() {
+        for text in ["!touch marker", "!!touch marker", "/permissions", "  !ls", "quit", "bye"] {
+            let sent = super::continuation_as_prompt(text.to_owned());
+            assert!(super::shell_script(&sent).is_none() && !sent.trim_start().starts_with('/') && !super::exit_word(&sent), "{sent}");
+        }
+        assert_eq!(super::continuation_as_prompt("Carry on".into()), "Carry on");
+    }
+}
+
+#[cfg(test)]
+mod retried_attempts_tests {
+    #[test]
+    fn only_failures_that_were_retried_are_left_out() {
+        let entry = |id: &str, stop: &str| json::object! {type:"message",id:id,message:{role:"assistant",stopReason:stop}};
+        let omit = |target: &str| json::object! {type:"context_edit",targetId:target,replacement:super::Value::Null};
+        let entries = [entry("a", "error"), omit("a"), entry("b", "stop"), omit("b"), entry("c", "error"), omit("c")];
+        let found = super::retried_attempts(&entries.iter().collect::<Vec<_>>());
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a"]);
     }
 }

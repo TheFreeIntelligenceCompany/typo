@@ -92,6 +92,26 @@ impl Path {
     }
 }
 
+/// The search costs time and memory quadratic in the edit distance, so it is capped.
+const MAX_EDITS: usize = 4000;
+
+/// Keep the shared first and last lines and replace everything between them.
+fn replaced_block(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut path = Path::default();
+    path.add(DiffTag::Equal, prefix);
+    path.add(DiffTag::Delete, old.len() - prefix - suffix);
+    path.add(DiffTag::Insert, new.len() - prefix - suffix);
+    path.add(DiffTag::Equal, suffix);
+    path.operations()
+}
+
 pub(super) fn line_operations(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
     let mut initial = Path::default();
     initial.advance_equal(old, new);
@@ -101,7 +121,7 @@ pub(super) fn line_operations(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
     let mut paths = HashMap::from([(0, initial)]);
     let mut min_diagonal = -(new.len() as isize);
     let mut max_diagonal = old.len() as isize;
-    for edits in 1..=(old.len() + new.len()) as isize {
+    for edits in 1..=(old.len() + new.len()).min(MAX_EDITS) as isize {
         let first = min_diagonal.max(-edits);
         let first = first + (edits - first).rem_euclid(2);
         for diagonal in (first..=max_diagonal.min(edits)).step_by(2) {
@@ -143,5 +163,38 @@ pub(super) fn line_operations(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
             paths.insert(diagonal, path);
         }
     }
-    unreachable!("a complete edit path always exists")
+    replaced_block(old, new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Past the edit-distance cap the diff stops searching for the shortest script.
+    #[test]
+    fn very_different_inputs_become_one_replaced_block() {
+        let side = |tag: &str| {
+            let mut lines = vec!["first\n".to_owned()];
+            for i in 0..3000 {
+                lines.push(format!("{tag}{i}\n"));
+                lines.push("shared\n".into());
+            }
+            lines.push("last\n".into());
+            lines
+        };
+        let (old, new) = (side("old"), side("new"));
+        let old: Vec<_> = old.iter().map(String::as_str).collect();
+        let new: Vec<_> = new.iter().map(String::as_str).collect();
+        // "first" leads; "shared" and "last" trail both inputs.
+        let middle = old.len() - 3;
+        assert_eq!(
+            line_operations(&old, &new),
+            [
+                DiffOp::Equal { old_index: 0, new_index: 0, len: 1 },
+                DiffOp::Delete { old_index: 1, new_index: 1, old_len: middle },
+                DiffOp::Insert { old_index: 1 + middle, new_index: 1, new_len: middle },
+                DiffOp::Equal { old_index: 1 + middle, new_index: 1 + middle, len: 2 },
+            ]
+        );
+    }
 }

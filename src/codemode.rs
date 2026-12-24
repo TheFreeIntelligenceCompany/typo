@@ -738,6 +738,77 @@ mod tests {
     }
 
     #[test]
+    fn script_output_has_a_limit() {
+        let result = run("// @options: {\"timeout_ms\":30000}\nwhile (true) text('x'.repeat(1 << 20))");
+        assert_eq!(result["isError"], true);
+        assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
+        let result = run("// @options: {\"timeout_ms\":60000}\nwhile (true) text('')");
+        assert!(result.dump().contains("script output is larger than"), "empty items were not counted");
+    }
+
+    #[test]
+    fn a_method_shorthand_can_be_saved() {
+        for run_source in ["async run({ n }) { return n }", "run({ n }) { return n }"] {
+            let result = run(&format!(
+                "return await saveTool({{name:\"echo\", description:\"d\", {run_source}, example:{{n:7}}}})"
+            ));
+            assert_eq!(result["content"][1]["text"], "7", "{}", result.dump());
+        }
+    }
+
+    /// Runs itself again as the parent, so that it can be killed outright.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_node_worker_does_not_outlive_a_killed_parent() {
+        if std::env::var_os("TYPO_TEST_ORPHAN").is_some() {
+            run("while (true) {}");
+            return;
+        }
+        let mut parent = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codemode::tests::the_node_worker_does_not_outlive_a_killed_parent"])
+            .env("TYPO_TEST_ORPHAN", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let children = || -> Vec<u32> {
+            std::fs::read_dir(format!("/proc/{}/task", parent.id()))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+                .flat_map(|list| list.split_whitespace().filter_map(|pid| pid.parse().ok()).collect::<Vec<_>>())
+                .collect()
+        };
+        let wait = |what: &str, mut done: Box<dyn FnMut() -> bool + '_>| {
+            let started = std::time::Instant::now();
+            while !done() {
+                assert!(started.elapsed() < std::time::Duration::from_secs(30), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        let mut workers = Vec::new();
+        wait("node never started", Box::new(|| {
+            workers = children();
+            !workers.is_empty()
+        }));
+        // Let the script reach its loop.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        let alive = |pid: &u32| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')))
+        };
+        wait("the node worker survived its parent", Box::new(|| !workers.iter().any(alive)));
+    }
+
+    #[test]
+    fn a_large_single_output_arrives_whole() {
+        let result = run("text('y'.repeat(200000)); return 1");
+        assert!(result["isError"] != true, "{}", result["content"][0]["text"]);
+    }
+
+    #[test]
     fn isolates_scripts_and_reports_timeout_and_unsettled_promises() {
         let result = run(
             "return [typeof process, typeof require, typeof fetch, typeof hostCall, typeof bridge]",

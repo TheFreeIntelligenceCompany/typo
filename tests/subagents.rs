@@ -662,7 +662,7 @@ with tempfile.TemporaryDirectory(prefix="typo-tasks-pty-") as tmp:
         # 3. Open the agents view via /tasks
         buf.clear(); os.write(m, b"/tasks \r")
         wait_for(b"No agents yet.")
-        wait_for(b"Esc chat")
+        wait_for(b"Esc close")
         # 4. F moves to the peers tab, the only other one with no agents
         buf.clear(); os.write(m, b"f")
         wait_for(b"Peers 0]")

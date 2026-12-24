@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -33,12 +33,13 @@ pub(crate) struct Captured {
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+    /// The command wrote more to standard output than `stdout` holds.
+    pub truncated: bool,
 }
 
+/// A private (0600), unpredictably named file, as for shell output logs.
 fn scratch() -> std::io::Result<fs::File> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(".typo-proc-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-    let file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+    let (path, file) = crate::shell::output_file("proc")?;
     // Unlinked at once where the platform allows it; the open handle keeps working.
     let _ = fs::remove_file(&path);
     Ok(file)
@@ -63,14 +64,53 @@ pub(crate) fn kill_group(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// The commands `capture` is waiting for, each the leader of its own process group.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn running() -> MutexGuard<'static, Vec<u32>> {
+    RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// For a forced exit only: kill the process group of every command still being waited
+/// for, which would otherwise outlive this process. The list stays locked, so nothing
+/// else starts or is reaped before the exit.
+#[cfg(unix)]
+pub(crate) fn kill_running() {
+    let pids = running();
+    for &id in pids.iter() {
+        if let Some(group) = i32::try_from(id).ok().and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+    }
+    std::mem::forget(pids);
+}
+
 /// Run `cmd` with `stdin`, at most `timeout`, keeping the first `limit` bytes of each output.
 /// A command that runs out of time is killed and reported as an error.
-pub(crate) fn capture(mut cmd: Command, stdin: &str, timeout: Duration, limit: usize) -> Result<Captured, String> {
+pub(crate) fn capture(cmd: Command, stdin: &str, timeout: Duration, limit: usize) -> Result<Captured, String> {
+    capture_cancellable(cmd, stdin, timeout, limit, None)
+}
+
+/// `capture`, also killing the command when `cancel` is aborted.
+pub(crate) fn capture_cancellable(
+    mut cmd: Command,
+    stdin: &str,
+    timeout: Duration,
+    limit: usize,
+    cancel: Option<&crate::provider::Cancellation>,
+) -> Result<Captured, String> {
     let (out, err) = (scratch().map_err(|e| format!("no scratch file: {e}"))?, scratch().map_err(|e| format!("no scratch file: {e}"))?);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::from(out.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(err.try_clone().map_err(|e| e.to_string())?));
-    let mut child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
+    let mut child = {
+        // Listed under the same lock, so a forced exit cannot miss it.
+        let mut pids = running();
+        let child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
+        pids.push(child.id());
+        child
+    };
+    let id = child.id();
     if let Some(mut pipe) = child.stdin.take() {
         let data = stdin.to_owned();
         // A command that never reads its input must not stall the caller.
@@ -81,17 +121,31 @@ pub(crate) fn capture(mut cmd: Command, stdin: &str, timeout: Duration, limit: u
     // A timeout too large to add to the clock simply never fires.
     let deadline = Instant::now().checked_add(timeout);
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if deadline.is_some_and(|d| Instant::now() >= d) => {
-                kill_group(&mut child);
-                return Err(format!("timed out after {}s", timeout.as_secs_f64()));
+        // Held while reaping: a PID that is listed is still this command's.
+        let mut pids = running();
+        let failed = match child.try_wait() {
+            Ok(Some(status)) => {
+                pids.retain(|&listed| listed != id);
+                break status;
             }
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(error) => return Err(format!("could not wait: {error}")),
-        }
+            Ok(None) if cancel.is_some_and(crate::provider::Cancellation::aborted) => "was cancelled".to_owned(),
+            Ok(None) if deadline.is_some_and(|d| Instant::now() >= d) => format!("timed out after {}s", timeout.as_secs_f64()),
+            Ok(None) => {
+                drop(pids);
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            Err(error) => {
+                pids.retain(|&listed| listed != id);
+                return Err(format!("could not wait: {error}"));
+            }
+        };
+        kill_group(&mut child);
+        pids.retain(|&listed| listed != id);
+        return Err(failed);
     };
-    Ok(Captured { code: status.code(), stdout: read_back(out, limit), stderr: read_back(err, limit) })
+    let truncated = out.metadata().is_ok_and(|meta| meta.len() > limit as u64);
+    Ok(Captured { code: status.code(), stdout: read_back(out, limit), stderr: read_back(err, limit), truncated })
 }
 
 /// A user-supplied number of seconds as a timeout: positive, and no more than a day.
@@ -136,6 +190,17 @@ mod tests {
     fn output_is_capped() {
         let got = capture(shell("yes x | head -c 100000"), "", Duration::from_secs(5), 100).unwrap();
         assert_eq!(got.stdout.len(), 100);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_scratch_files_are_private_and_not_guessable() {
+        let script = "stat -L -c %a /proc/self/fd/1 /proc/self/fd/2; readlink /proc/self/fd/1";
+        let got = capture(shell(script), "", Duration::from_secs(5), 1000).unwrap();
+        let lines: Vec<&str> = got.stdout.lines().collect();
+        assert_eq!(&lines[..2], ["600", "600"], "{}", got.stdout);
+        let guessable = format!(".typo-proc-{}-", std::process::id());
+        assert!(!lines[2].contains(&guessable), "{}", lines[2]);
     }
 
     #[test]

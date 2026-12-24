@@ -44,6 +44,13 @@ fn direct(q: &str) -> bool {
         && parts.next().is_none_or(|p| !p.is_empty())
         && parts.next().is_none()
 }
+/// What Enter picks: a typed `owner/repository`, unless the arrows chose a row.
+fn picked(q: &str, moved: bool, row: Option<&str>) -> Option<String> {
+    if direct(q) && !(moved && row.is_some()) {
+        return Some(q.to_owned());
+    }
+    row.map(str::to_owned)
+}
 #[derive(Default)]
 pub(super) struct SearchCache(HashMap<String, Vec<Model>>);
 
@@ -62,6 +69,8 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
     let mut terminal = Terminal::open(Mode::Selector)?;
     let mut query = String::new();
     let mut choice = 0;
+    // Up or Down was used since the query or the results last changed.
+    let mut moved = false;
     let mut status = "Type at least 2 characters".to_string();
     let mut results: Vec<Model> = Vec::new();
     let (tx, rx) = mpsc::channel::<(String, Result<Vec<Model>, String>)>();
@@ -95,6 +104,7 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
             }
             repaint = true;
             choice = 0;
+            moved = false;
             match result {
                 Ok(list) => {
                     status = if list.is_empty() {
@@ -155,20 +165,19 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => {
-                if direct(q) {
-                    return Ok(Some(q.to_owned()));
-                }
-                if let Some(m) = visible.get(choice) {
-                    return Ok(Some(m.id.clone()));
+                if let Some(model) = picked(q, moved, visible.get(choice).map(|m| m.id.as_str())) {
+                    return Ok(Some(model));
                 }
                 continue;
             }
             Key::Up if !visible.is_empty() => {
                 choice = (choice + visible.len() - 1) % visible.len();
+                moved = true;
                 continue;
             }
             Key::Down if !visible.is_empty() => {
                 choice = (choice + 1) % visible.len();
+                moved = true;
                 continue;
             }
             Key::Text(c) => query.push(c),
@@ -186,6 +195,7 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
         drop(stop.take());
         deadline = None;
         choice = 0;
+        moved = false;
         let q = query.trim();
         if q.chars().count() < 2 {
             status = "Type at least 2 characters".into();
@@ -414,4 +424,19 @@ pub(super) fn run(client: &Client, cache: &mut SearchCache) -> Result<(), Error>
         println!("Downloaded {}", line(&model));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picked;
+
+    #[test]
+    fn enter_prefers_a_row_chosen_with_the_arrows_over_the_typed_name() {
+        let row = Some("lab/other-GGUF");
+        assert_eq!(picked("lab/otter", false, row).as_deref(), Some("lab/otter"));
+        assert_eq!(picked("lab/otter", true, row).as_deref(), row);
+        assert_eq!(picked("lab/otter", true, None).as_deref(), Some("lab/otter"));
+        assert_eq!(picked("otter", false, row).as_deref(), row);
+        assert_eq!(picked("otter", false, None), None);
+    }
 }

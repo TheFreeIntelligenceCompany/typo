@@ -770,15 +770,20 @@ impl Bindings {
         };
         let desc_w = max_w.saturating_sub(key_w + 3).max(12);
         let write_row = |out: &mut String, key_str: &str, desc: &str| {
-            let k = crate::session_picker::clipped_ellipsis(key_str, key_w);
-            let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(&k)));
-            let d = crate::session_picker::clipped_ellipsis(desc, desc_w);
-            let _ = writeln!(
-                out,
-                "  {}{k_pad} {}",
-                crate::canvas::accent(&k),
-                crate::canvas::muted(&d)
-            );
+            // Long key names and descriptions wrap; nothing is cut.
+            let keys = crate::session_picker::wrap_with_hang(key_str, "", "", key_w);
+            let descs = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
+            for row in 0..keys.len().max(descs.len()) {
+                let k = keys.get(row).map_or("", String::as_str);
+                let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(k)));
+                let d = descs.get(row).map_or("", String::as_str);
+                let _ = writeln!(
+                    out,
+                    "  {}{k_pad} {}",
+                    crate::canvas::accent(k),
+                    crate::canvas::muted(d)
+                );
+            }
         };
         let _ = writeln!(out, "{}", crate::canvas::bold_accent("Keyboard Shortcuts"));
         for (title, rows) in sections {
@@ -985,8 +990,10 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
     if key.ends_with('+') {
         return Vec::new();
     }
+    // Pi's `parseKeyId` lowercases the whole id.
+    let key = key.to_lowercase();
     let mut mods = 0;
-    let mut name = key;
+    let mut name = key.as_str();
     while let Some((prefix, rest)) = name
         .split_once('+')
         .filter(|(prefix, _)| !prefix.is_empty())
@@ -1027,16 +1034,16 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
             result.push(b"\x1b[[D".to_vec());
         }
         ("f5", 0) => result.push(b"\x1b[[E".to_vec()),
-        ("pageUp" | "pageup", 0) => result.push(b"\x1b[[5~".to_vec()),
-        ("pageDown" | "pagedown", 0) => result.push(b"\x1b[[6~".to_vec()),
+        ("pageup", 0) => result.push(b"\x1b[[5~".to_vec()),
+        ("pagedown", 0) => result.push(b"\x1b[[6~".to_vec()),
         ("home", 4) => result.push(b"\x1b[7^".to_vec()),
         ("end", 4) => result.push(b"\x1b[8^".to_vec()),
-        ("pageUp" | "pageup", 4) => result.push(b"\x1b[5^".to_vec()),
-        ("pageDown" | "pagedown", 4) => result.push(b"\x1b[6^".to_vec()),
+        ("pageup", 4) => result.push(b"\x1b[5^".to_vec()),
+        ("pagedown", 4) => result.push(b"\x1b[6^".to_vec()),
         ("insert", 1) => result.push(b"\x1b[2$".to_vec()),
         ("delete", 1) => result.push(b"\x1b[3$".to_vec()),
-        ("pageUp" | "pageup", 1) => result.push(b"\x1b[5$".to_vec()),
-        ("pageDown" | "pagedown", 1) => result.push(b"\x1b[6$".to_vec()),
+        ("pageup", 1) => result.push(b"\x1b[5$".to_vec()),
+        ("pagedown", 1) => result.push(b"\x1b[6$".to_vec()),
         ("home", 1) => result.push(b"\x1b[7$".to_vec()),
         ("end", 1) => result.push(b"\x1b[8$".to_vec()),
         ("insert", 4) => result.push(b"\x1b[2^".to_vec()),
@@ -1117,8 +1124,8 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
             "f12" => Some((24, 57375)),
             "delete" => Some((3, 57349)),
             "insert" => Some((2, 57348)),
-            "pageUp" | "pageup" => Some((5, 57354)),
-            "pageDown" | "pagedown" => Some((6, 57355)),
+            "pageup" => Some((5, 57354)),
+            "pagedown" => Some((6, 57355)),
             _ => None,
         };
         if let Some((n, code)) = tilde {
@@ -1304,6 +1311,24 @@ mod extension_shortcut_tests {
 #[cfg(test)]
 mod tests {
     use super::encodings;
+
+    /// Pi's `parseKeyId` lowercases the whole id, so a hand-written
+    /// `keybindings.json` may capitalise names.
+    #[test]
+    fn key_names_are_case_insensitive() {
+        for (written, canonical) in [
+            ("Ctrl+L", "ctrl+l"),
+            ("Escape", "escape"),
+            ("Shift+Tab", "shift+tab"),
+            ("ALT+Enter", "alt+enter"),
+            ("Shift+PageUp", "shift+pageup"),
+            ("F5", "f5"),
+        ] {
+            let expected = encodings(canonical);
+            assert!(!expected.is_empty(), "{canonical}");
+            assert_eq!(encodings(written), expected, "{written}");
+        }
+    }
 
     #[test]
     fn legacy_and_rxvt_encodings_cover_the_key_names_pi_parses() {

@@ -819,3 +819,40 @@ fn stale_reclaim_leaves_no_tombstones() {
     }));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_synchronous_writer_leaves_a_refresh_lock_between_heartbeats_alone() {
+    let dir = temp_dir("between-heartbeats");
+    write_auth_json(&dir, object! {anthropic: api_key("stored")});
+    let (_, guard) = lock_auth_json(&dir, || false).unwrap();
+    // The refresh holder renews its lock every 15 seconds, so at 11 seconds it is still live.
+    guard
+        .held
+        .handle
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(11))
+        .unwrap();
+
+    let result = update_json(&dir, "auth.json", |doc| {
+        doc["openai"] = api_key("new");
+        Ok(())
+    });
+
+    assert!(result.is_err(), "the writer must not take a live lock");
+    guard.ensure_owned().unwrap();
+    drop(guard);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saving_a_credential_leaves_an_auth_file_that_is_not_an_object_alone() {
+    let dir = temp_dir("not-an-object");
+    fs::write(auth_path(&dir), r#"[{"anthropic":{"type":"api_key","key":"stored"}}]"#).unwrap();
+    let before = fs::read(auth_path(&dir)).unwrap();
+    let result = update_auth_json(&dir, |doc| {
+        doc["openai"] = api_key("new");
+        Ok(true)
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(auth_path(&dir)).unwrap(), before);
+    let _ = fs::remove_dir_all(dir);
+}

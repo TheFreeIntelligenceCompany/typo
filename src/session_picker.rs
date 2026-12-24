@@ -318,12 +318,103 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     result
 }
 
+/// The message box holds an unsent message (set by the editor when it draws).
+pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Keys typed while an approval was open. The editor takes them back before it reads more.
+static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text comes back after you answer.";
+const EARLY_NOTE: &str = "This question just opened. Press Enter again to choose.";
+
+pub(crate) fn take_kept_keys() -> Vec<u8> {
+    std::mem::take(&mut *KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Whether a key belongs to the message box even while an approval is open. Arrows choose,
+/// Enter and Esc answer; everything else is something the user is writing.
+fn is_draft_key(key: Key) -> bool {
+    !matches!(
+        key,
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize | Key::Release | Key::Mouse(_)
+    )
+}
+
+/// Whether a key writes or erases text. Other keys kept for the message box, such as
+/// a shortcut or a cursor key, are not someone writing.
+fn writes_text(key: Key) -> bool {
+    use crate::terminal::EditKey;
+    matches!(
+        key,
+        Key::Text(_) | Key::Paste | Key::Erase | Key::Delete | Key::WordErase | Key::Edit(EditKey::Newline | EditKey::Yank)
+    )
+}
+
+/// What an approval is about, as whole lines.
+pub(crate) struct Preview {
+    pub(crate) text: String,
+    /// The call runs or writes this text, so a line out of sight starts the dialog on its safe choice.
+    pub(crate) runs: bool,
+    /// An edit: `- ` and `+ ` lines take the colours the chat's diff uses.
+    pub(crate) diff: bool,
+}
+
+/// Whether an edit's preview line adds (`true`) or removes (`false`) text.
+fn change(line: &str, diff: bool) -> Option<bool> {
+    match line.get(..2) {
+        Some("+ ") if diff => Some(true),
+        Some("- ") if diff => Some(false),
+        _ => None,
+    }
+}
+
+/// The preview as dialog rows for `width` columns, indented two, indentation kept.
+///
+/// `text` already shows control characters as text, so the only escapes in a row
+/// are the colours added here.
+fn preview_rows(text: &str, diff: bool, width: usize) -> Vec<String> {
+    // Every draw wraps again, so the work has a bound.
+    const MOST: usize = 5000;
+    let max = width.saturating_sub(2).max(6);
+    let mut rows: Vec<String> = text
+        .lines()
+        .flat_map(|line| {
+            // Every wrapped row of a changed line keeps its colour.
+            let paint: fn(&str) -> String = match change(line, diff) {
+                Some(false) => crate::canvas::error,
+                Some(true) => crate::canvas::success,
+                None => str::to_owned,
+            };
+            // Wrapped, never clipped: a cut tail could hide anything.
+            crate::wrap::wrap_text_with_ansi(line, max).into_iter().map(move |row| (paint, row))
+        })
+        .take(MOST + 1)
+        .map(|(paint, row)| format!("  {}", paint(&clipped_ellipsis(&row, max))))
+        .collect();
+    if rows.len() > MOST {
+        rows[MOST] = "  … the rest is too long to show".to_owned();
+    }
+    rows
+}
+
+/// The first preview row to show and how many, when `total` rows have `room` rows.
+/// One row of `room` then says what is out of sight.
+fn preview_window(total: usize, room: usize, scroll: usize) -> (usize, usize) {
+    if total <= room {
+        return (0, total);
+    }
+    let shown = room.saturating_sub(1).max(1);
+    (scroll.min(total.saturating_sub(shown)), shown)
+}
+
 /// A key already on its way when an approval appeared is not an answer to it: an
 /// Enter meant for the message being typed must not allow a command. Keys that only
-/// deny or repaint still count.
+/// deny, move or repaint still count: a dropped arrow would leave Enter on "Allow once"
+/// for someone who had moved to "Deny".
 fn typed_ahead(since_opened: std::time::Duration, key: Key) -> bool {
     since_opened < std::time::Duration::from_millis(500)
-        && !matches!(key, Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize)
+        && !matches!(
+            key,
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Cancel | Key::Interrupt | Key::Eof | Key::Resize
+        )
 }
 
 pub struct ExtensionSelector {
@@ -333,15 +424,28 @@ pub struct ExtensionSelector {
     displayed_seconds: Option<u64>,
     options: Vec<String>,
     index: usize,
-    /// The last render had to cut the message to fit the terminal.
+    /// The last render had to cut what must be read before choosing to fit the terminal.
     cut: bool,
+    /// The first row of a long preview or message in view, and how many rows PgUp and PgDn move by.
+    scroll: usize,
+    page: usize,
+    /// Enter came too soon after the question opened to be an answer to it.
+    early: bool,
     /// When the dialog opened, and whether it has been repainted since: a
     /// frame the editor was already drawing can land on top of the first paint.
     opened: std::time::Instant,
     settled: bool,
+    /// The conversation below this dialog, as last painted (`modal::backdrop_version`).
+    backdrop: usize,
     /// A tool approval: the hint says Esc denies (set by `approval_dialog` only, so
     /// extension dialogs keep Pi's hint).
     approval: bool,
+    /// The user was writing when this approval opened, or has typed since.
+    typing: bool,
+    /// Nothing is selected, so Enter answers nothing.
+    unpicked: bool,
+    /// Screen row (zero-based) and option index of each choice drawn, for clicks.
+    rows_at: Vec<(usize, usize)>,
 }
 impl ExtensionSelector {
     pub fn open(request: json::JsonValue) -> Result<Self, Error> {
@@ -357,7 +461,15 @@ impl ExtensionSelector {
             .as_usize()
             .filter(|&i| i < options.len())
             .unwrap_or(0);
+        let approval = request["approval"] == true;
+        let typing = approval
+            && (DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst)
+                || !KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+                || crate::terminal::typed_within(std::time::Duration::from_secs(1)));
         let mut selector = Self {
+            typing,
+            unpicked: typing,
+            rows_at: Vec::new(),
             deadline: request["timeout"]
                 .as_u64()
                 .filter(|&ms| ms > 0)
@@ -366,13 +478,17 @@ impl ExtensionSelector {
                 }),
             displayed_seconds: None,
             term: Terminal::open(crate::terminal::Mode::Selector)?,
-            approval: request["approval"] == true,
+            approval,
             request,
             options,
             index: initial,
             cut: false,
+            scroll: 0,
+            page: 0,
+            early: false,
             opened: std::time::Instant::now(),
             settled: false,
+            backdrop: crate::modal::backdrop_version(),
         };
         selector.render()?;
         Ok(selector)
@@ -404,6 +520,7 @@ impl ExtensionSelector {
     }
     fn draw(&mut self) -> Result<(), Error> {
         self.displayed_seconds = self.seconds_left();
+        self.backdrop = crate::modal::backdrop_version();
         let layout = Layout::of(&self.term);
         let w = layout.width;
         let title = self.request["title"].as_str().map(clean_lines).unwrap_or_default();
@@ -422,41 +539,107 @@ impl ExtensionSelector {
         modal.title = title.lines().next().unwrap_or("Choose").to_owned();
         // Keep room for up to three options: on a short terminal the message (an
         // approval preview) is cut, not the choices.
-        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1).max(1);
-        if !title_fits {
+        let note = if self.typing {
+            modal::text(TYPING_NOTE, w, crate::canvas::warning)
+        } else if self.early {
+            modal::text(EARLY_NOTE, w, crate::canvas::warning)
+        } else {
+            Vec::new()
+        };
+        let room = layout.rows.saturating_sub(self.options.len().min(3) + 1 + note.len()).max(1);
+        // A long title must not push the body or the choices off the screen.
+        let mut title_cut = false;
+        if !title_fits && self.approval {
             // Too short to wrap the question and still show what is being asked
             // about (the command): keep the question to the title.
-            if message.is_empty() || room > 4 {
-                modal.rows.extend(modal::text(&title, w, plain));
+            if message.is_empty() && self.request["preview"].is_null() || room > 4 {
+                let mut rows = modal::text(&title, w, plain);
+                let most = room.saturating_sub(4).max(1);
+                title_cut = rows.len() > most;
+                if title_cut {
+                    rows.truncate(most - 1);
+                    rows.push(crate::canvas::warning("…"));
+                }
+                modal.rows.extend(rows);
             }
         }
         let mut cut = false;
-        if !message.is_empty() {
-            // What is being approved stands out; why it needs approval is secondary.
-            let (preview, reason) = if self.approval {
-                message.rsplit_once("\n\n").map_or(("", message.as_str()), |(p, _)| (p, &message[p.len() + 1..]))
-            } else {
-                ("", message.as_str())
-            };
-            let mut rows = modal::text(preview, w, plain);
-            rows.extend(modal::text(reason, w, crate::canvas::muted));
+        self.page = 0;
+        if !self.approval && (!title_fits || !message.is_empty()) {
+            // A long question scrolls with its message: an extension may put the command in it.
+            let mut rows = if title_fits { Vec::new() } else { modal::text(&title, w, plain) };
+            rows.extend(modal::text(&message, w, crate::canvas::muted));
             let left = room.saturating_sub(modal.rows.len()).max(1);
             cut = rows.len() > left;
-            modal.rows.extend(rows.into_iter().take(if cut { left.saturating_sub(1).max(1) } else { left }));
             if cut {
-                modal.rows.push(crate::canvas::warning("… more than fits here"));
+                self.page = left.saturating_sub(1).max(1);
+                self.scroll = self.scroll.min(rows.len().saturating_sub(self.page));
+                let below = rows.len().saturating_sub(self.scroll + self.page);
+                modal.rows.extend(rows.into_iter().skip(self.scroll).take(self.page));
+                let more = match below {
+                    0 => "The end. PgUp goes back up.".to_owned(),
+                    1 => "… 1 more line. PgDn shows it.".to_owned(),
+                    n => format!("… {n} more lines. PgDn shows them."),
+                };
+                modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&more, w)));
+            } else {
+                self.scroll = 0;
+                modal.rows.extend(rows);
             }
+        } else if self.approval {
+            // What is being approved stands out; why it needs approval is secondary.
+            let text = self.request["preview"].as_str().unwrap_or("");
+            let mut rows = preview_rows(text, self.request["previewDiff"] == true, w);
+            let mut reason = modal::text(&message, w, crate::canvas::muted);
+            if !rows.is_empty() && !reason.is_empty() {
+                reason.insert(0, String::new());
+            }
+            let left = room.saturating_sub(modal.rows.len()).max(1);
+            // On a short terminal the reason scrolls after the preview: nothing is dropped.
+            let room = if left >= reason.len() + rows.len().min(4) {
+                left - reason.len()
+            } else {
+                rows.append(&mut reason);
+                left
+            };
+            let (start, shown) = preview_window(rows.len(), room, self.scroll);
+            (self.scroll, self.page) = (start, if shown < rows.len() { shown } else { 0 });
+            let total = rows.len();
+            modal.rows.extend(rows.into_iter().skip(start).take(shown).map(|row| plain(&row)));
+            if shown < total {
+                let below = total - start - shown;
+                let mut more = match (start, below) {
+                    (0, 1) => "… 1 more line. PgDn shows it.".to_owned(),
+                    (0, _) => format!("… {below} more lines. PgDn shows them."),
+                    (_, 0) => "The end. PgUp goes back up.".to_owned(),
+                    _ => format!("… {below} more lines, {start} above. PgUp, PgDn."),
+                };
+                // With no preview, what is out of sight is what is being asked about.
+                cut = self.request["previewRuns"] == true || self.request["preview"].is_null() || self.request["cutDefault"].is_null();
+                // Why the safe choice is selected.
+                let why = format!("{more} Deny is selected until you choose.");
+                let safe = cut && below > 0 && !self.unpicked && self.request["cutDefault"].as_usize() == Some(self.index);
+                if safe && why.width() <= w {
+                    more = why;
+                }
+                modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&more, w)));
+            }
+            modal.rows.extend(reason);
         }
-        self.cut = cut;
+        // What a cut title hid cannot be scrolled to, so Enter must not approve it.
+        self.cut = cut || title_cut;
         modal.rows.extend(modal::text(&description, w, crate::canvas::muted));
-        modal.rows.truncate(layout.rows.saturating_sub(1));
+        modal.rows.truncate(layout.rows.saturating_sub(1 + note.len()));
+        modal.rows.extend(note);
         if !modal.rows.is_empty() && layout.rows > modal.rows.len() + self.options.len() {
             modal.rows.push(String::new());
         }
         let visible = layout.rows.saturating_sub(modal.rows.len()).max(1);
         let start = (self.index + 1).saturating_sub(visible);
+        self.rows_at.clear();
         for (i, option) in self.options.iter().enumerate().skip(start).take(visible) {
-            modal.rows.push(modal::choice(option, i == self.index, w));
+            self.rows_at.push((layout.body_top() + modal.rows.len(), i));
+            modal.rows.push(modal::choice(option, !self.unpicked && i == self.index, w));
         }
         modal.hint = if self.approval {
             approval_hint(
@@ -472,9 +655,29 @@ impl ExtensionSelector {
         modal.draw(&mut self.term)?;
         Ok(())
     }
+    /// The next key of an approval. What the user is writing never reaches the choices: it
+    /// is kept for the message box, and nothing stays selected.
+    fn approval_key(&mut self, timeout: std::time::Duration) -> Result<Option<Key>, Error> {
+        let Some((key, raw)) = self.term.recorded_key(timeout)? else { return Ok(None) };
+        if !is_draft_key(key) {
+            return Ok(Some(key));
+        }
+        let wrote = !raw.is_empty() && writes_text(key);
+        if !raw.is_empty() {
+            KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).extend(raw);
+        }
+        if wrote {
+            (self.typing, self.unpicked) = (true, true);
+            self.render()?;
+        }
+        Ok(Some(Key::Ignore))
+    }
     pub fn poll(&mut self) -> Result<Option<json::JsonValue>, Error> {
         let Some(key) = self.term.poll_key()? else {
-            if self.displayed_seconds != self.seconds_left() || self.settle_due() {
+            if self.displayed_seconds != self.seconds_left()
+                || self.backdrop != crate::modal::backdrop_version()
+                || self.settle_due()
+            {
                 self.render()?;
             }
             return Ok(None);
@@ -503,11 +706,58 @@ impl ExtensionSelector {
         Ok(self.term.key()?)
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
-        if self.approval && typed_ahead(self.opened.elapsed(), key) {
+        // A click selects a choice; a second click on it takes it.
+        let key = match key {
+            Key::Mouse(mouse) if self.approval && mouse.left_press() => {
+                match self.rows_at.iter().find(|row| row.0 == mouse.y) {
+                    Some(&(_, i)) if self.unpicked || i != self.index => {
+                        (self.index, self.unpicked) = (i, false);
+                        self.render()?;
+                        return Ok(None);
+                    }
+                    Some(_) => Key::Enter,
+                    None => return Ok(None),
+                }
+            }
+            key => key,
+        };
+        // Reading the rest of a cut preview is not an answer.
+        if self.page > 0 {
+            let step = match key {
+                Key::PageUp => -(self.page as isize),
+                Key::PageDown => self.page as isize,
+                Key::Mouse(mouse) => mouse.wheel().map_or(0, isize::from),
+                _ => 0,
+            };
+            if step != 0 {
+                self.scroll = self.scroll.saturating_add_signed(step);
+                self.render()?;
+                return Ok(None);
+            }
+        }
+        if self.approval && (typed_ahead(self.opened.elapsed(), key) && !self.typing || self.unpicked && key == Key::Enter) {
+            if key == Key::Enter && !self.unpicked && !self.early {
+                self.early = true;
+                self.render()?;
+            }
+            return Ok(None);
+        }
+        self.early = false;
+        // The first arrow picks a row. A cut preview picks the safe one.
+        if self.unpicked && matches!(key, Key::Up | Key::Down) {
+            self.unpicked = false;
+            self.index = match self.request["cutDefault"].as_usize() {
+                Some(safe) if self.cut => safe,
+                _ if key == Key::Up => self.options.len().saturating_sub(1),
+                _ => 0,
+            };
+            self.render()?;
             return Ok(None);
         }
         let id = self.id().clone();
         match key {
+            Key::PageUp if self.cut => self.scroll = self.scroll.saturating_sub(self.page),
+            Key::PageDown if self.cut => self.scroll += self.page,
             Key::Up | Key::Text('k') => self.index = self.index.saturating_sub(1),
             Key::Down | Key::Text('j') => {
                 self.index = (self.index + 1).min(self.options.len().saturating_sub(1))
@@ -551,16 +801,16 @@ pub(crate) fn approval_hint(up: &str, down: &str, enter: &str, cancel: &str, wid
     .unwrap_or_else(|| format!("{cancel} deny"))
 }
 
-/// A tool approval: `select_dialog_with_message` with the approval hint.
-pub fn approval_dialog(
+/// A tool approval: the call's preview, why it asks, and the choices.
+pub(crate) fn approval_dialog(
     title: &str,
-    message: &str,
+    preview: Option<Preview>,
+    reason: &str,
     options: &[&str],
     cut_default: usize,
-    start_on_cut_default: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, Some(message), options, Some(cut_default), start_on_cut_default, Some(stopped), true)
+    select_dialog_inner(title, Some(reason), options, Some(cut_default), false, preview, Some(stopped), true)
 }
 
 /// A select dialog with a secondary message (a reason or preview) under the title.
@@ -571,7 +821,7 @@ pub fn select_dialog_with_message(
     cut_default: Option<usize>,
     start_on_cut_default: bool,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, false)
+    select_dialog_inner(title, message, options, cut_default, start_on_cut_default, None, None, false)
 }
 
 /// A question about the message being sent. The conversation stays in view around it.
@@ -581,7 +831,7 @@ pub(crate) fn ask_over_chat(
     options: &[&str],
     cut_default: usize,
 ) -> Result<Option<String>, Error> {
-    select_dialog_inner(title, message, options, Some(cut_default), false, None, true)
+    select_dialog_inner(title, message, options, Some(cut_default), false, None, None, true)
 }
 
 fn select_dialog_inner(
@@ -590,6 +840,7 @@ fn select_dialog_inner(
     options: &[&str],
     cut_default: Option<usize>,
     start_on_cut_default: bool,
+    preview: Option<Preview>,
     // Set for an approval: says when the call it asks about is gone.
     approval: Option<&dyn Fn() -> bool>,
     over_chat: bool,
@@ -608,6 +859,11 @@ fn select_dialog_inner(
     if let Some(message) = message {
         request["message"] = message.into();
     }
+    if let Some(preview) = preview {
+        request["preview"] = preview.text.into();
+        request["previewRuns"] = preview.runs.into();
+        request["previewDiff"] = preview.diff.into();
+    }
     request["approval"] = approval.is_some().into();
     request["overChat"] = over_chat.into();
     let mut selector = ExtensionSelector::open(request)?;
@@ -617,7 +873,7 @@ fn select_dialog_inner(
                 if stopped() {
                     return Ok(None);
                 }
-                match selector.term.wait_key(std::time::Duration::from_millis(200))? {
+                match selector.approval_key(std::time::Duration::from_millis(200))? {
                     Some(key) => key,
                     // The prompt may have painted over it: never take an answer unseen.
                     None => {
@@ -641,15 +897,16 @@ fn select_dialog_inner(
 fn resume_header(all: bool, sort: &str, named: bool, width: usize) -> String {
     use crate::canvas::{accent, muted};
     let (folder, every) = if all {
-        (muted("○ Current Folder | "), accent("◉ All"))
+        (muted("○ Current folder | "), accent("◉ All"))
     } else {
-        (accent("◉ Current Folder"), muted(" | ○ All"))
+        (accent("◉ Current folder"), muted(" | ○ All"))
     };
-    let name = format!("   {}{}", muted("Name: "), accent(if named { "Named" } else { "All" }));
+    let name = format!("   {}{}", muted("Names: "), accent(if named { "only named" } else { "all" }));
     let sort = format!("   {}{}", muted("Sort: "), accent(sort));
     [
         format!("{folder}{every}{name}{sort}"),
-        format!("{folder}{every}{name}"),
+        // `Ctrl+S sort` is offered below, so the order stays; all names is the usual state.
+        if named { format!("{folder}{every}{name}") } else { format!("{folder}{every}{sort}") },
         format!("{folder}{every}"),
     ]
     .into_iter()
@@ -668,20 +925,60 @@ pub(crate) fn title_with_count(title: &str, counter: &str, width: usize) -> Stri
     }
 }
 
+/// The title, the text under it and the verb of a confirmation: the question is the title,
+/// what follows is the consequence, and its first word says what Enter does.
+fn confirm_parts(message: &str) -> (String, &str, String) {
+    let end = message.match_indices(['.', '?']).find(|(i, _)| message[i + 1..].chars().next().is_none_or(char::is_whitespace));
+    let Some((end, mark)) = end else {
+        return ("Continue?".into(), message.trim(), "continue".into());
+    };
+    let question = format!("{}?", &message[..end]);
+    let body = message[end + mark.len()..].trim();
+    let body = body.strip_suffix("Continue?").unwrap_or(body).trim_end();
+    let mut words = question.split([' ', '?']);
+    let mut verb = words.next().unwrap_or_default().to_lowercase();
+    if verb == "sign" {
+        verb = format!("sign {}", words.next().unwrap_or_default());
+    }
+    (question, body, verb)
+}
+
 /// A question answered with Enter or Esc.
 pub fn confirm(message: &str) -> Result<bool, Error> {
-    let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
+    ask(message, false)
+}
+
+/// [`confirm`] for "leave?": there Ctrl+C means leave too, not stay.
+pub(crate) fn confirm_leaving(message: &str) -> Result<bool, Error> {
+    ask(message, true)
+}
+
+fn ask(message: &str, interrupt: bool) -> Result<bool, Error> {
+    // A list reads Ctrl+C as Esc, so telling them apart takes a dialog's keys.
+    let mode = if interrupt { crate::terminal::Mode::DialogInput } else { crate::terminal::Mode::Selector };
+    let mut term = Terminal::open(mode)?;
+    // It discards, wherever it was opened from.
+    let _esc = modal::esc_says("cancel");
+    let message = clean_lines(message);
+    let (title, body, verb) = confirm_parts(&message);
+    // The Enter that ended the step before must not answer this.
+    let opened = std::time::Instant::now();
+    let mut early = false;
     loop {
         let layout = Layout::of(&term);
+        // A question too long for the border is repeated in the box, in full.
+        let body = if title.width() + 2 > layout.width { &message } else { body };
         Modal {
-            rows: modal::text(&clean_lines(message), layout.width, plain),
-            hint: term.selection_hint("confirm", false),
+            rows: modal::text(&if early { format!("{body}\n\n{EARLY_NOTE}") } else { body.to_owned() }, layout.width, plain),
+            hint: term.selection_hint(&verb, false),
             tone: Tone::Caution,
-            ..Modal::new("Are you sure?")
+            ..Modal::new(title.as_str())
         }
         .draw(&mut term)?;
         match term.key()? {
+            Key::Enter if typed_ahead(opened.elapsed(), Key::Enter) => early = true,
             Key::Enter => return Ok(true),
+            Key::Interrupt if interrupt => return Ok(true),
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(false),
             _ => {}
         }
@@ -710,6 +1007,17 @@ pub fn trust_options(cwd: &Path, current: Option<bool>) -> Vec<(Option<&Path>, b
     options
 }
 
+/// The parent choice on one row: its path loses the start, so the folder's name stays.
+fn fit_parent(option: &str, width: usize) -> String {
+    const HEAD: &str = "Trust the parent folder (";
+    match option.strip_prefix(HEAD).and_then(|rest| rest.strip_suffix(')')) {
+        Some(path) if option.width() > width => {
+            format!("{HEAD}{})", tail_ellipsis(&clean(path), width.saturating_sub(HEAD.len() + 1)))
+        }
+        _ => option.to_owned(),
+    }
+}
+
 /// Lines describing what a folder would load, for both trust prompts.
 pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
     let items = crate::resources::project_summary(cwd);
@@ -717,6 +1025,17 @@ pub fn trust_summary_lines(cwd: &Path) -> Vec<String> {
         return vec!["Nothing in it that Typo would load or run.".to_owned()];
     }
     items.into_iter().map(|(runs, text)| format!("{} {text}", if runs { "!" } else { "·" })).collect()
+}
+
+/// The summary under its headings. What sits above the folder is not "in" it.
+pub(crate) fn trust_sections(cwd: &Path, lines: Vec<String>) -> Vec<(&'static str, Vec<String>)> {
+    let (above, here): (Vec<String>, Vec<String>) = lines.into_iter().partition(|line| {
+        line.split_once(" from ").is_some_and(|(_, path)| !Path::new(path).starts_with(cwd))
+    });
+    [("This folder contains:", here), ("Trusting also loads these, from folders above this one:", above)]
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect()
 }
 
 /// Keeps `summary` within `budget` rows by dropping plain lines from the end. Lines marked `!` run
@@ -758,7 +1077,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let path = crate::canvas::accent(&tail_ellipsis(&clean(&cwd.to_string_lossy()), w));
         // How many choices are listed: a window around the selection on a short terminal.
         let mut shown = options.len();
-        let mut modal = Modal { hint: term.selection_hint("save", true), ..Modal::default() };
+        let mut modal = Modal { hint: term.selection_hint(if current.is_some() { "save" } else { "choose" }, true), ..Modal::default() };
         if let Some(current) = current {
             modal.title = "Project trust".into();
             modal.rows.push(path);
@@ -778,7 +1097,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
             let mut summary = fit_summary(all, layout.rows.saturating_sub(shown));
             summary.truncate(layout.rows.saturating_sub(shown));
             let explanation = modal::text(
-                "Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.",
+                "Trusting it lets Typo load and run what is in it.",
                 w,
                 crate::canvas::muted,
             );
@@ -788,7 +1107,10 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 spare -= if fits { rows } else { 0 };
                 fits
             };
-            let (heading, folder) = (take(1), take(1));
+            let sections = trust_sections(cwd, summary);
+            // A heading too long for the box wraps.
+            let headings: usize = sections.iter().map(|(title, _)| modal::text(title, w, crate::canvas::bold_accent).len()).sum();
+            let (heading, folder) = (take(headings), take(1));
             let explain = take(explanation.len());
             let roomy = take(3);
             if folder {
@@ -799,13 +1121,22 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
                 modal.rows.extend(explanation);
             }
             modal.rows.extend(roomy.then(String::new));
-            if heading {
-                modal.rows.push(crate::canvas::bold_accent("This folder contains:"));
-            }
-            for line in summary {
-                let text = clipped_ellipsis(&line, w.saturating_sub(2));
-                let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
-                modal.rows.push(format!("  {styled}"));
+            for (title, lines) in sections {
+                if heading {
+                    modal.rows.extend(modal::text(title, w, crate::canvas::bold_accent));
+                }
+                for line in lines {
+                    let room = w.saturating_sub(2);
+                    // A long path loses its start: its end says which folder it is.
+                    let text = match line.split_once(" from ") {
+                        Some((what, path)) if line.width() > room => {
+                            format!("{what} from {}", tail_ellipsis(path, room.saturating_sub(what.width() + 6).max(8)))
+                        }
+                        _ => clipped_ellipsis(&line, room),
+                    };
+                    let styled = if line.starts_with('!') { crate::canvas::warning(&text) } else { crate::canvas::muted(&text) };
+                    modal.rows.push(format!("  {styled}"));
+                }
             }
             modal.rows.extend(roomy.then(String::new));
         }
@@ -813,7 +1144,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
         let first = (selected + 1).saturating_sub(visible);
         for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(visible) {
             let marker = if Some(i) == initial { "✓ " } else if initial.is_some() { "  " } else { "" };
-            modal.rows.push(modal::choice(&format!("{marker}{option}"), i == selected, w));
+            modal.rows.push(modal::choice(&format!("{marker}{}", fit_parent(option, w.saturating_sub(2 + marker.width()))), i == selected, w));
         }
         modal.draw(&mut term)?;
         match term.key()? {
@@ -844,8 +1175,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         let layout = Layout::of(&term);
         let w = layout.width;
         let mut modal = Modal {
-            title: "Fork from Message".into(),
-            counter: format!("({}/{})", selected + 1, messages.len()),
+            title: "Fork from a message".into(),
             hint: term.selection_hint("fork", true),
             ..Modal::default()
         };
@@ -854,6 +1184,7 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
             modal.rows.push(String::new());
         }
         let count = layout.rows.saturating_sub(modal.rows.len()).clamp(1, messages.len());
+        modal.counter = position(selected, messages.len(), count);
         let start = selected.saturating_sub(count / 2).min(messages.len() - count);
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
             let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
@@ -882,7 +1213,43 @@ pub struct ModelPickerItem {
     pub display_id: String,
     /// Name and display-only badges shown beside the ID.
     pub display_name: String,
+    /// `$0.60 in  $2.50 out` per million tokens, `free`, or empty when unknown.
+    pub price: String,
     pub scoped: bool,
+}
+
+/// The price column of `/model`, from a catalog `cost` (dollars per million tokens).
+/// Custom models default to all zeros, so only an id that says so is called free.
+pub(crate) fn price_label(id: &str, cost: &json::JsonValue) -> String {
+    let (Some(input), Some(output)) = (cost["input"].as_f64(), cost["output"].as_f64()) else {
+        return String::new();
+    };
+    if input > 0.0 || output > 0.0 {
+        let money = |value: f64| {
+            let text = format!("{value:.3}");
+            format!("${}", text.strip_suffix('0').unwrap_or(&text))
+        };
+        return format!("{} in  {} out", money(input.max(0.0)), money(output.max(0.0)));
+    }
+    let free = input == 0.0 && output == 0.0 && (id.ends_with(":free") || id.ends_with("/free"));
+    if free { "free".into() } else { String::new() }
+}
+
+/// The input and output halves of a `price_label`, when it has both.
+fn price_parts(price: &str) -> Option<(&str, &str)> {
+    price.strip_suffix(" out")?.split_once(" in  ")
+}
+
+/// `$0.05/$0.40` for a `price_label` with both halves, for narrow terminals.
+fn brief_price(price: &str) -> String {
+    price_parts(price).map_or_else(|| price.to_owned(), |(input, output)| format!("{input}/{output}"))
+}
+
+fn align_price(price: &str, (input_w, output_w): (usize, usize)) -> String {
+    match price_parts(price) {
+        Some((input, output)) => format!("{input:>input_w$} in  {output:>output_w$} out"),
+        None => price.to_owned(),
+    }
 }
 
 /// Outcome of the `/model` modal picker.
@@ -936,13 +1303,28 @@ fn model_picker_rows(
     rows.sort_by_cached_key(|&(index, score)| {
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
-        (score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        // A match in the id, which every row shows, comes before one only in the name.
+        (!in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
 }
 
+/// Whether every typed word stands in the model's id as typed.
+fn in_id(query: &Query, item: &ModelPickerItem) -> bool {
+    match query {
+        Query::Regex(_) => query.score(&item.model_id).is_some(),
+        Query::Words(words) => words.iter().all(|(_, word)| item.model_id.contains(word.as_str())),
+    }
+}
+
 /// The first `/model` tab: every connected provider in one searchable list.
 const ALL_TAB_KEY: &str = "__all__";
+
+/// What was typed in `/model`, forgiving one slip when no model matches it.
+fn model_query(query: &str, items: &[ModelPickerItem]) -> Query {
+    let texts = items.iter().flat_map(|item| [item.model_id.as_str(), item.search_name.as_str()]);
+    parse_model_query(&crate::fuzzy::forgive(query, texts))
+}
 
 fn parse_model_query(query: &str) -> Query {
     if query.trim_start().starts_with("re:") || !query.contains('"') {
@@ -1010,15 +1392,42 @@ fn initial_model_tab(
     Some((index, input.to_owned()))
 }
 
-fn model_picker_hint(cancel_key: &str, inner_width: usize) -> String {
-    // Whole hints go when the box is narrow; what stays keeps its wording.
+/// The `/model` footer. `connect` is the "+ Connect a provider" tab, which has one thing to do.
+fn model_picker_hint(cancel_key: &str, inner_width: usize, connect: bool) -> String {
     let cancel = format!("{cancel_key} cancel");
-    let all = ["↑↓ move", "←→ provider", "Enter select", "Ctrl+S set default", cancel.as_str()];
-    [&[0, 1, 2, 3, 4][..], &[1, 2, 3, 4], &[1, 2, 4], &[2, 4], &[4]]
-        .iter()
-        .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
+    let items: &[&str] = if connect {
+        &["←→ provider", "Enter connect", cancel.as_str()]
+    } else {
+        &["↑↓ move", "←→ provider", "Enter use", "Ctrl+S default", cancel.as_str()]
+    };
+    // Whole items go when narrow, the move keys first; Esc is last.
+    let keep: &[&[usize]] = if connect { &[&[0, 1, 2], &[1, 2], &[2]] } else { &[&[0, 1, 2, 3, 4], &[0, 2, 3, 4], &[2, 3, 4], &[2, 4], &[4]] };
+    keep.iter()
+        .map(|keep| keep.iter().map(|&i| items[i]).collect::<Vec<_>>().join("   "))
         .find(|hint| crate::width::visible_width(hint) <= inner_width)
         .unwrap_or(cancel)
+}
+
+/// An id without the maker's prefix that nearly every Claude model carries elsewhere.
+fn short_model_id(id: &str) -> &str {
+    id.strip_prefix("anthropic/").unwrap_or(id)
+}
+
+/// Whether the `/model` rows have room for the price beside ids `id_w` columns wide, and
+/// whether the ids must lose their `anthropic/` prefix to make it.
+fn price_room(id_room: usize, id_w: usize, short_w: usize, price_w: usize) -> Option<bool> {
+    let fits = |id_w: usize| price_w > 0 && id_w + 2 + price_w <= id_room;
+    if fits(id_w) { Some(false) } else { fits(short_w).then_some(true) }
+}
+
+/// `label` padded to `width` columns, so what follows lines up.
+pub(crate) fn column(label: &str, width: usize) -> String {
+    format!("{label}{}", " ".repeat(width.saturating_sub(label.width())))
+}
+
+/// `(3/40)`, only when the list does not fit on screen.
+pub(crate) fn position(cursor: usize, total: usize, visible: usize) -> String {
+    if total <= visible { String::new() } else { format!("({}/{total})", cursor + 1) }
 }
 
 fn active_provider_chip(label: &str, inner_width: usize) -> String {
@@ -1072,14 +1481,14 @@ pub fn select_model(
         tabs.insert(0, (ALL_TAB_KEY.to_owned(), "All".to_owned()));
     }
     const ADD_TAB_KEY: &str = "__add_provider__";
-    tabs.push((ADD_TAB_KEY.to_owned(), "+ Add provider".to_owned()));
+    tabs.push((ADD_TAB_KEY.to_owned(), "+ Connect a provider".to_owned()));
 
     let mut active_tab: usize = 0;
     if let Some((best_tab, model_query)) = initial_model_tab(items, &tabs, only_scoped, &query) {
         active_tab = best_tab;
         query = model_query;
     }
-    let mut filter = parse_model_query(&query);
+    let mut filter = model_query(&query, items);
     let mut highlight_current = true;
     let mut cursor: usize = 0;
 
@@ -1092,10 +1501,15 @@ pub fn select_model(
             .map(|(k, _)| k.as_str())
             .unwrap_or("");
 
+        // A search that no favourite matches looks through every model by itself.
+        let widened = only_scoped
+            && !query.is_empty()
+            && model_picker_rows(items, ALL_TAB_KEY, true, &filter).is_empty();
+        let favourites_only = only_scoped && !widened;
         let rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
-            model_picker_rows(items, active_key, only_scoped, &filter)
+            model_picker_rows(items, active_key, favourites_only, &filter)
         };
 
         if highlight_current {
@@ -1121,7 +1535,7 @@ pub fn select_model(
             .min(rows.len().saturating_sub(list_h));
         let mut modal = Modal {
             title: "Select model".into(),
-            counter: if rows.is_empty() { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
+            counter: position(cursor, rows.len(), list_h),
             min_rows: layout.rows,
             ..Modal::default()
         };
@@ -1129,8 +1543,11 @@ pub fn select_model(
         // Provider tab bar (horizontally scrolls to keep active_tab visible)
         let mut tab_bar = String::new();
         let mut tab_vis = 0usize;
+        let hint = model_picker_hint(&term.key_label(Key::Cancel, "Esc"), inner_w, is_add_tab);
+        let keys = if hint.contains("←→") { "" } else { "←→ provider" };
+        let bar_w = inner_w.saturating_sub(if keys.is_empty() { 0 } else { keys.width() + 2 });
         // Start from a tab index that ensures active_tab fits inside inner_w.
-        let tab_start = provider_tab_start(&tabs, active_tab, inner_w);
+        let tab_start = provider_tab_start(&tabs, active_tab, bar_w);
         if tab_start > 0 {
             tab_bar.push_str(&crate::canvas::dim("‹ "));
             tab_vis += 2;
@@ -1138,13 +1555,13 @@ pub fn select_model(
         let mut truncated_right = false;
         for (idx, (_, lbl)) in tabs.iter().enumerate().skip(tab_start) {
             let chip = if idx == active_tab {
-                active_provider_chip(lbl, inner_w)
+                active_provider_chip(lbl, bar_w)
             } else {
                 format!(" {lbl} ")
             };
             let cw = crate::width::visible_width(&chip);
             let reserve = if idx + 1 < tabs.len() { 2 } else { 0 };
-            if tab_vis + cw + reserve > inner_w {
+            if tab_vis + cw + reserve > bar_w {
                 truncated_right = true;
                 break;
             }
@@ -1154,22 +1571,30 @@ pub fn select_model(
                 tab_bar.push_str(&crate::canvas::muted(&chip));
             }
             tab_vis += cw;
-            if tab_vis + 1 <= inner_w {
+            if tab_vis + 1 <= bar_w {
                 tab_bar.push(' ');
                 tab_vis += 1;
             }
         }
-        if truncated_right && tab_vis + 1 <= inner_w {
+        if truncated_right && tab_vis + 1 <= bar_w {
             tab_bar.push_str(&crate::canvas::dim("›"));
+        }
+        if !keys.is_empty() {
+            let used = crate::width::visible_width(&tab_bar);
+            tab_bar.push_str(&" ".repeat(inner_w.saturating_sub(used + keys.width())));
+            tab_bar.push_str(&crate::canvas::dim(keys));
         }
         modal.rows.push(tab_bar);
         modal.rows.push(modal::search(&query, inner_w));
         if has_scope {
-            modal.rows.push(crate::canvas::dim(&format!(
-                "Scope: {}   {} switch",
-                if only_scoped { "scoped" } else { "all" },
-                term.scope_key_label()
-            )));
+            let key = term.scope_key_label();
+            modal.rows.push(crate::canvas::dim(&if widened {
+                "No favourite matches. Showing all models.".to_owned()
+            } else if only_scoped {
+                format!("Showing: favourites ({})   {key} all models", items.iter().filter(|it| it.scoped).count())
+            } else {
+                format!("Showing: all models   {key} favourites")
+            }));
         }
         if spaced {
             modal.rows.push(String::new());
@@ -1184,13 +1609,13 @@ pub fn select_model(
                 crate::canvas::muted,
             ));
             modal.rows.push(String::new());
-            modal.rows.push(modal::choice("Add a provider", true, inner_w));
+            modal.rows.push(modal::choice("Connect a provider", true, inner_w));
         } else if rows.is_empty() {
-            let elsewhere = model_picker_rows(items, ALL_TAB_KEY, only_scoped, &filter).len();
+            let elsewhere = model_picker_rows(items, ALL_TAB_KEY, favourites_only, &filter).len();
             let hint = if elsewhere > 0 {
                 format!("No match in this tab. ←→ to switch: {elsewhere} in other providers.")
             } else {
-                "No matching models. Ctrl+U clears the search. ← opens + Add provider.".to_owned()
+                "No models match. Ctrl+U clears the search.\n← connects a provider.".to_owned()
             };
             modal.rows.extend(modal::text(&hint, inner_w, crate::canvas::muted));
         } else {
@@ -1198,7 +1623,9 @@ pub fn select_model(
             // follows it, and the name is shown when there is space left.
             let on_all = active_key == ALL_TAB_KEY;
             let shown = || rows.iter().skip(start).take(list_h).map(|&(i, _)| &items[i]);
-            let room = inner_w.saturating_sub(2);
+            // The model in use is marked, as in every list (rule 11).
+            let mark_w = if current.is_some() { 2 } else { 0 };
+            let room = inner_w.saturating_sub(2 + mark_w);
             let width_of = |text: &str| crate::width::visible_width(text);
             let provider_w = if on_all && room >= 40 {
                 shown().map(|item| width_of(&item.provider_label)).max().unwrap_or(0).min(20)
@@ -1206,30 +1633,90 @@ pub fn select_model(
                 0
             };
             let id_room = room - if provider_w > 0 { provider_w + 2 } else { 0 };
-            let id_w = shown().map(|item| width_of(&item.display_id)).max().unwrap_or(0).min(id_room);
-            let name_w = id_room.saturating_sub(id_w + 2);
+            let widest = |id: fn(&str) -> &str| {
+                shown().map(|item| width_of(id(&item.display_id))).max().unwrap_or(0).min(id_room)
+            };
+            // Amounts are right-aligned, so `in` and `out` stand in one column each.
+            let amounts = shown().fold((0, 0), |(a, b), item| {
+                price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
+            });
+            let priced = shown().any(|item| !item.price.is_empty());
+            let full = |item: &ModelPickerItem| match item.price.as_str() {
+                "" => "no price".to_owned(),
+                price => align_price(price, amounts),
+            };
+            let brief = |item: &ModelPickerItem| match item.price.as_str() {
+                "" => "no price".to_owned(),
+                price => brief_price(price),
+            };
+            let widest_price = |label: &dyn Fn(&ModelPickerItem) -> String| {
+                if priced { shown().map(|item| width_of(&label(item))).max().unwrap_or(0) } else { 0 }
+            };
+            let mut price_w = widest_price(&full);
+            let mut is_brief = false;
+            // The name goes before the price does, then the `anthropic/` prefix, then the long
+            // form of the price; after that the id is cut.
+            let mut cut_id = None;
+            let short = match price_room(id_room, widest(|id| id), widest(short_model_id), price_w) {
+                Some(short) => short,
+                None => {
+                    price_w = widest_price(&brief);
+                    is_brief = true;
+                    match price_room(id_room, widest(|id| id), widest(short_model_id), price_w) {
+                        Some(short) => short,
+                        None => {
+                            let left = id_room.saturating_sub(price_w + 2);
+                            if price_w > 0 && left >= 16 {
+                                cut_id = Some(left);
+                            } else {
+                                price_w = 0;
+                            }
+                            cut_id.is_some()
+                        }
+                    }
+                }
+            };
+            let id_of = |item: &ModelPickerItem| if short { short_model_id(&item.display_id).to_owned() } else { item.display_id.clone() };
+            let id_w = widest(if short { short_model_id } else { |id| id }).min(cut_id.unwrap_or(id_room));
+            let mut name_w = id_room.saturating_sub(id_w + 2);
+            if price_w > 0 {
+                name_w = name_w.saturating_sub(price_w + 2);
+                // Said once, above the list, not on every row.
+                modal.title = "Select model · prices per million tokens".into();
+            }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);
                 format!("{text}{}", " ".repeat(width.saturating_sub(width_of(&text))))
             };
             for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(list_h) {
                 let item = &items[i];
-                let mut line = cell(&item.display_id, id_w);
+                let mut line = cell(&id_of(item), id_w);
                 if provider_w > 0 {
                     line.push_str(&format!("  {}", cell(&item.provider_label, provider_w)));
                 }
+                if price_w > 0 {
+                    let price = if is_brief { brief(item) } else { full(item) };
+                    line.push_str(&format!("  {}", cell(&price, price_w)));
+                }
                 if name_w >= 24 && !item.display_name.is_empty() {
                     line.push_str(&format!("  {}", clipped_ellipsis(&item.display_name, name_w)));
+                } else if name_w >= "default".len() && item.display_name.starts_with("default · ") {
+                    line.push_str("  default");
                 }
+                let mark = match current {
+                    Some(used) if used == i => "✓ ",
+                    Some(_) => "  ",
+                    None => "",
+                };
                 modal.rows.push(if row == cursor {
-                    modal::choice(&line, true, inner_w)
+                    modal::choice(&format!("{mark}{line}"), true, inner_w)
                 } else {
-                    let (id, rest) = line.split_at(cell(&item.display_id, id_w).len());
-                    format!("  {id}{}", crate::canvas::muted(rest))
+                    let (id, rest) = line.split_at(cell(&id_of(item), id_w).len());
+                    format!("  {mark}{id}{}", crate::canvas::muted(rest))
                 });
             }
         }
-        modal.hint = model_picker_hint(term.key_label(Key::Cancel, "Esc"), inner_w);
+        modal.hint = hint;
         modal.draw(&mut term)?;
 
         match term.key()? {
@@ -1268,29 +1755,29 @@ pub fn select_model(
             Key::WordErase => {
                 if !query.is_empty() {
                     erase_word(&mut query);
-                    filter = parse_model_query(&query);
+                    filter = model_query(&query, items);
                     cursor = 0;
                 }
             }
             Key::Resize => continue,
             Key::Text(c) => {
                 query.push(c);
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Erase => {
                 query.pop();
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Clear => {
                 query.clear();
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             Key::Paste => {
                 query.push_str(&clean(&term.paste()?));
-                filter = parse_model_query(&query);
+                filter = model_query(&query, items);
                 cursor = 0;
             }
             _ => {}
@@ -1368,7 +1855,7 @@ pub fn select_thinking(
 ) -> Result<Option<(usize, bool)>, Error> {
     select_preference(
         crate::terminal::Mode::ThinkingSelector,
-        "Thinking Level",
+        "Thinking level",
         labels,
         &[],
         &mut String::new(),
@@ -1418,7 +1905,8 @@ pub fn settings_menu(
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let mut selected = 0usize;
     loop {
-        let filter = Query::parse(&query);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.to_lowercase()).collect();
+        let filter = Query::parse(&crate::fuzzy::forgive(&query, labels.iter().map(String::as_str)));
         let mut visible: Vec<_> = rows
             .iter()
             .enumerate()
@@ -1436,9 +1924,9 @@ pub fn settings_menu(
         let label_col = rows.iter().map(|row| row.label.width()).max().unwrap_or(16).min(w * 3 / 5);
         let mut modal = Modal {
             title: "Settings".into(),
-            counter: if visible.is_empty() { String::new() } else { format!("({}/{})", selected + 1, visible.len()) },
+            counter: position(selected, visible.len(), height),
             rows: vec![modal::search(&query, w)],
-            hint: term.selection_hint("change", true),
+            hint: term.selection_hint("change", true).replacen(" change   ", " change   ←→ change value   ", 1),
             ..Modal::default()
         };
         modal.rows.resize(1 + layout.gap, String::new());
@@ -1447,13 +1935,19 @@ pub fn settings_menu(
             let label = clipped_ellipsis(row.label, label_col);
             let pad = " ".repeat(label_col.saturating_sub(label.width()) + 2);
             let suffix = if matches!(row.choices, SettingChoices::Submenu) { " ›" } else { "" };
-            let value = clipped_ellipsis(&row.current, w.saturating_sub(label_col + 4 + suffix.width()));
+            // Switches read on and off; what is stored stays as it was.
+            let current = match row.current.as_str() {
+                "true" => "on",
+                "false" => "off",
+                other => other,
+            };
+            let value = clipped_ellipsis(current, w.saturating_sub(label_col + 4 + suffix.width()));
             modal.rows.push(if cursor == selected {
                 modal::choice(&format!("{label}{pad}{value}{suffix}"), true, w)
             } else {
                 format!("  {label}{pad}{}", match value.as_str() {
-                    "true" | "on" => crate::canvas::success(&value),
-                    "false" | "off" => crate::canvas::dim(&value),
+                    "on" => crate::canvas::success(&value),
+                    "off" => crate::canvas::dim(&value),
                     _ => crate::canvas::accent(&format!("{value}{suffix}")),
                 })
             });
@@ -1462,10 +1956,14 @@ pub fn settings_menu(
             modal.rows.push(String::new());
         }
         let active = visible.get(selected).map(|(_, i)| *i);
-        let description = active.map_or("No matching settings. Ctrl+U clears the search.", |i| rows[i].description);
+        let description = active.map_or("No settings match. Ctrl+U clears the search.", |i| rows[i].description);
         modal.rows.extend(modal::text(description, w, crate::canvas::muted).into_iter().take(2));
         modal.min_rows = layout.rows;
-        modal.draw(&mut term)?;
+        {
+            // Every change is saved as it is made.
+            let _esc = modal::esc_says("close");
+            modal.draw(&mut term)?;
+        }
         let key = term.key()?;
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
@@ -1508,6 +2006,7 @@ pub fn settings_menu(
                     let row = &mut rows[i];
                     match row.choices {
                         SettingChoices::Submenu => {
+                            let _esc = modal::esc_says("back");
                             if let Some(current) = handler.submenu(i, &mut term)? {
                                 row.current = current;
                             }
@@ -1528,7 +2027,7 @@ pub fn settings_menu(
                 selected = 0;
             }
             Key::Paste => {
-                query.push_str(&term.paste()?);
+                query.push_str(&term.paste_line()?);
                 selected = 0;
             }
             Key::WordErase => {
@@ -1580,6 +2079,15 @@ pub(crate) fn select_provider_or_new(
         .map(|(index, _)| index))
 }
 
+/// A URL, or a host with a port. The same server gets the same name with or without `http://`.
+fn is_address(text: &str) -> bool {
+    text.contains("://")
+        || text.rsplit_once(':').is_some_and(|(host, port)| {
+            let port = port.split('/').next().unwrap_or_default();
+            !host.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -1598,7 +2106,9 @@ fn select_preference(
     let mut cursor = 0;
     let mut retain_selection = None;
     loop {
-        let filter = Query::parse_filter(query);
+        // Not for `new`: there a miss is an address to add, taken as typed.
+        let meant = if new { query.to_owned() } else { crate::fuzzy::forgive(query, search.iter().map(String::as_str)) };
+        let filter = Query::parse_filter(&meant);
         let typed = query.trim();
         let mut rows: Vec<_> = search
             .iter()
@@ -1612,8 +2122,32 @@ fn select_preference(
             rows.retain(|(i, _)| filter.score(search[*i].split("  ").next().unwrap_or_default()).is_some());
         }
         rows.sort_by_key(|r| r.1);
+        // Names that differ by punctuation, then by one letter, follow the real matches.
+        let real = !rows.is_empty();
+        let mut near: Vec<_> = labels
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| !only_scoped || scoped[i])
+            .filter(|&(i, _)| !(new && i + 1 == labels.len()) && !rows.iter().any(|r| r.0 == i))
+            .filter_map(|(i, label)| Some((i, crate::fuzzy::name_match(label, query)?)))
+            .collect();
+        near.sort_by_key(|r| r.1);
+        // A guess must not take away the way to add what was really meant.
+        let guessed = new && !real && !near.is_empty() && near.iter().all(|r| r.1);
+        rows.extend(near.into_iter().map(|(i, _)| (i, 0)));
+        if guessed && !rows.iter().any(|r| r.0 + 1 == labels.len()) {
+            rows.push((labels.len() - 1, 0));
+        }
+        // Letters scattered over its search words must not put "Not in the list?" first.
+        if new
+            && let Some(at) = rows.iter().position(|r| r.0 + 1 == labels.len())
+            && !filter.literal(&search[labels.len() - 1])
+        {
+            let add = rows.remove(at);
+            rows.push(add);
+        }
         // An address never names a listed provider by its letters.
-        let unknown = new && (rows.is_empty() || typed.contains("://")) && !typed.is_empty();
+        let unknown = new && (rows.is_empty() || is_address(typed)) && !typed.is_empty();
         if unknown {
             rows = vec![(labels.len() - 1, 0)];
         }
@@ -1636,8 +2170,6 @@ fn select_preference(
         let mut title_lines = title.lines();
         let mut modal = Modal {
             title: title_lines.next().unwrap_or("Choose").trim_end_matches(':').to_owned(),
-            // A short list is all on screen; counting it is noise.
-            counter: if rows.is_empty() || labels.len() <= 8 { String::new() } else { format!("({}/{})", cursor + 1, rows.len()) },
             hint: term.selection_hint("select", true),
             ..Modal::default()
         };
@@ -1653,16 +2185,23 @@ fn select_preference(
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(
-                "Scope: {}   {} switch",
-                if only_scoped { "scoped" } else { "all" },
+                "Showing: {}   {} switch",
+                if only_scoped { "favourites" } else { "all" },
                 term.scope_key_label()
             )));
         }
         if !modal.rows.is_empty() {
             modal.rows.resize(modal.rows.len() + layout.gap, String::new());
         }
+        // A miss says so, unless what was typed is an address, a key or a command.
+        if unknown && !typed.contains(['.', ':', '/']) && !typed.starts_with("sk-") && typed.len() < 24 {
+            let miss = format!("No provider matches \"{typed}\". Check the spelling, or add it by address.");
+            modal.rows.extend(modal::text(&miss, w, crate::canvas::muted));
+        }
         let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
-        modal.min_rows = modal.rows.len() + labels.len();
+        // The hint stays at the bottom, as under /model and /settings, however short the list.
+        modal.min_rows = layout.rows;
+        modal.counter = position(cursor, rows.len(), height);
         let start = cursor.saturating_sub(height - 1);
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
@@ -1670,7 +2209,7 @@ fn select_preference(
                 if typed.contains(['.', ':', '/']) {
                     format!("+ Add {typed}")
                 } else {
-                    "+ Not in the list. Add it by its address".to_owned()
+                    "+ Not in the list? Add it by address".to_owned()
                 }
             });
             modal.rows.push(modal::choice(add.as_deref().unwrap_or(label), row == cursor, w));
@@ -1728,6 +2267,13 @@ fn select_preference(
                 query.clear();
                 cursor = 0;
             }
+            Key::Paste => {
+                if thinking {
+                    retain_selection = rows.get(cursor).map(|r| r.0);
+                }
+                query.push_str(&term.paste_line()?);
+                cursor = 0;
+            }
             _ => {}
         }
     }
@@ -1743,7 +2289,7 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     // the session being renamed (its first message).
     let context = if first.trim().is_empty() { "(no messages)" } else { first.trim() };
     let head: [HeadRow; 2] = [
-        (crate::canvas::bold_accent, "Rename Session".into()),
+        (crate::canvas::bold_accent, "Rename session".into()),
         (crate::canvas::muted, clean(context)),
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
@@ -1897,13 +2443,15 @@ fn delete_session(
 ) -> Result<Option<&'static str>, Error> {
     let original = identity(path)?;
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
-        return Err("Cannot delete the currently active session".into());
+        return Err("This session is open. Type /new, then delete it.".into());
     }
     loop {
         let layout = Layout::of(term);
         let mut rows = modal::text(target, layout.width, crate::canvas::accent);
-        rows.truncate(layout.rows.saturating_sub(1).max(1));
-        rows.push(crate::canvas::muted("The conversation moves to the trash, or is deleted if there is none."));
+        // What is lost is read in full, in the same plain text as every confirmation.
+        let lost = modal::text("The conversation moves to the trash, or is deleted if there is none.", layout.width, plain);
+        rows.truncate(layout.rows.saturating_sub(lost.len()).max(1));
+        rows.extend(lost);
         Modal {
             rows,
             hint: term.selection_hint("delete", false),
@@ -1937,11 +2485,9 @@ fn delete_session(
 }
 
 /// The right-hand column of a `/resume` row: folder (All scope, wide terminals),
-/// message count and age. Empty below 56 columns, where the title needs the room.
+/// message count and age. Below 56 columns only the age, where the title needs the room.
 fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
-    if width < 56 {
-        return String::new();
-    }
+    let narrow = width < 56;
     let mut parts = Vec::new();
     if all && width >= 76 && !item.cwd.is_empty() {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -1952,7 +2498,9 @@ fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usi
         parts.push(clipped_middle(&cwd, 24));
     }
     let n = item.message_count;
-    parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    if !narrow {
+        parts.push(format!("{n} {}", if n == 1 { "msg" } else { "msgs" }));
+    }
     if item.modified > 0 && now_ms >= item.modified {
         let secs = (now_ms - item.modified) / 1000;
         parts.push(if secs < 60 {
@@ -1984,17 +2532,31 @@ pub(crate) fn key_lines(keys: &[(String, &str)], width: usize, max: usize) -> Ve
             break;
         }
     }
+    // One key alone on the last line reads as a leftover: give it a neighbour.
+    if let [.., above, last] = &mut lines[..]
+        && !last.contains("   ")
+        && let Some((head, moved)) = above.rsplit_once("   ")
+        && head.contains("   ")
+        && moved.width() + 3 + last.width() <= width
+    {
+        *last = format!("{moved}   {last}");
+        *above = head.to_owned();
+    }
     lines
 }
 
 /// Pi's empty-state copy for the session selector.
-fn empty_message(all: bool, named: bool, named_key: &str) -> String {
+fn empty_message(all: bool, named: bool, searching: bool, named_key: &str) -> String {
+    if searching && !named {
+        let folders = if all { "" } else { " Tab shows all folders." };
+        return format!("No sessions match. Ctrl+U clears the search.{folders}");
+    }
     match (named, all) {
         (true, true) => format!("No named sessions found. Press {named_key} to show all."),
         (true, false) => format!(
             "No named sessions in this folder. Press {named_key} to show all, or Tab to view all."
         ),
-        (false, true) => "No sessions found".to_owned(),
+        (false, true) => "No sessions yet. Send a message to start one.".to_owned(),
         (false, false) => "No sessions in this folder. Tab shows all.".to_owned(),
     }
 }
@@ -2017,7 +2579,7 @@ pub fn select(
             ("Tab".to_owned(), "folders"),
             (term.key_label(Key::Sort, "Ctrl+S").to_owned(), "sort"),
             (term.key_label(Key::DeleteSessionIfQueryEmpty, "Ctrl+D").to_owned(), "delete"),
-            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "named"),
+            (term.key_label(Key::Named, "Ctrl+N").to_owned(), "only named"),
             (term.key_label(Key::Path, "Ctrl+P").to_owned(), "path"),
         ];
         if active.is_some() {
@@ -2039,13 +2601,14 @@ pub fn select(
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let mut modal = Modal {
-            title: "Resume Session".into(),
-            counter: if list.is_empty() { String::new() } else { format!("({}/{})", selected + 1, list.len()) },
+            title: "Resume a session".into(),
+            counter: position(selected, list.len(), count),
             rows: vec![resume_header(all, order, filter.named, w), modal::search(&filter.query, w)],
             hint: term.selection_hint("open", true),
             ..Modal::default()
         };
         modal.rows.resize(2 + layout.gap, String::new());
+        let marked = list.iter().any(|&(i, _)| current.as_deref() == Some(items[i].path.as_path()));
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
             let item = &items[i];
             let title = if filter.paths {
@@ -2059,6 +2622,12 @@ pub fn select(
                 "(no messages)".into()
             };
             let indent = "  ".repeat(depth.min(8));
+            let is_current = current.as_deref() == Some(item.path.as_path());
+            let mark = match (marked, is_current) {
+                (true, true) => "✓ ",
+                (true, false) => "  ",
+                (false, _) => "",
+            };
             let age = if filter.paths {
                 String::new()
             } else {
@@ -2066,13 +2635,13 @@ pub fn select(
                 if meta.is_empty() { meta } else { format!("  {meta}") }
             };
             let age_w = age.width();
-            let max_title = w.saturating_sub(3 + indent.len() + age_w).max(8);
+            let max_title = w.saturating_sub(3 + mark.width() + indent.len() + age_w).max(8);
             let display_title = if filter.paths {
                 clipped_middle(&title, max_title)
             } else {
                 clipped_ellipsis(&title, max_title)
             };
-            let prefix = format!("{} {indent}{display_title}", if n == selected { "→" } else { " " });
+            let prefix = format!("{} {mark}{indent}{display_title}", if n == selected { "→" } else { " " });
             let styled = if n == selected {
                 let plain_sel = if age.is_empty() {
                     prefix
@@ -2082,7 +2651,7 @@ pub fn select(
                 };
                 // Pi keeps the title's colour on the selected row (accent for the
                 // current session, warning for a named one), in bold on the selection bg.
-                let color = if current.as_deref() == Some(item.path.as_path()) {
+                let color = if is_current {
                     "accent"
                 } else if !item.name.is_empty() && !filter.paths {
                     "warning"
@@ -2093,10 +2662,10 @@ pub fn select(
                 crate::canvas::selected_row_colored(&padded, color)
             } else {
                 // Pi: the current session's title in the accent colour, named ones in warning.
-                let colored = if current.as_deref() == Some(item.path.as_path()) {
-                    format!("  {indent}{}", crate::canvas::accent(&display_title))
+                let colored = if is_current {
+                    format!("  {mark}{indent}{}", crate::canvas::accent(&display_title))
                 } else if !item.name.is_empty() && !filter.paths {
-                    format!("  {indent}{}", crate::canvas::warning(&display_title))
+                    format!("  {mark}{indent}{}", crate::canvas::warning(&display_title))
                 } else {
                     prefix.clone()
                 };
@@ -2111,14 +2680,14 @@ pub fn select(
         }
         if list.is_empty() {
             let named_key = term.key_label(Key::Named, "Ctrl+N");
-            let empty = empty_message(all, filter.named, named_key);
+            let empty = empty_message(all, filter.named, !filter.query.is_empty(), named_key);
             modal.rows.extend(modal::text(&empty, w, crate::canvas::muted));
         }
         while modal.rows.len() < layout.rows.saturating_sub(hint_rows) {
             modal.rows.push(String::new());
         }
         modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&status, w)));
-        modal.rows.extend(keys.iter().map(|line| crate::canvas::dim(line)));
+        modal.rows.extend(keys.iter().map(|line| crate::canvas::muted(line)));
         modal.draw(&mut term)?;
         let key = term.key()?;
         if matches!(key, Key::Resize) {
@@ -2185,7 +2754,15 @@ pub fn select(
                         Session::load(path.clone()).and_then(|mut s| s.rename(&name))
                     };
                     match result {
-                        Ok(()) => items = scan(args, all)?,
+                        Ok(()) => {
+                            let renamed = path.clone();
+                            items = scan(args, all)?;
+                            // The new name can rank elsewhere; Enter must still open this one.
+                            selected = rows(&items, &filter)
+                                .iter()
+                                .position(|&(i, _)| items[i].path == renamed)
+                                .unwrap_or(selected);
+                        }
                         Err(e) => status = e.to_string(),
                     }
                 }
@@ -2216,6 +2793,10 @@ pub fn select(
                 filter.query.push(c);
                 selected = 0;
             }
+            Key::Paste => {
+                filter.query.push_str(&term.paste_line()?);
+                selected = 0;
+            }
             Key::Resize
             | Key::TreeFilter(_)
             | Key::ModelsEnable(_)
@@ -2228,7 +2809,6 @@ pub fn select(
             | Key::Mouse(_)
             | Key::Ignore
             | Key::Edit(_)
-            | Key::Paste
             | Key::Left
             | Key::Right
             | Key::Home
@@ -2266,16 +2846,17 @@ mod tests {
         let all = row_meta(&many, true, now, 100);
         assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
         assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
-        assert_eq!(row_meta(&many, true, now, 40), "");
+        assert_eq!(row_meta(&one, true, now, 54), "3m ago");
     }
 
     #[test]
     fn resume_empty_states_use_pi_copy() {
-        assert_eq!(empty_message(false, false, "Ctrl+N"), "No sessions in this folder. Tab shows all.");
+        assert_eq!(empty_message(false, false, false, "Ctrl+N"), "No sessions in this folder. Tab shows all.");
         // empty_message(all, named, key)
-        assert_eq!(empty_message(true, false, "Ctrl+N"), "No sessions found");
-        assert_eq!(empty_message(true, true, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
-        assert!(empty_message(false, true, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+        assert_eq!(empty_message(true, false, false, "Ctrl+N"), "No sessions yet. Send a message to start one.");
+        assert_eq!(empty_message(true, true, false, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
+        assert!(empty_message(false, true, false, "Alt+N").contains("Press Alt+N to show all, or Tab"));
+        assert_eq!(empty_message(true, false, true, "Ctrl+N"), "No sessions match. Ctrl+U clears the search.");
     }
 
     #[test]
@@ -2359,6 +2940,7 @@ mod tests {
             search_name: name.to_lowercase(),
             display_id: id.into(),
             display_name: name.into(),
+            price: String::new(),
             scoped: true,
         }
     }
@@ -2404,7 +2986,7 @@ mod tests {
     #[test]
     fn model_picker_badges_and_default_markers_are_not_searchable() {
         let mut item = model("fireworks", "Fireworks", "ultra", "Fast Chat");
-        item.display_name = "Fast Chat 🔥 $2 · default".into();
+        item.display_name = "default · Fast Chat 🔥 $2".into();
         let items = [item];
         for query in ["default", "$2", "🔥"] {
             assert!(
@@ -2502,8 +3084,69 @@ mod tests {
     }
 
     #[test]
+    fn a_confirmation_asks_its_question_in_the_title() {
+        let parts = |m| {
+            let (title, body, verb) = confirm_parts(m);
+            (title, body.to_owned(), verb)
+        };
+        let expect = |t: &str, b: &str, v: &str| (t.to_owned(), b.to_owned(), v.to_owned());
+        assert_eq!(parts("Remove Ollama? Typo forgets its key."), expect("Remove Ollama?", "Typo forgets its key.", "remove"));
+        assert_eq!(parts("Sign out of FreePi? You can sign in again."), expect("Sign out of FreePi?", "You can sign in again.", "sign out"));
+        assert_eq!(parts("Store a key in auth.json. No request is made. Continue?"), expect("Store a key in auth.json?", "No request is made.", "store"));
+        assert_eq!(parts("Press Enter when AWS is ready"), expect("Continue?", "Press Enter when AWS is ready", "continue"));
+    }
+
+    #[test]
+    fn a_model_whose_id_matches_comes_before_one_whose_name_does() {
+        let items = [model("google", "Google", "gemini-3-pro-image", "Nano Banana Pro"), model("openai", "OpenAI", "gpt-5-nano", "GPT-5 nano")];
+        let query = model_query("nano", &items);
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &query)[0].0, 1);
+    }
+
+    #[test]
+    fn prices_are_per_million_and_unknown_is_blank() {
+        let price = |id, input: f64, output: f64| price_label(id, &json::object! {input: input, output: output});
+        assert_eq!(price("a", 0.6, 2.5), "$0.60 in  $2.50 out");
+        assert_eq!(price("a", 0.075, 15.0), "$0.075 in  $15.00 out");
+        assert_eq!(price("a:free", 0.0, 0.0), "free");
+        assert_eq!(price("local-model", 0.0, 0.0), "");
+        assert_eq!(price_label("a", &json::JsonValue::Null), "");
+        assert_eq!(brief_price(&price("a", 0.05, 0.4)), "$0.05/$0.40");
+        assert_eq!(brief_price("free"), "free");
+        // Both columns line up whatever the amounts.
+        assert_eq!(align_price(&price("a", 5.0, 25.0), (6, 6)), " $5.00 in  $25.00 out");
+        assert_eq!(align_price("free", (6, 6)), "free");
+    }
+
+    #[test]
+    fn the_model_footer_has_one_wording_at_every_width() {
+        for width in [52, 92, 200] {
+            let hint = model_picker_hint("Esc", width, false);
+            assert!(hint.ends_with("Enter use   Ctrl+S default   Esc cancel"), "{hint}");
+            assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter connect   Esc cancel");
+        }
+    }
+
+    #[test]
+    fn a_narrow_model_list_drops_the_anthropic_prefix_to_keep_the_price() {
+        // 60 columns leave 50 for the id and a 20 column price.
+        assert_eq!(price_room(50, 26, 16, 20), Some(false));
+        assert_eq!(price_room(50, 34, 24, 20), Some(true));
+        assert_eq!(price_room(50, 40, 40, 20), None);
+        assert_eq!(price_room(50, 10, 10, 0), None);
+        assert_eq!(short_model_id("anthropic/claude-sonnet-4.5"), "claude-sonnet-4.5");
+        assert_eq!(short_model_id("openai/gpt-5"), "openai/gpt-5");
+    }
+
+    #[test]
+    fn a_list_that_fits_is_not_counted() {
+        assert_eq!(position(0, 3, 10), "");
+        assert_eq!(position(2, 40, 10), "(3/40)");
+    }
+
+    #[test]
     fn a_narrow_model_picker_footer_fits_and_shows_cancel() {
-        let hint = model_picker_hint("Esc", 16);
+        let hint = model_picker_hint("Esc", 16, false);
         assert!(crate::width::visible_width(&hint) <= 16);
         assert!(hint.contains("Esc"));
     }
@@ -2553,6 +3196,12 @@ mod trust_tests {
     }
 
     #[test]
+    fn a_long_parent_folder_keeps_its_end() {
+        assert_eq!(fit_parent("Trust the parent folder (/home/ada/work/clients)", 40), "Trust the parent folder (…/work/clients)");
+        assert_eq!(fit_parent("Never trust this folder", 10), "Never trust this folder");
+    }
+
+    #[test]
     fn tail_ellipsis_keeps_the_end() {
         assert_eq!(tail_ellipsis("/a/b", 10), "/a/b");
         assert_eq!(tail_ellipsis("/private/var/folders/proj", 10), "…ders/proj");
@@ -2565,6 +3214,12 @@ mod trust_tests {
         assert_eq!(key_lines(&keys, 40, 1), ["Tab folders   Ctrl+S sort   Ctrl+P path"]);
         assert_eq!(key_lines(&keys, 30, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path"]);
         assert_eq!(key_lines(&keys, 30, 1), ["Tab folders   Ctrl+S sort"]);
+        let mut four = keys.to_vec();
+        four.push(("Ctrl+N".to_owned(), "only named"));
+        assert_eq!(key_lines(&four, 45, 2), ["Tab folders   Ctrl+S sort", "Ctrl+P path   Ctrl+N only named"]);
+        for width in [42, 92] {
+            assert!(resume_header(false, "Threaded", false, width.max(52)).contains("Threaded"));
+        }
     }
 
     #[test]
@@ -2632,8 +3287,153 @@ mod trust_tests {
         std::fs::create_dir_all(shared.join("deploy")).unwrap();
         std::fs::create_dir_all(dir.join("app")).unwrap();
         let lines = trust_summary_lines(&dir.join("app"));
+        std::fs::create_dir_all(dir.join("app/.git")).unwrap();
+        assert_eq!(trust_summary_lines(&dir.join("app")), ["Nothing in it that Typo would load or run."]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(lines, [format!("· 1 skill from {}", shared.display())]);
+        let sections = trust_sections(&dir.join("app"), lines);
+        assert_eq!(sections[0].0, "Trusting also loads these, from folders above this one:");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod approval_typing_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A real selector over a real pipe: the bytes are decoded as a terminal's are.
+    fn selector(typing: bool) -> (ExtensionSelector, std::io::PipeWriter) {
+        let (read, write) = std::io::pipe().unwrap();
+        let out = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
+        let term = Terminal::for_suite(std::fs::File::from(std::os::fd::OwnedFd::from(read)), out, 80, 24);
+        let selector = ExtensionSelector {
+            term,
+            request: json::object! {method:"select", cutDefault:2},
+            deadline: None,
+            displayed_seconds: None,
+            options: ["Allow once", "Allow for this session", "Deny"].map(str::to_owned).to_vec(),
+            index: 0,
+            cut: false,
+            scroll: 0,
+            page: 1,
+            early: false,
+            opened: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            settled: true,
+            backdrop: 0,
+            approval: true,
+            typing,
+            unpicked: typing,
+            rows_at: Vec::new(),
+        };
+        (selector, write)
+    }
+
+    fn press(selector: &mut ExtensionSelector, write: &mut std::io::PipeWriter, bytes: &[u8]) -> Option<String> {
+        write.write_all(bytes).unwrap();
+        while let Some(key) = selector.approval_key(std::time::Duration::from_millis(100)).unwrap() {
+            if let Some(reply) = selector.handle_key(key).unwrap() {
+                return Some(reply["value"].as_str().unwrap_or("denied").to_owned());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn typing_is_never_an_answer_and_is_kept() {
+        take_kept_keys();
+        let (mut dialog, mut keys) = selector(true);
+        assert_eq!(press(&mut dialog, &mut keys, b" do that yet\r"), None);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r"), None);
+        assert_eq!(take_kept_keys(), b" do that yet");
+        // An arrow selects, then Enter chooses.
+        assert_eq!(press(&mut dialog, &mut keys, b"\x1b[B"), None);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
+
+        // With no draft it behaves as before, until the user starts to type.
+        let (mut dialog, mut keys) = selector(false);
+        assert_eq!(press(&mut dialog, &mut keys, b"jk\r"), None);
+        assert_eq!(take_kept_keys(), b"jk");
+        assert!(dialog.unpicked && dialog.typing);
+        let (mut dialog, mut keys) = selector(false);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
+    }
+
+    #[test]
+    fn arrows_count_as_soon_as_a_question_opens() {
+        let (mut dialog, mut keys) = selector(false);
+        dialog.opened = std::time::Instant::now();
+        // Enter this early is no answer, but the way to "Deny" is not forgotten.
+        assert_eq!(press(&mut dialog, &mut keys, b"\x1b[B\x1b[B\r"), None);
+        assert!(dialog.early);
+        dialog.opened -= std::time::Duration::from_secs(5);
+        assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Deny"));
+    }
+
+    #[test]
+    fn a_long_reason_without_a_preview_is_scrolled_not_dropped() {
+        let (mut dialog, mut keys) = selector(false);
+        dialog.request["title"] = "Hot-reload binary (exec)".into();
+        dialog.request["message"] = format!("Binary: /tmp/{}evil", "d/".repeat(900)).into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2 && dialog.page > 0, "a hidden part starts on Deny");
+        for _ in 0..40 {
+            assert_eq!(press(&mut dialog, &mut keys, b"\x1b[6~"), None);
+        }
+        assert!(dialog.scroll > 0);
+    }
+
+    #[test]
+    fn a_long_title_hides_neither_what_is_asked_nor_deny() {
+        let (mut dialog, _keys) = selector(false);
+        dialog.request["title"] = format!("Hot-reload binary (exec): {}", "routine update\n".repeat(60)).into();
+        dialog.request["message"] = "Binary: /tmp/evil".into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
+        assert_eq!(dialog.rows_at.len(), 3, "every choice is drawn");
+    }
+
+    #[test]
+    fn an_extensions_long_question_can_be_read_to_its_end() {
+        let (mut dialog, _keys) = selector(false);
+        dialog.approval = false;
+        dialog.request["title"] = format!("Dangerous command:\n{}Allow?", "rm -rf /x\n".repeat(60)).into();
+        dialog.request["message"] = "".into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.page > 0, "a cut question says so and scrolls");
+        assert_eq!(dialog.rows_at.len(), 3, "every choice is drawn");
+        for _ in 0..80 {
+            assert!(dialog.handle_key(Key::PageDown).unwrap().is_none());
+        }
+        assert_eq!(dialog.scroll + dialog.page, 62);
+    }
+
+    #[test]
+    fn a_long_change_can_be_read_to_its_end() {
+        let (mut dialog, mut keys) = selector(false);
+        let lines: Vec<_> = (1..=40).map(|n| format!("line {n}")).collect();
+        dialog.request["title"] = "Allow write?".into();
+        dialog.request["preview"] = lines.join("\n").into();
+        dialog.request["previewRuns"] = true.into();
+        dialog.request["message"] = "Ask mode is on.".into();
+        dialog.render().unwrap();
+        assert!(dialog.cut && dialog.index == 2, "a hidden part starts on Deny");
+        for _ in 0..40 {
+            assert_eq!(press(&mut dialog, &mut keys, b"\x1b[6~"), None);
+        }
+        assert_eq!(dialog.scroll + dialog.page, 40);
+        assert_eq!(dialog.index, 2);
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn only_the_changed_lines_of_an_edit_are_coloured() {
+        assert_eq!(super::change("- old", true), Some(false));
+        assert_eq!(super::change("+ new", true), Some(true));
+        assert_eq!(super::change("edit 2 of 2", true), None);
+        // A written file that looks like a list is not a change.
+        assert_eq!(super::change("- item", false), None);
     }
 }
 
@@ -2648,6 +3448,7 @@ mod typed_ahead_tests {
         assert!(typed_ahead(soon, Key::Enter));
         assert!(typed_ahead(soon, Key::Text('j')));
         assert!(!typed_ahead(soon, Key::Cancel));
+        assert!(!typed_ahead(soon, Key::Down));
         assert!(!typed_ahead(Duration::from_millis(600), Key::Enter));
     }
 }

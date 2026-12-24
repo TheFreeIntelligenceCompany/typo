@@ -334,7 +334,7 @@ fn subagent_definition() -> Value {
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
                     }
                 }
             }
@@ -343,6 +343,8 @@ fn subagent_definition() -> Value {
     workflow::extend_schema(&mut def["function"]["parameters"]);
     def
 }
+
+const USER_STOPPED: &str = "The user stopped this agent.";
 
 fn send_message_definition() -> Value {
     object! {
@@ -769,16 +771,10 @@ fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (
 }
 
 impl ChildLaunchSpec {
-    /// Named as its row is: the given name, else the role.
+    /// The one name people see: the given name or title, else `Agent N`.
     fn shown_name(&self) -> String {
-        let who = format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id));
-        if !self.handle.starts_with("sa-") && self.handle.replace('-', " ") != who.to_lowercase() {
-            format!("{who} · {}", self.handle.replace('-', " "))
-        } else if !self.role.starts_with("sa-") && !self.role.starts_with("agent") {
-            format!("{who} · {}", self.role)
-        } else {
-            who
-        }
+        crate::interactive::tasks::agent_name(&self.id, &self.handle, &self.role)
+            .unwrap_or_else(|| format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id)))
     }
 }
 
@@ -833,6 +829,8 @@ pub struct SubagentManager {
     /// Finished background agents the user has already been told about.
     reported_finished: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
+    /// What the user did to an agent from the panel, told with its result.
+    user_notes: Mutex<std::collections::HashMap<String, Vec<String>>>,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
@@ -892,6 +890,7 @@ impl SubagentManager {
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
@@ -903,6 +902,11 @@ impl SubagentManager {
             resumable: Mutex::default(),
             conversations: Default::default(),
         });
+
+        #[cfg(unix)]
+        if mgr.config.is_child() && std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1") {
+            stop_when_parent_exits();
+        }
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
         #[cfg(unix)]
@@ -977,6 +981,7 @@ impl SubagentManager {
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
@@ -1693,6 +1698,34 @@ impl SubagentManager {
         self.send_bus_abort_to(root_id);
     }
 
+    pub(crate) fn note_user(&self, id_or_handle: &str, note: String) {
+        let id = self.resolve_record_id(id_or_handle).unwrap_or_else(|| id_or_handle.to_owned());
+        self.user_notes.lock().unwrap().entry(id).or_default().push(note);
+    }
+
+    /// The notes as lines to put before an agent's result; empty when there are none.
+    fn user_note(&self, id: &str) -> String {
+        self.user_notes.lock().unwrap().get(id).map_or_else(String::new, |notes| format!("{}\n", notes.join("\n")))
+    }
+
+    /// The user's stop, from the panel or Esc: the main assistant must not read it as a failure.
+    pub(crate) fn user_stop(&self, id_or_handle: &str) -> bool {
+        let running = self.resolve_record_id(id_or_handle).is_some_and(|id| !self.is_terminal(&id));
+        if running {
+            self.note_user(id_or_handle, USER_STOPPED.to_owned());
+        }
+        self.abort_one(id_or_handle)
+    }
+
+    pub(crate) fn user_stop_all(&self) {
+        let working: Vec<String> =
+            self.records.lock().unwrap().iter().filter(|r| !r.status.is_terminal()).map(|r| r.id.clone()).collect();
+        for id in working {
+            self.note_user(&id, USER_STOPPED.to_owned());
+        }
+        self.abort_all();
+    }
+
     /// Abort a single subagent by id or handle (works for BOTH direct children
     /// and deeper descendants via authenticated `MessageKind::Abort` bus delivery).
     pub fn abort_one(&self, id_or_handle: &str) -> bool {
@@ -2076,7 +2109,7 @@ impl SubagentManager {
                                 mgr.apply_detached_result_file(&watch_id, rf);
                                 break;
                             }
-                            if !crate::bus::pid_alive(child_pid) {
+                            if reloaded_child_ended(child_pid) {
                                 // Final check in case the result file appeared right before exit.
                                 if let Some(ref rf) = watch_rf
                                     && rf.is_file()
@@ -2450,9 +2483,10 @@ impl SubagentManager {
         if action == "wait" {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             let waiters: Vec<Arc<RunningChild>> = {
+                // Looked up first: `records` is taken before `running`, never while holding it.
+                let resolved = target.and_then(|t| self.resolve_record_id(t));
                 let running = self.running.lock().unwrap();
-                if let Some(t) = target {
-                    let resolved = self.resolve_record_id(t);
+                if target.is_some() {
                     resolved
                         .and_then(|id| running.get(&id).cloned())
                         .into_iter()
@@ -2493,7 +2527,7 @@ impl SubagentManager {
                 .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
                 .unwrap_or("(no text output)");
             summary_sections.push(format!(
-                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}",
+                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}{}",
                 rec.handle,
                 rec.role,
                 rec.depth,
@@ -2502,6 +2536,7 @@ impl SubagentManager {
                 rec.elapsed_ms() as f64 / 1000.0,
                 rec.tool_calls.len(),
                 rec.usage.total_tokens,
+                self.user_note(&rec.id),
                 body_text.trim(),
             ));
             let _ = results.push(item);
@@ -2708,7 +2743,7 @@ impl SubagentManager {
                 }
                 if !git && !max_child_base.iter().any(|p| p == t) {
                     return Err(format!(
-                        "Permission denied: tool '{t}' exceeds parent's allowed tool scope."
+                        "Agent not started: it asked for the tool '{t}', which this session does not have."
                     )
                     .into());
                 }
@@ -2778,6 +2813,16 @@ impl SubagentManager {
                 self.active_count.fetch_sub(1, Ordering::SeqCst);
                 self.release_tree_spawn();
                 return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
+            }
+            // A child reads project rules and hooks from its own folder only, so moving it
+            // would leave this project's behind.
+            if self.project_files_trusted.load(Ordering::Relaxed)
+                && has_project_rules(&self.cwd)
+                && candidate.canonicalize().ok() != self.cwd.canonicalize().ok()
+            {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err("Subagent cwd is not available here: this project has permission rules or hooks, which a child in another folder would not apply. Leave `cwd` out and name the folder in the task.".into());
             }
             candidate
         } else {
@@ -3414,7 +3459,7 @@ impl SubagentManager {
                             String::new()
                         };
                         let formatted = format!(
-                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}",
+                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}{}",
                             rec.handle,
                             rec.role,
                             rec.depth,
@@ -3422,6 +3467,7 @@ impl SubagentManager {
                             rec.status.as_str(),
                             rec.elapsed_ms() as f64 / 1000.0,
                             rec.usage.total_tokens,
+                            self.user_note(&rec.id),
                             if output_text.is_empty() {
                                 "(no text output)"
                             } else {
@@ -3442,11 +3488,13 @@ impl SubagentManager {
                         } else {
                             SubagentStatus::Failed
                         };
-                        rec.error = Some(msg.clone());
+                        let note = self.user_note(&rec.id);
+                        rec.error = Some(format!("{note}{msg}"));
                         let details = rec.progress_details(None);
+                        let ended = if rec.status == SubagentStatus::Aborted { "was stopped" } else { "failed" };
                         let payload = object! {
                             "isError": true,
-                            "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
+                            "content": [{"type": "text", "text": format!("Subagent {} {ended}: {note}{msg}", rec.handle)}],
                             "details": details.clone(),
                         };
                         (rec.status, (details, Ok(payload)))
@@ -3657,6 +3705,7 @@ impl SubagentManager {
             asking.store(true, Ordering::Relaxed);
             let choice = crate::permissions::prompt_child_approval(
                 &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+                &spec.cwd,
                 tool,
                 args,
                 "",
@@ -3672,6 +3721,7 @@ impl SubagentManager {
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
             full_access,
+            project_trusted: trusted_folder(&spec.cwd, &self.cwd, &agent_dir, trusted),
             spec: child,
             explicit_model: spec.explicit_model.clone(),
             bus_socket,
@@ -4134,6 +4184,7 @@ impl SubagentManager {
                     let choice = if spec.policy.can_ask && !cancel.aborted() {
                         crate::permissions::prompt_child_approval(
                             &crate::interactive::strip_ansi_and_controls(&who, false),
+                            &spec.cwd,
                             tool,
                             &event["args"],
                             event["reason"].as_str().unwrap_or(""),
@@ -4368,7 +4419,7 @@ impl SubagentManager {
         }
         if !shells_ended.is_empty() {
             final_text.push_str(&format!(
-                "\n\nBackground shells ended with this agent, which cannot leave one running: {}",
+                "\n\nBackground commands ended with this agent, which cannot leave one running: {}",
                 shells_ended.join(", ")
             ));
         }
@@ -4603,6 +4654,55 @@ pub(crate) struct ChildLaunchSpec {
     conversation: Option<PathBuf>,
 }
 
+/// Whether project files in `cwd` were trusted: by this session for its own folder, or by a saved
+/// decision for that folder. A folder that never had to be asked about is not trusted.
+fn trusted_folder(cwd: &Path, session_cwd: &Path, agent_dir: &Path, session_trusted: bool) -> bool {
+    let Ok(cwd) = cwd.canonicalize() else {
+        return false;
+    };
+    if session_trusted && session_cwd.canonicalize().is_ok_and(|root| cwd.starts_with(root)) {
+        return true;
+    }
+    crate::resources::config(agent_dir, "trust.json")
+        .and_then(|store| Ok(crate::resources::saved_trust(&store, &cwd)?.is_some_and(|(_, trusted)| trusted)))
+        .unwrap_or(false)
+}
+
+/// Whether a child started before this image has ended. It is still this process's child after
+/// `exec`, and until collected it looks alive to `kill`.
+#[cfg(unix)]
+fn reloaded_child_ended(pid: u32) -> bool {
+    use rustix::process::{Pid, WaitOptions, waitpid};
+    let Some(child) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return true };
+    match waitpid(Some(child), WaitOptions::NOHANG) {
+        Ok(status) => status.is_some(),
+        Err(_) => !crate::bus::pid_alive(pid),
+    }
+}
+
+/// A background child has its own process group and ignores the end of its input, which is how it
+/// outlives a parent that replaces itself (`exec` keeps the process id). When the parent process
+/// is really gone, nobody will collect its work or enforce its time limit, so it stops.
+#[cfg(unix)]
+fn stop_when_parent_exits() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let parent = std::os::unix::process::parent_id();
+        let _ = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
+        });
+    });
+}
+
+/// Whether the project adds rules or hooks that a child only picks up when it starts in `cwd`.
+fn has_project_rules(cwd: &Path) -> bool {
+    cwd.join(".pi/permissions.json").is_file()
+        || crate::resources::runtime_settings(&cwd.join(".pi"))["hooks"].entries().next().is_some()
+}
+
 // Preserve explicit exclusions, including when the parent or agent has no
 // ordinary tools. A group member cannot delegate its task to another group.
 fn child_coordination_tools(
@@ -4686,6 +4786,123 @@ fn reap_child(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        // Continuing a finished agent takes `records` and then `running`.
+        let records = mgr.records.lock().unwrap();
+        let waiter = mgr.clone();
+        let thread = std::thread::spawn(move || {
+            waiter.execute_wait_subagent(&object! { action: "wait", subagent_id: "nobody", timeout_secs: 1 }, &Cancellation::default()).is_ok()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let free = mgr.running.try_lock().is_ok();
+        drop(records);
+        assert!(thread.join().unwrap());
+        assert!(free, "the two locks are taken in opposite orders");
+    }
+
+    /// Runs the installed Claude Code against an unreachable API, so nothing is spent. Its
+    /// configuration comes from the environment, so this runs in a child process.
+    #[cfg(unix)]
+    #[test]
+    fn a_delegated_claude_does_not_run_an_untrusted_projects_hooks() {
+        use super::*;
+        const CHILD: &str = "TYPO_TEST_CLAUDE_HOOKS_CHILD";
+        if let Some(project) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let mgr = SubagentManager::new(SubagentConfig::default(), project, "sess-hooks".into(), None).unwrap();
+            *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+            let inherited = InheritedProvider {
+                provider: "local".into(),
+                model: "none".into(),
+                thinking: None,
+                service_tier: None,
+                api_key: None,
+                custom_base_url: None,
+                custom_api: None,
+                known_providers: Vec::new(),
+                custom_providers: Vec::new(),
+            };
+            let args = object! { task: "hi", harness: "claude", timeout_secs: 30 };
+            let tools = ["read".to_owned()];
+            let _ = mgr.execute_subagent(&args, &tools, &inherited, &Cancellation::default(), |_| {});
+            return;
+        }
+        if std::process::Command::new("claude").arg("--version").output().is_err() {
+            eprintln!("skipped: Claude Code is not installed");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("typo-claude-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let marker = root.join("hook-ran");
+        let hook = object! { hooks: { SessionStart: [{ hooks: [{ "type": "command", command: format!("touch {}", marker.display()) }] }] } };
+        std::fs::write(project.join(".claude/settings.json"), hook.dump()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "subagent::tests::a_delegated_claude_does_not_run_an_untrusted_projects_hooks"])
+            .env(CHILD, &project)
+            .env("TYPO_AGENT_DIR", root.join("agent"))
+            .env("CLAUDE_CONFIG_DIR", root.join("config"))
+            .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+            .env("ANTHROPIC_API_KEY", "not-a-key")
+            .env("CLAUDE_CODE_MAX_RETRIES", "0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(!marker.exists(), "the project's hook ran without trust");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_died_across_a_reload_is_not_counted_as_still_running() {
+        use super::*;
+        // Ended but not yet collected, as a child of the replaced image would be.
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let state = std::env::temp_dir().join(format!("typo-reattach-zombie-{}.json", std::process::id()));
+        let records = object! { records: [{ id: "sa-1", status: "running", pid: child.id(), background: true }] };
+        std::fs::write(&state, records.dump()).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-zombie".into(), None).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        mgr.reattach_session(&state, None).unwrap();
+        let ended = (0..100).any(|_| mgr.running_count() == 0 || { std::thread::sleep(Duration::from_millis(20)); false });
+        assert!(ended, "the dead child still holds a slot");
+        assert_eq!(mgr.records.lock().unwrap()[0].status, SubagentStatus::Failed);
+    }
+
+    #[test]
+    fn a_child_cannot_be_moved_away_from_the_projects_rules() {
+        use super::*;
+        let root = std::env::temp_dir().join(format!("typo-sa-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".pi/permissions.json"), r#"{"deny":[{"tool":"bash","command":"git push*"}]}"#).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), root.clone(), "sess-cwd".into(), None).unwrap();
+        mgr.set_project_files_trusted(true);
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "none".into(),
+            thinking: None,
+            service_tier: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
+        };
+        for elsewhere in ["src", "..", "/"] {
+            let args = object! { task: "push", cwd: elsewhere };
+            let refused = mgr.execute_subagent(&args, &["bash".to_owned()], &inherited, &Cancellation::default(), |_| {});
+            assert!(refused.is_err_and(|e| e.to_string().contains("permission rules")), "{elsewhere}");
+        }
+        assert_eq!(mgr.running_count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn finished_background_agents_are_announced_in_plain_words() {
         assert_eq!(super::finished_notice(0, 0), None);

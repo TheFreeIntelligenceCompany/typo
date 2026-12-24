@@ -73,6 +73,9 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
         return Err("Choose a provider name that is not reserved.".into());
     }
 
+    if let Some(meant) = broken_scheme(text) {
+        return Err(format!("Did you mean {meant}?"));
+    }
     let has_scheme = text.contains("://");
     let address_like = has_scheme
         || text.contains('/')
@@ -234,6 +237,29 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
     })
 }
 
+/// Whether `typed`, read as `parsed`, says which format the server speaks. A plain address
+/// reads as Chat Completions only because nothing else was said.
+pub(super) fn names_format(typed: &str, parsed: &Endpoint) -> bool {
+    let path = typed.trim().trim_matches(['\'', '"']).trim_end_matches('/').to_ascii_lowercase();
+    parsed.api != OPENAI
+        || builtin(typed.trim()).is_some()
+        || ["/chat/completions", "/api/chat", "/api/tags", "/api/generate"].iter().any(|end| path.ends_with(end))
+}
+
+/// `http//host`, `https:/host` or `htp://host`, written out the way it was meant.
+fn broken_scheme(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let spelled = [
+        ("https", "https"), ("http", "http"), ("htttps", "https"), ("htttp", "http"), ("httpss", "https"),
+        ("htpps", "https"), ("htpp", "http"), ("htps", "https"), ("htp", "http"), ("ttps", "https"), ("ttp", "http"),
+    ];
+    let (typed, scheme) = spelled.into_iter().find(|(typed, _)| lower.starts_with(typed))?;
+    let rest = &text[typed.len()..];
+    let host = rest.trim_start_matches([':', '/', ';', '.']);
+    let right = typed == scheme && rest.starts_with("://");
+    (host.len() < rest.len() && !host.is_empty() && !right).then(|| format!("{scheme}://{host}"))
+}
+
 /// Normalize a provider name or infer a safe provider slug from an endpoint.
 pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     if let Some(endpoint) = builtin(raw) {
@@ -250,6 +276,12 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
     Ok(id)
 }
 
+/// Whether text typed where an address belongs is a key, which must not be shown.
+pub(super) fn looks_like_key(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' '])
+}
+
 /// What went wrong with text typed where an address belongs, when that is recognizable.
 pub(super) fn address_problem(text: &str) -> Option<&'static str> {
     let text = text.trim();
@@ -260,7 +292,7 @@ pub(super) fn address_problem(text: &str) -> Option<&'static str> {
     if text.contains(['?', '#']) && text.contains(['.', '/']) {
         return Some("Leave out the ? or # and everything after it. The key is asked for next.");
     }
-    if text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' ']) {
+    if looks_like_key(text) {
         return Some("That looks like an API key. Paste the address first; the key is asked for next.");
     }
     None
@@ -548,6 +580,19 @@ fn has_controls_or_whitespace(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Endpoint, address_problem, api_key, builtin, key_problem, parse, provider_id, with_api};
+
+    #[test]
+    fn a_mistyped_scheme_is_asked_about_not_turned_into_an_address() {
+        for typed in ["http//api.acmecorp.com/v1", "http:/api.acmecorp.com/v1", "http:api.acmecorp.com/v1"] {
+            assert_eq!(parse(typed).unwrap_err(), "Did you mean http://api.acmecorp.com/v1?", "{typed}");
+        }
+        assert_eq!(parse("https;//acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
+        assert_eq!(parse("htp//acme.dev/v1").unwrap_err(), "Did you mean http://acme.dev/v1?");
+        assert_eq!(parse("htps://acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
+        assert!(parse("https://acme.dev/v1").is_ok());
+        assert_eq!(parse("httpbin.org/v1").unwrap().base, "https://httpbin.org/v1");
+        assert!(super::looks_like_key("sk-x") && !super::looks_like_key("localhost:11434"));
+    }
 
     #[test]
     fn normalizes_catalog_providers_and_chat_endpoint_suffixes() {

@@ -1,0 +1,119 @@
+"""Escape and Ctrl+C cancel a command that runs outside a model turn, in both terminal modes."""
+from pty_helpers import drain_wait
+
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import time
+
+for mode in ("regular", "fullscreen"):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "settings.json").write_text(json.dumps({"defaultProvider":"fixture","defaultModel":"a",
+            "compaction":{"keepRecentTokens":1}}))
+        (root / "models.json").write_text(json.dumps({"providers":{"fixture":{"apiKey":"test",
+            "baseUrl":"https://example.invalid","models":[{"id":"a"}]}}}))
+        session = root / "transcripts" / "test.jsonl"  # loose files in the agent dir get moved
+        session.parent.mkdir()
+        rows = [{"type":"session","version":3,"id":"cancel-test","timestamp":"2025-01-01T00:00:00.000Z","cwd":folder}]
+        parent = None
+        for number in range(4):
+            for role in ("user", "assistant"):
+                message = {"role":role,"content":[{"type":"text","text":f"{role} {number} " * 40}],"timestamp":number + 1}
+                if role == "assistant":
+                    message.update(api="openai-completions", provider="fixture", model="a", stopReason="stop",
+                        usage={"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,
+                               "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}})
+                rows.append({"type":"message","id":f"{role}{number}","parentId":parent,
+                             "timestamp":"2025-01-01T00:00:00.000Z","message":message})
+                parent = f"{role}{number}"
+        session.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        extension = root / "slow.cjs"
+        # The first hooks wait far longer than the test allows; only cancelling ends them.
+        extension.write_text("""const fs=require("node:fs");
+module.exports = pi => pi.on("session_before_compact", async (event, ctx) => {
+    fs.appendFileSync("hooks", "x");
+    if (fs.existsSync("ask")) {
+        fs.writeFileSync("answer", String(await ctx.ui.confirm("Compact?", "Answer while compacting")));
+    } else {
+        await new Promise(resolve => {
+            const timer = setTimeout(resolve, 60000);
+            event.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
+        });
+    }
+    return {cancel: true};
+});
+""")
+        master, slave = pty.openpty()
+        proc = subprocess.Popen([sys.argv[1], "--session", str(session), "--tui-mode", mode, "-e", extension],
+                                cwd=root, env=dict(os.environ, HOME=folder, PI_CODING_AGENT_DIR=folder, PI_OFFLINE="1"),
+                                stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        pending = bytearray()
+
+        def pump(until):
+            if select.select([master], [], [], max(0, min(0.05, until - time.monotonic())))[0]:
+                pending.extend(os.read(master, 32768))
+
+        def expect(marker, timeout=30):
+            limit = time.monotonic() + timeout
+            while marker not in pending:
+                assert time.monotonic() < limit, (mode, marker, bytes(pending[-1500:]))
+                pump(limit)
+            del pending[:pending.index(marker) + len(marker)]
+
+        def hooks(count):
+            limit = time.monotonic() + 30
+            while not (root / "hooks").exists() or len((root / "hooks").read_text()) < count:
+                assert time.monotonic() < limit, (mode, count, bytes(pending[-1500:]))
+                pump(limit)
+
+        def settle(seconds):
+            limit = time.monotonic() + seconds
+            while time.monotonic() < limit:
+                pump(limit)
+
+        try:
+            expect(b"\x1b[7m \x1b[0m", 60)
+            os.write(master, b"/compact\r")
+            hooks(1)
+            settle(0.3)
+            os.write(master, b"typed-meanwhile")
+            settle(0.3)
+            pending.clear()
+            os.write(master, b"\x1b")
+            expect(b"Compaction cancelled", 10)
+            # What was typed while the command ran is now the draft.
+            expect(b"typed-meanwhile", 10)
+            os.write(master, b"\x7f" * len("typed-meanwhile"))
+            settle(0.5)
+
+            os.write(master, b"/compact\r")
+            hooks(2)  # the cancellation above must not poison this run
+            settle(0.3)
+            pending.clear()
+            os.write(master, b"\x03")
+            expect(b"Compaction cancelled", 10)
+            settle(0.5)
+
+            # A dialog opened by the running command still gets the keys.
+            (root / "ask").touch()
+            os.write(master, b"/compact\r")
+            expect(b"Answer while compacting", 30)
+            settle(0.3)
+            os.write(master, b"\r")
+            expect(b"Compaction cancelled", 10)
+            assert (root / "answer").read_text() == "true", mode
+
+            os.write(master, b"/quit\r")
+            assert drain_wait(proc, 10, master) == 0, mode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)

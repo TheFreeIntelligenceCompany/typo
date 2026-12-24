@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # 1. Fresh launch: First-run Color Mode Picker + Kitty arrows + /exit
     p, m, buf, wait_for, drain_exit = spawn_kitty_session(agent, work)
     try:
-        wait_for(b"Color Mode")
+        wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B")  # Down -> Ember
         wait_for(b"\x1b[48;2;11;9;8m")
@@ -82,8 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"/help\r")
         # /help is taller than the 34-row viewport; its last row stays on screen.
-        wait_for(b"/update, /feedback")
-        wait_for(b"/exit, /quit, /q")
+        wait_for(b"/feedback")
+        wait_for(b"/quit")
 
         # Unknown slash command without a model gives helpful error (not "No API key found")
         buf.clear()
@@ -117,7 +117,8 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"External coding agents")
         buf.clear()
         os.write(m, b"\x1b[27;1:1u")
-        wait_for(b"no-model")
+        # Only what the dialog covered is painted again, so wait for the chat behind it.
+        wait_for(b"Run bash command")
         os.write(m, b"/provider custom\r")
         wait_for(b"Add a provider")
         os.write(m, b"ollama\r")  # a local server is not asked for a key
@@ -131,8 +132,10 @@ with tempfile.TemporaryDirectory() as tmp:
         buf.clear()
         os.write(m, b"/settings\r")
         wait_for(b"Settings")
+        buf.clear()
         os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B\x1b[27;1:1u")
-        wait_for(b"Welcome to Typo!")
+        # What was printed before it is still there.
+        wait_for(b"Saved Ollama.")
 
         # /clear resets session cleanly
         buf.clear()
@@ -199,7 +202,8 @@ def spawn(agent_dir, work_dir, extra_args=()):
     env = dict(os.environ, HOME=str(work_dir.parent), TYPO_AGENT_DIR=str(agent_dir),
                TYPO_OFFLINE="1", COLORTERM="truecolor", TERM="xterm-256color")
     for k in list(env):
-        if k.endswith("_API_KEY") or k.startswith("PI_"):
+        # AWS credentials connect Bedrock, which would be a second provider.
+        if k.endswith("_API_KEY") or k.startswith(("PI_", "AWS_")):
             env.pop(k, None)
     p = subprocess.Popen([exe, "--no-extensions", *extra_args], cwd=str(work_dir), env=env,
                          stdin=s, stdout=s, stderr=s)
@@ -249,7 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # 1. Onboarding: Paper -> System emits \x1b[0m\x1b[H\x1b[J (no BCE leak), Ctrl+D dismisses cleanly
     p, m, buf, wait_for, drain_exit = spawn(agent, work)
     try:
-        wait_for(b"Color Mode")
+        wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
         os.write(m, b"4")  # Paper
         wait_for(b"\x1b[48;2;248;246;241m")
@@ -263,22 +267,22 @@ with tempfile.TemporaryDirectory() as tmp:
         # /logout with empty auth.json shows visible notice (not wiped by redraw)
         buf.clear()
         os.write(m, b"/logout\r")
-        wait_for(b"No stored credentials to remove")
+        wait_for(b"No keys or sign-ins to remove")
 
         # /tree on empty session prints inline notice without opening empty modal
         buf.clear()
         os.write(m, b"/tree\r")
-        wait_for(b"No entries in session")
+        wait_for(b"No messages yet. Send one, then /tree")
 
         # /theme paper/ is rejected instead of silently autocompleting to /theme paper
         buf.clear()
         os.write(m, b"/theme paper/\r")
-        wait_for(b'Unknown theme "paper/"')
+        wait_for(b'No theme "paper/"')
 
-        # /help includes /copy, /hotkeys includes Paste image
+        # /help reaches /quit (one command per line), /hotkeys includes Paste image
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"/copy")
+        wait_for(b"/reload-app")
         buf.clear()
         os.write(m, b"/hotkeys\r")
         wait_for(b"Paste image from clipboard")
@@ -321,7 +325,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"Select model")
         wait_for(b"select")
         os.write(m, b"zzzzzz")
-        wait_for(b"No matching models")
+        wait_for(b"No models match")
         buf.clear()
         os.write(m, b"\x1b[117;5:1u")  # Ctrl+U clears search
         wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix
@@ -356,4 +360,111 @@ with tempfile.TemporaryDirectory() as tmp:
         .status()
         .expect("run ux walker regression suite");
     assert!(status.success(), "ux walker regression suite failed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_command_and_mcp_add_work_with_nothing_connected() {
+    let script = r#"
+import os, pty, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as folder:
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session"], cwd=folder,
+        env={"PATH": os.environ["PATH"], "HOME": folder, "PI_CODING_AGENT_DIR": folder, "TYPO_OFFLINE": "1"},
+        stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    seen = bytearray()
+    def wait_for(needle):
+        end = time.monotonic() + 15
+        while needle not in seen:
+            assert select.select([m], [], [], max(0, end - time.monotonic()))[0], (needle, bytes(seen[-1500:]))
+            seen.extend(os.read(m, 16384))
+    wait_for(b"not connected")
+    os.write(m, b"!echo shell-$((40+2))\r")
+    wait_for(b"shell-42")
+    os.write(m, b"/mcp add npx -y some-package\r")
+    wait_for(b"Give the server a name first")
+    assert not os.path.exists(os.path.join(folder, "mcp.json"))
+    os.write(m, b"/mcp add notes -- definitely-not-a-program\r")
+    wait_for(b"Added global MCP server")
+    with open(os.path.join(folder, "mcp.json")) as config:
+        assert '"definitely-not-a-program"' in config.read()
+    p.kill()
+    p.wait()
+"#;
+    let status = std::process::Command::new("python3")
+        .args(["-c", script, env!("CARGO_BIN_EXE_typo")])
+        .status()
+        .expect("run python3 PTY suite");
+    assert!(status.success(), "!command did not run without a provider");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_line_prompt_starting_with_a_bang_is_not_run() {
+    // The model's server is a closed port: the prompt goes there and fails, and nothing runs.
+    let script = r#"
+import os, pty, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as folder:
+    with open(os.path.join(folder, "models.json"), "w") as models:
+        models.write('{"providers":{"local":{"baseUrl":"http://127.0.0.1:9/v1","api":"openai-completions","apiKey":"none","models":[{"id":"m"}]}}}')
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session", "--provider", "local", "--model", "m", "!touch marker"], cwd=folder,
+        env={"PATH": os.environ["PATH"], "HOME": folder, "PI_CODING_AGENT_DIR": folder, "TYPO_OFFLINE": "1"},
+        stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    seen = bytearray()
+    end = time.monotonic() + 40
+    while time.monotonic() < end and b"127.0.0.1:9" not in seen:
+        if select.select([m], [], [], 0.1)[0]:
+            seen.extend(os.read(m, 16384))
+    p.kill()
+    p.wait()
+    assert not os.path.exists(os.path.join(folder, "marker")), "the prompt ran as a shell command"
+    assert b"127.0.0.1:9" in seen, bytes(seen[-1500:])
+"#;
+    let status = std::process::Command::new("python3")
+        .args(["-c", script, env!("CARGO_BIN_EXE_typo")])
+        .status()
+        .expect("run python3 PTY suite");
+    assert!(status.success(), "a command-line prompt ran as a shell command");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_imported_conversation_keeps_its_stricter_permission_mode() {
+    let script = r#"
+import json, os, pty, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as folder:
+    # Loose .jsonl files in the agent directory are moved at startup.
+    os.mkdir(os.path.join(folder, "kept"))
+    with open(os.path.join(folder, "kept", "old.jsonl"), "w") as old:
+        stamp = "2026-01-01T00:00:00.000Z"
+        old.write(json.dumps({"type": "session", "version": 3, "id": "old", "timestamp": stamp, "cwd": os.path.realpath(folder)}) + "\n")
+        old.write(json.dumps({"type": "custom", "customType": "typo.permission-mode", "data": {"mode": "read-only"}, "id": "a", "parentId": None, "timestamp": stamp}) + "\n")
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1]], cwd=folder,
+        env={"PATH": os.environ["PATH"], "HOME": folder, "PI_CODING_AGENT_DIR": folder, "TYPO_OFFLINE": "1"},
+        stdin=s, stdout=s, stderr=s)
+    os.close(s)
+    seen = bytearray()
+    def wait_for(needle):
+        end = time.monotonic() + 15
+        while needle not in seen:
+            assert select.select([m], [], [], max(0, end - time.monotonic()))[0], (needle, bytes(seen[-1500:]))
+            seen.extend(os.read(m, 16384))
+    wait_for(b"not connected")
+    os.write(m, b"/import kept/old.jsonl\r")
+    wait_for(b"Replace current session")
+    time.sleep(0.8)
+    os.write(m, b"\r")
+    wait_for(b"used read-only mode")
+    p.kill()
+    p.wait()
+"#;
+    let status = std::process::Command::new("python3")
+        .args(["-c", script, env!("CARGO_BIN_EXE_typo")])
+        .status()
+        .expect("run python3 PTY suite");
+    assert!(status.success(), "/import dropped the read-only mode");
 }

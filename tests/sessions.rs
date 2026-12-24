@@ -1235,8 +1235,8 @@ fn exported_html_uses_terminal_appearance_and_explicit_palettes() {
         ("0;15", None, "#800080", "rgb(245, 245, 245)"),
         ("15;8", Some("system"), "#800080", "rgb(0, 0, 0)"),
         ("0;255", None, "#800080", "rgb(0, 0, 0)"),
-        ("0;7", Some("light/dark"), "#7459b4", "#efeeee"),
-        ("15;0", Some("light"), "#7459b4", "#efeeee"),
+        ("0;7", Some("light/dark"), "#7256b3", "#efeeee"),
+        ("15;0", Some("light"), "#7256b3", "#efeeee"),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
         cmd.current_dir(&p.0).env("COLORFGBG", background).args([
@@ -1378,4 +1378,70 @@ fn html_exports_resolve_named_custom_theme_files_and_nested_colors() {
     assert!(!failure.status.success());
     assert!(String::from_utf8_lossy(&failure.stderr).contains("Circular variable reference"));
     assert_eq!(fs::read_to_string(p.0.join("sample.html")).unwrap(), html);
+}
+
+#[test]
+fn an_untrusted_project_cannot_choose_where_sessions_are_written() {
+    let p = Project::new("untrusted-session-dir");
+    let root = p.0.canonicalize().unwrap();
+    let (project, agent) = (root.join("project"), root.join("agent"));
+    fs::create_dir_all(project.join(".pi")).unwrap();
+    fs::create_dir_all(&agent).unwrap();
+    let outside = root.join("chosen-by-project");
+    let choose = |directory: &str| {
+        fs::write(project.join(".pi/settings.json"), json::object! {sessionDir: directory}.dump()).unwrap();
+    };
+    choose(outside.to_str().unwrap());
+    let session_file = |flags: &[&str]| {
+        use std::io::Write;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(["--mode", "rpc"])
+            .args(flags)
+            .env("HOME", &root)
+            .env("TYPO_AGENT_DIR", &agent)
+            .env("TYPO_OFFLINE", "1")
+            .env_remove("TYPO_SESSION_DIR")
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .current_dir(&project)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"{\"type\":\"get_state\",\"id\":\"s\"}\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| json::parse(line).ok())
+            .find(|line| line["id"] == "s")
+            .and_then(|line| line["data"]["sessionFile"].as_str().map(str::to_owned))
+            .expect("get_state reply")
+    };
+    let honoured = |file: String| file.contains("chosen-by-project");
+    assert!(!honoured(session_file(&["--no-approve"])), "--no-approve");
+    assert!(!honoured(session_file(&[])), "undecided trust");
+    assert!(honoured(session_file(&["--approve"])), "--approve");
+
+    fs::write(agent.join("settings.json"), r#"{"defaultProjectTrust":"always"}"#).unwrap();
+    assert!(honoured(session_file(&[])), "defaultProjectTrust always");
+    assert!(!honoured(session_file(&["--no-approve"])), "--no-approve over always");
+
+    let saved = |trusted: bool| {
+        let mut store = JsonValue::new_object();
+        store[project.to_str().unwrap()] = trusted.into();
+        fs::write(agent.join("trust.json"), store.dump()).unwrap();
+    };
+    saved(false);
+    assert!(!honoured(session_file(&[])), "saved refusal over always");
+    fs::remove_file(agent.join("settings.json")).unwrap();
+    saved(true);
+    assert!(honoured(session_file(&[])), "saved trust");
+
+    // Before trust is decided, only a folder inside the project counts.
+    fs::remove_file(agent.join("trust.json")).unwrap();
+    choose("../chosen-by-project");
+    assert!(!honoured(session_file(&[])), "undecided, climbing out");
+    choose("chosen-by-project");
+    assert!(honoured(session_file(&[])), "undecided, inside");
+    assert!(!honoured(session_file(&["--no-approve"])), "refused, inside");
 }

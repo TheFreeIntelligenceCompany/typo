@@ -214,7 +214,7 @@ impl Prompt {
         self.drawn = Some(seconds);
         // Every row of a wrapped link opens the whole link.
         let chars: Vec<char> = self.url.chars().collect();
-        let link: Vec<String> = chars
+        let mut link: Vec<String> = chars
             .chunks(w)
             .map(|part| {
                 let part: String = part.iter().collect();
@@ -239,8 +239,13 @@ impl Prompt {
             clipped(&self.status, w.saturating_sub(elapsed.len())),
             muted(&elapsed)
         ));
-        // Guidance and blank rows go before the link, code or status do.
+        // A long link is cut before what to do, the code or the status are: Tab copies all of it.
         let mut rows = modal::text(&self.guidance, w, muted);
+        let room = layout.rows.saturating_sub(rest.len() + rows.len());
+        if link.len() > room && room >= 2 {
+            link.truncate(room - 1);
+            link.push(muted(&clipped("… Tab copies the whole link.", w)));
+        }
         let mut spare = layout.rows.saturating_sub(link.len() + rest.len());
         if spare < rows.len() {
             rows.clear();

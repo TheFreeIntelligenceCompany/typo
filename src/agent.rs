@@ -254,8 +254,12 @@ pub struct Agent {
     pub(crate) reload_window: crate::hot_reload::ReloadWindow,
     /// Set to true when the user chooses "Allow for this session" at a hot-reload prompt.
     pub(crate) session_hot_reload_approved: bool,
+    /// Separate, so allowing resource reloads never allows running a binary.
+    session_hot_exec_approved: bool,
     /// True when running in interactive TUI mode where `session_picker::select_dialog` can prompt.
     pub(crate) interactive_prompt_available: bool,
+    /// The `/plan` message whose build the user started by allowing a change.
+    build_approved: Option<Value>,
     freepi_recovery: crate::freepi::recovery::Recovery,
     guides: hosted_skills::State,
     second_task_hint: crate::freepi::second_task_hint::SecondTaskHint,
@@ -1135,7 +1139,11 @@ impl Agent {
         let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
         let default_provider = resources.setting("defaultProvider").as_str();
         let private_default = default_provider == Some(crate::freepi::PRIVATE_PROVIDER_ID);
-        let initial = if args.model.is_none() && args.provider.is_none() && !existing {
+        // The provider Typo started with was removed: the next one is the user's choice.
+        let removed_default = (args.model.is_none() && args.provider.is_none() && args.models.is_empty() && !existing && default_provider.is_none())
+            .then(|| resources.setting("removedDefaultProvider").as_str().map(str::to_owned))
+            .flatten();
+        let initial = if args.model.is_none() && args.provider.is_none() && !existing && removed_default.is_none() {
             crate::model_scope::startup(
                 &scope, default_provider, resources.setting("defaultModel").as_str(),
                 startup_preference, !args.models.is_empty(),
@@ -1209,6 +1217,11 @@ impl Agent {
             Some((m.provider.clone(), m.id.clone()))
         } else if let Some(m) = initial {
             Some((m.model["provider"].to_string(), m.model["id"].to_string()))
+        } else if let Some(name) = &removed_default {
+            model_fallback_message = Some(format!(
+                "{name}, which Typo started with, was removed. Choose a model with /model."
+            ));
+            None
         } else if !existing && private_default
             && (!scope.is_empty() || !args.models.is_empty())
         {
@@ -1454,7 +1467,9 @@ impl Agent {
             binary_fingerprint: None,
             reload_window: Default::default(),
             session_hot_reload_approved: false,
+            session_hot_exec_approved: false,
             interactive_prompt_available: false,
+            build_approved: None,
             freepi_recovery: Default::default(),
             guides: Default::default(),
             second_task_hint: crate::freepi::second_task_hint::SecondTaskHint::new(
@@ -3875,6 +3890,8 @@ impl Agent {
         args: &str,
         sink: &Events,
     ) -> Result<Option<(&'static str, String)>, Error> {
+        // A server that failed to start since the last message would still read "starting".
+        self.settle_mcp(sink)?;
         let mut next = self.definitions.clone();
         let notice = self
             .mcp
@@ -4051,7 +4068,8 @@ impl Agent {
                 .definitions
                 .members()
                 .any(|tool| tool["function"]["name"] == name);
-            let kind = if !declared {
+            // Calls already started were checked by whoever started them.
+            let kind = if !declared || (!already_started && self.mode_refusal(name).is_some()) {
                 ParallelToolKind::Unavailable
             } else if name == "codemode" && self.mcp.codemode {
                 ParallelToolKind::CodeMode
@@ -4117,7 +4135,10 @@ impl Agent {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
             } else {
                 match kind {
-                    ParallelToolKind::Unavailable => Err(format!("Tool {name} not found").into()),
+                    ParallelToolKind::Unavailable => Err(self
+                        .mode_refusal(name)
+                        .unwrap_or_else(|| format!("Tool {name} not found"))
+                        .into()),
                     ParallelToolKind::Native => self
                         .native_tools
                         .iter()
@@ -5477,6 +5498,9 @@ impl Agent {
         if request.cancel.aborted() {
             return Err("Operation aborted".into());
         }
+        if let Some(refusal) = self.mode_refusal(name) {
+            return Err(refusal.into());
+        }
         if self.has_tool_hooks() {
             return self.prepare_tool_call(
                 ToolInvocation {
@@ -5639,6 +5663,9 @@ impl Agent {
         if !self.prompt_resources.enabled.contains(&"write") {
             return Err("this session has no write tool".into());
         }
+        if let Some(refusal) = self.mode_refusal("write") {
+            return Err(refusal.into());
+        }
         let agent_dir = crate::resources::agent_dir()?;
         let cwd = self.settings.shell.cwd.clone();
         let mut scope = if request["scope"] == "global" { "global" } else { "project" };
@@ -5656,7 +5683,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter("saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval("saveTool", request, reason)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason)?)
                 } else {
                     None
                 }
@@ -5744,6 +5771,25 @@ impl Agent {
         }
     }
 
+    /// Why Freehand mode or the active agent's `tools` list bars a tool. Every
+    /// way of running a tool must ask.
+    fn mode_refusal(&self, name: &str) -> Option<String> {
+        if self.freehand.enabled {
+            return (!matches!(name, "bash" | "powershell")).then(|| {
+                format!("Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available).")
+            });
+        }
+        let mode = self.active_agent.as_ref()?;
+        let allowed = mode.tools.as_ref()?;
+        (!allowed.iter().any(|t| t == name)).then(|| {
+            format!(
+                "Tool \"{name}\" is not enabled for active agent `{}` (allowed: {}).",
+                mode.name,
+                allowed.join(", ")
+            )
+        })
+    }
+
     fn dispatch_tool(
         &mut self,
         call: &Value,
@@ -5754,23 +5800,8 @@ impl Agent {
         if sink.cancel.aborted() {
             return Err("Request aborted".into());
         }
-        if self.freehand.enabled && !matches!(name, "bash" | "powershell") {
-            return Err(format!(
-                "Tool \"{name}\" is disabled in Freehand mode (only the shell tool is available)."
-            )
-            .into());
-        }
-        if !self.freehand.enabled
-            && let Some(mode) = &self.active_agent
-            && let Some(allowed) = &mode.tools
-            && !allowed.iter().any(|t| t == name)
-        {
-            return Err(format!(
-                "Tool \"{name}\" is not enabled for active agent `{}` (allowed: {}).",
-                mode.name,
-                allowed.join(", ")
-            )
-            .into());
+        if let Some(refusal) = self.mode_refusal(name) {
+            return Err(refusal.into());
         }
         if !self
             .definitions
@@ -5781,7 +5812,7 @@ impl Agent {
         }
         if crate::hot_reload::is_harness_tool(name) {
             return match name {
-                "save_capability" => self.execute_save_capability(arguments),
+                "save_capability" => self.execute_save_capability(arguments, sink),
                 "reload_harness" => self.execute_reload_harness(arguments, sink),
                 _ => Err(format!("Unknown harness tool {name}").into()),
             };
@@ -5932,12 +5963,26 @@ impl Agent {
         self.execute_builtin(call["id"].as_str(), name, arguments, &sink.cancel)
     }
 
+    /// Write down a cancelled goal the model has not heard of, so that quitting or going
+    /// back in the conversation does not bring its tasks back.
+    pub(crate) fn save_cancelled_goal(&mut self) -> Result<(), Error> {
+        let snapshot = self.todos.lock().unwrap().to_json();
+        if !snapshot["cancelledGoal"].is_null()
+            && let Some(session) = self.session.as_mut()
+        {
+            session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot)?;
+        }
+        Ok(())
+    }
+
     fn authorize_hot_reload(
         &mut self,
         action_label: &str,
         is_binary_exec: bool,
         reason: &str,
         record_window: bool,
+        detail: Option<&str>,
+        cancel: &crate::provider::Cancellation,
     ) -> Result<(), Error> {
         use crate::hot_reload::HotReloadPolicy;
         match self.settings.hot_reload_policy {
@@ -5960,7 +6005,12 @@ impl Agent {
                 Ok(())
             }
             HotReloadPolicy::Ask => {
-                if self.session_hot_reload_approved {
+                let approved = if is_binary_exec {
+                    self.session_hot_exec_approved
+                } else {
+                    self.session_hot_reload_approved
+                };
+                if approved {
                     return Ok(());
                 }
                 if !self.interactive_prompt_available {
@@ -5975,13 +6025,31 @@ impl Agent {
                 } else {
                     String::new()
                 };
-                let title = format!("{action_label}: {reason}{sub_note}");
+                // The reason is the model's text: one short line of the question.
+                let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+                let clipped = match reason.char_indices().nth(200) {
+                    Some((end, _)) => format!("{}…", &reason[..end]),
+                    None => reason,
+                };
+                let title = format!("{action_label}: {clipped}{sub_note}");
                 let choices = ["Allow once", "Allow for this session", "Deny"];
                 crate::sound::play_attention(crate::sound::Cue::Success);
-                match crate::session_picker::select_dialog(&title, &choices)? {
+                // A tool approval dialog: a typed-ahead Enter is not an answer.
+                match crate::session_picker::approval_dialog(
+                    &title,
+                    None,
+                    detail.unwrap_or_default(),
+                    &choices,
+                    2,
+                    &|| cancel.aborted(),
+                )? {
                     Some(choice) if choice == choices[0] => Ok(()),
                     Some(choice) if choice == choices[1] => {
-                        self.session_hot_reload_approved = true;
+                        if is_binary_exec {
+                            self.session_hot_exec_approved = true;
+                        } else {
+                            self.session_hot_reload_approved = true;
+                        }
                         Ok(())
                     }
                     _ => {
@@ -6269,7 +6337,11 @@ impl Agent {
         })
     }
 
-    fn execute_save_capability(&mut self, arguments: Value) -> Result<Value, Error> {
+    fn execute_save_capability(
+        &mut self,
+        arguments: Value,
+        sink: &Events,
+    ) -> Result<Value, Error> {
         let kind = arguments["kind"]
             .as_str()
             .unwrap_or("")
@@ -6287,6 +6359,8 @@ impl Agent {
                 false,
                 "save_capability blocked by policy",
                 false,
+                None,
+                &sink.cancel,
             )?;
         } else if scope == "user" || scope == "global" || kind == "plugin" || kind == "extension" {
             self.authorize_hot_reload(
@@ -6294,6 +6368,8 @@ impl Agent {
                 false,
                 &format!("writes executable/global capability `{name}`"),
                 false,
+                None,
+                &sink.cancel,
             )?;
         }
         let agent_dir = resources::agent_dir()?;
@@ -6347,7 +6423,7 @@ impl Agent {
         let surviving = self.subagents.running_count();
         match mode.as_str() {
             "resources" | "" => {
-                self.authorize_hot_reload("Hot-reload resources", false, &reason, true)?;
+                self.authorize_hot_reload("Hot-reload resources", false, &reason, true, None, &sink.cancel)?;
                 let args = self.args.clone();
                 if let Err(err) = self.reload(&args, sink) {
                     let msg = format!(
@@ -6436,7 +6512,6 @@ impl Agent {
                 })
             }
             "exec" => {
-                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true)?;
                 let target_bin = if let Some(raw) = arguments["binary_path"]
                     .as_str()
                     .map(str::trim)
@@ -6451,6 +6526,13 @@ impl Agent {
                 } else {
                     std::env::current_exe()?
                 };
+                // Ask about, check and run the same file, not a link that can change.
+                let target_bin = std::fs::canonicalize(&target_bin).unwrap_or(target_bin);
+                let shown = format!(
+                    "Binary: {}",
+                    crate::interactive::strip_ansi_and_controls(&target_bin.to_string_lossy(), true)
+                );
+                self.authorize_hot_reload("Hot-reload binary (exec)", true, &reason, true, Some(&shown), &sink.cancel)?;
                 let verified_version = match crate::hot_reload::verify_binary(&target_bin) {
                     Ok(v) => v,
                     Err(diag) => {
@@ -6738,10 +6820,19 @@ impl Agent {
                 PolicyAction::AllowNormal => {}
             }
         }
+        // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
+        let build_step = (self.interactive_prompt_available && crate::builtin_files::starts_build(tool_name, arguments))
+            .then(|| self.session.as_ref().and_then(|s| crate::builtin_files::builds_too_early(s.branch_entries())).cloned())
+            .flatten()
+            // One yes covers the rest of that build.
+            .filter(|plan| self.build_approved.as_ref() != Some(plan));
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
             _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default() },
+            _ if build_step.is_some() => PolicyVerdict::Ask {
+                reason: "You asked for a plan first. Allowing this starts the build.".to_owned(),
+            },
             (_, Some(Permission::Allow)) => return Ok(None),
             (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
             (other, _) => other,
@@ -6788,12 +6879,15 @@ impl Agent {
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             prompter(tool_name, arguments, &escalation_reason, cancel)?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(tool_name, arguments, &escalation_reason)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason)?
         } else {
             return Ok(Some(format!(
                 "Tool `{tool_name}` blocked in non-interactive mode: {escalation_reason}. Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it."
             )));
         };
+        if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
+            self.build_approved = build_step;
+        }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
@@ -6808,7 +6902,7 @@ impl Agent {
             PromptChoice::Deny => {
                 self.pause_goal_for_deny();
                 Ok(Some(format!(
-                    "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed."
+                    "The user denied this `{tool_name}` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed. This is only about this call: if the user asks for it again, make the call, and they will be asked again."
                 )))
             }
         }
@@ -7019,6 +7113,7 @@ impl Agent {
             project_dir: &project,
             target,
             fields,
+            cancel: Some(&sink.cancel),
         });
         for notice in &outcome.notices {
             Self::warn_user(sink, notice);
@@ -8258,7 +8353,7 @@ impl Agent {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
                 &markdown,
-                "Goal still active · /goal clear ends it",
+                "Goal still active · your next message continues it · /goal clear ends it",
             ))?;
         }
         Ok(())
@@ -10116,6 +10211,18 @@ impl Agent {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
             }
             self.append_turn_input(input, sink, &mut new_messages)?;
+            // A `/goal clear` since the last request: say so before the model carries on.
+            let (notice, todos) = {
+                let mut list = self.todos.lock().unwrap();
+                (list.take_cancel_notice(), list.to_json())
+            };
+            if let Some(notice) = notice {
+                if let Some(session) = self.session.as_mut() {
+                    session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, todos)?;
+                }
+                let message = Self::custom_message(&object! {customType: "goal-cancelled", display: false, content: notice});
+                self.append_prompt_message(&message, sink, &mut new_messages)?;
+            }
             if user_prompt {
                 let rpc_custom = sink.queue.as_ref().map_or_else(Vec::new, |queue| {
                     std::mem::take(&mut queue.lock().unwrap().next_turn_custom)
@@ -10761,7 +10868,7 @@ impl Agent {
                             let d = goal.evaluate_before_settle(&todos);
                             let capped = d == crate::tasks_loop::GoalDecision::Capped;
                             if capped || d == crate::tasks_loop::GoalDecision::Complete {
-                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped));
+                                goal_ended = Some(crate::tasks_loop::goal_end_notice(goal, capped, !todos.items.is_empty()));
                                 *goal_guard = None;
                             }
                             Some(d)
@@ -11066,5 +11173,227 @@ mod inherited_credentials_tests {
             inherited_credentials("free-pi", Some(&custom), Some(&runtime)),
             (None, None, None)
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tool_guard_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+    fn agent(cwd: &std::path::Path) -> Agent {
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            no_session: true,
+            provider: Some("openrouter".into()),
+            model: Some("openrouter/auto".into()),
+            api_key: Some("unused".into()),
+            permission_mode: Some("unrestricted".into()),
+            ..Args::default()
+        };
+        let mut agent = Agent::load(&args, None).unwrap();
+        agent.settings.shell.cwd = cwd.to_owned();
+        agent.settings.hot_reload_policy = crate::hot_reload::HotReloadPolicy::Ask;
+        agent
+    }
+    fn allow_only(agent: &mut Agent, tools: &[&str]) {
+        let mut mode = crate::agents_mode::parse_agent_markdown(
+            include_str!("builtin_agents/coordinator.md"),
+            "reader",
+            std::path::Path::new("reader.md"),
+            "project",
+        )
+        .unwrap();
+        mode.name = "reader".into();
+        mode.tools = Some(tools.iter().map(|&t| t.to_owned()).collect());
+        agent.active_agent = Some(mode);
+    }
+    fn call(id: &str, name: &str, args: Value) -> Value {
+        object! {id:id,"type":"function","function":{name:name,arguments:args.dump()}}
+    }
+    fn batch(agent: &mut Agent, calls: Value) -> Vec<(Value, bool)> {
+        agent
+            .parallel_tool_batch(&calls, "", &Events::new(false), false)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_batch_cannot_use_tools_outside_the_agent_allowlist() {
+        let dir = temp("batch-allowlist");
+        std::fs::write(dir.join("in"), "x").unwrap();
+        let mut agent = agent(&dir);
+        allow_only(&mut agent, &["read"]);
+        let results = batch(&mut agent, json::array![
+            call("1", "read", object! {path:"in"}),
+            call("2", "write", object! {path:"out",content:"y"})
+        ]);
+        assert!(!dir.join("out").exists());
+        assert!(!results[0].1);
+        assert!(results[1].1);
+        let text = results[1].0["content"][0]["text"].to_string();
+        assert!(text.contains("not enabled for active agent `reader`"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_batch_in_freehand_mode_runs_only_the_shell() {
+        let dir = temp("batch-freehand");
+        std::fs::write(dir.join("in"), "x").unwrap();
+        let mut agent = agent(&dir);
+        agent.freehand.enabled = true;
+        let results = batch(&mut agent, json::array![
+            call("1", "read", object! {path:"in"}),
+            call("2", "read", object! {path:"in"})
+        ]);
+        for (payload, is_error) in results {
+            assert!(is_error);
+            let text = payload["content"][0]["text"].to_string();
+            assert!(text.contains("disabled in Freehand mode"), "{text}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_script_cannot_save_a_tool_without_write_in_the_agent_allowlist() {
+        let dir = temp("save-allowlist");
+        let mut agent = agent(&dir);
+        agent.mcp.codemode = true;
+        if !agent.definitions.members().any(|d| d["function"]["name"] == "codemode") {
+            agent.definitions.push(crate::codemode::definition()).unwrap();
+        }
+        allow_only(&mut agent, &["codemode"]);
+        let code = "text(await saveTool({name:'echo', description:'d', async run() { return 1 }, example:{}}))";
+        let results = batch(&mut agent, json::array![call("1", "codemode", object! {code:code})]);
+        let text = results[0].0.dump();
+        assert!(text.contains("not enabled for active agent"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_script_cannot_call_tools_outside_the_agent_allowlist() {
+        let dir = temp("nested-allowlist");
+        let mut agent = agent(&dir);
+        agent.mcp.codemode = true;
+        if !agent.definitions.members().any(|d| d["function"]["name"] == "codemode") {
+            agent.definitions.push(crate::codemode::definition()).unwrap();
+        }
+        allow_only(&mut agent, &["codemode"]);
+        let code = "text(await tools.write({path: 'out', content: 'y'}))";
+        let results = batch(&mut agent, json::array![call("1", "codemode", object! {code:code})]);
+        assert!(!dir.join("out").exists(), "{}", results[0].0.dump());
+        let text = results[0].0.dump();
+        assert!(text.contains("not enabled for active agent"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn reload(agent: &mut Agent, args: Value) -> Result<Value, Error> {
+        agent.execute_reload_harness(args, &Events::new(false))
+    }
+
+    #[test]
+    fn a_resources_approval_does_not_approve_a_binary_exec() {
+        let dir = temp("exec-approval");
+        let mut agent = agent(&dir);
+        agent.session_hot_reload_approved = true;
+        let err = reload(&mut agent, object! {mode:"exec",binary_path:"/bin/ls"}).unwrap_err();
+        assert!(err.to_string().contains("requires user approval"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Runs `test` again on a pseudoterminal, presses Enter as soon as the dialog
+    /// appears, then Esc a second later. Returns everything the terminal showed.
+    fn on_terminal(test: &str, dir: &std::path::Path) -> String {
+        const DRIVER: &str = r#"
+import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 400, 0, 0))
+    os.execv(sys.argv[1], sys.argv[1:])
+out = b''
+def read(seconds, until=None):
+    global out
+    end = time.time() + seconds
+    while time.time() < end and not (until and until in out):
+        if select.select([fd], [], [], 0.02)[0]:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            out += chunk
+read(60, b'Allow once')
+os.write(fd, b'\r')
+read(1)
+try:
+    os.write(fd, b'\x1b')
+except OSError:
+    pass
+read(30, b'test result')
+sys.stdout.buffer.write(out)
+"#;
+        let out = std::process::Command::new("python3")
+            .args(["-c", DRIVER])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("TYPO_TEST_DIALOG_DIR", dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+    fn answer(result: Result<Value, Error>) {
+        match result {
+            Err(e) if e.to_string().starts_with("User denied") => println!("\r\nANSWER denied"),
+            _ => println!("\r\nANSWER allowed"),
+        }
+    }
+
+    #[test]
+    fn the_exec_approval_shows_the_resolved_binary() {
+        if let Some(dir) = std::env::var_os("TYPO_TEST_DIALOG_DIR") {
+            let mut agent = agent(std::path::Path::new(&dir));
+            agent.set_interactive_prompt_available(true);
+            answer(reload(&mut agent, object! {mode:"exec",binary_path:"./link"}));
+            return;
+        }
+        let dir = temp("exec-dialog");
+        std::fs::write(dir.join("real-binary"), "").unwrap();
+        std::os::unix::fs::symlink("real-binary", dir.join("link")).unwrap();
+        let seen = on_terminal(
+            "agent::tool_guard_tests::the_exec_approval_shows_the_resolved_binary",
+            &dir,
+        );
+        // The dialog wraps a long path anywhere, so join its rows before looking for the target.
+        let joined: String = crate::interactive::strip_ansi_and_controls(&seen, false)
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect();
+        assert!(joined.contains("Binary:/") && joined.contains("real-binary"), "{seen}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_typed_ahead_enter_does_not_approve_a_hot_reload() {
+        if let Some(dir) = std::env::var_os("TYPO_TEST_DIALOG_DIR") {
+            let mut agent = agent(std::path::Path::new(&dir));
+            agent.set_interactive_prompt_available(true);
+            answer(reload(&mut agent, object! {mode:"resources"}));
+            return;
+        }
+        let dir = temp("reload-dialog");
+        let seen = on_terminal(
+            "agent::tool_guard_tests::a_typed_ahead_enter_does_not_approve_a_hot_reload",
+            &dir,
+        );
+        assert!(seen.contains("ANSWER denied"), "{seen}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

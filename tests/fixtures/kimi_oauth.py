@@ -117,6 +117,8 @@ with tempfile.TemporaryDirectory() as directory:
         login()
         expect(b"example.invalid/device?code=KIMI-123")
         os.write(master,b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert not (root/"poll-count").exists()
         (root/"denied").touch()
@@ -127,7 +129,7 @@ with tempfile.TemporaryDirectory() as directory:
         (root/"denied").unlink()
         (root/"poll-count").unlink()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         auth = root/"auth.json"
         doc = json.loads(auth.read_text())

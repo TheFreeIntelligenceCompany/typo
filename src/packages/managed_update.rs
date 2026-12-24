@@ -210,6 +210,9 @@ pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>,
     cleanup_staging(&install.root);
 
     let releases = install.root.join("releases");
+    // `latest` is newer than the running release, so it is not the one in use.
+    lock.ensure_owned()?;
+    discard_broken_release(&releases, &latest)?;
     if reusable_release(&releases, &latest)?.is_some() {
         lock.ensure_owned()?;
         activate(&install.root, &latest)?;
@@ -274,6 +277,7 @@ pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), E
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
+    sweep_standalone_staging(parent, Duration::from_secs(3600));
     let directory = parent.join(format!(".typo-update-{}-{seed}", std::process::id()));
     fs::create_dir(&directory)
         .map_err(|error| format!("Cannot update in {}: {error}", parent.display()))?;
@@ -688,13 +692,71 @@ fn safe_relative_path(value: &str) -> Option<PathBuf> {
     (!result.as_os_str().is_empty()).then_some(result)
 }
 
+fn archive_command(url: &str, destination: &Path) -> Command {
+    let mut command = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream");
+    // A release is far larger than a manifest: allow slow links, but give up on
+    // a stalled one. curl takes the last value of a repeated option.
+    command.args([
+        "--max-time",
+        "900",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "30",
+    ]);
+    command.arg("--output").arg(destination).arg("--").arg(url);
+    command
+}
+
+/// Remove what an interrupted standalone update left beside the program. The age
+/// limit protects a concurrent update.
+#[cfg(unix)]
+fn sweep_standalone_staging(parent: &Path, older_than: Duration) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let numbered = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".typo-update-"))
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(pid, seed)| {
+                [pid, seed]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            });
+        let stale = entry.metadata().is_ok_and(|metadata| {
+            metadata.is_dir()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+        });
+        if numbered && stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Remove a release that is not current and fails verification, so that the
+/// download can replace it.
+fn discard_broken_release(releases: &Path, version: &str) -> Result<(), Error> {
+    let release_dir = releases.join(version);
+    let real_directory = fs::symlink_metadata(&release_dir).is_ok_and(|m| m.is_dir());
+    // Symlinks are left for `reusable_release` to refuse.
+    if real_directory
+        && reject_symlinks(&release_dir).is_ok()
+        && verify_release(&release_dir, version).is_err()
+    {
+        fs::remove_dir_all(&release_dir)?;
+    }
+    Ok(())
+}
+
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
-    let output = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream")
-        .arg("--output")
-        .arg(destination)
-        .arg("--")
-        .arg(&artifact.archive_url)
-        .output()?;
+    let output = archive_command(&artifact.archive_url, destination).output()?;
     check_fetch(&output)?;
     let mut file = fs::File::open(destination)?;
     let size = file.metadata()?.len();
@@ -1205,5 +1267,51 @@ mod tests {
         );
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_archive_download_is_not_cut_off_after_thirty_seconds() {
+        let command = archive_command("https://example.invalid/a.tar.gz", Path::new("/tmp/a"));
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        // curl takes the last value of a repeated option.
+        let last = |flag: &str| {
+            args.iter()
+                .rposition(|a| a == flag)
+                .map(|at| args[at + 1].clone())
+        };
+        assert_eq!(last("--max-time").as_deref(), Some("900"));
+        assert!(last("--speed-limit").is_some() && last("--speed-time").is_some());
+        assert_eq!(args.last().unwrap(), "https://example.invalid/a.tar.gz");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_update_staging_is_removed() {
+        let dir = std::env::temp_dir().join(format!("typo-staging-sweep-{}", std::process::id()));
+        for name in [".typo-update-1-2", ".typo-update-notes", "keep"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        sweep_standalone_staging(&dir, Duration::from_secs(3600));
+        assert!(dir.join(".typo-update-1-2").exists(), "a running update keeps its files");
+        sweep_standalone_staging(&dir, Duration::ZERO);
+        assert!(!dir.join(".typo-update-1-2").exists());
+        assert!(dir.join(".typo-update-notes").exists() && dir.join("keep").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_release_that_is_not_current_is_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("typo-broken-release-{}", std::process::id()));
+        let releases = dir.join("releases");
+        fs::create_dir_all(releases.join("9.9.9/bin")).unwrap();
+        discard_broken_release(&releases, "9.9.9").unwrap();
+        assert!(!releases.join("9.9.9").exists());
+        // Symlinks are still refused rather than removed.
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), releases.join("9.9.8")).unwrap();
+        discard_broken_release(&releases, "9.9.8").unwrap();
+        assert!(releases.join("9.9.8").exists() && dir.join("elsewhere").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

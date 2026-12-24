@@ -231,17 +231,58 @@ pub(crate) fn next_fire(schedule: &str, after_ms: u64) -> Result<u64, Error> {
 
 fn next_fire_in(schedule: &str, after_ms: u64, zone: Option<&str>) -> Result<u64, Error> {
     let spec = ScheduleSpec::parse(schedule)?;
-    Ok(match spec {
-        ScheduleSpec::IntervalMs(_) => spec.next_fire_ms(after_ms),
-        ScheduleSpec::Cron(_) => {
-            let offset = utc_offset_at(after_ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
-            let guess = shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
-            match utc_offset_at(guess, zone) {
-                Some(at_fire) if at_fire != offset => shift(spec.next_fire_ms(shift(after_ms, at_fire)), -at_fire),
-                _ => guess,
-            }
+    if matches!(spec, ScheduleSpec::IntervalMs(_)) {
+        return Ok(spec.next_fire_ms(after_ms));
+    }
+    let offset_at = |ms| utc_offset_at(ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
+    let first = |offset: i64| shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
+    let mut offset = offset_at(after_ms);
+    let mut guess = first(offset);
+    let around = |ms: u64| (offset_at(ms.saturating_sub(DAY_MS)), offset_at(ms.saturating_add(DAY_MS)));
+    let (mut before, mut later) = around(guess);
+    if before == later && before != offset {
+        offset = before;
+        guess = first(offset);
+        (before, later) = around(guess);
+    }
+    if before == later {
+        return Ok(guess);
+    }
+    // The clocks change around this time: find when, to the minute.
+    let (mut low, mut high) = (guess.saturating_sub(DAY_MS) / 60_000, guess.saturating_add(DAY_MS) / 60_000);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if offset_at(middle * 60_000) == before { low = middle } else { high = middle }
+    }
+    let every = schedule.split_whitespace().take(2).any(|field| field.starts_with('*'));
+    Ok(across_change(&spec, after_ms, high * 60_000, before, later, every).unwrap_or(guess))
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+/// The first firing after `after_ms` around a clock change at `change`, as cron does it: a fixed
+/// time that happens twice runs the first time only, and one that is skipped runs as the clocks
+/// move. A schedule for every hour or minute follows the clock as it reads.
+fn across_change(spec: &ScheduleSpec, after_ms: u64, change: u64, before: i64, later: i64, every: bool) -> Option<u64> {
+    let mut wall = shift(after_ms, before.min(later)).saturating_sub(60_000);
+    let mut best: Option<u64> = None;
+    for _ in 0..5_000 {
+        wall = spec.next_fire_ms(wall);
+        if best.is_some_and(|best| shift(wall, -before.max(later)) >= best) {
+            break;
         }
-    })
+        let old = Some(shift(wall, -before)).filter(|at| *at < change);
+        let new = Some(shift(wall, -later)).filter(|at| *at >= change);
+        let instances = match (old, new) {
+            (None, None) => [(!every).then_some(change), None],
+            (Some(old), Some(new)) => [Some(old), every.then_some(new)],
+            (old, new) => [old, new],
+        };
+        for at in instances.into_iter().flatten().filter(|at| *at > after_ms) {
+            best = Some(best.map_or(at, |best| best.min(at)));
+        }
+    }
+    best
 }
 
 struct Store {
@@ -332,7 +373,59 @@ pub(crate) struct RunRecord {
 }
 
 fn log_name(started_ms: u64) -> String {
-    format!("{}.log", crate::clock::file_stamp(started_ms))
+    // Milliseconds keep two quick runs apart; names still sort by time.
+    format!("{}-{:03}.log", crate::clock::file_stamp(started_ms), started_ms % 1000)
+}
+
+/// Headless runs this process is waiting on. Each has its own process group, so a Ctrl-C or a
+/// stop request reaches only this process, which has to pass it on.
+#[cfg(unix)]
+mod interrupt {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    use std::sync::{Mutex, Once, atomic::{AtomicBool, Ordering}};
+    use std::{thread, time::{Duration, Instant}};
+
+    static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
+    pub(super) static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) struct Guard(Pid);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|pid| *pid != self.0);
+        }
+    }
+
+    /// Stop `child`'s group if this process is interrupted while the guard lives.
+    pub(super) fn guard(child: &std::process::Child) -> Guard {
+        static WATCH: Once = Once::new();
+        WATCH.call_once(|| {
+            use signal_hook::consts::{SIGINT, SIGTERM};
+            let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else { return };
+            thread::spawn(move || {
+                if let Some(signal) = signals.forever().next() {
+                    REQUESTED.store(true, Ordering::SeqCst);
+                    let groups = RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::TERM);
+                    }
+                    let grace = Instant::now() + Duration::from_secs(10);
+                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()) && Instant::now() < grace {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::KILL);
+                    }
+                    // Long enough for the run's result to be recorded.
+                    thread::sleep(Duration::from_millis(500));
+                    let _ = signal_hook::low_level::emulate_default_handler(signal);
+                }
+            });
+        });
+        let pid = Pid::from_child(child);
+        RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pid);
+        Guard(pid)
+    }
 }
 
 /// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it
@@ -381,6 +474,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let started = Instant::now();
     let mut child = command.spawn().map_err(|e| format!("Could not start typo: {e}"))?;
+    #[cfg(unix)]
+    let _interrupt = interrupt::guard(&child);
     if let Some(mut stdin) = child.stdin.take() {
         let prompt = spec.prompt.clone();
         thread::spawn(move || {
@@ -417,6 +512,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
             None => thread::sleep(Duration::from_millis(100)),
         }
     };
+    #[cfg(unix)]
+    let status = if interrupt::REQUESTED.load(std::sync::atomic::Ordering::SeqCst) { "interrupted".to_owned() } else { status };
     let duration_ms = started.elapsed().as_millis() as u64;
     writeln!(log, "\n# {status} · {:.1}s", duration_ms as f64 / 1000.0)?;
     Ok(RunRecord { status, exit_code, duration_ms, log: log_path })
@@ -490,10 +587,20 @@ fn work(key: &str) -> Result<ExitCode, Error> {
         store.jobs[store.find(key)?].clone()
     };
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
     if record.status.starts_with("skipped") {
         with_store(|store| {
             if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
+                // The claim may have paused it as its last run, which has not happened.
+                if j.max_runs.is_some_and(|max| j.runs == max) {
+                    j.enabled = true;
+                }
                 j.runs = j.runs.saturating_sub(1);
             }
             Ok(())
@@ -509,9 +616,16 @@ fn work(key: &str) -> Result<ExitCode, Error> {
 // ---------------------------------------------------------------------------------------------
 
 /// Local wall-clock time to the minute (`2026-12-02 09:00`), UTC-marked if the offset is unknown.
+/// The offset is the one in force at that time, which for a later run may not be today's.
 fn local_short(ms: u64) -> String {
-    let text = crate::session::local_datetime(ms);
-    format!("{}{}", &text[..16.min(text.len())], text.get(19..).unwrap_or(""))
+    short_in(ms, None)
+}
+
+fn short_in(ms: u64, zone: Option<&str>) -> String {
+    let offset = utc_offset_at(ms, zone);
+    let (year, month, day, hour, minute, _) = crate::clock::civil(shift(ms, offset.unwrap_or(0)));
+    let suffix = if offset.is_some() { "" } else { " UTC" };
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}{suffix}")
 }
 
 pub(crate) fn relative(target_ms: u64, now_ms: u64) -> String {
@@ -544,7 +658,7 @@ fn job_table(jobs: &[Job]) -> String {
 }
 
 pub(crate) fn parse_duration(text: &str) -> Option<u64> {
-    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000)
+    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000).filter(|seconds| *seconds > 0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -622,7 +736,7 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
     let name = new.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
     let job = Job {
         id: new_id(), name, schedule: new.schedule.trim().to_owned(), prompt, cwd, model: new.model, permission_mode: new.permission_mode,
-        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
+        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs.filter(|n| *n > 0), runs: 0, created_ms: now, next_fire_ms: next, last: None,
     };
     with_store(|store| {
         // `show`, `rm` and the rest accept a name, which must then pick out one job.
@@ -655,11 +769,24 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     };
     println!("Running {} ({})…", job.id, job.name);
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
+    if record.status.starts_with("skipped") {
+        println!("{}", record.status);
+        return Ok(ExitCode::FAILURE);
+    }
     record_result(&job.id, &record, started)?;
     with_store(|store| {
         if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
             j.runs += 1;
+            if j.max_runs.is_some_and(|max| j.runs >= max) {
+                j.enabled = false;
+            }
         }
         Ok(())
     })?;
@@ -703,28 +830,61 @@ pub(crate) fn remove(key: &str) -> Result<String, Error> {
     Ok(format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }))
 }
 
-pub(crate) fn update(key: &str, schedule: Option<&str>, prompt: Option<&str>, timeout_secs: Option<u64>, max_runs: Option<u64>) -> Result<String, Error> {
+/// The `scheduled_job` update: every field given replaces the job's. `cwd` is relative to the
+/// session's folder, and a permission mode is capped like a new job's.
+fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Result<String, Error> {
     let now = crate::session::millis();
+    let text = |field: &str| arguments[field].as_str().map(str::trim);
     with_store(|store| {
         let index = store.find(key)?;
-        let job = &mut store.jobs[index];
-        if let Some(schedule) = schedule {
-            job.next_fire_ms = next_fire(schedule, now)?;
-            job.schedule = schedule.trim().to_owned();
+        if let Some(name) = text("name") {
+            if name.is_empty() {
+                return Err("The name is empty.".into());
+            }
+            if store.jobs.iter().enumerate().any(|(other, job)| other != index && job.name == name) {
+                return Err(format!("A job named `{name}` already exists.").into());
+            }
         }
-        if let Some(prompt) = prompt.map(str::trim) {
+        let job = &mut store.jobs[index];
+        if let Some(name) = text("name") {
+            job.name = name.to_owned();
+        }
+        if let Some(schedule) = text("schedule") {
+            job.next_fire_ms = next_fire(schedule, now)?;
+            job.schedule = schedule.to_owned();
+        }
+        if let Some(prompt) = text("prompt") {
             if prompt.is_empty() {
                 return Err("The prompt is empty.".into());
             }
             job.prompt = prompt.to_owned();
         }
-        if let Some(seconds) = timeout_secs.filter(|s| *s > 0) {
-            job.timeout_secs = seconds;
+        if let Some(folder) = text("cwd") {
+            let folder = std::path::absolute(cwd.join(folder))?;
+            if !folder.is_dir() {
+                return Err(format!("{} is not a directory", folder.display()).into());
+            }
+            job.cwd = folder;
         }
-        if let Some(max) = max_runs {
+        if let Some(model) = text("model") {
+            job.model = (!model.is_empty()).then(|| model.to_owned());
+        }
+        if let Some(tools) = text("tools") {
+            job.tools = (!tools.is_empty()).then(|| tools.to_owned());
+        }
+        if let Some(mode) = text("permission_mode") {
+            if crate::permissions::PermissionMode::parse(mode).is_none() {
+                return Err(format!("Invalid permission mode `{mode}` (unrestricted, ask, auto or read-only)").into());
+            }
+            job.permission_mode = capped_mode(Some(mode), session_mode);
+        }
+        if let Some(raw) = text("timeout") {
+            job.timeout_secs = parse_duration(raw).ok_or_else(|| format!("Invalid timeout `{raw}` (try 90s, 30m, 2h)"))?;
+        }
+        if let Some(max) = arguments["max_runs"].as_u64() {
             job.max_runs = (max > 0).then_some(max);
         }
-        Ok(format!("Updated {} ({}).", job.id, job.name))
+        Ok(format!("Updated {} ({}), permission mode {}.", job.id, job.name, job.permission_mode))
     })
 }
 
@@ -902,7 +1062,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
         "show" => show_text(job()?),
         "update" => {
             within_session(job()?, session_mode)?;
-            update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64())
+            update(job()?, arguments, cwd, session_mode)
         }
         "pause" => set_enabled(job()?, false),
         "resume" => {
@@ -1215,6 +1375,60 @@ mod tests {
         assert_eq!(next_fire_in("0 9 * * *", after, Some("America/New_York")).unwrap(), 1_805_029_200_000);
         // A zone without daylight saving is unaffected: 9:00 in Tokyo is 00:00 UTC.
         assert_eq!(next_fire_in("0 9 * * *", after, Some("Asia/Tokyo")).unwrap(), 1_804_982_400_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clock_changes_neither_repeat_nor_advance_a_fixed_time() {
+        let next = |schedule: &str, after| next_fire_in(schedule, after, Some("America/New_York")).unwrap();
+        // 2027-11-07: 01:00-02:00 happens twice. A 1:30 job runs in the first only.
+        assert_eq!(next("30 1 * * *", 1_825_563_600_000), 1_825_565_400_000);
+        assert_eq!(next("30 1 * * *", 1_825_565_400_000), 1_825_655_400_000);
+        // A job that runs every hour or every few minutes keeps running through both.
+        assert_eq!(next("30 * * * *", 1_825_565_400_000), 1_825_569_000_000);
+        assert_eq!(next("*/5 * * * *", 1_825_566_900_000), 1_825_567_200_000);
+        // 2027-03-14: 02:00-03:00 does not happen. A 2:30 job runs as the clocks go forward.
+        assert_eq!(next("30 2 * * *", 1_805_000_400_000), 1_805_007_600_000);
+        assert_eq!(next("30 2 * * *", 1_805_007_600_000), 1_805_092_200_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_run_is_printed_with_the_offset_in_force_then() {
+        // 9:00 in New York, once in winter and once in summer: whatever today's offset is.
+        assert_eq!(short_in(1_805_029_200_000, Some("America/New_York")), "2027-03-14 09:00");
+        assert_eq!(short_in(1_804_946_400_000, Some("America/New_York")), "2027-03-13 09:00");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tool_update_changes_every_field_it_is_given() {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_UPDATE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let cwd = dir().unwrap();
+            let other = cwd.join("other");
+            fs::create_dir_all(&other).unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "a", permission_mode: "auto" }, &cwd, "auto").unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "taken" }, &cwd, "auto").unwrap();
+            assert!(tool(&object! { action: "update", job: "a", name: "taken" }, &cwd, "auto").is_err());
+            tool(&object! { action: "update", job: "a", name: "b", model: "x/y", tools: "read", permission_mode: "read-only", cwd: "other" }, &cwd, "auto").unwrap();
+            let job = &jobs().unwrap()[0];
+            assert_eq!((job.name.as_str(), job.model.as_deref(), job.tools.as_deref(), job.permission_mode.as_str()), ("b", Some("x/y"), Some("read"), "read-only"));
+            assert_eq!(job.cwd, other);
+            // The session's mode still caps what it can ask for.
+            tool(&object! { action: "update", job: "b", permission_mode: "unrestricted" }, &cwd, "auto").unwrap();
+            assert_eq!(jobs().unwrap()[0].permission_mode, "auto");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-update-{}", std::process::id()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "automation::tests::the_tool_update_changes_every_field_it_is_given"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The agent directory comes from the environment, so this runs in a child process that gets

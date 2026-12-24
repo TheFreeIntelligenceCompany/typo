@@ -163,6 +163,7 @@ pub(crate) fn ensure_installed(
     let usable = || {
         existing(&parsed, agent, cwd, scope, &npm).filter(|p| match &parsed {
             Source::Npm { version, .. } => transport::matches(p, version.as_deref()),
+            Source::Git { .. } => !transport::git_install_marker(p).exists(),
             _ => true,
         })
     };

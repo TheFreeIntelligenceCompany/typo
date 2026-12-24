@@ -2,23 +2,30 @@
 
 use crate::Error;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const PREFIX: &str = "refs/freepi/checkpoints/v1";
+/// Starts the commit message line that records what a snapshot does not cover.
+const RECORD: &str = "freepi-paths: ";
 const MAX_PER_SESSION: usize = 30;
 const MAX_FILES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(2);
 const RESTORE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+/// What opening the `/undo` list may spend counting files.
+const COUNT_BUDGET: Duration = Duration::from_secs(1);
 const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -36,6 +43,8 @@ pub(crate) struct RestorePreview {
     pub checkpoint: Checkpoint,
     pub current_tree_sha: String,
     pub summary: String,
+    /// Every path a restore would write or remove.
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,18 +65,43 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         return Err("Checkpoint sequence already exists.".into());
     }
     let existing = list(&root, &session)?;
-    if existing.len() >= MAX_PER_SESSION {
-        return Err("This session has reached its 30 checkpoint limit.".into());
+    let key = (root.clone(), session.clone());
+    let remember = |blocked: Blocked| {
+        if let Ok(mut all) = BLOCKED.lock() {
+            all.insert(key.clone(), blocked);
+        }
+    };
+    let earlier = BLOCKED.lock().ok().and_then(|mut all| all.remove(&key));
+    if let Some(earlier) = &earlier
+        && earlier.strikes >= earlier.allowed
+        && earlier.still_holds(&root)
+    {
+        remember(earlier.clone());
+        return Err(earlier.message.clone().into());
     }
-    let snapshot = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
-    if existing
-        .last()
-        .is_some_and(|last| last.tree_sha == snapshot.tree_sha)
+    let snapshot = match snapshot_tree(&root, CAPTURE_TIMEOUT) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            let message = error.to_string();
+            if message.contains("limit") || message.contains("timed out") {
+                let strikes = earlier.map_or(0, |e| e.strikes) + 1;
+                remember(Blocked::new(&root, message, strikes));
+            }
+            return Err(error);
+        }
+    };
+    if let Some(last) = existing.last()
+        && last.tree_sha == snapshot.tree_sha
+        && read_record(&root, &last.commit_sha)?.as_ref() == Some(&snapshot.record)
     {
         return Ok(None);
     }
-    let commit = make_commit(&root, &snapshot.tree_sha, "FreePi turn checkpoint")?;
+    let commit = make_commit(&root, &snapshot, "Typo turn checkpoint")?;
     update_ref(&root, &reference, &commit)?;
+    let excess = (existing.len() + 1).saturating_sub(MAX_PER_SESSION);
+    for old in &existing[..excess] {
+        delete_ref(&root, &old.reference, &old.commit_sha);
+    }
     Ok(Some(Checkpoint {
         seq,
         commit_sha: commit,
@@ -75,6 +109,97 @@ pub(crate) fn capture(cwd: &Path, session_id: &str, seq: u32) -> Result<Option<C
         reference,
         created_at: now(),
     }))
+}
+
+/// A project too big or slow to save is not tried again on every message.
+static BLOCKED: LazyLock<Mutex<HashMap<(PathBuf, String), Blocked>>> =
+    LazyLock::new(Default::default);
+/// How long the check for a change may hold up a message.
+const RECHECK_TIMEOUT: Duration = Duration::from_millis(300);
+
+#[derive(Clone)]
+struct Blocked {
+    message: String,
+    strikes: u32,
+    allowed: u32,
+    cause: Cause,
+}
+
+#[derive(Clone)]
+enum Cause {
+    /// One file is over the size limit.
+    File(String),
+    /// Too many files, bytes or seconds: worth another try after a commit, or
+    /// once fewer files are changed.
+    Project { head: String, changed: usize },
+}
+
+impl Blocked {
+    fn new(root: &Path, message: String, strikes: u32) -> Self {
+        // A slow first run is often a cold disk cache, so time gets one retry.
+        let slow = message.contains("time limit") || message.contains("timed out");
+        let cause = match message.split_once("size limit: ") {
+            Some((_, path)) => Cause::File(path.to_owned()),
+            None => {
+                let (head, changed) = project_state(root);
+                Cause::Project {
+                    head,
+                    changed: changed.unwrap_or(0),
+                }
+            }
+        };
+        Self {
+            message,
+            strikes,
+            allowed: if slow { 2 } else { 1 },
+            cause,
+        }
+    }
+
+    fn still_holds(&self, root: &Path) -> bool {
+        match &self.cause {
+            Cause::File(path) => fs::symlink_metadata(root.join(path))
+                .is_ok_and(|meta| meta.len() > MAX_FILE_BYTES),
+            Cause::Project { head, changed } => {
+                let (now_head, now_changed) = project_state(root);
+                now_head == *head && now_changed.is_none_or(|count| count >= *changed)
+            }
+        }
+    }
+}
+
+/// HEAD and the number of changed files, or `None` when counting is too slow.
+fn project_state(root: &Path) -> (String, Option<usize>) {
+    let head = resolve_head(root).unwrap_or_default();
+    let changed = run_git(
+        root,
+        &[
+            "status".into(),
+            "--porcelain=v1".into(),
+            "-z".into(),
+            "--untracked-files=all".into(),
+        ],
+        &[],
+        None,
+        RECHECK_TIMEOUT,
+    )
+    .ok()
+    .map(|out| out.split(|b| *b == 0).filter(|r| !r.is_empty()).count());
+    (head, changed)
+}
+
+fn resolve_head(root: &Path) -> Option<String> {
+    run_git(
+        root,
+        &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )
+    .ok()
+    .and_then(|s| String::from_utf8(s).ok())
+    .map(|s| s.trim().to_owned())
+    .filter(|s| valid_oid(s))
 }
 
 pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
@@ -148,44 +273,167 @@ pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Erro
     Ok(entries)
 }
 
+/// The number that stands for the files the last undo replaced.
+pub(crate) const BEFORE_LAST_UNDO: u32 = 0;
+
+/// What the last undo replaced, saved by `restore` under `pre-undo-*`.
+pub(crate) fn recovery(cwd: &Path, session_id: &str) -> Result<Option<Checkpoint>, Error> {
+    let root = repo_root(cwd)?;
+    let output = run_git(
+        &root,
+        &[
+            "for-each-ref".into(),
+            "--sort=-refname".into(),
+            "--count=1".into(),
+            "--format=%(refname) %(objectname) %(tree) %(committerdate:unix)".into(),
+            format!("{PREFIX}/{}/pre-undo-*", safe_session(session_id)).into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let line = String::from_utf8_lossy(&output);
+    Ok(match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [reference, commit, tree, time] if valid_oid(commit) && valid_oid(tree) => Some(Checkpoint {
+            seq: BEFORE_LAST_UNDO,
+            commit_sha: commit.to_owned(),
+            tree_sha: tree.to_owned(),
+            reference: reference.to_owned(),
+            created_at: time.parse().unwrap_or(0),
+        }),
+        _ => None,
+    })
+}
+
+fn find(root: &Path, session_id: &str, seq: u32) -> Result<Checkpoint, Error> {
+    let found = if seq == BEFORE_LAST_UNDO {
+        recovery(root, session_id)?
+    } else {
+        list(root, session_id)?.into_iter().find(|item| item.seq == seq)
+    };
+    Ok(found.ok_or("Checkpoint not found.")?)
+}
+
 pub(crate) fn preview(
     cwd: &Path,
     session_id: &str,
     seq: u32,
 ) -> Result<Option<RestorePreview>, Error> {
     let root = repo_root(cwd)?;
-    let checkpoint = list(&root, session_id)?
-        .into_iter()
-        .find(|item| item.seq == seq)
-        .ok_or("Checkpoint not found.")?;
-    let current = snapshot_tree(&root, CAPTURE_TIMEOUT)?;
-    if current.tree_sha == checkpoint.tree_sha {
+    let checkpoint = find(&root, session_id, seq)?;
+    // The user asked and is waiting: a large turn must not time out here.
+    let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
+    let plan = plan(&root, &checkpoint, &current)?;
+    if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() {
         return Ok(None);
     }
-    let diff = run_git(
-        &root,
-        &[
-            "diff".into(),
-            "--no-ext-diff".into(),
-            "--no-textconv".into(),
-            "--shortstat".into(),
-            checkpoint.tree_sha.clone().into(),
-            current.tree_sha.clone().into(),
-        ],
-        &[],
-        None,
-        Duration::from_secs(2),
-    )?;
-    let summary = String::from_utf8_lossy(&diff).trim().to_owned();
+    let named = |names: Vec<&String>| {
+        const SHOWN: usize = 10;
+        let mut said = names.iter().take(SHOWN).map(|name| name.as_str()).collect::<Vec<_>>().join(", ");
+        if names.len() > SHOWN {
+            said.push_str(&format!(", and {} more", names.len() - SHOWN));
+        }
+        said
+    };
+    let summary = [
+        ("Restore", plan.writes.keys().collect::<Vec<_>>()),
+        ("Remove", plan.removals.iter().collect()),
+        ("Not covered by undo, left as they are", plan.not_covered.iter().collect()),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(what, names)| format!("{what}: {}", named(names)))
+    .collect::<Vec<_>>()
+    .join("\n");
     Ok(Some(RestorePreview {
+        files: plan.writes.keys().chain(plan.removals.iter()).cloned().collect(),
         checkpoint,
         current_tree_sha: current.tree_sha,
-        summary: if summary.is_empty() {
-            "Files differ from this checkpoint.".into()
-        } else {
-            summary
-        },
+        summary,
     }))
+}
+
+/// How many files restoring each checkpoint would write or remove, for the list to say.
+/// One snapshot serves every row. A row the time does not reach says nothing.
+pub(crate) fn change_counts(cwd: &Path, checkpoints: &[Checkpoint]) -> Vec<Option<usize>> {
+    let deadline = Instant::now() + COUNT_BUDGET;
+    let mut counts = vec![None; checkpoints.len()];
+    let Ok((root, current)) = repo_root(cwd).and_then(|root| {
+        let current = snapshot_tree(&root, COUNT_BUDGET)?;
+        Ok((root, current))
+    }) else {
+        return counts;
+    };
+    for (checkpoint, count) in checkpoints.iter().zip(&mut counts) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        *count = plan(&root, checkpoint, &current).ok().map(|plan| plan.writes.len() + plan.removals.len());
+    }
+    counts
+}
+
+struct Plan {
+    /// The pre-undo tree, saved in the recovery commit.
+    expected: BTreeMap<String, TreeFile>,
+    writes: BTreeMap<String, TreeFile>,
+    removals: Vec<String>,
+    not_covered: BTreeSet<String>,
+}
+
+/// Decide every change before making any. A file is left alone when either
+/// snapshot lacks its content, or when the checkpoint cannot show that it did
+/// not exist then.
+fn plan(root: &Path, checkpoint: &Checkpoint, current: &Snapshot) -> Result<Plan, Error> {
+    let record = read_record(root, &checkpoint.commit_sha)?;
+    let expected = read_tree_files_from_tree(root, &current.tree_sha)?;
+    let target = read_tree_files(root, &checkpoint.reference)?;
+    let mut not_covered = current.record.skipped.clone();
+    if let Some(record) = &record {
+        not_covered.extend(record.skipped.iter().cloned());
+    }
+    let skipped = not_covered.clone();
+    let mut writes = BTreeMap::new();
+    for (path, entry) in &target {
+        let previous = expected.get(path);
+        if covers(&skipped, path)
+            || previous.is_some_and(|p| p.oid == entry.oid && p.executable == entry.executable)
+        {
+            continue;
+        }
+        // Ignored now, so the recovery commit would not have the current content.
+        if previous.is_none()
+            && covers(&current.record.kept, path)
+            && fs::symlink_metadata(root.join(path)).is_ok_and(|meta| !meta.is_dir())
+        {
+            not_covered.insert(path.clone());
+            continue;
+        }
+        writes.insert(path.clone(), entry.clone());
+    }
+    let mut removals = Vec::new();
+    for path in expected.keys() {
+        if target.contains_key(path) || covers(&skipped, path) {
+            continue;
+        }
+        // It may have existed at the checkpoint without being saved.
+        if record.as_ref().is_none_or(|r| covers(&r.kept, path)) {
+            not_covered.insert(path.clone());
+        } else {
+            removals.push(path.clone());
+        }
+    }
+    Ok(Plan {
+        expected,
+        writes,
+        removals,
+        not_covered,
+    })
+}
+
+/// Whether `set` names this path or a directory (`dir/`) above it.
+fn covers(set: &BTreeSet<String>, path: &str) -> bool {
+    set.contains(path) || path.match_indices('/').any(|(at, _)| set.contains(&path[..=at]))
 }
 
 pub(crate) fn restore(
@@ -193,40 +441,31 @@ pub(crate) fn restore(
     session_id: &str,
     seq: u32,
     expected_current_tree: &str,
+    only: Option<&str>,
 ) -> Result<RestoreResult, Error> {
     let root = repo_root(cwd)?;
-    let checkpoint = list(&root, session_id)?
-        .into_iter()
-        .find(|item| item.seq == seq)
-        .ok_or("Checkpoint not found.")?;
+    let checkpoint = find(&root, session_id, seq)?;
     let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
     if current.tree_sha != expected_current_tree {
         return Err(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
         );
     }
-    let refs = run_git(
-        &root,
-        &[
-            "for-each-ref".into(),
-            "--format=%(refname)".into(),
-            format!("{PREFIX}/{}", safe_session(session_id)),
-        ],
-        &[],
-        None,
-        Duration::from_secs(2),
-    )?;
-    if String::from_utf8_lossy(&refs)
-        .lines()
-        .filter(|r| r.contains("/pre-undo-"))
-        .count()
-        >= MAX_PER_SESSION
-    {
-        return Err("This session has reached its 30 recovery checkpoint limit.".into());
+    let mut plan = plan(&root, &checkpoint, &current)?;
+    if let Some(only) = only {
+        plan.writes.retain(|path, _| path == only);
+        plan.removals.retain(|path| path == only);
     }
-    let pre_tree = current.tree_sha;
-    let expected_files = read_tree_files_from_tree(&root, &pre_tree)?;
-    let pre_commit = make_commit(&root, &pre_tree, "FreePi recovery checkpoint before undo")?;
+    // Check everything up front so an unsafe path stops the undo untouched.
+    for path in plan.removals.iter().chain(plan.writes.keys()) {
+        if let Some(expected) = plan.expected.get(path) {
+            verify_unchanged_since_preview(&root, path, Some(expected))
+                .map_err(|error| format!("Undo changed nothing. {error}"))?;
+        }
+    }
+    // Saved only once nothing stands in the way: the newest such ref is what
+    // `/undo back` restores, and a refused undo must not take that over.
+    let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo")?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
         safe_session(session_id),
@@ -234,68 +473,28 @@ pub(crate) fn restore(
         TEMP_ID.fetch_add(1, Ordering::Relaxed) as u32
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
-    let target_files = read_tree_files(&root, &checkpoint.reference)
-        .map_err(|error| format!("Restore stopped; recovery is available at {pre_ref}: {error}"))?;
-    for (path, entry) in &target_files {
-        if expected_files.get(path).is_some_and(|previous| {
-            previous.oid == entry.oid && previous.executable == entry.executable
-        }) {
-            continue;
-        }
-        let reservation = crate::file_mutation::reserve(&root.join(path))?;
-        reservation.wait();
-        verify_unchanged_since_preview(&root, path, expected_files.get(path)).map_err(|error| {
-            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-        })?;
-        let bytes = run_git_limited(
-            &root,
-            &["cat-file".into(), "blob".into(), entry.oid.clone().into()],
-            &[],
-            None,
-            Duration::from_secs(15),
-            MAX_FILE_BYTES as usize,
-        )
-        .map_err(|error| {
-            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-        })?;
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err("Checkpoint contains a file larger than the restore limit.".into());
-        }
-        write_project_file(&root, Path::new(path), &bytes, entry.executable).map_err(|error| {
-            format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-        })?;
-    }
-    let current_paths = listed_worktree_paths(&root).map_err(|error| {
-        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-    })?;
-    let mut removed_files = 0;
-    for relative in current_paths {
-        if !target_files.contains_key(&relative) && !protected_path(&relative) {
-            if let Some(expected) = expected_files.get(&relative) {
-                let reservation = crate::file_mutation::reserve(&root.join(&relative))?;
-                reservation.wait();
-                verify_unchanged_since_preview(&root, &relative, Some(expected)).map_err(
-                    |error| {
-                        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-                    },
-                )?;
-                if remove_regular_file(&root, Path::new(&relative)).map_err(|error| {
-                    format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-                })? {
-                    removed_files += 1;
+    prune_recovery_refs(&root, &safe_session(session_id))?;
+    let modes: BTreeMap<String, u32> = plan
+        .expected
+        .keys()
+        .filter_map(|path| Some((path.clone(), file_mode(&root.join(path))?)))
+        .collect();
+    let mut touched = Vec::new();
+    let removed_files = match apply(&root, &plan, &mut touched) {
+        Ok(removed) => removed,
+        Err(error) => {
+            return Err(match roll_back(&root, &plan.expected, &modes, &touched) {
+                Ok(()) => {
+                    delete_ref(&root, &pre_ref, &pre_commit);
+                    format!("Undo changed nothing. {error}")
                 }
+                Err(failed) => format!(
+                    "Undo stopped part way: {error} Putting files back also failed: {failed} Every earlier file is in {pre_ref}"
+                ),
             }
+            .into());
         }
-    }
-    let verified = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT).map_err(|error| {
-        format!("Restore stopped after creating recovery ref {pre_ref}: {error}")
-    })?;
-    if verified.tree_sha != checkpoint.tree_sha {
-        return Err(format!(
-            "Restore did not match the checkpoint; recovery is available at {pre_ref}."
-        )
-        .into());
-    }
+    };
     Ok(RestoreResult {
         restored: checkpoint,
         pre_undo_ref: pre_ref,
@@ -303,8 +502,85 @@ pub(crate) fn restore(
     })
 }
 
+fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<usize, Error> {
+    let mut removed = 0;
+    for path in &plan.removals {
+        let reservation = crate::file_mutation::reserve(&root.join(path))?;
+        reservation.wait();
+        verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
+        if remove_regular_file(root, Path::new(path))? {
+            touched.push(path.clone());
+            removed += 1;
+            remove_empty_parents(root, path);
+        }
+    }
+    for (path, entry) in &plan.writes {
+        let reservation = crate::file_mutation::reserve(&root.join(path))?;
+        reservation.wait();
+        verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
+        restore_blob(root, path, entry, None)?;
+        touched.push(path.clone());
+        verify_unchanged_since_preview(root, path, Some(entry))?;
+    }
+    Ok(removed)
+}
+
+/// Return every file `apply` touched to its recovery commit content.
+fn roll_back(
+    root: &Path,
+    expected: &BTreeMap<String, TreeFile>,
+    modes: &BTreeMap<String, u32>,
+    touched: &[String],
+) -> Result<(), Error> {
+    for path in touched.iter().filter(|path| !expected.contains_key(*path)) {
+        remove_regular_file(root, Path::new(path))?;
+        remove_empty_parents(root, path);
+    }
+    for path in touched {
+        if let Some(entry) = expected.get(path) {
+            restore_blob(root, path, entry, modes.get(path).copied())?;
+        }
+    }
+    Ok(())
+}
+
+/// `remove_dir` refuses a directory that still holds anything.
+fn remove_empty_parents(root: &Path, relative: &str) {
+    for parent in Path::new(relative).ancestors().skip(1) {
+        if parent.as_os_str().is_empty() || fs::remove_dir(root.join(parent)).is_err() {
+            break;
+        }
+    }
+}
+
+fn restore_blob(
+    root: &Path,
+    path: &str,
+    entry: &TreeFile,
+    mode: Option<u32>,
+) -> Result<(), Error> {
+    let bytes = run_git_limited(
+        root,
+        &["cat-file".into(), "blob".into(), entry.oid.clone().into()],
+        &[],
+        None,
+        Duration::from_secs(15),
+        MAX_FILE_BYTES as usize,
+    )?;
+    write_project_file(root, Path::new(path), &bytes, entry.executable, mode)
+}
+
 struct Snapshot {
     tree_sha: String,
+    record: Record,
+}
+/// Paths a snapshot's tree does not hold. A trailing `/` means a whole directory.
+#[derive(Default, PartialEq)]
+struct Record {
+    /// Changed files that were not saved, such as ones that look secret.
+    skipped: BTreeSet<String>,
+    /// Ignored files and tracked links. They existed, so undo never removes them.
+    kept: BTreeSet<String>,
 }
 #[derive(Clone)]
 struct TreeFile {
@@ -395,7 +671,35 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             deadline,
         )?;
         dirty.extend(parse_flagged_paths(&flags)?);
+        // Refuse before reading thousands of files, not after.
+        if dirty.len() > MAX_FILES {
+            return Err("Working tree exceeds checkpoint file count limit.".into());
+        }
+        let mut record = Record::default();
+        let ignored = run_git_before(
+            root,
+            &[
+                "ls-files".into(),
+                "-z".into(),
+                "--others".into(),
+                "--ignored".into(),
+                "--exclude-standard".into(),
+                "--directory".into(),
+            ],
+            &[],
+            None,
+            deadline,
+        )?;
+        for path in ignored.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+            // A non-UTF-8 name can never match a saved path.
+            record.kept.insert(String::from_utf8_lossy(path).into_owned());
+        }
         let mut updates = Vec::new();
+        // Accepted bytes wait in the private directory to be hashed in one go,
+        // so Git stores exactly what was checked.
+        let mut staged: Vec<(&str, String)> = Vec::new();
+        let mut staged_list = Vec::new();
+        let mut staged_bytes = 0u64;
         for (path, entry) in &index_entries {
             if protected_path(path)
                 || !safe_relative(path)
@@ -403,81 +707,117 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
             {
                 append_index_remove(&mut updates, path, &entry.oid);
             }
+            if !matches!(entry.mode.as_str(), "100644" | "100755") {
+                record.kept.insert(path.clone());
+            }
         }
-        for relative in dirty {
-            if !safe_relative(&relative) {
+        for relative in &dirty {
+            if Instant::now() >= deadline {
+                return Err("Checkpoint operation exceeded its time limit.".into());
+            }
+            let relative: &str = relative;
+            if !safe_relative(relative) {
                 return Err("A changed project path cannot be safely checkpointed.".into());
             }
-            let previous = index_entries.get(&relative);
-            if protected_path(&relative) {
+            let previous = index_entries.get(relative);
+            if protected_path(relative) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
-            let path = root.join(&relative);
+            let path = root.join(relative);
             let reservation = crate::file_mutation::reserve(&path)?;
             reservation.wait();
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                     metadata
                 }
-                Ok(_) => {
+                Ok(metadata) => {
+                    // A directory that replaced a tracked file is listed file by
+                    // file. `dir/` is a nested repository, which is not saved.
+                    if !metadata.is_dir() || relative.ends_with('/') {
+                        record.skipped.insert(relative.to_owned());
+                    }
                     if let Some(entry) = previous {
-                        append_index_remove(&mut updates, &relative, &entry.oid);
+                        append_index_remove(&mut updates, relative, &entry.oid);
                     }
                     continue;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
                     if let Some(entry) = previous {
-                        append_index_remove(&mut updates, &relative, &entry.oid);
+                        append_index_remove(&mut updates, relative, &entry.oid);
                     }
                     continue;
                 }
                 Err(error) => return Err(error.into()),
             };
-            if has_symlink_parent(root, Path::new(&relative)) {
+            if has_symlink_parent(root, Path::new(relative)) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
             if metadata.len() > MAX_FILE_BYTES {
                 return Err(format!("File exceeds checkpoint size limit: {relative}").into());
             }
-            let (_, file) = crate::media_file::open(root, &relative, MAX_FILE_BYTES)?;
-            let open_metadata = file.metadata()?;
-            if open_metadata.len() != metadata.len() {
-                return Err(format!("File changed during checkpoint capture: {relative}").into());
-            }
-            let bytes = crate::media_file::read(file, MAX_FILE_BYTES)?;
+            let bytes = read_file(root, relative)?;
             if bytes.len() as u64 != metadata.len() {
                 return Err(format!("File changed during checkpoint capture: {relative}").into());
             }
             let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
+            if holds_secret(relative, text.as_ref()) {
+                record.skipped.insert(relative.to_owned());
                 if let Some(entry) = previous {
-                    append_index_remove(&mut updates, &relative, &entry.oid);
+                    append_index_remove(&mut updates, relative, &entry.oid);
                 }
                 continue;
             }
-            let oid = run_git_before(
-                root,
-                &["hash-object".into(), "-w".into(), "--stdin".into()],
-                &[],
-                Some(bytes),
-                deadline,
-            )?;
-            let oid = String::from_utf8_lossy(&oid).trim().to_owned();
-            if !valid_oid(&oid) {
-                return Err("Git returned an invalid checkpoint object id.".into());
+            staged_bytes = staged_bytes.saturating_add(bytes.len() as u64);
+            if staged_bytes > MAX_TOTAL_BYTES {
+                return Err("Working tree exceeds the 512 MiB checkpoint size limit.".into());
             }
             let mode = if is_executable(&metadata) {
                 "100755"
             } else {
                 "100644"
             };
-            append_index_update(&mut updates, mode, &oid, &relative);
+            let copy = index.dir.join(staged.len().to_string());
+            fs::write(&copy, &bytes)?;
+            staged_list.extend_from_slice(copy.to_string_lossy().as_bytes());
+            staged_list.push(b'\n');
+            staged.push((mode, relative.to_owned()));
+        }
+        if !staged.is_empty() {
+            // One Git process for all files, allowed the whole remaining budget.
+            let oids = run_git_limited(
+                root,
+                &[
+                    "hash-object".into(),
+                    "-w".into(),
+                    "--no-filters".into(),
+                    "--stdin-paths".into(),
+                ],
+                &[],
+                Some(staged_list),
+                deadline.saturating_duration_since(Instant::now()),
+                MAX_GIT_OUTPUT,
+            )?;
+            let oids = String::from_utf8_lossy(&oids);
+            let oids: Vec<_> = oids.lines().collect();
+            if oids.len() != staged.len() || !oids.iter().all(|oid| valid_oid(oid)) {
+                return Err("Git returned an invalid checkpoint object id.".into());
+            }
+            for ((mode, relative), oid) in staged.iter().zip(oids) {
+                append_index_update(&mut updates, mode, oid, relative);
+            }
         }
         if !updates.is_empty() {
             let updates = deduplicate_index_info(&updates)?;
@@ -544,7 +884,7 @@ fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
         if !valid_oid(&tree_sha) {
             return Err("Git returned an invalid checkpoint tree.".into());
         }
-        Ok(Snapshot { tree_sha })
+        Ok(Snapshot { tree_sha, record })
     })();
     result
 }
@@ -665,42 +1005,63 @@ fn deduplicate_index_info(input: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(output)
 }
 
-fn make_commit(root: &Path, tree: &str, message: &str) -> Result<String, Error> {
-    let head = run_git(
+fn read_record(root: &Path, commit: &str) -> Result<Option<Record>, Error> {
+    let output = run_git(
         root,
-        &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+        &["cat-file".into(), "commit".into(), commit.into()],
         &[],
         None,
-        Duration::from_secs(2),
-    )
-    .ok()
-    .and_then(|s| String::from_utf8(s).ok())
-    .map(|s| s.trim().to_owned())
-    .filter(|s| valid_oid(s));
+        Duration::from_secs(5),
+    )?;
+    let text = String::from_utf8_lossy(&output);
+    let Some(line) = text.lines().find_map(|line| line.strip_prefix(RECORD)) else {
+        return Ok(None);
+    };
+    let value = json::parse(line)?;
+    let set = |name: &str| {
+        value[name]
+            .members()
+            .filter_map(|p| p.as_str().map(str::to_owned))
+            .collect()
+    };
+    Ok(Some(Record {
+        skipped: set("skipped"),
+        kept: set("kept"),
+    }))
+}
+
+fn make_commit(root: &Path, snapshot: &Snapshot, title: &str) -> Result<String, Error> {
+    let head = resolve_head(root);
     let mut args = vec![
         "-c".into(),
         "commit.gpgsign=false".into(),
         "commit-tree".into(),
-        tree.into(),
-        "-m".into(),
-        message.into(),
+        snapshot.tree_sha.clone(),
+        "-F".into(),
+        "-".into(),
     ];
     if let Some(head) = head {
         args.extend(["-p".into(), head]);
     }
     let env = vec![
-        ("GIT_AUTHOR_NAME".into(), "Typo FreePi Checkpoints".into()),
+        ("GIT_AUTHOR_NAME".into(), "Typo Checkpoints".into()),
         ("GIT_AUTHOR_EMAIL".into(), "checkpoints@typo.invalid".into()),
         (
             "GIT_COMMITTER_NAME".into(),
-            "Typo FreePi Checkpoints".into(),
+            "Typo Checkpoints".into(),
         ),
         (
             "GIT_COMMITTER_EMAIL".into(),
             "checkpoints@typo.invalid".into(),
         ),
     ];
-    let output = run_git(root, &args, &env, None, Duration::from_secs(5))?;
+    let paths = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>();
+    let record = json::object! {
+        skipped: paths(&snapshot.record.skipped),
+        kept: paths(&snapshot.record.kept),
+    };
+    let message = format!("{title}\n\n{RECORD}{}\n", record.dump()).into_bytes();
+    let output = run_git(root, &args, &env, Some(message), Duration::from_secs(5))?;
     let sha = String::from_utf8_lossy(&output).trim().to_owned();
     if !valid_oid(&sha) {
         return Err("Could not create checkpoint commit.".into());
@@ -725,6 +1086,45 @@ fn update_ref(root: &Path, reference: &str, oid: &str) -> Result<(), Error> {
         None,
         Duration::from_secs(2),
     )?;
+    Ok(())
+}
+
+/// A ref that fails to delete only leaves one extra checkpoint behind.
+fn delete_ref(root: &Path, reference: &str, oid: &str) {
+    let _ = run_git(
+        root,
+        &[
+            "update-ref".into(),
+            "--no-deref".into(),
+            "-d".into(),
+            reference.into(),
+            oid.into(),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    );
+}
+
+/// Recovery ref names start with their time, so name order is age order.
+fn prune_recovery_refs(root: &Path, session: &str) -> Result<(), Error> {
+    let output = run_git(
+        root,
+        &[
+            "for-each-ref".into(),
+            "--sort=refname".into(),
+            "--format=%(refname) %(objectname)".into(),
+            format!("{PREFIX}/{session}/pre-undo-*"),
+        ],
+        &[],
+        None,
+        Duration::from_secs(2),
+    )?;
+    let text = String::from_utf8_lossy(&output);
+    let refs: Vec<_> = text.lines().filter_map(|line| line.split_once(' ')).collect();
+    for (reference, oid) in &refs[..refs.len().saturating_sub(MAX_PER_SESSION)] {
+        delete_ref(root, reference, oid);
+    }
     Ok(())
 }
 
@@ -805,23 +1205,15 @@ fn verify_unchanged_since_preview(
     expected: Option<&TreeFile>,
 ) -> Result<(), Error> {
     let target = root.join(relative);
-    if has_symlink_parent(root, Path::new(relative)) {
+    if expected.is_some() && has_symlink_parent(root, Path::new(relative)) {
         return Err(format!("Restore refused a linked or changed path: {relative}").into());
     }
     match expected {
         Some(expected) => {
-            let (_, file) = crate::media_file::open(root, relative, MAX_FILE_BYTES)?;
-            let before = file.metadata()?;
-            let bytes = crate::media_file::read(file, MAX_FILE_BYTES)?;
-            if before.len() != bytes.len() as u64 || is_executable(&before) != expected.executable {
+            let before = fs::symlink_metadata(&target)?;
+            let bytes = read_file(root, relative)?;
+            if before.len() != bytes.len() as u64 || (cfg!(unix) && is_executable(&before) != expected.executable) {
                 return Err(format!("File changed after undo preview: {relative}").into());
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
-                return Err(format!(
-                    "Restore refused a file that looks like it contains a secret: {relative}"
-                )
-                .into());
             }
             let oid = run_git(
                 root,
@@ -834,37 +1226,13 @@ fn verify_unchanged_since_preview(
                 return Err(format!("File changed after undo preview: {relative}").into());
             }
         }
-        None if fs::symlink_metadata(&target).is_ok() => {
+        // The write itself refuses a linked parent and creates a missing one.
+        None if fs::symlink_metadata(&target).is_ok_and(|meta| !meta.is_dir()) => {
             return Err(format!("A new file appeared after undo preview: {relative}").into());
         }
         None => {}
     }
     Ok(())
-}
-
-fn listed_worktree_paths(root: &Path) -> Result<Vec<String>, Error> {
-    let output = run_git(
-        root,
-        &[
-            "ls-files".into(),
-            "-z".into(),
-            "--cached".into(),
-            "--others".into(),
-            "--exclude-standard".into(),
-        ],
-        &[],
-        None,
-        Duration::from_secs(5),
-    )?;
-    output
-        .split(|b| *b == 0)
-        .filter(|b| !b.is_empty())
-        .map(|b| {
-            std::str::from_utf8(b)
-                .map(str::to_owned)
-                .map_err(|_| "Project contains a non-UTF8 path; checkpoint skipped.".into())
-        })
-        .collect()
 }
 
 fn safe_session(raw: &str) -> String {
@@ -908,6 +1276,34 @@ fn protected_path(path: &str) -> bool {
         || lower.ends_with(".key")
         || lower.ends_with(".p12")
         || lower.ends_with(".pfx")
+}
+/// Read a project file. The shared media reader refuses empty files.
+fn read_file(root: &Path, relative: &str) -> Result<Vec<u8>, Error> {
+    if fs::symlink_metadata(root.join(relative))?.len() == 0 {
+        return Ok(Vec::new());
+    }
+    let (_, file) = crate::media_file::open(root, relative, MAX_FILE_BYTES)?;
+    crate::media_file::read(file, MAX_FILE_BYTES)
+}
+
+/// Whether a changed file looks like it holds a secret. Such content must not be
+/// written into Git's object store.
+fn holds_secret(path: &str, text: &str) -> bool {
+    const CODE: &[&str] = &[
+        "c", "cc", "cjs", "cpp", "cs", "dart", "ex", "exs", "go", "h", "hpp", "java", "js", "jsx",
+        "kt", "lua", "m", "mjs", "mm", "php", "py", "rb", "rs", "scala", "svelte", "swift", "ts",
+        "tsx", "vue",
+    ];
+    let code = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| CODE.contains(&e.to_ascii_lowercase().as_str()));
+    let redacted = if code {
+        crate::freepi::ads::redact_secrets_in_code(text)
+    } else {
+        crate::freepi::ads::redact_secrets(text)
+    };
+    redacted != text
 }
 fn has_symlink_parent(root: &Path, relative: &Path) -> bool {
     let mut current = root.to_path_buf();
@@ -961,10 +1357,8 @@ fn write_project_file(
     root: &Path,
     relative: &Path,
     bytes: &[u8],
-    #[cfg(unix)]
     executable: bool,
-    #[cfg(not(unix))]
-    _executable: bool,
+    previous_mode: Option<u32>,
 ) -> Result<(), Error> {
     let target = ensure_safe_parent(root, relative)?;
     if fs::symlink_metadata(&target)
@@ -972,6 +1366,17 @@ fn write_project_file(
     {
         return Err("Restore refused to replace a linked or non-file path.".into());
     }
+    // Git keeps only the executable bit: keep the rest of the file's own mode.
+    #[cfg(unix)]
+    let mode = match previous_mode.or_else(|| file_mode(&target)) {
+        Some(mode) if executable == (mode & 0o111 != 0) => mode,
+        Some(mode) if executable => mode | ((mode & 0o444) >> 2),
+        Some(mode) => mode & !0o111,
+        None if executable => 0o755,
+        None => 0o644,
+    };
+    #[cfg(not(unix))]
+    let _ = (executable, previous_mode);
     let parent = target.parent().ok_or("Invalid restore destination")?;
     let temp = parent.join(format!(
         ".typo-restore-{}-{}.tmp",
@@ -983,7 +1388,7 @@ fn write_project_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(if executable { 0o755 } else { 0o644 });
+        options.mode(mode);
     }
     let mut file = options.open(&temp)?;
     if let Err(error) = file.write_all(bytes) {
@@ -1019,13 +1424,26 @@ fn write_project_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            &target,
-            fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
-        )?;
+        // The umask narrowed the mode at creation.
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
     }
     Ok(())
 }
+fn file_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .map(|meta| meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 fn remove_regular_file(root: &Path, relative: &Path) -> Result<bool, Error> {
     if !safe_relative(&relative.to_string_lossy()) || has_symlink_parent(root, relative) {
         return Ok(false);
@@ -1033,17 +1451,6 @@ fn remove_regular_file(root: &Path, relative: &Path) -> Result<bool, Error> {
     let target = root.join(relative);
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
-            let rel = relative.to_string_lossy();
-            let Ok((_, file)) = crate::media_file::open(root, &rel, MAX_FILE_BYTES) else {
-                return Ok(false);
-            };
-            let Ok(bytes) = crate::media_file::read(file, MAX_FILE_BYTES) else {
-                return Ok(false);
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            if crate::freepi::ads::redact_secrets(text.as_ref()) != text.as_ref() {
-                return Ok(false);
-            }
             fs::remove_file(target)?;
             Ok(true)
         }
@@ -1075,9 +1482,8 @@ struct TempIndex {
 }
 impl Drop for TempIndex {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_file(self.path.with_extension("lock"));
-        let _ = fs::remove_dir(&self.dir);
+        // Private to this snapshot: the index, its lock and the staged copies.
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 fn temp_index() -> Result<TempIndex, Error> {
@@ -1266,7 +1672,7 @@ fn run_git_limited(
             let _ = err_thread.join();
             return Err("Git checkpoint command timed out.".into());
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(1));
     }
 }
 fn read_bounded(reader: &mut impl Read, max: usize) -> Result<Vec<u8>, String> {
@@ -1362,7 +1768,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "later change\n").unwrap();
         fs::write(root.join("later.txt"), "later addition\n").unwrap();
         let preview = preview(&root, "session-1", 1).unwrap().unwrap();
-        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha).unwrap();
+        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha, None).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("tracked.txt")).unwrap(),
             "first turn\n"
@@ -1401,11 +1807,14 @@ mod tests {
         assert!(!listing.contains(".env"));
         assert!(!listing.contains("private.pem"));
         assert!(!listing.contains("vault/"));
-        assert!(preview(&root, "session-2", 1).unwrap().is_none());
+        // Nothing to write or remove, but the files undo cannot cover are named.
+        let unchanged = preview(&root, "session-2", 1).unwrap().unwrap().summary;
+        assert!(!unchanged.contains("Restore:") && !unchanged.contains("Remove:"), "{unchanged}");
+        assert!(unchanged.contains(".typo/agent/credentials.json"), "{unchanged}");
         fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
         let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();
         fs::write(root.join("tracked.txt"), "changed after confirmation\n").unwrap();
-        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha).is_err());
+        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha, None).is_err());
         assert_eq!(
             fs::read_to_string(root.join("ignored.txt")).unwrap(),
             "ignored secret\n"
@@ -1511,6 +1920,307 @@ mod tests {
         assert!(!listing.contains("linked.txt"));
         fs::remove_file(root.join("linked.txt")).unwrap();
         fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn commit_all(root: &Path) {
+        git_text(root, &["add", "-A"]).unwrap();
+        git_text(
+            root,
+            &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "more"],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn each_checkpoint_counts_the_files_its_restore_would_change() {
+        let root = temp_repo();
+        fs::write(root.join("a.txt"), "one").unwrap();
+        capture(&root, "s", 1).unwrap();
+        fs::write(root.join("a.txt"), "two").unwrap();
+        capture(&root, "s", 2).unwrap();
+        fs::write(root.join("b.txt"), "new").unwrap();
+        let entries = list(&root, "s").unwrap();
+        assert_eq!(change_counts(&root, &entries), [Some(2), Some(1)]);
+        let listed = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(listed.files.len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {
+        let preview = preview(root, session, seq)?.ok_or("nothing to undo")?;
+        let result = restore(root, session, seq, &preview.current_tree_sha, None)?;
+        Ok((preview.summary, result))
+    }
+
+    fn read(root: &Path, name: &str) -> String {
+        fs::read_to_string(root.join(name)).unwrap()
+    }
+
+    #[test]
+    fn undo_restores_code_that_only_mentions_a_token() {
+        let root = temp_repo();
+        fs::write(root.join("lexer.rs"), "fn lex() {}\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before turn\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("lexer.rs"), "let token = self.next_token();\n").unwrap();
+        fs::write(root.join("tracked.txt"), "after turn\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "lexer.rs"), "fn lex() {}\n");
+        assert_eq!(read(&root, "tracked.txt"), "before turn\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const SECRET_LINE: &str = "password = \"hunter2hunter2hunter2\"\n";
+
+    #[test]
+    fn undo_leaves_and_names_files_it_could_not_save() {
+        let root = temp_repo();
+        fs::write(root.join("config.py"), "a = 1\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("config.py"), SECRET_LINE).unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("config.py"), "password = None\n").unwrap();
+        fs::write(root.join("tracked.txt"), "after turn\n").unwrap();
+        let (summary, _) = undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "config.py"), "password = None\n");
+        assert_eq!(read(&root, "tracked.txt"), "base\n");
+        assert!(summary.contains("config.py"), "{summary}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_keeps_a_file_the_turn_only_unignored() {
+        let root = temp_repo();
+        fs::write(root.join("ignored.txt"), "mine\n").unwrap();
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join(".gitignore"), "").unwrap();
+        fs::write(root.join("tracked.txt"), "after\n").unwrap();
+        let (summary, _) = undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "ignored.txt"), "mine\n");
+        assert_eq!(read(&root, ".gitignore"), "ignored.txt\n");
+        assert_eq!(read(&root, "tracked.txt"), "before\n");
+        assert!(summary.contains("ignored.txt"), "{summary}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_removes_nothing_for_a_checkpoint_without_a_file_record() {
+        let root = temp_repo();
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        let cp = capture(&root, "s", 1).unwrap().unwrap();
+        let old = git_text(
+            &root,
+            &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit-tree", &cp.tree_sha, "-m", "old"],
+        )
+        .unwrap();
+        update_ref(&root, &cp.reference, old.trim()).unwrap();
+        fs::write(root.join("tracked.txt"), "after\n").unwrap();
+        fs::write(root.join("unknown.txt"), "maybe mine\n").unwrap();
+        let (summary, _) = undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "tracked.txt"), "before\n");
+        assert_eq!(read(&root, "unknown.txt"), "maybe mine\n");
+        assert!(summary.contains("unknown.txt"), "{summary}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_names_the_files_and_can_itself_be_undone() {
+        let root = temp_repo();
+        fs::write(root.join("notes.txt"), "base\n").unwrap();
+        commit_all(&root);
+        capture(&root, "s", 1).unwrap().unwrap();
+        assert!(recovery(&root, "s").unwrap().is_none());
+        fs::write(root.join("notes.txt"), "written by hand\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        let summary = preview(&root, "s", 1).unwrap().unwrap().summary;
+        assert!(summary.contains("Restore: notes.txt") && summary.contains("Remove: new.txt"), "{summary}");
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "notes.txt"), "base\n");
+        undo_to(&root, "s", BEFORE_LAST_UNDO).unwrap();
+        assert_eq!(read(&root, "notes.txt"), "written by hand\n");
+        assert_eq!(read(&root, "new.txt"), "new\n");
+        // One file alone: the other keeps what it has.
+        let preview = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(preview.files, ["notes.txt", "new.txt"]);
+        restore(&root, "s", 1, &preview.current_tree_sha, Some("new.txt")).unwrap();
+        assert!(!root.join("new.txt").exists());
+        assert_eq!(read(&root, "notes.txt"), "written by hand\n");
+    }
+
+    #[test]
+    fn a_failed_undo_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        fs::create_dir(root.join("z")).unwrap();
+        fs::write(root.join("z/locked.txt"), "base\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("a.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("a.txt"), "after\n").unwrap();
+        fs::write(root.join("new.txt"), "turn\n").unwrap();
+        fs::write(root.join("z/locked.txt"), "after\n").unwrap();
+        fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(undo_to(&root, "s", 1).is_err());
+        fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
+        // Nothing was undone, so there is nothing for `/undo back` to bring back.
+        assert!(recovery(&root, "s").unwrap().is_none());
+        assert_eq!(read(&root, "a.txt"), "after\n");
+        assert_eq!(read(&root, "new.txt"), "turn\n");
+        assert_eq!(read(&root, "z/locked.txt"), "after\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn empty_files_are_checkpointed_and_restored() {
+        let root = temp_repo();
+        fs::write(root.join("__init__.py"), "").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("__init__.py"), "x = 1\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "__init__.py"), "");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_turns_a_directory_back_into_the_file_it_was() {
+        let root = temp_repo();
+        fs::write(root.join("config"), "one\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::remove_file(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("config/sub")).unwrap();
+        fs::write(root.join("config/sub/a.toml"), "two\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "config"), "one\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_turns_a_file_back_into_the_directory_it_was() {
+        let root = temp_repo();
+        fs::create_dir_all(root.join("config/sub")).unwrap();
+        fs::write(root.join("config/sub/a.toml"), "one\n").unwrap();
+        commit_all(&root);
+        fs::write(root.join("tracked.txt"), "before\n").unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::remove_dir_all(root.join("config")).unwrap();
+        fs::write(root.join("config"), "two\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "config/sub/a.toml"), "one\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_keeps_private_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        fs::write(root.join("private.txt"), "before\n").unwrap();
+        fs::set_permissions(root.join("private.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+        capture(&root, "s", 1).unwrap().unwrap();
+        fs::write(root.join("private.txt"), "after\n").unwrap();
+        undo_to(&root, "s", 1).unwrap();
+        assert_eq!(read(&root, "private.txt"), "before\n");
+        let mode = fs::metadata(root.join("private.txt")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_checkpoints_and_recovery_points_make_room_for_new_ones() {
+        let root = temp_repo();
+        for seq in 1..=31 {
+            fs::write(root.join("tracked.txt"), format!("turn {seq}\n")).unwrap();
+            capture(&root, "s", seq).unwrap().unwrap();
+        }
+        let saved = list(&root, "s").unwrap();
+        assert_eq!(saved.len(), 30);
+        assert_eq!(saved.first().unwrap().seq, 2);
+        assert_eq!(saved.last().unwrap().seq, 31);
+        for n in 0..MAX_PER_SESSION {
+            let old = format!("{PREFIX}/s/pre-undo-1-{n:08x}");
+            update_ref(&root, &old, &saved[0].commit_sha).unwrap();
+        }
+        fs::write(root.join("tracked.txt"), "edit\n").unwrap();
+        undo_to(&root, "s", 31).unwrap();
+        let refs = git_text(&root, &["for-each-ref", "--format=%(refname)", PREFIX]).unwrap();
+        assert_eq!(refs.lines().filter(|r| r.contains("/pre-undo-")).count(), 30);
+        assert!(!refs.contains("pre-undo-1-00000000"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn many_changed_files_and_odd_names_are_saved_together() {
+        let root = temp_repo();
+        let names: Vec<String> = (0..40)
+            .map(|n| format!("f{n}.txt"))
+            .chain(["new\nline.txt".into(), "\"quoted\".txt".into(), "cr.txt\r".into()])
+            .collect();
+        for name in &names {
+            fs::write(root.join(name), format!("{name}\r\nbefore\r\n")).unwrap();
+        }
+        capture(&root, "s", 1).unwrap().unwrap();
+        for name in &names {
+            fs::write(root.join(name), "after\n").unwrap();
+        }
+        undo_to(&root, "s", 1).unwrap();
+        for name in &names {
+            assert_eq!(read(&root, name), format!("{name}\r\nbefore\r\n"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_too_large_is_not_retried_until_it_shrinks() {
+        let root = temp_repo();
+        let big = fs::File::create(root.join("big.bin")).unwrap();
+        big.set_len(MAX_FILE_BYTES + 1).unwrap();
+        let first = capture(&root, "s", 1).unwrap_err().to_string();
+        // A content filter would be reported by any real attempt.
+        git_text(&root, &["config", "filter.x.clean", "cat"]).unwrap();
+        assert_eq!(capture(&root, "s", 1).unwrap_err().to_string(), first);
+        big.set_len(1).unwrap();
+        let second = capture(&root, "s", 1).unwrap_err().to_string();
+        assert!(second.contains("content filter"), "{second}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn too_many_files_are_not_retried_until_something_changes() {
+        let root = temp_repo();
+        for n in 0..=MAX_FILES {
+            fs::write(root.join(format!("f{n}")), "").unwrap();
+        }
+        let first = capture(&root, "s", 1).unwrap_err().to_string();
+        git_text(&root, &["config", "filter.x.clean", "cat"]).unwrap();
+        assert_eq!(capture(&root, "s", 1).unwrap_err().to_string(), first);
+        git_text(
+            &root,
+            &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "next"],
+        )
+        .unwrap();
+        let second = capture(&root, "s", 1).unwrap_err().to_string();
+        assert!(second.contains("content filter"), "{second}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_slow_snapshot_is_retried_once_then_only_after_a_change() {
+        let root = temp_repo();
+        fs::write(root.join("a"), "a").unwrap();
+        let message = "Checkpoint operation exceeded its time limit.".to_owned();
+        let first = Blocked::new(&root, message.clone(), 1);
+        assert!(first.strikes < first.allowed);
+        let second = Blocked::new(&root, message, 2);
+        assert!(second.strikes >= second.allowed && second.still_holds(&root));
+        fs::remove_file(root.join("a")).unwrap();
+        assert!(!second.still_holds(&root));
         fs::remove_dir_all(root).unwrap();
     }
 }

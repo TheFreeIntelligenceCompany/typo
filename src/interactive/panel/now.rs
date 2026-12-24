@@ -54,9 +54,9 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         let noun = if counts.working == 1 { "agent" } else { "agents" };
         running(
             "agents".into(),
-            (Tone::Good, "●"),
+            (Tone::Warn, "●"),
             format!("{} {noun}", counts.working),
-            (Tone::Good, "working".into()),
+            (Tone::Warn, "working".into()),
             vec![Action::go("watch", Section::Agents, "")],
         );
     }
@@ -72,9 +72,22 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             ],
         );
     }
-    if !items.iter().any(|i| i.group == "Running") {
-        let title = if src.busy() { "Typo is answering" } else { "Nothing is running" };
+    let ran = !items.iter().any(|i| i.group == "Running");
+    for shell in crate::background_shells::manager().list().into_iter().filter(|s| !s.status.is_running()) {
         items.push(Item {
+            id: format!("shell:{}", shell.id),
+            group: "Ended",
+            mark: (Tone::Dim, "$"),
+            title: first(&shell.command),
+            note: (Tone::Dim, shell.status.label()),
+            actions: vec![Action::open("output")],
+        });
+    }
+    if ran {
+        let title = if src.busy() { "Typo is answering" } else { "Nothing is running" };
+        // Above the ended commands, so "Running" keeps its place.
+        let at = items.iter().position(|i| i.group == "Ended").unwrap_or(items.len());
+        items.insert(at, Item {
             id: "idle".into(),
             group: "Running",
             mark: if src.busy() { (Tone::Good, "●") } else { (Tone::Dim, "○") },
@@ -88,11 +101,14 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     };
     let changes = match &ctx.git.status {
         Some(Ok(s)) if s.files.is_empty() => (Tone::Dim, "no changes".to_owned()),
-        Some(Ok(s)) => (Tone::Plain, super::changes::count(s.files.len() + s.more)),
+        Some(Ok(s)) => (Tone::Plain, match s.files.len() + s.more {
+            1 => "1 file not committed".to_owned(),
+            n => format!("{n} files not committed"),
+        }),
         Some(Err(_)) => (Tone::Dim, "no git here".to_owned()),
         None => (Tone::Dim, "…".to_owned()),
     };
-    here("changes", "Changes", changes, Action::go("open", Section::Changes, ""));
+    here("changes", "Git changes", changes, Action::go("open", Section::Changes, ""));
     here(
         "permissions",
         "Permissions",
@@ -150,16 +166,21 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         },
         ("permissions", _) => vec![plain("What Typo may do without asking you first.")],
         ("cost", _) => {
-            let mut lines: Vec<Line> = src
-                .cost
-                .models
-                .iter()
-                .map(|(name, tokens, cost)| plain(format!("{}  {name}  {} tokens", dollars(*cost), crate::usage::format_tokens(*tokens))))
-                .collect();
+            let mut models = src.cost.models.clone();
             let agents = agents_cost(ctx);
             if agents > 0.0 {
-                lines.push(plain(format!("{}  agents still to be added", dollars(agents))));
+                match models.iter_mut().find(|m| m.0 == super::source::AGENTS) {
+                    Some(line) => line.2 += agents,
+                    None => models.push((super::source::AGENTS.to_owned(), 0, agents)),
+                }
             }
+            let mut lines: Vec<Line> = models
+                .iter()
+                .map(|(name, tokens, cost)| {
+                    let tokens = if *tokens > 0 { format!("  {} tokens", crate::usage::format_tokens(*tokens)) } else { String::new() };
+                    plain(format!("{}  {name}{tokens}", dollars(*cost)))
+                })
+                .collect();
             if lines.is_empty() {
                 lines.push(dim("Nothing spent yet."));
             }
@@ -179,5 +200,5 @@ pub(super) fn first(text: &str) -> String {
 }
 
 fn dollars(cost: f64) -> String {
-    if cost > 0.0 && cost < 0.01 { format!("${cost:.4}") } else { format!("${cost:.2}") }
+    crate::usage::money(cost)
 }

@@ -220,7 +220,7 @@ fn toggle(client: &Client, catalog: &[Value], model: &Value) -> Result<(), Error
 pub(super) fn run() -> Result<(), Error> {
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
-    let Some(client) = Client::configured(&auth[llama::ID])? else {
+    let Some(client) = Client::with_stored_key(&auth[llama::ID])? else {
         println!("Configure llama.cpp with /login llama.cpp");
         return Ok(());
     };

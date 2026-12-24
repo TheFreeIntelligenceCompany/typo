@@ -11,6 +11,11 @@ function readBytes(size) {
 }
 function frame() { return readBytes(readBytes(4).readUInt32BE()); }
 function send(message) { fs.writeFileSync(1, JSON.stringify(message) + "\n"); }
+// A script that never calls out would never notice that Typo was killed, and spin forever.
+new (require("node:worker_threads").Worker)(`setInterval(() => {
+    try { if (process.ppid === ${process.ppid}) return process.kill(process.ppid, 0); } catch {}
+    process.kill(process.pid, "SIGKILL");
+}, 500);`, { eval: true, stdout: true, stderr: true }).unref();
 async function main() {
     const library = { exports: {} };
     Function("module", "exports", frame().toString())(library, library.exports);

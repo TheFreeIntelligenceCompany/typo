@@ -2341,7 +2341,9 @@ mod unix_uds {
                 mailbox: mailbox.clone(),
                 observer: observer.clone(),
                 shutdown: shutdown.clone(),
-                seq: AtomicU64::new(1),
+                // Peers remember the last seq per session id, which outlives this
+                // process, so start above anything an earlier run can have sent.
+                seq: AtomicU64::new(now_ms()),
                 accept_thread: Mutex::new(None),
             });
 

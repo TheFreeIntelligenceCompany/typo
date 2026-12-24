@@ -1,12 +1,12 @@
---accent: #7459b4;
+--accent: #7256b3;
 --border: #3d8eb3;
 --borderAccent: #8a72cb;
 --borderMuted: #9aa2a7;
---success: #337e58;
+--success: #2e7250;
 --error: #c8253d;
 --warning: #8f6802;
---muted: #677176;
---dim: #879095;
+--muted: #5e686c;
+--dim: #6c757a;
 --text: #3b3f41;
 --thinkingText: #7c868c;
 --selectedBg: #dfe7ec;
@@ -53,7 +53,7 @@
 --thinkingHigh: #b5a5e8;
 --thinkingXhigh: #e585cd;
 --thinkingMax: #fe7479;
---bashMode: #40976c;
+--bashMode: #2f7d57;
 --exportPageBg: #efeeee;
 --exportCardBg: #f7f6f6;
 --exportInfoBg: #ede3dd;

@@ -62,13 +62,13 @@ with tempfile.TemporaryDirectory() as folder:
                 assert json.loads(settings.read_text()) == {"lastChangelogVersion":version,"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
                 for query, before, after in [
                     ("HTTP idle timeout", "5 min", "disabled"),
-                    ("Auto-compact", "true", "false"),
-                    ("Auto-resize images", "true", "false"),
-                    ("Block images", "false", "true"),
-                    ("Hide thinking", "false", "true"),
+                    ("Auto-compact", "on", "off"),
+                    ("Auto-resize images", "on", "off"),
+                    ("Block images", "off", "on"),
+                    ("Hide thinking", "off", "on"),
                     ("Steering mode", "one-at-a-time", "all"),
                     ("Follow-up mode", "one-at-a-time", "all"),
-                    ("Terminal progress", "false", "true"),
+                    ("Terminal progress", "off", "on"),
                     ("Editor padding", "1", "2"),
                 ]:
                     send("/settings")
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as folder:
                 send("/settings")
                 expect(b"Search:")
                 os.write(master,b"Hide thinking\r")
-                expect("→ Hide thinking    false".encode())
+                expect("→ Hide thinking    off".encode())
                 os.write(master,b"\x1b")
                 expect(b"\x1b[7m \x1b[0m")
                 send("show reasoning")

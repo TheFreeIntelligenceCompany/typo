@@ -12,17 +12,121 @@ use crate::terminal::Terminal;
 use crate::width::visible_width;
 use std::io::Write;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const MAX_WIDTH: usize = 92;
 const MAX_HEIGHT: usize = 24;
 
-/// Screen rows (1-based) of the box on screen, so the next one can clear what it leaves uncovered.
-static ON_SCREEN: Mutex<Option<std::ops::Range<usize>>> = Mutex::new(None);
+thread_local!(static ESC: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) });
+
+/// While the returned guard lives, a footer ending in `Esc cancel` says `Esc <word>` instead:
+/// `back` on a screen reached from another one, `close` when changes are already saved.
+/// Covers `select_provider`, menus and fields; `confirm` always says `cancel`.
+#[must_use = "the word lasts as long as the guard"]
+pub(crate) fn esc_says(word: &'static str) -> EscWord {
+    EscWord(ESC.replace(Some(word)))
+}
+
+pub(crate) struct EscWord(Option<&'static str>);
+
+/// [`esc_says`] for a screen opened straight from the message box: a caller that opened it
+/// from another screen has already said `back`, and keeps its word.
+#[must_use = "the word lasts as long as the guard"]
+pub(crate) fn esc_says_unless_set(word: &'static str) -> EscWord {
+    let previous = ESC.get();
+    ESC.set(previous.or(Some(word)));
+    EscWord(previous)
+}
+
+impl Drop for EscWord {
+    fn drop(&mut self) {
+        ESC.set(self.0);
+    }
+}
+
+fn footer(hint: &str) -> std::borrow::Cow<'_, str> {
+    match (ESC.get(), hint.strip_suffix(" cancel")) {
+        (Some(word), Some(head)) => format!("{head} {word}").into(),
+        _ => hint.into(),
+    }
+}
+
+/// Interface rule 1: `↑↓ move   Enter <verb>   <other keys>   Esc <word>`.
+fn footer_follows_the_rule(hint: &str) -> bool {
+    let items: Vec<&str> = if hint.is_empty() { Vec::new() } else { hint.split("   ").collect() };
+    let plain = |item: &&str| {
+        !item.starts_with(' ') && !item.ends_with(' ') && !item.contains("  ") && !item.contains('·')
+            && !item.split(' ').any(|word| word == "to")
+    };
+    let esc_last = items.iter().enumerate().all(|(i, item)| match item.strip_prefix("Esc ") {
+        Some(word) => i + 1 == items.len() && (!word.contains(' ') || word == "discard changes"),
+        None => true,
+    });
+    items.iter().all(plain) && esc_last
+}
+
+/// Screen rows (1-based) of the box on screen, and the terminal size it was drawn for,
+/// so the next one can clear what it leaves uncovered.
+static ON_SCREEN: Mutex<Option<(std::ops::Range<usize>, (usize, usize))>> = Mutex::new(None);
 /// The rows around the box on screen are already blank.
 static CLEARED: AtomicBool = AtomicBool::new(false);
 /// A dialog closed over the full-screen editor and the screen still shows it.
 static STALE: AtomicBool = AtomicBool::new(false);
+/// What a box over the conversation keeps in view below itself, wrapped for one terminal
+/// size.
+#[derive(Default)]
+pub(crate) struct Under {
+    /// The latest messages, oldest first.
+    pub chat: Vec<String>,
+    /// The message box.
+    pub message_box: Vec<String>,
+    pub footer: Vec<String>,
+}
+
+/// Painted below a box over the conversation after a resize: the resize moves the old rows
+/// about, so they are all blanked.
+static BACKDROP: Mutex<Option<((usize, usize), Under)>> = Mutex::new(None);
+type Source = Box<dyn Fn((usize, usize)) -> Under + Send>;
+/// Draws the backdrop for any size while the editor is not reading keys (a command is
+/// running), so nothing else can give the open dialog one.
+static SOURCE: Mutex<Option<Source>> = Mutex::new(None);
+static BACKDROP_VERSION: AtomicUsize = AtomicUsize::new(0);
+
+/// `under` is wrapped for a terminal of `size`.
+pub(crate) fn set_backdrop(size: (usize, usize), under: Under) {
+    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = Some((size, under));
+    BACKDROP_VERSION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The dialog closed: the editor paints the conversation itself again.
+pub(crate) fn drop_backdrop() {
+    *BACKDROP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// How to draw the backdrop until the editor reads keys again (`None`).
+pub(crate) fn set_backdrop_source(source: Option<Source>) {
+    *SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = source;
+}
+
+/// Changes with every new backdrop, so an open dialog knows to draw again.
+pub(crate) fn backdrop_version() -> usize {
+    BACKDROP_VERSION.load(Ordering::Acquire)
+}
+
+/// Screen row (1-based) and text of each backdrop line: the footer at the bottom, the
+/// message box above it when all of it fits, then the newest messages that still fit,
+/// with a blank row below the dialog.
+fn backdrop_rows<'a>(under: &'a Under, area: &std::ops::Range<usize>, height: usize) -> Vec<(usize, &'a String)> {
+    let mut room = (height + 1).saturating_sub(area.end + 1);
+    let footer = &under.footer[under.footer.len().saturating_sub(room)..];
+    room -= footer.len();
+    // Half a box reads as a broken screen.
+    let message_box: &[String] = if under.message_box.len() <= room { &under.message_box } else { &[] };
+    room -= message_box.len();
+    let chat = &under.chat[under.chat.len().saturating_sub(room)..];
+    let first = height + 1 - chat.len() - message_box.len() - footer.len();
+    (first..).zip(chat.iter().chain(message_box).chain(footer)).collect()
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -65,6 +169,11 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) fn of(term: &Terminal) -> Self {
         Self::new(term.width, term.height)
+    }
+
+    /// Zero-based screen row of the first body row, to tell what was clicked.
+    pub(crate) fn body_top(&self) -> usize {
+        self.top
     }
 
     /// Columns for text in a dialog on a terminal this wide.
@@ -116,7 +225,11 @@ impl Modal {
         let mut lines = vec![format!(
             "{}{}{}{}",
             edge("╭"),
-            canvas::bold_accent(&format!(" {title} ")),
+            // The title takes the border's colour.
+            match self.tone {
+                Tone::Normal => canvas::bold_accent(&format!(" {title} ")),
+                Tone::Caution => format!("\x1b[1m{}\x1b[22m", canvas::warning(&format!(" {title} "))),
+            },
             canvas::muted(&counter),
             edge(&format!("{}╮", "─".repeat(layout.outer.saturating_sub(used))))
         )];
@@ -128,7 +241,7 @@ impl Modal {
         if layout.divider {
             lines.push(edge(&format!("├{rule}┤")));
         }
-        lines.push(row(&canvas::muted(&self.hint)));
+        lines.push(row(&canvas::muted(&footer(&self.hint))));
         lines.push(edge(&format!("╰{rule}╯")));
         lines
     }
@@ -136,30 +249,68 @@ impl Modal {
     /// Draw the box in one synchronized frame.
     pub(crate) fn draw(&self, term: &mut Terminal) -> std::io::Result<()> {
         let layout = Layout::of(term);
+        // Very narrow boxes squeeze the gaps to keep both keys (`Terminal::selection_hint`).
+        debug_assert!(layout.width < 30 || footer_follows_the_rule(&self.hint), "footer breaks rule 1: {:?}", self.hint);
         let lines = self.lines(layout);
         let area = layout.top..layout.top + lines.len();
         let blank = format!("{}\x1b[2K", canvas::reset_seq());
         let mut frame = String::from("\x1b[?2026h\x1b[?25l");
-        let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace(area.clone());
+        let size = (term.width, term.height);
+        let old = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).replace((area.clone(), size));
+        let resized = old.as_ref().is_some_and(|(_, was)| *was != size)
+            || BACKDROP.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         // Cutting through what is underneath leaves half-boxes above and below this one.
-        let old = if self.over_chat {
-            // Only what is below stays: the latest messages, with a blank row between.
-            1..old.map_or(area.end, |old| old.end).max(area.end) + 1
-        } else {
-            old.filter(|_| CLEARED.load(Ordering::Acquire)).unwrap_or(1..term.height + 1)
-        };
+        let old = rows_to_blank(old, CLEARED.load(Ordering::Acquire), self.over_chat, &area, size);
         CLEARED.store(!self.over_chat, Ordering::Release);
         for y in old.filter(|y| !area.contains(y) && *y <= term.height) {
             frame.push_str(&format!("\x1b[{y};1H{blank}"));
         }
-        for (y, line) in area.zip(&lines) {
+        for (y, line) in area.clone().zip(&lines) {
             // The whole row is blanked, so nothing underneath shows beside the box.
             frame.push_str(&format!("\x1b[{y};1H{blank}\x1b[{y};{}H{line}", layout.left));
+        }
+        if self.over_chat {
+            let mut backdrop = BACKDROP.lock().unwrap_or_else(|e| e.into_inner());
+            if backdrop.as_ref().is_none_or(|(wrapped_for, _)| *wrapped_for != size)
+                // Only after a resize: until then the screen itself is still below the box.
+                && resized
+                && let Some(source) = SOURCE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            {
+                *backdrop = Some((size, source(size)));
+            }
+            if let Some((wrapped_for, under)) = backdrop.as_ref()
+                && *wrapped_for == size
+            {
+                for (y, line) in backdrop_rows(under, &area, term.height) {
+                    frame.push_str(&format!("\x1b[{y};1H{blank}{line}{}", canvas::reset_seq()));
+                }
+            }
         }
         frame.push_str(&canvas::reset_seq());
         frame.push_str("\x1b[?2026l");
         term.output.write_all(frame.as_bytes())?;
         term.output.flush()
+    }
+}
+
+/// The rows a frame blanks outside its own box.
+fn rows_to_blank(
+    old: Option<(std::ops::Range<usize>, (usize, usize))>,
+    cleared: bool,
+    over_chat: bool,
+    area: &std::ops::Range<usize>,
+    size: (usize, usize),
+) -> std::ops::Range<usize> {
+    let all = 1..size.1 + 1;
+    // After a resize the terminal has moved rows about: nothing known about them holds.
+    if old.as_ref().is_some_and(|(_, was)| *was != size) {
+        return all;
+    }
+    if over_chat {
+        // Only what is below stays: the latest messages, with a blank row between.
+        1..old.map_or(area.end, |(old, _)| old.end).max(area.end) + 1
+    } else {
+        old.filter(|_| cleared).map_or(all, |(old, _)| old)
     }
 }
 
@@ -180,7 +331,7 @@ pub(crate) fn take_stale() -> bool {
 
 /// Where the hint of the box on screen starts, as zero-based row and column.
 pub(crate) fn hint_row(layout: Layout) -> Option<(usize, usize)> {
-    let area = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let (area, _) = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     // The hint is the row above the bottom edge, after the border and one space.
     Some((area.end.checked_sub(3)?, layout.left + 1))
 }
@@ -206,18 +357,21 @@ pub(crate) fn search(query: &str, width: usize) -> String {
 }
 
 pub(crate) fn search_with(query: &str, hint: &str, width: usize) -> String {
-    let room = width.saturating_sub("Search:  ".len()).max(1);
+    let room = width.saturating_sub("> Search:  ".len()).max(1);
     let shown = tail_ellipsis(&crate::session_list::clean(query), room);
     let ghost = if query.is_empty() { canvas::dim(hint) } else { String::new() };
-    format!("{}{shown}\x1b[7m \x1b[27m{ghost}", canvas::muted("Search: "))
+    // Every text field starts with `›` (rule 14).
+    format!("{} {}{shown}\x1b[7m \x1b[27m{ghost}", canvas::accent("›"), canvas::muted("Search: "))
 }
 
-/// Plain text wrapped to the box and styled row by row.
+/// Plain text wrapped to the box and styled row by row. Control characters in it
+/// (a session name, a transcript line) never reach the terminal.
 pub(crate) fn text(body: &str, width: usize, style: fn(&str) -> String) -> Vec<String> {
     body.lines()
+        .map(crate::session_list::clean)
         .flat_map(|line| match line.trim() {
             "" => vec![String::new()],
-            _ => crate::session_picker::wrap_with_hang(line, "", "", width),
+            _ => crate::session_picker::wrap_with_hang(&line, "", "", width),
         })
         .map(|line| style(&line))
         .collect()
@@ -248,6 +402,76 @@ mod tests {
                 assert!(layout.left + layout.outer - 1 <= w, "{w}x{h}");
             }
         }
+    }
+
+    #[test]
+    fn esc_says_what_it_does_while_the_guard_lives() {
+        let hint = "Enter select   Esc cancel";
+        {
+            let _back = esc_says("back");
+            {
+                let _close = esc_says("close");
+                assert_eq!(footer(hint), "Enter select   Esc close");
+            }
+            assert_eq!(footer(hint), "Enter select   Esc back");
+            assert_eq!(footer("Enter choose   Esc deny"), "Enter choose   Esc deny");
+        }
+        assert_eq!(footer(hint), hint);
+    }
+
+    #[test]
+    fn footers_are_checked_against_the_rule() {
+        for ok in ["", "Esc cancel", "Enter choose   Esc deny", "↑↓ move   ←→ provider   Enter select   Ctrl+S set default   Esc close"] {
+            assert!(footer_follows_the_rule(ok), "{ok}");
+        }
+        for bad in [
+            "↑↓ select · Enter inspect · Esc close",
+            "Enter save  Esc cancel",
+            "Enter save    Esc cancel",
+            "← to go back   Esc close",
+            "Enter stop   Esc go back",
+            "Enter stop   Esc keep working",
+            "Esc cancel   Enter save",
+        ] {
+            assert!(!footer_follows_the_rule(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn body_text_cannot_drive_the_terminal() {
+        // A tree label target or a session name can hold anything a model or a file said.
+        let body = "→ assistant: hi \x1b]52;c;eA==\x07\u{9b}2J\rthere\nsecond \x1b[2J line";
+        for row in text(body, 80, str::to_owned) {
+            assert!(!row.chars().any(char::is_control), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_resize_blanks_the_whole_screen() {
+        let old = Some((5..20, (100, 30)));
+        assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (100, 30)), 5..20);
+        assert_eq!(rows_to_blank(old.clone(), true, false, &(4..15), (80, 24)), 1..25);
+        assert_eq!(rows_to_blank(old, true, true, &(4..15), (80, 24)), 1..25);
+    }
+
+    #[test]
+    fn the_footer_box_and_newest_messages_fill_the_space_below_the_dialog() {
+        let under = |chat: usize| Under {
+            chat: (1..=chat).map(|n| n.to_string()).collect(),
+            message_box: vec!["top".into(), "draft".into(), "bottom".into()],
+            footer: vec!["cwd".into(), "model".into()],
+        };
+        let shown = |under: &Under, area: std::ops::Range<usize>, height| {
+            backdrop_rows(under, &area, height).into_iter().map(|(y, line)| (y, line.clone())).collect::<Vec<_>>()
+        };
+        let row = |y: usize, text: &str| (y, text.to_owned());
+        assert_eq!(
+            shown(&under(9), 2..7, 14),
+            [row(8, "8"), row(9, "9"), row(10, "top"), row(11, "draft"), row(12, "bottom"), row(13, "cwd"), row(14, "model")]
+        );
+        // Too short for the whole box: no half of one.
+        assert_eq!(shown(&under(1), 2..7, 11), [row(9, "1"), row(10, "cwd"), row(11, "model")]);
+        assert_eq!(shown(&under(9), 1..11, 10), []);
     }
 
     #[test]

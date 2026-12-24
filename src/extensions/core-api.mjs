@@ -265,7 +265,10 @@ function normalizeConfigPath(input) {
     return input.startsWith("file://") ? fileURLToPath(input) : input;
 }
 
+// The host has already resolved TYPO_AGENT_DIR and PI_CODING_AGENT_DIR.
 function getAgentDir() {
+    const hostDir = globalThis[Symbol.for("typo.agent-dir")];
+    if (hostDir) return normalizeConfigPath(hostDir);
     const envDir = process.env.PI_CODING_AGENT_DIR;
     return envDir ? normalizeConfigPath(envDir) : path.join(homedir(), ".pi", "agent");
 }
@@ -853,11 +856,10 @@ class OutputAccumulator {
         if (!this.tempFileStream) return;
         const stream = this.tempFileStream;
         this.tempFileStream = undefined;
-        await new Promise((resolve, reject) => {
-            const onError = (error) => { stream.off("finish", onFinish); reject(error); };
-            const onFinish = () => { stream.off("error", onError); resolve(); };
-            stream.once("error", onError);
-            stream.once("finish", onFinish);
+        if (stream.errored) { this.tempFileFailed = true; return; }
+        await new Promise((resolve) => {
+            stream.once("error", resolve);
+            stream.once("finish", resolve);
             stream.end();
         });
     }
@@ -865,6 +867,7 @@ class OutputAccumulator {
     // finish() and closeTempFile(). Output longer than maxBytes keeps its first and last maxBytes/2
     // bytes around an omission marker.
     async readFullOutput(maxBytes) {
+        if (this.tempFileFailed) return {content: this.getSnapshotText(), truncated: true};
         if (!this.tempFilePath) return {content: new TextDecoder().decode(Buffer.concat(this.rawChunks)), truncated: false};
         const file = await fsOpen(this.tempFilePath, "r");
         try {
@@ -938,6 +941,8 @@ class OutputAccumulator {
         if (this.tempFilePath) return;
         this.tempFilePath = path.join(tmpdir(), `${this.tempFilePrefix}-${randomBytes(8).toString("hex")}.log`);
         this.tempFileStream = createWriteStream(this.tempFilePath);
+        // Without a listener a full or missing temp directory ends the host.
+        this.tempFileStream.on("error", () => { this.tempFileFailed = true; });
         for (const chunk of this.rawChunks) this.tempFileStream.write(chunk);
         this.rawChunks = [];
     }
@@ -1015,7 +1020,7 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 emitOutputUpdate();
                 const snapshot = output.snapshot({persistIfTruncated: true});
                 await output.closeTempFile();
-                return snapshot;
+                return output.tempFileFailed ? {...snapshot, fullOutputPath: undefined} : snapshot;
             };
             const formatOutput = (snapshot, empty = "(no output)") => {
                 const truncation = snapshot.truncation;
@@ -1023,11 +1028,12 @@ function createShellToolDefinition(cwd, config, options = {}) {
                 let details;
                 if (truncation.truncated) {
                     details = {truncation, fullOutputPath: snapshot.fullOutputPath};
+                    const full = snapshot.fullOutputPath ? `. Full output: ${snapshot.fullOutputPath}` : "";
                     const startLine = truncation.totalLines - truncation.outputLines + 1;
                     const endLine = truncation.totalLines;
-                    if (truncation.lastLinePartial) text += `\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${formatSize(output.getLastLineBytes())}). Full output: ${snapshot.fullOutputPath}]`;
-                    else if (truncation.truncatedBy === "lines") text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}. Full output: ${snapshot.fullOutputPath}]`;
-                    else text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Full output: ${snapshot.fullOutputPath}]`;
+                    if (truncation.lastLinePartial) text += `\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${formatSize(output.getLastLineBytes())})${full}]`;
+                    else if (truncation.truncatedBy === "lines") text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}${full}]`;
+                    else text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit)${full}]`;
                 }
                 return {text, details};
             };
@@ -1182,10 +1188,79 @@ function normalizeForFuzzyMatch(text) {
         .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
         .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
 }
+// Where `oldText` occurs in normalized `base`. Normalizing drops trailing whitespace,
+// so when `oldText` ends in some, only a match that ends its line counts: `foo ` must
+// not match inside `foobar`.
+function fuzzyMatches(base, oldText) {
+    const needle = normalizeForFuzzyMatch(oldText);
+    const lastLine = oldText.slice(oldText.lastIndexOf("\n") + 1).normalize("NFKC");
+    const wholeLine = needle !== "" && !needle.endsWith("\n") && /\s$/.test(lastLine);
+    const found = [];
+    for (let from = 0; needle !== "" && from <= base.length;) {
+        const at = base.indexOf(needle, from);
+        if (at === -1) break;
+        const end = at + needle.length;
+        if (!wholeLine || end === base.length || base[end] === "\n") {
+            found.push(at);
+            from = end;
+        } else from = at + 1;
+    }
+    return found;
+}
+// Counted as the built-in tool counts: every exact copy makes the text ambiguous.
 function countOccurrences(content, search) {
-    let count = 0;
-    for (let index = content.indexOf(search); index !== -1; index = content.indexOf(search, index + search.length)) count++;
-    return count;
+    const base = normalizeForFuzzyMatch(content);
+    const needle = normalizeForFuzzyMatch(search);
+    if (needle === "") return Math.max(0, base.length - 1);
+    if (content.includes(search)) return base.split(needle).length - 1;
+    return fuzzyMatches(base, search).length;
+}
+// Exact match first; otherwise both sides are matched in normalized space.
+function findEditText(content, oldText) {
+    const index = content.indexOf(oldText);
+    if (index !== -1) return {index, length: oldText.length, fuzzy: false};
+    const needle = normalizeForFuzzyMatch(oldText);
+    return {index: fuzzyMatches(normalizeForFuzzyMatch(content), oldText)[0] ?? -1, length: needle.length, fuzzy: true};
+}
+function replaceSpans(content, replacements, offset = 0) {
+    let result = content;
+    for (let i = replacements.length - 1; i >= 0; i--) {
+        const {index, length, newText} = replacements[i];
+        result = result.slice(0, index - offset) + newText + result.slice(index - offset + length);
+    }
+    return result;
+}
+// `base` is the normalized view of `original`. Only the lines a replacement
+// touches come from `base`; every other line keeps its original bytes.
+function replacePreservingLines(original, base, replacements) {
+    const lines = (text) => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
+    const originalLines = lines(original);
+    let offset = 0;
+    const spans = lines(base).map((line) => ({start: offset, end: offset += line.length}));
+    // A last line of only whitespace with no newline normalizes to nothing.
+    if (originalLines.length === spans.length + 1) spans.push({start: offset, end: offset});
+    if (originalLines.length !== spans.length) throw new Error("Cannot preserve unchanged lines because the base content has a different line count.");
+    const groups = [];
+    for (const replacement of replacements) {
+        const startLine = spans.findIndex((span) => replacement.index >= span.start && replacement.index < span.end);
+        let endLine = startLine;
+        while (endLine >= 0 && endLine < spans.length && spans[endLine].end < replacement.index + replacement.length) endLine++;
+        if (startLine < 0 || endLine >= spans.length) throw new Error("Replacement range is outside the base content.");
+        const current = groups[groups.length - 1];
+        if (current && startLine < current.endLine) {
+            current.endLine = Math.max(current.endLine, endLine + 1);
+            current.replacements.push(replacement);
+        } else groups.push({startLine, endLine: endLine + 1, replacements: [replacement]});
+    }
+    let next = 0;
+    let result = "";
+    for (const group of groups) {
+        const start = spans[group.startLine].start;
+        result += originalLines.slice(next, group.startLine).join("")
+            + replaceSpans(base.slice(start, spans[group.endLine - 1].end), group.replacements, start);
+        next = group.endLine;
+    }
+    return result + originalLines.slice(next).join("");
 }
 function applyEdits(content, edits, filePath) {
     const normalized = edits.map((edit) => ({oldText: normalizeToLF(edit.oldText), newText: normalizeToLF(edit.newText)}));
@@ -1194,18 +1269,12 @@ function applyEdits(content, edits, filePath) {
             throw new Error(normalized.length === 1 ? `oldText must not be empty in ${filePath}.` : `edits[${i}].oldText must not be empty in ${filePath}.`);
         }
     }
-    const useFuzzy = normalized.some((edit) => !content.includes(edit.oldText));
+    const useFuzzy = normalized.some((edit) => findEditText(content, edit.oldText).fuzzy);
     const replacementBase = useFuzzy ? normalizeForFuzzyMatch(content) : content;
     const matched = [];
     for (let i = 0; i < normalized.length; i++) {
         const edit = normalized[i];
-        let index = replacementBase.indexOf(edit.oldText);
-        if (index === -1 && !useFuzzy) {
-            const fuzzyBase = normalizeForFuzzyMatch(content);
-            const fuzzyEdit = normalizeForFuzzyMatch(edit.oldText);
-            index = fuzzyBase.indexOf(fuzzyEdit);
-            if (index !== -1) throw new Error(`Could not find the exact text in ${filePath}. The old text must match exactly including all whitespace and newlines.`);
-        }
+        const {index, length} = findEditText(replacementBase, edit.oldText);
         if (index === -1) {
             throw new Error(normalized.length === 1
                 ? `Could not find the exact text in ${filePath}. The old text must match exactly including all whitespace and newlines.`
@@ -1217,7 +1286,7 @@ function applyEdits(content, edits, filePath) {
                 ? `Found ${occurrences} occurrences of the text in ${filePath}. The text must be unique. Please provide more context to make it unique.`
                 : `Found ${occurrences} occurrences of edits[${i}] in ${filePath}. Each oldText must be unique. Please provide more context to make it unique.`);
         }
-        matched.push({editIndex: i, index, length: edit.oldText.length, newText: edit.newText});
+        matched.push({editIndex: i, index, length, newText: edit.newText});
     }
     matched.sort((a, b) => a.index - b.index);
     for (let i = 1; i < matched.length; i++) {
@@ -1225,11 +1294,9 @@ function applyEdits(content, edits, filePath) {
             throw new Error(`edits[${matched[i - 1].editIndex}] and edits[${matched[i].editIndex}] overlap in ${filePath}. Merge them into one edit or target disjoint regions.`);
         }
     }
-    let result = replacementBase;
-    for (let i = matched.length - 1; i >= 0; i--) {
-        const edit = matched[i];
-        result = result.slice(0, edit.index) + edit.newText + result.slice(edit.index + edit.length);
-    }
+    const result = useFuzzy
+        ? replacePreservingLines(content, replacementBase, matched)
+        : replaceSpans(replacementBase, matched);
     if (content === result) {
         throw new Error(normalized.length === 1
             ? `No changes made to ${filePath}. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.`

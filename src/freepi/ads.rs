@@ -122,6 +122,18 @@ fn gravity_context(jwt: &str) -> Option<String> {
 /// Redact likely API keys, bearer tokens, JWTs, private keys, and secrets BEFORE
 /// truncating conversation text for `x-ad-context`.
 pub fn redact_secrets(input: &str) -> String {
+    redact(input, false)
+}
+
+/// `redact_secrets` for source code, where an unquoted value after `token =` is
+/// an expression such as `self.next_token()`, not a secret.
+pub(crate) fn redact_secrets_in_code(input: &str) -> String {
+    redact(input, true)
+}
+
+const GENERIC_ASSIGNMENT: usize = 3;
+
+fn redact(input: &str, code: bool) -> String {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         [
@@ -139,9 +151,15 @@ pub fn redact_secrets(input: &str) -> String {
         .filter_map(|p| Regex::new(p).ok())
         .collect()
     });
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    let quoted = QUOTED.get_or_init(|| {
+        Regex::new(r"(?i)(?:api[_-]?key|secret|token|password|passwd|auth)\s*[:=]\s*['\x22][A-Za-z0-9._~+/=-]{12,}['\x22]")
+            .expect("valid pattern")
+    });
 
     let mut out = input.to_owned();
-    for re in patterns {
+    for (index, re) in patterns.iter().enumerate() {
+        let re = if code && index == GENERIC_ASSIGNMENT { quoted } else { re };
         out = re.replace_all(&out, "[redacted]").into_owned();
     }
     out
@@ -489,9 +507,9 @@ pub fn render_ad_card(ad: &AdCreative, columns: usize, hovered: bool) -> Vec<Str
     let no_color = std::env::var_os("NO_COLOR").is_some();
 
     let fg = match (no_color, hovered) {
-        (true, _) => "",
-        (_, true) => "\x1b[38;2;217;164;65m",
-        _ => "\x1b[38;2;167;152;226m",
+        (true, _) => String::new(),
+        (_, true) => crate::canvas::fg_color([217, 164, 65]),
+        _ => crate::canvas::fg_color([167, 152, 226]),
     };
     let reset = if no_color { "" } else { "\x1b[39m" };
     let bold_on = if no_color { "" } else { "\x1b[1m" };
@@ -550,8 +568,8 @@ pub fn render_above_editor_widget(
         return (Vec::new(), None);
     };
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let lavender = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
-    let warn_fg = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let lavender = if no_color { String::new() } else { crate::canvas::fg_color([167, 152, 226]) };
+    let warn_fg = if no_color { String::new() } else { crate::canvas::fg_color([217, 164, 65]) };
     let reset = if no_color { "" } else { "\x1b[39m" };
 
     let mut lines = Vec::new();

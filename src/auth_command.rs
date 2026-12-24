@@ -252,8 +252,9 @@ impl Options {
             .map_err(|_| "Failed to resolve credential")?;
         let cancel =
             crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(15));
-        let records = crate::resources::read_auth_config(&dir, &cancel)
+        let mut records = crate::resources::read_auth_config(&dir, &cancel)
             .map_err(|_| "Failed to resolve credential")?;
+        crate::resources::drop_retired_logins(&mut records);
         // Listing credentials reads `.type` from every record; a `null` entry
         // makes the JavaScript store throw before any credential is resolved.
         if records.entries().any(|(_, record)| record.is_null()) {

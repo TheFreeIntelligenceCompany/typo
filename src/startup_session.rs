@@ -26,6 +26,51 @@ fn relative_rpc_directory(path: &Path) -> PathBuf {
     directory
 }
 
+/// The project's `sessionDir` decides where transcripts are written. The session is chosen
+/// before the trust prompt, so until trust is decided only a folder inside the project counts;
+/// a distrusted project chooses nothing.
+pub(crate) fn project_session_dir(
+    trust_override: Option<bool>,
+    launch_cwd: &Path,
+    agent: &Path,
+    global: &json::JsonValue,
+) -> Result<Option<String>, Error> {
+    if trust_override == Some(false) {
+        return Ok(None);
+    }
+    let cwd = launch_cwd.canonicalize()?;
+    let local = resources::runtime_settings(&cwd.join(".pi"));
+    let Some(directory) = local["sessionDir"].as_str() else {
+        return Ok(None);
+    };
+    let trusted = match trust_override {
+        Some(decision) => Some(decision),
+        None => {
+            let store = resources::config(agent, "trust.json")?;
+            resources::saved_trust(&store, &cwd)?
+                .map(|(_, decision)| decision)
+                .or((global["defaultProjectTrust"] == "always").then_some(true))
+        }
+    };
+    let allowed = trusted.unwrap_or_else(|| stays_inside(&cwd, directory));
+    Ok(allowed.then(|| directory.to_owned()))
+}
+
+/// Is `directory` a plain path below `cwd`, with no `..`, `~` or symlink leading elsewhere?
+fn stays_inside(cwd: &Path, directory: &str) -> bool {
+    let Ok(path) = path_input::normalize(directory) else { return false };
+    let mut reached = cwd.to_path_buf();
+    !directory.starts_with('~')
+        && path.components().all(|part| match part {
+            std::path::Component::CurDir => true,
+            std::path::Component::Normal(name) => {
+                reached.push(name);
+                !reached.is_symlink()
+            }
+            _ => false,
+        })
+}
+
 fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error> {
     if !args.no_session {
         let configured = if let Some(dir) = args.session_dir.as_ref().filter(|dir| !dir.is_empty())
@@ -42,10 +87,10 @@ fn resolve_launch_paths(args: &mut Args, launch_cwd: &Path) -> Result<(), Error>
         {
             Some(dir)
         } else {
-            let global = resources::runtime_settings(&resources::agent_dir()?);
-            let local = resources::runtime_settings(&launch_cwd.join(".pi"));
-            local["sessionDir"]
-                .as_str()
+            let agent = resources::agent_dir()?;
+            let global = resources::runtime_settings(&agent);
+            project_session_dir(args.project_trust_override, launch_cwd, &agent, &global)?
+                .as_deref()
                 .or_else(|| global["sessionDir"].as_str())
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
@@ -162,9 +207,10 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
     }
     const FREE: &str = "Free models with FreePi";
     crate::interactive::markdown::Markdown::startup(settings["theme"].as_str());
+    let _esc = crate::modal::esc_says("skip");
     let Some(choice) = session_picker::select_dialog_with_message(
         "How should Typo start?",
-        Some("FreePi is free: it may use conversations for training. With your own account nothing goes to FreePi. You can change this in /settings."),
+        Some("FreePi is free: it may use conversations for training. With your own account nothing goes to FreePi. Change it later in /settings: Free Mode at startup."),
         &[FREE, "My own account or API key"],
         None,
         false,

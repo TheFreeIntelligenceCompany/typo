@@ -1,0 +1,113 @@
+"""Add a provider by address on a real PTY: a web page is caught before any key is asked for,
+and a saved provider can be renamed without losing its ID, and moved without losing its format."""
+from pty_helpers import drain_wait
+
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import time
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    web = subprocess.Popen([sys.executable, "-u", "-m", "http.server", "0", "--bind", "127.0.0.1"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    port = web.stdout.readline().decode().split(" port ")[1].split()[0]
+    env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm"}
+    models = root / "models.json"
+    models.write_text(json.dumps({"providers": {"acme": {"name": "Acme", "baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "models": [{"id": "test"}]}, "relay": {"name": "Relay", "baseUrl": f"http://127.0.0.1:{port}", "api": "anthropic-messages", "apiKey": "local", "models": [{"id": "test"}]}, "vault": {"name": "Vault", "baseUrl": f"https://127.0.0.1:{port}/v1", "api": "openai-completions", "apiKey": "made-up-key", "models": [{"id": "test"}]}}}))
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([sys.argv[1], "--no-session", "--tui-mode", "regular"], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    pending, output = bytearray(), bytearray()
+
+    def expect(marker):
+        limit = time.monotonic() + 30
+        while marker not in pending:
+            assert select.select([master], [], [], max(0, limit - time.monotonic()))[0], (marker, bytes(pending[-900:]))
+            chunk = os.read(master, 16384)
+            pending.extend(chunk)
+            output.extend(chunk)
+        del pending[:pending.index(marker) + len(marker)]
+
+    def send(text):
+        os.write(master, text.encode())
+
+    try:
+        expect(b"\x1b[7m \x1b[0m")
+        # A misspelt name puts the provider first, not "Not in the list?".
+        send("/login\r")
+        expect(b"Search:")
+        send("antrhopic")
+        expect("→ Anthropic / Claude".encode())
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
+        send("/provider custom\r")
+        expect(b"Add a provider")
+        send(f"127.0.0.1:{port}\r")
+        expect(b"That is a web page")
+        assert b"Paste your key" not in output, "asked for a key before trying the address"
+        send("\x1b")
+        expect(b"Add a provider")
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
+
+        send("/provider\r")
+        expect(b"Acme")
+        send("Acme\r")
+        expect(b"Change its name, address or format")
+        send("\x1b[B\x1b[B\r")
+        expect(b"Name \xc2\xb7 Acme")
+        send("\r")
+        expect(b"Enter")
+        send("\x15Studio box\r")
+        expect(b"Renamed Acme to Studio box.")
+        saved = json.loads(models.read_text())["providers"]
+        assert list(saved) == ["acme", "relay", "vault"] and saved["acme"]["name"] == "Studio box" and saved["acme"]["models"][0]["id"] == "test", saved
+
+        # Esc ends the list that Rename returned to, then correct the other provider's address.
+        send("/provider\r")
+        expect(b"Relay")
+        send("Relay\r")
+        expect(b"Change its name, address or format")
+        send("address\r")
+        expect(b"Name \xc2\xb7 Relay")
+        send("\x1b[B\r")
+        expect(b"Address \xc2\xb7 Relay")
+        send(f"\x15localhost:{port}\r")
+        expect(b"Send your Relay key to")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
+        send("\r")
+        # Only a web page answers there, so saving it is a second, separate question.
+        expect(b"Save this address anyway?")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
+        send("\r")
+        expect(b"Type a model ID")
+        moved = json.loads(models.read_text())["providers"]["relay"]
+        assert moved["baseUrl"] == f"http://localhost:{port}", moved
+        assert moved["api"] == "anthropic-messages", ("correcting the address changed the API format", moved)
+
+        # The same host and port without TLS would send the key readable by anyone on the way.
+        send("\x1b")
+        expect(b"Change its name, address or format")
+        send("\x1b")
+        expect(b"Vault")
+        send("Vault\r")
+        expect(b"Change its name, address or format")
+        send("address\r")
+        expect(b"Name \xc2\xb7 Vault")
+        send("\x1b[B\r")
+        expect(b"Address \xc2\xb7 Vault")
+        send(f"\x15http://127.0.0.1:{port}/v1\r")
+        expect(b"Send your Vault key to")
+        send("\x1b")
+        expect(b"Change its name, address or format")
+        assert json.loads(models.read_text())["providers"]["vault"]["baseUrl"].startswith("https:")
+    finally:
+        proc.terminate()
+        drain_wait(proc, 10, master)
+        web.terminate()
+        web.wait()

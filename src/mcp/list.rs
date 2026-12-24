@@ -452,10 +452,7 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
         println!("{}", doc.pretty(2));
     } else {
         if reports.is_empty() && errors.is_empty() {
-            println!(
-                "No MCP servers configured. Add them to {} or .pi/mcp.json.",
-                agent.join("mcp.json").display()
-            );
+            println!("No MCP servers yet. Add one with: typo mcp add <name> -- <command>");
         }
         for r in reports {
             let tools = &r["tools"];

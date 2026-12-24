@@ -226,7 +226,7 @@ pub(crate) fn execute_prepared(
                     });
                 }
                 let msg = format!(
-                    "Started background shell {} ({}) — status: running. Inspect or stop anytime with /shells.",
+                    "Started background command {} ({}) — status: running. Inspect or stop anytime with /shells.",
                     snap.id, snap.label
                 );
                 return Ok(object! {
@@ -264,11 +264,13 @@ pub(crate) fn execute_prepared(
             if cancel.aborted() {
                 return Err("Operation aborted".into());
             }
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(&path)
+            // Readable when it can be, so a failed overwrite can put the old content back.
+            // Not for a pipe: opening one for reading too would hide that nobody reads it.
+            let open = |read: bool| {
+                fs::OpenOptions::new().create(true).write(true).read(read).truncate(false).open(&path)
+            };
+            let mut file = open(fs::metadata(&path).is_ok_and(|m| m.is_file()))
+                .or_else(|_| open(false))
                 .map_err(|error| {
                     let error = if path.is_dir() && error.kind() == io::ErrorKind::PermissionDenied
                     {

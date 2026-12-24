@@ -109,7 +109,13 @@ pub(crate) fn file_text(tool: &Value) -> String {
 pub(crate) fn save(request: &Value, scope: &str, agent_dir: &Path, cwd: &Path) -> Result<(PathBuf, bool), Error> {
     check(request)?;
     let global = scope == "global";
-    let path = path(request["name"].as_str().unwrap_or(""), scope, agent_dir, cwd);
+    let name = request["name"].as_str().unwrap_or("");
+    // Only the first `MAX_TOOLS` names are listed, so one more would vanish or push another out.
+    let existing = list(agent_dir, cwd, true);
+    if existing.len() >= MAX_TOOLS && !existing.iter().any(|tool| tool.name == name) {
+        return Err(format!("there are already {MAX_TOOLS} saved tools. Delete one with /codemode delete <name>").into());
+    }
+    let path = path(name, scope, agent_dir, cwd);
     if !global {
         reject_symlink(&cwd.join(".pi"))?;
         reject_symlink(&dir(scope, agent_dir, cwd))?;
@@ -186,6 +192,20 @@ pub(crate) fn command(words: &[String], agent_dir: &Path, cwd: &Path, trusted: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_past_the_limit_is_refused_instead_of_hidden() {
+        let root = std::env::temp_dir().join(format!("typo-cm-limit-{}-{}", std::process::id(), crate::session::millis()));
+        let (agent, cwd) = (root.join("agent"), root.join("project"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let tool = |name: String| object! {name: name, description: "d", inputs: {"type": "object"}, source: "async () => 1"};
+        for i in 0..MAX_TOOLS {
+            save(&tool(format!("m{i:03}")), "project", &agent, &cwd).unwrap();
+        }
+        assert!(save(&tool("z_new".into()), "project", &agent, &cwd).is_err());
+        assert!(save(&tool("m000".into()), "project", &agent, &cwd).unwrap().1, "replacing stays allowed");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn saved_tools_keep_the_previous_version_and_need_trust_in_a_project() {

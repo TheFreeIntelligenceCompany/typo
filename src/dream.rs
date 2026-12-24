@@ -77,7 +77,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     }
     let dir = match dir {
         Some(dir) => dir,
-        None => sessions_dir()?,
+        None => crate::journal::sessions_dir()?,
     };
     let cutoff = since.map(|window| crate::bus::now_ms().saturating_sub(window));
     let mut digest = Digest::default();
@@ -96,22 +96,14 @@ fn parse_since(text: &str) -> Result<Option<u64>, Error> {
     if text == "all" {
         return Ok(None);
     }
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
+    let split = text.char_indices().next_back().map_or(0, |(index, _)| index);
+    let (number, unit) = text.split_at(split);
     let number: u64 = number.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("Cannot read --since {text}: use a number and h or d, or all"))?;
     match unit {
-        "h" => Ok(Some(number * 3_600_000)),
-        "d" => Ok(Some(number * DAY_MS)),
+        "h" => Ok(Some(number.saturating_mul(3_600_000))),
+        "d" => Ok(Some(number.saturating_mul(DAY_MS))),
         _ => Err(format!("Cannot read --since {text}: use a number and h or d, or all").into()),
     }
-}
-
-fn sessions_dir() -> Result<PathBuf, Error> {
-    for name in ["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"] {
-        if let Some(dir) = std::env::var_os(name).filter(|d| !d.is_empty()) {
-            return Ok(PathBuf::from(dir));
-        }
-    }
-    Ok(crate::resources::agent_dir()?.join("sessions"))
 }
 
 /// Every `.jsonl` file in the folder and one level below it (one folder per working directory).
@@ -137,20 +129,28 @@ fn analyze(name: &str, text: &str, cutoff: Option<u64>, digest: &mut Digest) {
     let mut tools_in_order: Vec<String> = Vec::new();
     let (mut calls, mut errors, mut users) = (0usize, 0usize, 0usize);
     let mut last_failed_tool: Option<String> = None;
-    let mut counted = false;
+    let (mut session, mut counted) = (false, false);
+    let mut written = None;
     for line in text.lines() {
         let Ok(entry) = json::parse(line) else { continue };
+        // An entry without its own time is taken to be as old as the one before it.
+        written = entry["timestamp"].as_str().and_then(crate::session::parse_timestamp).or(written);
+        let old = cutoff.is_some_and(|cutoff| written.is_some_and(|at| at < cutoff));
         if entry["type"] == "session" {
-            let started = entry["timestamp"].as_str().and_then(crate::session::parse_timestamp);
-            if cutoff.is_some_and(|cutoff| started.is_some_and(|s| s < cutoff)) {
-                return;
+            session = true;
+            // A session resumed later counts for the messages written inside the window.
+            if !old && !counted {
+                digest.sessions += 1;
+                counted = true;
             }
-            digest.sessions += 1;
-            counted = true;
             continue;
         }
-        if !counted || entry["type"] != "message" {
+        if !session || entry["type"] != "message" || old {
             continue;
+        }
+        if !counted {
+            digest.sessions += 1;
+            counted = true;
         }
         let message = &entry["message"];
         match message["role"].as_str() {
@@ -200,7 +200,8 @@ fn analyze(name: &str, text: &str, cutoff: Option<u64>, digest: &mut Digest) {
                     stat.errors += 1;
                     errors += 1;
                     digest.errors += 1;
-                    let key = (tool.clone(), failure_key(&output));
+                    // Hidden before numbers are masked and the line is clipped, while the value still matches.
+                    let key = (tool.clone(), failure_key(&redacted(&output)));
                     digest.failures.entry(key).or_insert((0, name.to_owned())).0 += 1;
                     last_failed_tool = Some(tool);
                 }
@@ -307,9 +308,12 @@ fn is_correction(text: &str) -> bool {
 
 /// One line of at most `max` characters, with any vault value replaced by its name.
 fn shorten(text: &str, max: usize) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clipped: String = if one_line.chars().count() > max { one_line.chars().take(max).collect::<String>() + "…" } else { one_line };
-    crate::secret_command::redact(&clipped).unwrap_or(clipped)
+    let one_line = redacted(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() > max { one_line.chars().take(max).collect::<String>() + "…" } else { one_line }
+}
+
+fn redacted(text: &str) -> String {
+    crate::secret_command::redact(text).unwrap_or_else(|| text.to_owned())
 }
 
 fn top<K: Clone, V: Ord + Copy>(map: &HashMap<K, V>, limit: usize, min: V) -> Vec<(K, V)> {
@@ -397,7 +401,8 @@ fn render(d: &Digest, dir: &Path, limit: usize) -> String {
         lines.push(format!("{} turns ended in an error or were aborted", d.bad_stops));
     }
     section("Where to look first", lines);
-    out
+    // Sessions hold whatever tools printed, so nothing here may drive the terminal.
+    crate::interactive::strip_ansi_and_controls(&out, true)
 }
 
 fn percent(part: usize, whole: usize) -> String {
@@ -407,6 +412,12 @@ fn percent(part: usize, whole: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn since_rejects_multibyte_units_and_saturates_huge_windows() {
+        assert!(parse_since("7д").is_err());
+        assert_eq!(parse_since("1000000000000d").unwrap(), Some(u64::MAX));
+    }
 
     fn line(value: Value) -> String {
         value.dump()

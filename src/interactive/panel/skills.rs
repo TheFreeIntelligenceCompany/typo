@@ -21,21 +21,26 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             actions: vec![Action::open("read"), Action::new("U", "use in chat", Act::Draft(format!("/skill:{} ", s.name)))],
         })
         .collect();
-    items.extend(ctx.src.skill_problems.iter().map(|(message, path)| Item {
-        id: format!("problem:{path}"),
+    items.extend(problem_rows(&ctx.src.skill_problems));
+    items
+}
+
+/// One row for each diagnostic. One file can have several, so the path alone is no id.
+fn problem_rows(problems: &[(String, String)]) -> impl Iterator<Item = Item> + '_ {
+    problems.iter().enumerate().map(|(n, (message, path))| Item {
+        id: format!("problem:{n}"),
         group: "Not loaded",
         mark: (Tone::Warn, "!"),
         title: path.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         note: (Tone::Warn, message.clone()),
         actions: vec![Action::open("read")],
-    }));
-    items
+    })
 }
 
 pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
-    if let Some(path) = id.strip_prefix("problem:") {
-        let message = ctx.src.skill_problems.iter().find(|p| p.1 == path).map(|p| p.0.clone()).unwrap_or_default();
-        return vec![(Tone::Warn, message), dim(crate::interactive::startup::display_path(path.as_ref()))];
+    if let Some(n) = id.strip_prefix("problem:") {
+        let Some((message, path)) = n.parse().ok().and_then(|n: usize| ctx.src.skill_problems.get(n)) else { return Vec::new() };
+        return vec![(Tone::Warn, message.clone()), dim(crate::interactive::startup::display_path(path.as_ref()))];
     }
     let Some(skill) = ctx.src.skills.iter().find(|s| s.path == id) else { return Vec::new() };
     let mut lines = vec![plain(skill.description.clone()), plain(""), dim(crate::interactive::startup::display_path(skill.path.as_ref())), plain("")];
@@ -61,9 +66,26 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
         plain(""),
         dim("A skill is a SKILL.md file with instructions Typo follows when a task matches. Ask for one in the chat:"),
         plain("  Write a skill for how we release this project."),
+        plain(""),
+        dim("Or write one yourself in ~/.typo/agent/skills/<name>/SKILL.md, then /reload. It starts:"),
+        plain("  ---"),
+        plain("  description: When to use this skill"),
+        plain("  ---"),
     ];
     if !ctx.src.trusted {
         lines.extend([plain(""), (Tone::Warn, "This project is not trusted, so its own skills are ignored. /trust changes that.".to_owned())]);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_problems_in_one_file_get_two_row_ids() {
+        let problems = [("bad name".to_owned(), "s/SKILL.md".to_owned()), ("ends with a hyphen".to_owned(), "s/SKILL.md".to_owned())];
+        let ids: std::collections::HashSet<_> = problem_rows(&problems).map(|row| row.id).collect();
+        assert_eq!(ids.len(), 2);
+    }
 }

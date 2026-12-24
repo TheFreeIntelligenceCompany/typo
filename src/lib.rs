@@ -240,9 +240,12 @@ mod session_picker {
             );
         }
         if current.is_none() {
-            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:");
-            for line in crate::session_picker::trust_summary_lines(&cwd) {
-                eprintln!("  {line}");
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.");
+            for (title, lines) in crate::session_picker::trust_sections(&cwd, crate::session_picker::trust_summary_lines(&cwd)) {
+                eprintln!("{title}");
+                for line in lines {
+                    eprintln!("  {line}");
+                }
             }
         }
         let options = crate::session_picker::trust_options(&cwd, current);
@@ -333,7 +336,7 @@ mod session_picker {
         current: Option<usize>,
     ) -> Result<Option<(usize, bool)>, crate::Error> {
         let indices: Vec<_> = (0..labels.len()).collect();
-        choose("Thinking Level", labels, &indices, current, true)
+        choose("Thinking level", labels, &indices, current, true)
     }
     pub fn select_model(
         labels: &[String],

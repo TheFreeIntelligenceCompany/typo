@@ -57,7 +57,9 @@ function buildSessionPath(entries, leafId, byId) {
     }
     const path = [];
     let current = leaf;
-    while(current){
+    const seen = new Set();
+    while(current && !seen.has(current)){
+        seen.add(current);
         path.push(current);
         current = current.parentId ? index.get(current.parentId) : undefined;
     }

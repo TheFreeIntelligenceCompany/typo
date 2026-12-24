@@ -160,33 +160,35 @@ sys.exit(int(text == "retain"))
                 line = (root / "request").read_text().splitlines()[-1]
                 body = json.loads(json.loads(line.removeprefix("data-binary = ")))
                 assert body["model"] == "preview" and body["messages"][-1]["content"][0]["text"] == "upper\nlowe!r"
-                assert json.loads((root / "settings.json").read_text()) == config
+                # The level picked is remembered for this model, and nothing else changes.
+                remembered = lambda level: dict(config, modelThinkingLevels={"fixture/preview": level})
+                assert json.loads((root / "settings.json").read_text()) == remembered("minimal")
                 os.write(master, b"/thinking MAX\x01\r")
-                until(b'Unknown thinking level "MAX". Available levels: off, minimal, low, medium, high.')
+                until(b'Unknown thinking level "MAX". Available levels: off, minimal, low, medium,')
                 os.write(master, b"/thinking LOW\x01\r")
                 until(b"Thinking level: low")
                 os.write(master, b"/thinking\r")
-                screen = until(b"set default")
+                screen = until(b"Ctrl+S default")
                 assert "✓ low".encode() in screen and b"medium" in screen and b"default" in screen
                 os.write(master, b"\x1b")
                 until(PROMPT)
-                assert json.loads((root / "settings.json").read_text()) == config
+                assert json.loads((root / "settings.json").read_text()) == remembered("low")
                 picker_keys = json.loads(bindings.read_text())
                 picker_keys["app.thinking.save"] = "f8"
                 bindings.write_text(json.dumps(picker_keys))
                 os.write(master, b"/thinking\r")
-                until(b"f8 set default")
+                until(b"f8 default")
                 os.write(master, b"light\x1b[19~")
                 until(b"Default thinking level: low")
                 os.write(master, b"/thinking high\x01\r")
                 until(b"Thinking level: high")
-                assert json.loads((root / "settings.json").read_text()) == dict(config, defaultThinkingLevel="low")
+                assert json.loads((root / "settings.json").read_text()) == dict(remembered("high"), defaultThinkingLevel="low")
                 out = subprocess.run([sys.argv[1], "--mode", "rpc", "--no-session", "--model", "fixture/preview",
                                       "--models", "fixture/preview"], input=b'{"type":"get_state"}\n', cwd=tmp,
                                      env=env, capture_output=True, check=True, timeout=5)
                 state = next(json.loads(line)["data"] for line in out.stdout.splitlines()
                              if json.loads(line).get("command") == "get_state")
-                assert state["thinkingLevel"] == "low"
+                assert state["thinkingLevel"] == "high"
             if not fullscreen:
                 # Recall the previous prompt on the main screen, modify it, and submit.
                 os.write(master, b"\x1b[A\x01\x1b[200~first\n\x1b[201~\r")
@@ -212,10 +214,10 @@ sys.exit(int(text == "retain"))
                     bindings.write_text(json.dumps(picker_keys))
                     saved_key = b"\x1b[17~"
                 os.write(master, b"/model fixture/staging\x01\r" if flag else b"/model stagi\x01\r")
-                until(b"Enter select")
+                until(b"Enter use")
                 if flag:
                     os.write(master, b"\x1b[18~")
-                    until(b"Scope: all   f7 switch")
+                    until(b"Showing: all models   f7 favourites")
                 os.write(master, saved_key)
                 until(b"Default model: fixture/staging")
                 saved = json.loads((root / "settings.json").read_text())
@@ -224,7 +226,7 @@ sys.exit(int(text == "retain"))
                     expected_settings["enabledModels"] = ["fixture/production", "fixture/staging"]
                 assert saved == expected_settings
                 os.write(master, b"/model produ\x01\r")
-                until(b"Enter select")
+                until(b"Enter use")
                 os.write(master, b"\x1bOM")
                 until(b"Model: production")
                 assert json.loads((root / "settings.json").read_text()) == saved
@@ -387,11 +389,11 @@ sys.exit(int(text == "retain"))
                 until(b"Session name set: typeahead verified")
             # Open a nested model selector without submitting the draft, cancel, then select.
             os.write(master, b"keep\x0adraft\x02\x0c")
-            until(b"Enter select")
+            until(b"Enter use")
             os.write(master, b"\x1bq" if not fullscreen else b"\x1b")
             until(b"draf\x1b[7mt\x1b[0m")
             os.write(master, b"X\x1b[108;5u")
-            until(b"Enter select")
+            until(b"Enter use")
             os.write(master, b"production\r")
             until(b"Model: production")
             os.write(master, b"Y\r")
@@ -414,7 +416,7 @@ sys.exit(int(text == "retain"))
             os.write(master, b"/reload\r")
             until(b"Reloaded keybindings")
             os.write(master, b"remapdraft\x0c\x1b[12~")
-            until(b"Enter select")
+            until(b"Enter use")
             os.write(master, b"\x03")
             until(b"remapdraft")
             os.write(master, b"\x01!\x1b[113::122;3u\x1b[1103::122;67:3u.\x1b[1103::122;67:2uY\x1b[17~X\x1b[7^Z\x1f\r")

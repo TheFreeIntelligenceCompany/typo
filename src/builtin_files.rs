@@ -13,6 +13,98 @@ const COORDINATOR_AGENT: &str = include_str!("builtin_agents/coordinator.md");
 const TUTORIAL_AGENT: &str = include_str!("builtin_agents/tutorial.md");
 const DREAM: &str = include_str!("builtin_prompts/dream.md");
 const PLAN: &str = include_str!("builtin_prompts/plan.md");
+
+/// What was typed for a prompt the built-in `/plan` expanded to, so the transcript and
+/// session lists show that instead of the instructions.
+pub(crate) fn typed_plan(prompt: &str) -> Option<String> {
+    let body = PLAN.splitn(3, "---").nth(2)?.trim();
+    let (head, tail) = body.split_once("$ARGUMENTS")?;
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let what = flat(prompt).strip_prefix(&flat(head))?.strip_suffix(&flat(tail))?.trim().to_owned();
+    Some(format!("/plan {what}").trim_end().to_owned())
+}
+/// Whether a message tells Typo to stop planning and build.
+pub(crate) fn go_ahead(text: &str) -> bool {
+    let said = text.trim().to_lowercase();
+    let mut said = said.trim_end_matches(['.', '!', ' ']);
+    // "Ok, great, build it": each leading yes may stand alone or go before the go-ahead. What
+    // follows still decides, so "yes, but in another file" keeps planning.
+    const YES: [&str; 13] = [
+        "looks good", "sounds good", "yes", "yeah", "yep", "ok", "okay", "sure", "great", "perfect", "good", "please", "now",
+    ];
+    let word = |text: &'_ str, word: &str| {
+        text.strip_prefix(word).filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '\'')).map(str::len)
+    };
+    while let Some(rest) = YES.iter().find_map(|yes| word(said, yes)) {
+        said = said[said.len() - rest..].trim_start_matches([',', '.', '!', ' ', '-', '—', '\n']);
+        if said.is_empty() {
+            return true;
+        }
+    }
+    matches!(said, "y" | "go" | "do it" | "proceed" | "lgtm" | "start" | "ship it")
+        || ["build it", "build this", "go ahead", "start building"].iter().any(|start| word(said, start).is_some())
+}
+
+/// Whether the conversation, newest entry first, is still planning: a `/plan <what>` was sent,
+/// and since then nobody said to build and no file was changed. Plan mode is an instruction
+/// to the model, so this is read from the conversation and nothing else is stored.
+pub(crate) fn planning<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> bool {
+    waiting_plan(newest_first).is_some()
+}
+
+/// The `/plan` message that still waits for a go-ahead.
+fn waiting_plan<'a>(newest_first: impl Iterator<Item = &'a json::JsonValue>) -> Option<&'a json::JsonValue> {
+    // A change that was denied, blocked or failed did not start the build.
+    let mut undone = Vec::new();
+    for entry in newest_first {
+        let message = &entry["message"];
+        let content = &message["content"];
+        if message["role"] == "toolResult" {
+            if message["isError"] == true {
+                undone.push(&message["toolCallId"]);
+            }
+        } else if message["role"] == "user" {
+            let text = content.as_str().or_else(|| content.members().find_map(|part| part["text"].as_str()));
+            let Some(text) = text else { continue };
+            if typed_plan(text).is_some_and(|typed| typed != "/plan") {
+                return Some(entry);
+            }
+            if go_ahead(text) {
+                return None;
+            }
+        } else if message["role"] == "assistant"
+            && content.members().any(|part| {
+                part["type"] == "toolCall"
+                    && !undone.contains(&&part["id"])
+                    && starts_build(part["name"].as_str().unwrap_or(""), &part["arguments"])
+            })
+        {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether the call changes the project, which planning does not do. The one file planning may
+/// write is the plan itself.
+// ponytail: shell commands and agents are not covered; they also explore. Ask for those too if a model builds with them.
+pub(crate) fn starts_build(tool: &str, arguments: &json::JsonValue) -> bool {
+    matches!(tool, "edit" | "write")
+        && !arguments["path"].as_str().is_some_and(|path| {
+            let path = Path::new(path);
+            path.extension().is_some_and(|x| x == "md" || x == "txt")
+                && path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("plan"))
+        })
+}
+
+/// The ID of the `/plan` message, when nobody has said to build yet: the call being made would
+/// start the build, so the user is asked first.
+pub(crate) fn builds_too_early<'a>(mut newest_first: impl Iterator<Item = &'a json::JsonValue>) -> Option<&'a json::JsonValue> {
+    // The message that makes this call does not count as a change already made.
+    newest_first.find(|entry| entry["message"]["role"] == "assistant")?;
+    waiting_plan(newest_first).map(|plan| &plan["id"])
+}
+
 /// Program text, not secrets: readable by others, writable only by the owner.
 #[cfg(unix)]
 const MODE: u32 = 0o644;
@@ -247,5 +339,54 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+    }
+}
+
+#[cfg(test)]
+mod typed_plan_tests {
+    use super::{PLAN, go_ahead, planning, typed_plan};
+
+    #[test]
+    fn planning_lasts_until_a_go_ahead_or_a_changed_file() {
+        let plan = PLAN.splitn(3, "---").nth(2).unwrap().trim().replace("$ARGUMENTS", "a divide function");
+        let user = |text: &str| json::object! {message: {role: "user", content: [{type: "text", text: text}]}};
+        let call = |name: &str, path: &str| {
+            json::object! {message: {role: "assistant", content: [{type: "toolCall", name: name, arguments: {path: path}}]}}
+        };
+        let on = |oldest_first: &[&json::JsonValue]| planning(oldest_first.iter().rev().copied());
+        let (start, read, saved) = (user(&plan), call("read", "src/lib.rs"), call("write", "PLAN.md"));
+        let change = user("yes, but in another file");
+        assert!(on(&[&start, &read, &saved, &change]));
+        assert!(!on(&[&start, &user("Build it.")]));
+        assert!(!on(&[&start, &call("edit", "src/lib.rs")]));
+        assert!(!on(&[&user("hello")]));
+        // A change the user denied leaves the plan waiting.
+        let edit = json::object! {id: "e2", message: {role: "assistant", content: [{type: "toolCall", id: "c1", name: "edit", arguments: {path: "src/lib.rs"}}]}};
+        let no = json::object! {message: {role: "toolResult", toolCallId: "c1", isError: true, content: [{type: "text", text: "The user denied this `edit` call, so it did not run."}]}};
+        assert!(on(&[&start, &edit, &no]));
+        // The call that would start the build is asked about, unless the user said to build.
+        let early = |oldest_first: &[&json::JsonValue]| super::builds_too_early(oldest_first.iter().rev().copied()).map(json::JsonValue::to_string);
+        let mut start = start.clone();
+        start["id"] = "p1".into();
+        assert_eq!(early(&[&start, &change, &edit]).as_deref(), Some("p1"));
+        assert!(super::starts_build("write", &json::object! {path: "/x/planner/src/plan.rs"}));
+        assert!(!super::starts_build("write", &json::object! {path: "docs/PLAN.md"}));
+        assert_eq!(early(&[&start, &user("build it"), &edit]), None);
+        assert_eq!(early(&[&start, &edit, &user("and a test"), &edit]), None);
+        for yes in ["ok, build it", "Yes, build it please", "looks good!", "Great. Go ahead", "sure", "yes please"] {
+            assert!(go_ahead(yes), "{yes}");
+        }
+        for no in ["yes, but in another file", "ok what about tests?", "looks good but use tabs", "don't build it", "good question", "no", "", "now what?"] {
+            assert!(!go_ahead(no), "{no}");
+        }
+        assert!(!go_ahead("go away") && !go_ahead("build itself") && go_ahead("go ahead, please"));
+    }
+
+    #[test]
+    fn an_expanded_plan_prompt_reads_as_it_was_typed() {
+        let expanded = |args: &str| PLAN.splitn(3, "---").nth(2).unwrap().trim().replace("$ARGUMENTS", args);
+        assert_eq!(typed_plan(&expanded("add a divide function")).as_deref(), Some("/plan add a divide function"));
+        assert_eq!(typed_plan(&expanded("")).as_deref(), Some("/plan"));
+        assert_eq!(typed_plan("Plan this with the user before anything is built: x"), None);
     }
 }

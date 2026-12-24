@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as d:
         login()
         expect(b"https://example.invalid/login?code=TEST-123")
         os.write(master,b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert not (root/"polls").exists()
         (root/"deny").touch()
@@ -103,7 +105,7 @@ with tempfile.TemporaryDirectory() as d:
         (root/"polls").unlink()
         before=time.time()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         record=json.loads((root/"auth.json").read_text())["xai"]
         assert record["access"]=="synthetic-access" and record["refresh"]=="synthetic-refresh"

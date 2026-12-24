@@ -202,6 +202,7 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
     }
     models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
     for m in &mut models {
+        crate::catalog::literal_remote_headers(m);
         m["provider"] = ID.into();
         m["baseUrl"] = active_base.as_str().into();
         if !m["api"].is_string() {

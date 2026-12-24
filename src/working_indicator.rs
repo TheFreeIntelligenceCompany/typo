@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub(crate) const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const INTERVAL: Duration = Duration::from_millis(80);
 /// Most commands finish sooner; after this the working line names the command.
 const SLOW_COMMAND: Duration = Duration::from_secs(10);
@@ -15,25 +15,24 @@ static DEFAULT_FRAMES: LazyLock<Vec<String>> = LazyLock::new(|| FRAMES.map(str::
 struct Retry {
     attempt: u64,
     max_attempts: u64,
-    deadline: Instant,
     interrupt_key: String,
+    /// What failed, in a few words.
+    reason: String,
 }
 impl Retry {
-    fn remaining_seconds(&self) -> u64 {
-        let millis = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis();
-        u64::try_from(millis.div_ceil(1000)).unwrap_or(u64::MAX)
-    }
     fn message(&self) -> String {
-        format!(
-            "Retrying ({}/{}) in {}s... ({} to cancel)",
-            self.attempt,
-            self.max_attempts,
-            self.remaining_seconds(),
-            self.interrupt_key
-        )
+        let key = match self.interrupt_key.as_str() {
+            "" => String::new(),
+            "escape" => " · Esc to stop".to_owned(),
+            key => format!(" · {key} to stop"),
+        };
+        let long = format!("{}. Trying again ({} of {}){key}", self.reason, self.attempt, self.max_attempts);
+        // The key that stops it must not fall off a narrow terminal.
+        if crate::width::visible_width(&long) + 4 <= crate::interactive::terminal_width() {
+            long
+        } else {
+            format!("{}. Retry {}/{}{key}", self.reason, self.attempt, self.max_attempts)
+        }
     }
 }
 struct State {
@@ -155,8 +154,13 @@ fn turn_line(s: &State) -> Option<String> {
             Some(running) if running >= SLOW_COMMAND && s.message == "Working" => {
                 format!("Running a command for {} · {}{stop}", duration(running), s.stop_key)
             }
+            // A `!command` the user started.
+            _ if s.message == "Running" => format!("Running · {} · {} stop", duration(s.since.elapsed()), s.stop_key),
             _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
         };
+    }
+    if ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        message_text = "Waiting for your answer above".into();
     }
     let text = if no_color {
         if frame.is_empty() {
@@ -285,16 +289,16 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
 pub(crate) fn retry_start(
     attempt: u64,
     max_attempts: u64,
-    delay_ms: u64,
     interrupt_key: &str,
+    reason: &str,
 ) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
     s.retry = Some(Retry {
         attempt,
         max_attempts,
-        deadline: Instant::now() + Duration::from_millis(delay_ms),
         interrupt_key: interrupt_key.to_owned(),
+        reason: clean(reason),
     });
     s.active = true;
     s.partial_line = false;
@@ -463,6 +467,24 @@ pub(crate) fn take_output() -> Vec<u8> {
 pub(crate) fn pending_output() -> bool {
     let (lock, _) = &*INDICATOR;
     !lock.lock().unwrap().queued.is_empty()
+}
+static ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While one lives, the working line says the turn waits for the user.
+pub(crate) struct Asking;
+impl Asking {
+    /// Call before the question opens: the editor gets one frame to say so under it.
+    pub(crate) fn start() -> Self {
+        ASKING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let wait = turn_interval().min(Duration::from_millis(120));
+        std::thread::sleep(wait * 2);
+        Self
+    }
+}
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 pub(crate) fn open_dialogs() -> usize {
     let (lock, _) = &*INDICATOR;

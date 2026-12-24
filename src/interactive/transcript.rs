@@ -10,6 +10,11 @@ pub(crate) struct Display {
     pub expanded: bool,
     pub hidden_label: Option<std::sync::Arc<str>>,
     pub freepi: bool,
+    /// The provider's name and address, for errors in plain words. None on FreePi, whose
+    /// errors already say what to do.
+    pub endpoint: Option<(String, String)>,
+    /// How often a failed request is tried again, so only the last failure is shown.
+    pub attempts: u32,
 }
 
 impl Display {
@@ -126,19 +131,135 @@ fn humanize_error_detail(raw: &str) -> String {
     }
 }
 
-fn message_status(message: &Value) -> Option<String> {
+/// The HTTP status an error starts with.
+fn status_of(raw: &str) -> Option<u16> {
+    let digits = raw.get(..3)?;
+    raw[3..].starts_with([':', ' ']).then(|| digits.parse().ok()).flatten()
+}
+
+fn is_transport(lower: &str) -> bool {
+    ["curl: (", "could not resolve", "connection refused", "failed to connect", "couldn't connect", "timed out"]
+        .iter()
+        .any(|sign| lower.contains(sign))
+}
+
+/// Rule 8: a failed request as what happened and what to do, or None to show it as it came.
+pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Option<String> {
+    let (name, url) = endpoint?;
+    let lower = raw.to_ascii_lowercase();
+    let status = status_of(raw);
+    let no_model = || format!("This model is not available from {name}. Choose another with /model.");
+    let text = match status {
+        Some(401) => format!("{name} refused your key. Replace it in /provider."),
+        Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
+            format!("{name} refused your key. Replace it in /provider.")
+        }
+        Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
+        Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
+        Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
+        None if lower.contains("stream ended without") => {
+            format!("{name} stopped before finishing its reply. Try again, or choose another model with /model.")
+        }
+        None if is_transport(&lower) => {
+            let host = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next().unwrap_or(host);
+            let host = host.rsplit('@').next().unwrap_or(host);
+            if host.is_empty() {
+                return Some(format!("Could not reach {name}. Check its address in /provider."));
+            }
+            if name == "FreePi" {
+                // Its address is not the user's to change.
+                return Some(format!("Could not reach FreePi ({host}). Check your connection, then try again."));
+            }
+            let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
+            let first = if local { "Start it" } else { "Check your connection" };
+            let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
+            format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
+        }
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// [`plain_error`] for a saved reply, which names the provider that was asked and
+/// not the one in use now. The current address is only known for the current one.
+pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    let Some(id) = message["provider"].as_str() else {
+        return plain_error(raw, endpoint);
+    };
+    if crate::freepi::is_freepi_provider(id) {
+        return None;
+    }
+    let name = crate::provider_names::display_name(id);
+    match endpoint.filter(|(current, _)| current == name) {
+        Some(current) => plain_error(raw, Some(current)),
+        None => plain_error(raw, Some(&(name.to_owned(), String::new()))),
+    }
+}
+
+/// The same failure in a few words, for the line shown while trying again.
+pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> String {
+    let name = endpoint.map_or("the provider", |(name, _)| name.as_str());
+    match status_of(raw) {
+        Some(429) => format!("{name} is limiting your requests"),
+        None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
+        None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
+        _ => format!("No answer from {name}"),
+    }
+}
+
+/// The provider a saved message was sent to, which can differ from the one in use now.
+fn sent_to(message: &Value, endpoint: Option<&(String, String)>) -> Option<(String, String)> {
+    let Some(id) = message["provider"].as_str().filter(|id| !crate::freepi::is_freepi_provider(id)) else {
+        return endpoint.cloned();
+    };
+    let name = crate::provider_names::shown_name(id);
+    Some(endpoint.filter(|(current, _)| *current == name).cloned().unwrap_or_else(|| (name, String::new())))
+}
+
+/// An attempt that was tried again: the live transcript showed it as one "Trying again" line.
+pub(crate) fn retried(message: &Value, next: Option<&Value>) -> bool {
+    message["role"] == "assistant"
+        && message["stopReason"] == "error"
+        && next.is_some_and(|next| next["role"] == "assistant")
+        && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""))
+}
+
+/// A failed reply for a one-line list: the sentence the chat shows, never raw JSON.
+pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
+    let name = match provider {
+        "" => "The provider",
+        id => crate::provider_names::display_name(id),
+    };
+    // A list has no address at hand, so an unreachable server is only named.
+    if status_of(raw).is_none() && is_transport(&raw.to_ascii_lowercase()) {
+        return format!("Could not reach {name}.");
+    }
+    plain_error(raw, Some(&(name.to_owned(), String::new())))
+        .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
+}
+
+fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let endpoint = sent_to(message, endpoint);
+    let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
         "length" => Some("Response was truncated before completion.".into()),
         "aborted" => Some(printable(
             detail
                 .filter(|s| !matches!(*s, "Request was aborted" | "Request aborted"))
-                .unwrap_or("Operation aborted"),
+                .filter(|s| *s != "Operation aborted")
+                .unwrap_or("Stopped. Send a message to go on."),
         )),
-        "error" => Some(wrapped(&format!(
-            "Error: {}",
-            printable(&humanize_error_detail(detail.unwrap_or("Unknown error")))
-        ))),
+        "error" => {
+            let detail = detail.unwrap_or("Unknown error");
+            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
+                || format!("Error: {}", printable(&humanize_error_detail(detail))),
+                |text| printable(&text),
+            )))
+        }
         _ => None,
     }
 }
@@ -204,7 +325,7 @@ fn response_stats_line_for_width(
     }
     let running_shells = crate::background_shells::manager().running_count();
     if running_shells > 0 {
-        let noun = if running_shells == 1 { "shell" } else { "shells" };
+        let noun = if running_shells == 1 { "background command" } else { "background commands" };
         parts.push(format!("{running_shells} {noun} still running"));
     }
     if parts.is_empty() {
@@ -370,7 +491,9 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
         false,
     );
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+    // `Helper A` beside `helper-a` is a second name, not a role.
+    let plain = |text: &str| text.to_lowercase().replace(['-', '_'], " ");
+    let label = if !role.is_empty() && plain(&role) != plain(&handle) {
         format!("{handle} · {role}")
     } else {
         handle
@@ -401,7 +524,33 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
-/// `✓ 1 · worker · 6.3s · first line of its answer` for each agent of a group.
+/// The name the agent was given, else `Agent N`.
+fn agent_name(id: &str, handle: &str, title: &str, kind: &str) -> String {
+    // A single agent's handle repeats its kind when nothing else was asked for.
+    let handle = if handle == kind { "" } else { handle };
+    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| match id.strip_prefix("sa-") {
+        Some(number) => format!("Agent {}", super::strip_ansi_and_controls(number, false)),
+        None => "Agent".to_owned(),
+    })
+}
+
+/// `sa-1` in a call reads as `Agent 1`; a name stays as it is.
+fn called(target: &str) -> String {
+    match target.strip_prefix("sa-") {
+        Some(number) => format!("Agent {number}"),
+        None => target.to_owned(),
+    }
+}
+
+/// `3 · sleeper 1`, with the panel's number for the agent when it has one.
+fn numbered(id: &str, name: &str) -> String {
+    match id.strip_prefix("sa-") {
+        Some(number) if name != format!("Agent {number}") => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
+        _ => name.to_owned(),
+    }
+}
+
+/// `✓ 1 · sleeper 1 · 0:06 · first line of its answer` for each agent of a group.
 fn group_rows(runs: &Value) -> Vec<String> {
     runs.members()
         .map(|run| {
@@ -411,17 +560,13 @@ fn group_rows(runs: &Value) -> Vec<String> {
                 _ => "✗",
             };
             let role = run["agent"].as_str().unwrap_or("worker");
-            let name = run["name"].as_str().filter(|n| !n.starts_with("sa-") && *n != role);
-            let number = run["subagentId"].as_str().and_then(|id| id.strip_prefix("sa-"));
-            let who = match (number, name) {
-                (Some(number), Some(name)) => format!("{number} · {name}"),
-                (Some(number), None) => format!("{number} · {role}"),
-                (None, name) => name.unwrap_or(role).to_owned(),
-            };
+            let id = run["subagentId"].as_str().unwrap_or("");
+            let name = agent_name(id, run["name"].as_str().unwrap_or(""), run["title"].as_str().unwrap_or(""), role);
+            let who = numbered(id, &name);
             let time = run["elapsedMs"]
                 .as_u64()
                 .filter(|&ms| ms > 0)
-                .map_or_else(String::new, |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
+                .map_or_else(String::new, |ms| format!(" · {}", super::tasks::clock(ms)));
             let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
             // All of it on one row: a first line like "Done. Output:" says nothing.
             let said = said.replace("```", " ").replace("**", "");
@@ -453,7 +598,7 @@ pub(crate) fn render_subagent_card(
     let denied = denial(result_text);
     let result_text = denied.unwrap_or(result_text);
     // Unknown for a call that was blocked or stopped: say nothing rather than 0.0s.
-    let elapsed = details["elapsedMs"].as_u64().map(|ms| ms as f64 / 1000.0);
+    let elapsed = details["elapsedMs"].as_u64();
     let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
     let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
     let task = super::strip_ansi_and_controls(
@@ -466,15 +611,18 @@ pub(crate) fn render_subagent_card(
         "completed"
     });
 
+    // `sa-1` is an internal id: the panel's number and name say more.
+    let id = details["subagentId"].as_str().filter(|id| !id.is_empty());
+    let id = id.unwrap_or(if handle.starts_with("sa-") { &handle } else { "" });
+    let is_group = details["runs"].is_array();
+    let who = if is_group { handle.clone() } else { numbered(id, &agent_name(id, &handle, &role, "")) };
+
     // Compact single-line receipt when a background subagent is first launched
     // (avoid repeating an empty 3-line box right beneath the launch header;
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let who = handle
-            .strip_prefix("sa-")
-            .map_or_else(|| handle.clone(), |number| format!("Agent {number}"));
-        let line = format!("   ↳ {who} is running in the background · /tasks");
+        let line = format!("   ↳ {who} is running in the background · /panel");
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -493,33 +641,24 @@ pub(crate) fn render_subagent_card(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
         .map(|s| super::strip_ansi_and_controls(s, false));
-    // `sa-1` is an internal id: the role, else the agent's number, says more.
-    let handle = match handle.strip_prefix("sa-") {
-        Some(_) if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) => role.clone(),
-        Some(number) => format!("agent {number}"),
-        None => handle,
-    };
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) && !role.starts_with("sa-") {
-        match harness {
-            Some(h) => format!("{handle} · {role} [{h}]"),
-            None => format!("{handle} · {role}"),
-        }
-    } else {
-        match harness {
-            Some(h) => format!("{handle} [{h}]"),
-            None => handle.clone(),
-        }
-    };
+    let mut label = who;
+    if is_group && !role.is_empty() {
+        // A group's role is its count, said as the panel says it.
+        label = format!("{label} · {}", role.replace(" completed", " done"));
+    }
+    if let Some(harness) = harness {
+        label = format!("{label} [{harness}]");
+    }
     let meta = if matches!(status, "running" | "queued") {
         "bg".to_owned()
     } else if status == "launched" {
         "bg (prior session)".to_owned()
     } else if denied.is_some() {
-        "did not run".to_owned()
+        "denied".to_owned()
     } else {
         let tokens = (tokens > 0).then(|| format!("{}t", format_compact_tokens(tokens)));
         elapsed
-            .map(|s| format!("{s:.1}s"))
+            .map(super::tasks::clock)
             .into_iter()
             .chain(tokens)
             .collect::<Vec<_>>()
@@ -619,7 +758,7 @@ pub(crate) fn render_subagent_card(
         }
         if body_lines.len() > limit {
             rows.push(wrap_row(&crate::canvas::dim(&format!(
-                "  … (+{} more lines — inspect full transcript in /tasks)",
+                "  … (+{} more lines — inspect full transcript in /panel)",
                 body_lines.len() - limit
             ))));
         }
@@ -717,11 +856,11 @@ pub(crate) fn render_subagent_card(
     }
 
     let foot_raw = if matches!(status, "running" | "queued") {
-        " live panel below · /tasks "
+        " live panel below · /panel "
     } else if expanded {
-        " Ctrl+O collapse · /tasks "
+        " Ctrl+O collapse · /panel "
     } else {
-        " Ctrl+O expand · /tasks "
+        " Ctrl+O expand · /panel "
     };
     let foot_clip = crate::session_picker::clipped(foot_raw, box_w.saturating_sub(4));
     let foot_fill = box_w.saturating_sub(2 + crate::width::visible_width(&foot_clip) + 1);
@@ -740,6 +879,13 @@ pub(crate) fn render_subagent_card(
 
 /// Clean single-line call header for native subagent/bus tools AND built-in
 /// file/shell tools (Muse Code / Claude Code / FreePi style — never raw JSON).
+/// Another call was printed since this one started: name the call its result belongs to again,
+/// on one row and without its preview, so it does not read as a second call.
+fn result_header(header: &str) -> String {
+    let name = header.trim_start_matches('\n').lines().next().unwrap_or_default();
+    format!("{name}{}", crate::canvas::muted(" · result"))
+}
+
 pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
     let max_w = width.saturating_sub(2).max(36);
     match name {
@@ -786,7 +932,7 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|s| super::strip_ansi_and_controls(s, false));
+                .map(|s| called(&super::strip_ansi_and_controls(s, false)));
             let label = match (action, target.as_deref()) {
                 ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
                 ("abort", None) => " ● Stop all agents".to_owned(),
@@ -800,10 +946,10 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             ))
         }
         "send_message" => {
-            let to = super::strip_ansi_and_controls(
+            let to = called(&super::strip_ansi_and_controls(
                 args["to"].as_str().unwrap_or("peer"),
                 false,
-            );
+            ));
             let topic = super::strip_ansi_and_controls(
                 args["topic"].as_str().unwrap_or(""),
                 false,
@@ -1085,18 +1231,18 @@ pub(crate) fn render_bus_tool_result_labeled(
                 }
                 let mut status_parts = Vec::new();
                 if completed > 0 {
-                    status_parts.push(format!("{completed} completed"));
+                    status_parts.push(format!("{completed} done"));
                 }
                 if running > 0 {
-                    status_parts.push(format!("{running} running"));
+                    status_parts.push(format!("{running} working"));
                 }
                 if aborted > 0 {
-                    status_parts.push(format!("{aborted} aborted"));
+                    status_parts.push(format!("{aborted} stopped"));
                 }
                 if failed > 0 {
                     status_parts.push(format!("{failed} failed"));
                 }
-                let elapsed = max_elapsed_ms as f64 / 1000.0;
+                let elapsed = super::tasks::clock(max_elapsed_ms);
                 let badge = if failed > 0 && completed > 0 {
                     crate::canvas::warning("⚠")
                 } else if failed > 0 {
@@ -1107,9 +1253,9 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓")
                 };
                 let stats = if total_tokens > 0 {
-                    format!("{elapsed:.1}s · {} tok", format_compact_tokens(total_tokens))
+                    format!("{elapsed} · {} tok", format_compact_tokens(total_tokens))
                 } else {
-                    format!("{elapsed:.1}s")
+                    elapsed
                 };
                 let summary = format!(
                     "   {badge} {} · {}",
@@ -1587,7 +1733,30 @@ pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
         None => raw,
     };
     let mut detail = String::new();
-    for (key, value) in arguments.entries() {
+    // A background command reads as the command, not as its arguments.
+    let background = name == "background_shell";
+    let label = if background { "Background".to_owned() } else { label };
+    if background {
+        detail = ["action", "command", "id"]
+            .iter()
+            .filter(|key| **key != "action" || arguments["action"] != "start")
+            .filter_map(|key| arguments[*key].as_str().map(|text| match text.strip_prefix("sh-") {
+                Some(number) if *key == "id" => format!("command {number}"),
+                _ => text.to_owned(),
+            }))
+            .map(|text| {
+                // Say that more runs than the one line shown.
+                let more = match text.lines().count().saturating_sub(1) {
+                    0 => String::new(),
+                    1 => " … +1 line".to_owned(),
+                    n => format!(" … +{n} lines"),
+                };
+                crate::interactive::strip_ansi_and_controls(text.lines().next().unwrap_or(""), false) + &more
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    for (key, value) in arguments.entries().filter(|_| !background) {
         // One header line: lists and objects as a size, not as raw JSON.
         let text = if let Some(s) = value.as_str() {
             s.lines().next().unwrap_or("").to_owned()
@@ -1631,11 +1800,17 @@ fn generic_result(
     let text = tool_text(result);
     let lines: Vec<&str> = text.lines().collect();
     if expanded {
-        let paint = |line: &str| {
-            let line = format!("     {line}");
-            if error { crate::canvas::error(&line) } else { crate::canvas::muted(&line) }
+        let paint = |row: String| {
+            let row = format!("     {row}");
+            if error { crate::canvas::error(&row) } else { crate::canvas::muted(&row) }
         };
-        return lines.iter().map(|line| paint(line)).collect::<Vec<_>>().join("\n");
+        // Wrapped here, so a long line stays under its header instead of at column 0.
+        return lines
+            .iter()
+            .flat_map(|line| crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(6).max(12)))
+            .map(paint)
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     let first = lines.iter().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
     let room = width.saturating_sub(24).max(12);
@@ -1666,6 +1841,16 @@ pub(super) fn raw_tool_text(result: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The header of a call the user denied: `● Write b.txt · denied`, over the same preview.
+fn denied_header(name: &str, arguments: &Value, width: usize) -> String {
+    let mark = " · denied";
+    let header = render_bus_tool_call(name, arguments, width.saturating_sub(mark.len()))
+        .unwrap_or_else(|| generic_header(&name.into(), arguments));
+    let start = header.len() - header.trim_start_matches('\n').len();
+    let end = header[start..].find('\n').map_or(header.len(), |at| start + at);
+    format!("{}{}{}", &header[..end], crate::canvas::error(mark), &header[end..])
 }
 
 /// What the user sees after denying a call; the stored result is worded for the model.
@@ -1870,6 +2055,26 @@ fn tool_result(
     images.decorate(result, None, fullscreen, width, output)
 }
 
+/// Reasoning, set apart from the answer in every theme: a heading and a bar down its side.
+fn thinking_text(
+    markdown: &super::markdown::Markdown,
+    text: &str,
+    continuation: bool,
+    streaming: bool,
+) -> String {
+    let width = super::terminal_width().saturating_sub(2);
+    let body = markdown.render(text, width, "assistant-thinking", streaming);
+    if body.is_empty() {
+        return body;
+    }
+    let bar = markdown.paint("muted", "│");
+    let head = (!continuation).then(|| format!(" {bar} {}", markdown.paint("muted", "Thinking")));
+    head.into_iter()
+        .chain(body.split('\n').map(|line| format!(" {bar}{line}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Pi renders consecutive reasoning blocks as a single collapsible item.
 fn block_text(
     block: &Value,
@@ -1904,13 +2109,9 @@ fn block_text(
     let continuation = std::mem::replace(in_thinking_run, true);
     if hide_thinking {
         (!continuation).then(|| markdown.add_margin(display.hidden_label()))
-    } else if continuation {
-        Some(format!(
-            "\n{}",
-            markdown.render(text, super::terminal_width(), "assistant-thinking", false)
-        ))
     } else {
-        Some(markdown.render(text, super::terminal_width(), "assistant-thinking", false))
+        let block = thinking_text(markdown, text, continuation, false);
+        Some(if continuation { format!("\n{block}") } else { block })
     }
 }
 
@@ -1992,6 +2193,12 @@ fn saved_with_tool_mode(
                                 })
                                 .unwrap_or_else(|| generic_header(&block["name"], &block["arguments"]))
                         });
+                    let header = match block["name"].as_str() {
+                        Some(name) if call["denied"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            denied_header(name, &block["arguments"], super::terminal_width())
+                        }
+                        _ => header,
+                    };
                     if !header.is_empty() {
                         // A blank row before the first of a run of calls.
                         if !after_call && !lines.is_empty() {
@@ -2012,7 +2219,7 @@ fn saved_with_tool_mode(
                 }
             }
             // Pi paints the status in the error colour after a blank row.
-            lines.extend(message_status(message).map(|status| {
+            lines.extend(message_status(message, display.endpoint.as_ref()).map(|status| {
                 format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
             }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
@@ -2180,6 +2387,8 @@ struct StreamText {
     painted_len: usize,
     painted_at: Option<std::time::Instant>,
     thinking: bool,
+    /// A second block of the same run of reasoning: no new heading.
+    continuation: bool,
 }
 
 impl StreamText {
@@ -2192,17 +2401,13 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let next = crate::width::normalize_terminal_text(&markdown.render(
-            self.source.trim(),
-            super::terminal_width(),
-            if self.thinking {
-                "assistant-thinking"
-            } else {
-                "assistant"
-            },
-            streaming,
-        ))
-        .into_owned();
+        let text = self.source.trim();
+        let rendered = if self.thinking {
+            thinking_text(markdown, text, self.continuation, streaming)
+        } else {
+            markdown.render(text, super::terminal_width(), "assistant", streaming)
+        };
+        let next = crate::width::normalize_terminal_text(&rendered).into_owned();
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
         if let Some(added) = next.strip_prefix(&self.displayed) {
@@ -2324,11 +2529,19 @@ pub(crate) struct Live {
     rows: super::tool_rows::ToolRows,
     /// Calls shown in `rows` that have not finished.
     open_calls: std::collections::HashMap<String, (String, Value)>,
+    /// The call whose own header is the last thing printed: its result needs no header again.
+    under: Option<String>,
+    /// How many notices the editor had printed when `under`'s header went out.
+    under_seen: usize,
     hidden_tool_count: usize,
     seen_user_prompt: bool,
     /// The last block printed in this run.
     block: Option<Block>,
     pub(crate) shown_error: Option<String>,
+    /// Attempts already made at the current request.
+    retries: u32,
+    /// Why it is being tried again.
+    retry_error: String,
 }
 
 impl Live {
@@ -2362,6 +2575,32 @@ impl Live {
         }
     }
 
+    /// Before a result: name its call again if something came between, and mark a denied one.
+    /// A denied header that is still the last thing on screen is rewritten in place.
+    fn result_call(&self, id: &str, name: &str, args: &Value, result: &Value, out: &mut impl Write) -> io::Result<()> {
+        let width = super::terminal_width();
+        let Some(header) = render_bus_tool_call(name, args, width)
+            .or_else(|| Some(generic_header(&name.into(), args)))
+        else {
+            return Ok(());
+        };
+        let under = self.under.as_deref() == Some(id);
+        let header = if denial(&raw_tool_text(result)).is_some() {
+            if under && self.under_seen == super::tool_rows::interruptions() {
+                let rows = header.trim_start_matches('\n').lines().count();
+                write!(out, "\r\x1b[{rows}A\x1b[J")?;
+                denied_header(name, args, width)
+            } else {
+                denied_header(name, args, width).trim_start_matches('\n').lines().next().unwrap_or_default().to_owned()
+            }
+        } else if under {
+            return Ok(());
+        } else {
+            result_header(&header)
+        };
+        writeln!(out, "{}", crate::width::normalize_terminal_text(&header))
+    }
+
     /// Show a call in the row of its tool. False when the call gets a card instead.
     fn tool_row(
         &mut self,
@@ -2385,6 +2624,7 @@ impl Live {
             }
             self.end_partial(false, out)?;
             self.gap(Block::Tool, out)?;
+            self.under = None;
             self.rows.start(id, name, &event["args"]);
             self.open_calls.insert(id.to_owned(), (name.to_owned(), event["args"].clone()));
             self.rows.paint(out)?;
@@ -2425,6 +2665,7 @@ impl Live {
             self.gap(Block::Tool, out)?;
             self.rows.start(id, &name, &args);
         }
+        self.under = None;
         self.rows.end(id, result, error);
         self.rows.paint(out)?;
         Ok(true)
@@ -2453,6 +2694,7 @@ impl Live {
             self.finish_stream(&mut out)?;
             if out.wrote {
                 self.rows.close();
+                self.under = None;
             }
             if self.tool_row(event, fullscreen, display, &mut out)? {
                 return out.flush();
@@ -2463,6 +2705,11 @@ impl Live {
         // The rows are no longer the last thing on screen.
         if out.wrote || kind == "agent_start" {
             self.rows.close();
+        }
+        // A progress line is erased again, so it changes nothing.
+        if out.wrote && kind != "tool_execution_update" {
+            self.under = (kind == "tool_execution_start").then(|| event["toolCallId"].as_str().unwrap_or("").to_owned());
+            self.under_seen = super::tool_rows::interruptions();
         }
         result
     }
@@ -2502,22 +2749,46 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
+        match kind {
+            "auto_retry_start" => {
+                self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
+                self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+            }
+            "auto_retry_end" => self.retries = 0,
+            _ => {}
+        }
+        // Already said by the last attempt's own message.
+        if kind == "auto_retry_end"
+            && self.shown_error.is_some()
+            && self.shown_error.as_deref() == event["finalError"].as_str()
+        {
+            return Ok(());
+        }
         if kind == "auto_retry_end" && event["success"] != true {
             let attempt = event["attempt"].as_u64().unwrap_or(0);
             let detail = event["finalError"]
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
-            let clean = humanize_error_detail(detail);
+            // Esc while waiting to try again is not a failure to report.
+            let cancelled = detail == "Retry cancelled";
+            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref())).unwrap_or_else(|| {
+                format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
+            });
+            let clean = printable(&text);
             writeln!(
                 out,
                 "{}",
                 crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
                     "error",
-                    &wrapped(&format!("Error: Retry failed after {attempt} attempts: {clean}"))
+                    &wrapped(&clean)
                 )))
             )?;
-            if self.shown_error.is_none() {
+            // The turn then ends with the attempt's own error, which stopping has answered.
+            if cancelled {
+                self.shown_error = Some(std::mem::take(&mut self.retry_error));
+            } else if self.shown_error.is_none() {
                 self.shown_error = Some(detail.to_owned());
             }
             return out.flush();
@@ -2544,6 +2815,16 @@ impl Live {
             && !(compact_freepi
                 && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
         {
+            if kind == "tool_execution_start" && !id.is_empty() {
+                self.tool_args.insert(id.to_owned(), event["args"].clone());
+            }
+            if kind == "tool_execution_end"
+                && let Some(args) = self.tool_args.remove(id)
+                && let Some(name) = event["toolName"].as_str().filter(|name| *name != "subagent")
+                && render_bus_tool_call(name, &args, super::terminal_width()).is_some()
+            {
+                self.result_call(id, name, &args, &event["result"], &mut out)?;
+            }
             return super::render(event, out);
         }
         let generic_tool = event["toolName"] != "codemode";
@@ -2632,6 +2913,9 @@ impl Live {
                     self.block = Some(block);
                     if !thinking || !hide_thinking {
                         self.stream.thinking = thinking;
+                        if self.stream.source.is_empty() {
+                            self.stream.continuation = continuation;
+                        }
                         self.stream.source.push_str(delta);
                         self.flush_held(&mut out)?;
                     } else if first && !continuation {
@@ -2698,7 +2982,11 @@ impl Live {
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
-                if let Some(status) = message_status(message) {
+                // A failure about to be retried shows as the one "Trying again" line.
+                let retrying = message["stopReason"] == "error"
+                    && self.retries < display.attempts
+                    && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""));
+                if let Some(status) = message_status(message, display.endpoint.as_ref()).filter(|_| !retrying) {
                     writeln!(
                         out,
                         "\n{}",
@@ -2897,9 +3185,7 @@ impl Live {
             "tool_execution_start" if generic_tool => {
                 if !id.is_empty() {
                     self.in_flight_tools.insert(id.to_owned());
-                    if compact_freepi {
-                        self.tool_args.insert(id.to_owned(), event["args"].clone());
-                    }
+                    self.tool_args.insert(id.to_owned(), event["args"].clone());
                     if let Some(name) = event["toolName"].as_str()
                         && let Some(label) = short_tool_label(name, &event["args"])
                     {
@@ -2933,15 +3219,9 @@ impl Live {
             }
             "tool_execution_end" if generic_tool => {
                 let was_parallel = self.in_flight_tools.len() > 1;
-                if !id.is_empty() {
-                    self.in_flight_tools.remove(id);
-                }
+                let started = !id.is_empty() && self.in_flight_tools.remove(id);
                 let stored_args = (!id.is_empty()).then(|| self.tool_args.remove(id)).flatten();
-                let args = if compact_freepi {
-                    stored_args.unwrap_or_else(|| event["args"].clone())
-                } else {
-                    event["args"].clone()
-                };
+                let args = stored_args.unwrap_or_else(|| event["args"].clone());
                 let name = event["toolName"].as_str().unwrap_or("tool");
                 let error = event["isError"] == true;
                 let call_label = if !id.is_empty() {
@@ -3015,6 +3295,14 @@ impl Live {
                         })
                 };
                 if !output.is_empty() {
+                    let denied = denial(&raw_tool_text(&event["result"])).is_some();
+                    if started && !compact_freepi && name != "subagent" && (parallel_label.is_none() || denied) {
+                        self.result_call(id, name, &args, &event["result"], &mut out)?;
+                    } else if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
+                        let header = render_bus_tool_call(name, &args, super::terminal_width())
+                            .unwrap_or_else(|| generic_header(&event["toolName"], &args));
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
+                    }
                     writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
             }
@@ -3265,6 +3553,58 @@ mod tests {
     }
 
     #[test]
+    fn an_expanded_result_wraps_under_its_header() {
+        let result = object! {content:[{"type":"text",text:"word ".repeat(40)}]};
+        let shown = super::generic_result(&result, false, true, &super::Images::default(), false, 40);
+        let shown = crate::interactive::strip_ansi_and_controls(&shown, true);
+        assert!(shown.lines().count() > 1 && shown.lines().all(|row| row.starts_with("     ")), "{shown}");
+    }
+
+    #[test]
+    fn a_denied_write_says_so_on_its_header() {
+        let start = object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"b.txt",content:"x"}};
+        let other = object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}};
+        let end = object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",isError:true,
+            result:{content:[{"type":"text",text:"The user denied this `write` call, so it did not run."}]}};
+        for fullscreen in [false, true] {
+            for between in [false, true] {
+                let mut live = Live::default();
+                let mut out = Vec::new();
+                for event in [Some(&start), between.then_some(&other), Some(&end)].into_iter().flatten() {
+                    live.render(event, fullscreen, false, &Display::default(), &mut out).unwrap();
+                }
+                let screen = shown(&out);
+                let header = screen[..screen.find("You denied this").unwrap()].rfind('●').unwrap();
+                assert!(screen[header..].starts_with("● Write b.txt · denied"), "{screen}");
+                // The preview is there once, so it does not read as a second write.
+                assert_eq!(screen.matches("     x").count(), 1, "{screen}");
+                assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_result_never_lands_under_another_call() {
+        for fullscreen in [false, true] {
+            let mut live = Live::default();
+            let mut out = Vec::new();
+            for event in [
+                object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
+                object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
+                object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
+            ] {
+                live.render(&event, fullscreen, false, &Display::default(), &mut out).unwrap();
+            }
+            let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
+            let result = shown.find("Successfully wrote").unwrap();
+            let header = shown[..result].rfind('●').unwrap();
+            assert!(shown[header..result].contains("a.txt · result"), "{shown}");
+            // The preview belongs to the call, not to its result.
+            assert_eq!(shown.matches("     x").count(), 1, "{shown}");
+        }
+    }
+
+    #[test]
     fn text_held_by_the_repaint_limit_appears_without_another_delta() {
         let mut live = Live::default();
         let mut output = Vec::new();
@@ -3337,6 +3677,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_retry_prints_the_provider_error_without_control_characters() {
+        let markdown = super::super::markdown::Markdown::with_styles(false);
+        // Raw text, and an escape that only appears once the JSON body is decoded.
+        for error in [
+            "boom \x1b]0;pwned\x07\u{9b}2J",
+            r#"503: {"error":{"message":"boom \u001b]0;pwned\u0007\u009b2J"}}"#,
+        ] {
+            let mut live = Live { markdown: markdown.clone(), ..Default::default() };
+            let mut output = Vec::new();
+            let event = object! {"type":"auto_retry_end",success:false,attempt:3,finalError:error};
+            live.render(&event, true, false, &Display::default(), &mut output).unwrap();
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("boom"), "{output:?}");
+            assert!(!output.chars().any(|c| c.is_control() && c != '\n'), "{output:?}");
+        }
+    }
+
+    #[test]
     fn thinking_runs_match_in_replay_streams_and_buffered_responses() {
         let content = [
             ("thinking", "first thought"),
@@ -3361,7 +3719,7 @@ mod tests {
                 (true, " Working notes\n\n answer\n Working notes"),
                 (
                     false,
-                    " first thought\n\n second thought\n\n answer\n third thought",
+                    " │ Thinking\n │ first thought\n\n │ second thought\n\n answer\n │ Thinking\n │ third thought",
                 ),
             ] {
                 let replay = saved(
@@ -3516,7 +3874,7 @@ mod renderer_text_tests {
             {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
         ]};
         let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
-        assert!(card.contains("✓ 1 · worker · 6.3s · alpha") && card.contains("✗ 2 · worker · boom"), "{card}");
+        assert!(card.contains("✓ Agent 1 · 0:06 · alpha") && card.contains("✗ Agent 2 · boom"), "{card}");
         assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
@@ -3575,6 +3933,8 @@ mod renderer_text_tests {
         .expect("saved replay for subagent toolResult");
         assert!(replayed.contains('╭') && replayed.contains('╰'), "{replayed:?}");
         assert!(replayed.contains("alpha"), "{replayed:?}");
+        // The panel's words: its name for the agent, its clock and its command.
+        assert!(replayed.contains("alpha · 0:02") && replayed.contains("/panel"), "{replayed:?}");
         assert!(!replayed.contains("[31m"), "{replayed:?}");
     }
 
@@ -3630,9 +3990,9 @@ mod renderer_text_tests {
             100,
         )
         .expect("wait_subagent result");
-        assert!(rendered.contains("2 completed"), "{rendered:?}");
-        assert!(rendered.contains("snake-game"), "{rendered:?}");
-        assert!(rendered.contains("memory-game"), "{rendered:?}");
+        assert!(rendered.contains("2 done"), "{rendered:?}");
+        assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
+        assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
         assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
         assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");
@@ -3788,6 +4148,14 @@ mod renderer_text_tests {
     }
 
     #[test]
+    fn a_failed_reply_in_a_list_is_a_sentence() {
+        let raw = r#"401 {"type":"error","error":{"type":"authentication_error"}}"#;
+        assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Replace it in /provider.");
+        assert_eq!(super::error_summary("curl: (7) Failed to connect", "groq"), "Could not reach Groq.");
+        assert_eq!(super::error_summary("boom", ""), "Error: boom");
+    }
+
+    #[test]
     fn humanize_error_detail_strips_raw_json_and_keeps_status_and_hints() {
         let freepi_403 = r#"403: {"message":"This model needs premium credits. Get premium credits with /buy-credits.","code":"model_requires_credits","type":"free_pi_error"}"#;
         assert_eq!(
@@ -3817,7 +4185,59 @@ mod renderer_text_tests {
 
 #[cfg(test)]
 mod saved_blocks_tests {
-    use super::{Block, saved_blocks};
+    use super::{Block, plain_error, plain_saved_error, retry_reason, saved_blocks};
+
+    #[test]
+    fn a_saved_failure_names_the_provider_that_was_asked() {
+        let message = json::object! {provider:"groq",errorMessage:"curl: (7) Failed to connect"};
+        assert_eq!(
+            plain_saved_error(&message, None).unwrap(),
+            "Could not reach Groq. Check its address in /provider."
+        );
+        let current = ("Groq".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        assert_eq!(
+            plain_saved_error(&message, Some(&current)).unwrap(),
+            "Could not reach Groq (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+    }
+
+    #[test]
+    fn a_failed_request_says_what_happened_and_what_to_do() {
+        let local = ("Acme".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        let groq = ("Groq".to_owned(), "https://api.groq.com/openai/v1".to_owned());
+        assert_eq!(
+            plain_error("curl: (7) Failed to connect to 127.0.0.1 port 9999", Some(&local)).unwrap(),
+            "Could not reach Acme (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("curl: (6) Could not resolve host: api.groq.com", Some(&groq)).unwrap(),
+            "Could not reach Groq (api.groq.com). Check your connection, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("401: {\"error\":\"bad key\"}", Some(&groq)).unwrap(),
+            "Groq refused your key. Replace it in /provider."
+        );
+        assert_eq!(
+            plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
+            "This model is not available from Groq. Choose another with /model."
+        );
+        assert_eq!(
+            plain_error("Stream ended without finish_reason", Some(&local)).unwrap(),
+            "Acme stopped before finishing its reply. Try again, or choose another model with /model."
+        );
+        assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
+        assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
+        assert_eq!(
+            super::message_status(&refused, Some(&local)).unwrap(),
+            "Could not reach OpenAI. Check its address in /provider."
+        );
+        assert!(super::retried(&refused, Some(&refused)));
+        assert!(!super::retried(&refused, Some(&json::object! {role:"user"})));
+        assert!(!super::retried(&refused, None));
+        assert_eq!(plain_error("401: expired", None), None);
+        assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+    }
 
     #[test]
     fn a_saved_message_reports_the_blocks_that_border_its_neighbours() {
@@ -3833,5 +4253,16 @@ mod saved_blocks_tests {
             saved_blocks(&json::object! {role:"toolResult"}, false),
             Some((Block::Tool, Block::Tool))
         );
+    }
+}
+
+#[cfg(test)]
+mod background_header_tests {
+    #[test]
+    fn a_background_command_says_that_more_lines_run() {
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo ok\nrm -rf x"});
+        assert!(header.contains("echo ok … +1 line"), "{header}");
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo \u{202e}ko"});
+        assert!(!header.contains('\u{202e}'), "{header:?}");
     }
 }

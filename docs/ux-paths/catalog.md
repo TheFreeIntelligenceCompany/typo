@@ -1719,7 +1719,7 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
      - Verify `TYPO_OFFLINE=true` and `PI_OFFLINE=yes` enable the same offline mode, and confirm startup completes without remote catalog refresh or managed tool download attempts.
 - **Ideal path:** Every `TYPO_*` variable takes strict precedence over its `PI_*` fallback, CLI `--session-dir` overrides all session env vars, empty-string env vars are ignored cleanly, and `TYPO_OFFLINE` propagates offline flags into child processes without leaking mutations to the parent shell.
 - **Alternate paths:**
-  - Setting `"sessionDir": "/tmp/sessions-from-settings"` in global `settings.json` (or trusted project `.pi/settings.json`) takes effect only when `--session-dir`, `TYPO_SESSION_DIR`, and `PI_CODING_AGENT_SESSION_DIR` are all unset/empty (with project `sessionDir` overriding global `sessionDir`).
+  - Setting `"sessionDir": "/tmp/sessions-from-settings"` in global `settings.json` (or a project `.pi/settings.json` that is not distrusted; a folder outside the project also needs trust decided before the run) takes effect only when `--session-dir`, `TYPO_SESSION_DIR`, and `PI_CODING_AGENT_SESSION_DIR` are all unset/empty (with project `sessionDir` overriding global `sessionDir`).
   - Passing `--no-session` ignores all `sessionDir` env vars and settings; `/session` reports `File: In-memory`.
   - In offline mode (`TYPO_OFFLINE=1` or `--offline`), reaching the final step of `/bug` blocks `Upload Report` and guides the user to `Export as Zip`.
 - **Edge cases:**

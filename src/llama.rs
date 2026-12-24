@@ -59,6 +59,16 @@ impl Client {
             .filter(|v| !v.is_empty());
         Ok(Some(Self::new(&url, key)?))
     }
+    /// `configured`, for callers that send the key: an `auth.json` record holds
+    /// a key template, such as `$NAME`, not the key itself.
+    pub(crate) fn with_stored_key(record: &Value) -> Result<Option<Self>, Error> {
+        let mut record = record.clone();
+        if let Some(spec) = record["key"].as_str().filter(|s| !s.is_empty()) {
+            record["key"] =
+                crate::connection::resolve_value(spec, &record["env"], true)?.into();
+        }
+        Self::configured(&record)
+    }
     pub(crate) fn inference_key(&self) -> &str {
         self.key.as_deref().unwrap_or("local")
     }
@@ -290,7 +300,7 @@ pub(crate) fn refresh_scoped(
     }
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
-    if let Some(mut client) = Client::configured(&auth[ID])? {
+    if let Some(mut client) = Client::with_stored_key(&auth[ID])? {
         client.cancel = Some(cancel.clone());
         let started = crate::session::millis();
         client.refresh_at(&dir, &client.list(false)?, started)?;
@@ -314,8 +324,20 @@ pub(crate) fn refresh_stored(
     {
         return Ok(());
     }
-    if let Some(client) = Client::configured(record)? {
+    if let Some(client) = Client::with_stored_key(record)? {
         client.refresh(&dir, &client.list(false)?)?
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_key_template_is_resolved_before_it_is_sent() {
+        let record = object! {type:"api_key", key:"$LLAMA_TOKEN", env:{LLAMA_BASE_URL:"http://127.0.0.1:8080", LLAMA_TOKEN:"abc"}};
+        let client = Client::with_stored_key(&record).unwrap().unwrap();
+        assert_eq!(client.inference_key(), "abc");
+    }
 }

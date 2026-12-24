@@ -315,7 +315,7 @@ fn manifest_paths(root: &Path, entries: &Value, kind: &str) -> Vec<PathBuf> {
 fn collect(root: &Path, source: &ConfiguredSource, kind: &str) -> Vec<PackageResource> {
     let manifest = fs::read_to_string(root.join("package.json"))
         .ok()
-        .and_then(|s| json::parse(&s).ok())
+        .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or(Value::Null);
     let pi = &manifest["pi"];
     let configured = &source.filter[kind];

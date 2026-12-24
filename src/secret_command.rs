@@ -80,15 +80,48 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
 /// command happened to print (`typo secret run X -- printenv X`) never reaches the model.
 /// Values shorter than 8 characters are left alone: they would match ordinary text.
 pub(crate) fn redact(text: &str) -> Option<String> {
-    let document = load().ok()?;
-    let mut out: Option<String> = None;
+    redact_values(&load().ok()?, text)
+}
+
+fn redact_values(document: &Value, text: &str) -> Option<String> {
+    // All matches are found in the original text before anything is replaced: values that share a
+    // part (one the start of another, say) would otherwise leave the rest of one behind.
+    let mut found: Vec<(usize, usize, &str)> = Vec::new();
     for (name, entry) in document.entries() {
         let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) else { continue };
-        if out.as_deref().unwrap_or(text).contains(value) {
-            out = Some(out.as_deref().unwrap_or(text).replace(value, &format!("[secret {name}]")));
+        let step = value.chars().next().map_or(1, char::len_utf8);
+        let mut from = 0;
+        while let Some(at) = text[from..].find(value).map(|at| from + at) {
+            found.push((at, at + value.len(), name));
+            from = at + step;
         }
     }
-    out
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    // Each run of overlapping matches becomes one placeholder, named after its longest value.
+    let mut runs: Vec<(usize, usize, usize, &str)> = Vec::new();
+    for (start, end, name) in found {
+        match runs.last_mut() {
+            Some(run) if start < run.1 => {
+                run.1 = run.1.max(end);
+                if end - start > run.2 {
+                    (run.2, run.3) = (end - start, name);
+                }
+            }
+            _ => runs.push((start, end, end - start, name)),
+        }
+    }
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, end, _, name) in runs {
+        out.push_str(&text[copied..start]);
+        out.push_str(&format!("[secret {name}]"));
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
 }
 
 /// Run `change` on the vault under an exclusive lock, then write it back atomically.
@@ -125,35 +158,97 @@ fn read_stdin() -> Result<String, Error> {
     Ok(text)
 }
 
-/// A line from the terminal with echo off, so a pasted secret is not shown. Echo and Ctrl+C
-/// handling are restored however the read ends; Ctrl+C is read as a cancel, not a signal, so the
-/// restore cannot be skipped.
+/// A line from the terminal with echo off, so a pasted secret is not shown. The terminal is read
+/// byte by byte: its own line editing stops at 4095 bytes and holds Ctrl+C back until Enter, so
+/// the few editing keys are handled here. Terminal modes are restored however the read ends;
+/// Ctrl+C is read as a cancel, not a signal, so the restore cannot be skipped. Unread input is
+/// discarded on restore, so none of it reaches the shell.
 #[cfg(unix)]
 fn read_hidden(prompt: &str) -> Result<String, Error> {
-    use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+    use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr};
     struct Restore<'a>(&'a fs::File, Termios);
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            let _ = tcsetattr(self.0, OptionalActions::Now, &self.1);
+            let _ = tcsetattr(self.0, OptionalActions::Flush, &self.1);
         }
     }
     let tty = fs::OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let saved = tcgetattr(&tty)?;
     let mut quiet = saved.clone();
-    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+    quiet
+        .local_modes
+        .remove(LocalModes::ECHO | LocalModes::ISIG | LocalModes::ICANON | LocalModes::IEXTEN);
+    quiet.special_codes[SpecialCodeIndex::VMIN] = 1;
+    quiet.special_codes[SpecialCodeIndex::VTIME] = 0;
     tcsetattr(&tty, OptionalActions::Flush, &quiet)?;
     let _restore = Restore(&tty, saved);
     let mut tty_out = &tty;
     write!(tty_out, "{prompt}")?;
     tty_out.flush()?;
-    let mut line = String::new();
-    let read = io::BufRead::read_line(&mut io::BufReader::new(&tty), &mut line);
+    let read = read_secret_line(&tty);
     let _ = writeln!(tty_out);
-    read?;
-    if line.contains('\u{3}') {
-        return Err("Cancelled.".into());
+    read
+}
+
+#[cfg(unix)]
+fn read_secret_line(mut tty: &fs::File) -> Result<String, Error> {
+    let mut line = Vec::new();
+    let mut chunk = [0; 4096];
+    'read: loop {
+        let count = match tty.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for (index, &byte) in chunk[..count].iter().enumerate() {
+            match byte {
+                // Ctrl+C
+                3 => return Err("Cancelled.".into()),
+                // Ctrl+D
+                4 => break 'read,
+                b'\r' | b'\n' => {
+                    if more_lines_follow(tty, &chunk[index + 1..count])? {
+                        return Err("The pasted value has more than one line, so nothing was stored. Pipe it in with --stdin, or copy it and use --clipboard.".into());
+                    }
+                    break 'read;
+                }
+                // Ctrl+U
+                21 => line.clear(),
+                // Backspace removes one character, which may be several UTF-8 bytes.
+                8 | 127 => {
+                    while line.pop().is_some_and(|byte| byte & 0xc0 == 0x80) {}
+                }
+                _ => line.push(byte),
+            }
+        }
     }
-    Ok(line)
+    String::from_utf8(line).map_err(|_| "The value is not valid text".into())
+}
+
+/// Whether anything but line endings follows the first newline: `read` already holds the start of
+/// it, the rest is taken from the terminal until it has been quiet for a moment. All of it is
+/// consumed, so the other lines of a paste never run in the user's shell.
+#[cfg(unix)]
+fn more_lines_follow(mut tty: &fs::File, read: &[u8]) -> Result<bool, Error> {
+    use rustix::termios::{OptionalActions, SpecialCodeIndex, tcgetattr, tcsetattr};
+    let content = |bytes: &[u8]| bytes.iter().any(|byte| !matches!(byte, b'\r' | b'\n'));
+    // Reads now give up after 0.1 s of silence. `poll` cannot do this: macOS does not support it
+    // on `/dev/tty`. The caller restores the terminal.
+    let mut timed = tcgetattr(tty)?;
+    timed.special_codes[SpecialCodeIndex::VMIN] = 0;
+    timed.special_codes[SpecialCodeIndex::VTIME] = 1;
+    tcsetattr(tty, OptionalActions::Now, &timed)?;
+    let mut more = content(read);
+    let mut chunk = [0; 4096];
+    loop {
+        match tty.read(&mut chunk) {
+            Ok(0) => return Ok(more),
+            Ok(count) => more |= content(&chunk[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -411,18 +506,9 @@ mod tests {
 
     #[test]
     fn vault_values_are_replaced_by_their_names_and_short_ones_are_left_alone() {
-        let dir = std::env::temp_dir().join(format!("typo-redact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("secrets.json"), r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
-        // The agent directory is process-wide, so exercise the replacement on the parsed document.
-        let document = json::parse(&std::fs::read_to_string(dir.join("secrets.json")).unwrap()).unwrap();
-        let mut text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123".to_owned();
-        for (name, entry) in document.entries() {
-            if let Some(value) = entry["value"].as_str().filter(|v| v.chars().count() >= 8) {
-                text = text.replace(value, &format!("[secret {name}]"));
-            }
-        }
-        assert_eq!(text, "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
-        let _ = std::fs::remove_dir_all(&dir);
+        let document = json::parse(r#"{"TOKEN":{"value":"tok-abcdef-123"},"PIN":{"value":"1234"}}"#).unwrap();
+        let text = "key=tok-abcdef-123 pin=1234 again tok-abcdef-123";
+        assert_eq!(redact_values(&document, text).unwrap(), "key=[secret TOKEN] pin=1234 again [secret TOKEN]");
+        assert_eq!(redact_values(&document, "pin=1234"), None);
     }
 }

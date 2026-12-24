@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const MAX_FILES: usize = 500;
+const MAX_FILES: usize = 100_000;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_LINE: usize = 1_000_000;
 const MAX_EVENTS: usize = 5_000;
@@ -140,21 +140,29 @@ fn metadata(source: Source, path: &Path) -> Result<(String, PathBuf), crate::Err
     if !safe_file(path) {
         return Err(err("History file is unsafe or exceeds 8 MB."));
     }
-    let f = fs::File::open(path)?;
-    let reader = BufReader::new(f);
-    let mut line = String::new();
-    reader.take(256 * 1024).read_line(&mut line)?;
-    let v = json::parse(&line)?;
-    if source == Source::Codex && v["type"] != "session_meta" {
-        return Err(err("Not a Codex session metadata record."));
+    // Claude Code transcripts can open with records that have no cwd.
+    let mut lines = BufReader::new(fs::File::open(path)?.take(256 * 1024)).lines();
+    let (mut id, mut cwd) = (String::new(), String::new());
+    let mut first = true;
+    while (id.is_empty() || cwd.is_empty())
+        && let Some(Ok(line)) = lines.next()
+    {
+        let v = json::parse(&line).unwrap_or(V::Null);
+        if std::mem::take(&mut first) && source == Source::Codex && v["type"] != "session_meta" {
+            return Err(err("Not a Codex session metadata record."));
+        }
+        if id.is_empty() {
+            id = v["sessionId"]
+                .as_str()
+                .or(v["id"].as_str())
+                .or(v["payload"]["id"].as_str())
+                .unwrap_or("")
+                .to_owned();
+        }
+        if cwd.is_empty() {
+            cwd = session_cwd(&v).unwrap_or("").to_owned();
+        }
     }
-    let id = v["sessionId"]
-        .as_str()
-        .or(v["id"].as_str())
-        .or(v["payload"]["id"].as_str())
-        .unwrap_or("")
-        .to_owned();
-    let cwd = session_cwd(&v).unwrap_or("");
     Ok((id, PathBuf::from(cwd)))
 }
 
@@ -286,7 +294,11 @@ pub(crate) fn list(
             }
         }
     }
+    files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
     for (path, modified) in files {
+        if refs.len() == 100 {
+            break;
+        }
         let Ok((id, recorded)) = metadata(source, &path) else {
             continue;
         };
@@ -301,8 +313,6 @@ pub(crate) fn list(
             modified,
         });
     }
-    refs.sort_by_key(|r| std::cmp::Reverse(r.modified));
-    refs.truncate(100);
     Ok(refs)
 }
 
@@ -538,6 +548,54 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["message"]["content"], "世界");
         assert_eq!(messages[1]["message"]["content"], "你好");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    fn history_home(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!(
+            "typo-history-list-{name}-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        fs::create_dir_all(base.join("project")).unwrap();
+        let project = base.join("project").canonicalize().unwrap();
+        (base.clone(), base.join("home"), project)
+    }
+
+    #[test]
+    fn lists_a_claude_transcript_whose_first_line_has_no_cwd() {
+        let (base, home, project) = history_home("claude");
+        let dir = home.join(".claude/projects").join(
+            project
+                .to_string_lossy()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
+        );
+        fs::create_dir_all(&dir).unwrap();
+        let first = object! {type:"last-prompt",sessionId:"source-id"};
+        let second = object! {type:"user",sessionId:"source-id",cwd:project.to_string_lossy().as_ref(),message:{content:"hi"}};
+        fs::write(dir.join("source-id.jsonl"), format!("{}\n{}\n", first.dump(), second.dump())).unwrap();
+        let found = list(Source::Claude, &project, &home).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "source-id");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn lists_a_codex_session_behind_hundreds_from_other_projects() {
+        let (base, home, project) = history_home("codex");
+        let root = home.join(".codex/sessions");
+        let day = root.join("2026/12/23");
+        fs::create_dir_all(&day).unwrap();
+        let meta = |id: &str, cwd: &str| {
+            format!("{}\n", object! {type:"session_meta",payload:{id:id,cwd:cwd}}.dump())
+        };
+        for n in 0..501 {
+            fs::write(root.join(format!("rollout-{n}.jsonl")), meta("other", "/elsewhere")).unwrap();
+        }
+        fs::write(day.join("rollout-mine.jsonl"), meta("mine", &project.to_string_lossy())).unwrap();
+        let found = list(Source::Codex, &project, &home).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "mine");
         fs::remove_dir_all(base).unwrap();
     }
 }

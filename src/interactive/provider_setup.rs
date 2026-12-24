@@ -1170,6 +1170,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     let mut at = None;
     // What just happened, shown on the list: the message in the chat is behind it.
     let mut note = String::new();
+    let mut typed = String::new();
     loop {
         let saved = saved_providers(agent)?;
         let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
@@ -1185,6 +1186,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Connect a provider\tadd new login sign in key url address local".into());
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
+        // As in `/login`: text that matches nothing goes to the last row, which can be an address.
+        options.push("+ Not in the list? Add it by address\tanother url custom local server endpoint".into());
         let title = if saved.is_empty() { "Providers" } else { "Your providers" };
         let title = if crate::freepi::tools::has_web_account() {
             title.to_owned()
@@ -1197,7 +1200,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         };
         let picked = {
             let _esc = crate::modal::esc_says("close");
-            crate::session_picker::select_provider_at(&title, &options, "", at)?
+            crate::session_picker::select_provider_or_new(&title, &options, &mut typed, at, true)?
         };
         at = picked;
         let _esc = crate::modal::esc_says("back");
@@ -1218,9 +1221,17 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             Some(index) => match index - saved.len() {
                 0 => connect(agent, args, sink)?,
                 1 => add_model(agent, args, sink)?,
-                _ => {
+                2 => {
                     manage_harnesses(agent, HARNESS_NOTE)?;
                     false
+                }
+                _ => {
+                    // Only an address or a key is worth carrying over, and a key never stays on this screen.
+                    let entered = if is_address_or_key(&typed) { typed.clone() } else { String::new() };
+                    if is_key(&typed) {
+                        typed.clear();
+                    }
+                    add_custom_provider(agent, args, sink, None, &entered)?
                 }
             },
         };

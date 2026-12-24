@@ -282,12 +282,16 @@ impl Discovery {
             return;
         }
         let declared = path.file_name().is_some_and(|name| name == "SKILL.md");
-        let (fields, _) = match read_frontmatter(path) {
+        let (fields, body) = match read_frontmatter(path) {
             Ok(f) => f,
             Err(error) => {
                 if declared || error.is::<std::io::Error>() {
                     self.skills.diagnostics.push(Diagnostic {
-                        message: error.to_string(),
+                        message: if error.is::<std::io::Error>() {
+                            error.to_string()
+                        } else {
+                            format!("the front matter could not be read:\n{error}")
+                        },
                         path: path.to_owned(),
                         collision: None,
                     });
@@ -298,6 +302,22 @@ impl Discovery {
         let description = fields["description"].as_str();
         let has_description = description.is_some_and(|text| !text.trim().is_empty());
         if !declared && !has_description {
+            return;
+        }
+        // An empty result can mean the block was never read, not that a field is missing.
+        let unread = match fields.as_hash() {
+            None => Some("the lines between the `---` lines are not `name: value` pairs (from line 2)"),
+            Some(hash) if hash.is_empty() && body.starts_with("---") => {
+                Some("no closing `---` line follows the one on line 1")
+            }
+            Some(_) => None,
+        };
+        if let Some(why) = unread {
+            self.skills.diagnostics.push(Diagnostic {
+                message: format!("the front matter could not be read: {why}"),
+                path: path.to_owned(),
+                collision: None,
+            });
             return;
         }
         let mut diagnostics = Vec::new();

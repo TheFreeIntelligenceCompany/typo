@@ -82,6 +82,7 @@ pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
 const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
+pub(crate) const ENV_SUBAGENT_ALLOW_EDITS: &str = "TYPO_SUBAGENT_ALLOW_EDITS";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
 pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
@@ -785,6 +786,8 @@ struct ParentPolicy {
     has_rules: bool,
     /// The money the parent has left under its spending limit.
     spend_left: Option<f64>,
+    /// The parent's user chose "Allow all file changes until you exit".
+    allow_edits: bool,
 }
 
 /// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
@@ -830,6 +833,11 @@ impl ParentPolicy {
             cmd.env(ENV_SUBAGENT_HAS_RULES, "1");
         } else {
             cmd.env_remove(ENV_SUBAGENT_HAS_RULES);
+        }
+        if self.allow_edits {
+            cmd.env(ENV_SUBAGENT_ALLOW_EDITS, "1");
+        } else {
+            cmd.env_remove(ENV_SUBAGENT_ALLOW_EDITS);
         }
     }
 }
@@ -1599,9 +1607,11 @@ impl SubagentManager {
         can_ask: bool,
         has_rules: bool,
         spend_left: Option<f64>,
+        allow_edits: bool,
     ) {
         *self.parent_policy.lock().unwrap() = ParentPolicy {
             spend_left,
+            allow_edits,
             mode: Some(mode),
             no_context_files,
             can_ask,
@@ -5358,6 +5368,17 @@ mod tests {
         assert_eq!((flag(true), flag(false)), (Some(true), Some(false)));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_native_child_learns_that_its_parent_may_change_files() {
+        let flag = |allow_edits| {
+            let mut cmd = Command::new("typo");
+            ParentPolicy { allow_edits, ..ParentPolicy::default() }.apply_rpc(&mut cmd);
+            cmd.get_envs().find(|(k, _)| *k == ENV_SUBAGENT_ALLOW_EDITS).map(|(_, v)| v.is_some())
+        };
+        assert_eq!((flag(true), flag(false)), (Some(true), Some(false)));
+    }
+
     #[test]
     fn a_continued_child_stays_within_what_its_parent_has_now() {
         let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -5390,7 +5411,7 @@ mod tests {
     #[test]
     fn an_agent_gets_the_money_that_is_left_and_none_starts_without_any() {
         let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-limit".into(), None).unwrap();
-        let budget = |left| mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, left);
+        let budget = |left| mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, left, false);
         budget(None);
         assert_eq!(mgr.spend_left().unwrap(), None);
         budget(Some(1.0));

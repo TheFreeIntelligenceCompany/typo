@@ -122,6 +122,13 @@ impl Price {
     }
 }
 
+/// Whether nothing says what `model` (`provider/id`) costs, though its provider charges.
+pub(crate) fn price_unknown(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, id)| Price::of(&json::JsonValue::Null, provider, id) == Price::Unknown)
+}
+
 /// Why a spending limit cannot apply to this model, and whether a charge could still be
 /// reported for it (a router with no listed price). `None` when it is billed per token.
 pub(crate) fn not_billed(

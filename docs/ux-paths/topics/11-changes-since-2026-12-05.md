@@ -21,13 +21,13 @@
 - **Alternate paths:** choose `Deny` with `Down` `Down` `Enter`; `Ctrl+C` also denies [perm:prompt_user_approval maps every non-allow reply to `Deny`].
 
 ##### Steps
-1. Submit "remove the target folder with rm -rf target" → dialog `Allow bash to run this command?`, preview `  rm -rf target`, options `Allow once`, `Allow bash for this session`, `Deny`, dim hint `↑↓ select   Enter choose   Esc deny` [perm:approval_question, approval_preview; picker:approval_hint].
+1. Submit "remove the target folder with rm -rf target" → dialog `Allow bash to run this command?`, preview `  rm -rf target`, options `Allow once`, `Allow all bash commands until you exit`, `Deny`, dim hint `↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny` [perm:approval_question, approval_preview; picker:approval_hint].
 2. Press `Esc` → the tool result sent to the model is ``The user denied this `bash` call, so it did not run. Do not retry it or work around it with another command or tool; stop and ask the user how to proceed.`` [agent:PromptChoice::Deny arm].
 3. The model answers with a question to the user instead of another tool call (model behaviour; the text above is the only thing code controls). **Unverified** against a live model.
 
 ##### Variations
 - **Non-interactive (`-p`):** no dialog, so no Deny; the result is ``Tool `bash` blocked in non-interactive mode: … Configure `~/.typo/agent/permissions.json` or `permissionMode` to allow it.`` [agent: non-interactive branch].
-- **`Allow bash for this session`** adds `bash` to `session_allowed_tools` and later bash calls skip the dialog [agent:PromptChoice::AllowSession].
+- **`Allow all bash commands until you exit`** adds `bash` to `session_allowed_tools` and later bash calls skip the dialog [agent:PromptChoice::AllowSession].
 - **40x15 and 30x10:** see `STORY-094`.
 
 ##### Edge Cases
@@ -50,13 +50,13 @@
 - **Alternate paths:** none found.
 
 ##### Steps
-1. Dialog at `100x30` → hint `↑↓ select   Enter choose   Esc deny` [picker:approval_hint, first candidate].
+1. Dialog at `100x30` → hint `↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny` [picker:approval_hint, first candidate].
 2. Resize to `30x10` (SIGWINCH) → the hint shortens by dropping the arrow part first: `Enter choose   Esc deny` (23 columns); at a width below that, only `Esc deny`. The deny key is never the part that is cut [picker:approval_hint, `find` over three candidates].
 3. Because the 12-line preview no longer fits, the dialog shows a muted `…` row in place of the hidden lines and the highlight moves to `Deny` (option 2) the first time it is cut; a bare `Enter` now denies [picker:ExtensionSelector::render, `cut`/`cutDefault`].
 4. Resize back to `100x30` → the preview returns; the highlight stays on `Deny` (it moves only when the cut starts), so the user must press `Up` to choose an allow option [picker:ExtensionSelector::render, `!was_cut`].
 
 ##### Variations
-- **`40x15`:** `↑↓ select   Enter choose   Esc deny` is 35 columns and fits when `width-1 >= 35`; at 40 columns it shows whole [picker:approval_hint].
+- **`40x15`:** `↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny` is 35 columns and fits when `width-1 >= 35`; at 40 columns it shows whole [picker:approval_hint].
 - **Rebound keys:** with custom keybindings the labels come from `term.key_label` (for example `Ctrl+C deny`) [picker:ExtensionSelector::draw].
 - **Short height:** the dialog keeps up to three options and cuts the message from the bottom; a title is clipped to one row when `max_rows <= 3` [picker:ExtensionSelector::draw].
 
@@ -169,10 +169,10 @@
 - **Alternate paths:** `typo -r` at startup shows the same header without the `^R rename` hint (no active session) [picker:select_session hint].
 
 ##### Steps
-1. `/resume` `Enter` at `100x30` → header row: bold accent title `Resume Session (Current Folder)` on the left; on the right `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/4)`, active scope in accent, the rest muted [picker:resume_header].
+1. `/resume` `Enter` at `100x30` → header row: bold accent title `Resume Session (Current Folder)` on the left; on the right `◉ Current Folder | ○ All  Name: All  Order: forks nested (1/4)`, active scope in accent, the rest muted [picker:resume_header].
 2. `Tab` → title `Resume Session (All)`; scope reads `○ Current Folder | ◉ All` [picker:resume_header].
-3. `Ctrl+N` → `Name: Named`; `Ctrl+S` → `Sort: Recent`, then `Fuzzy` [picker:resume_header, `["Threaded","Recent","Fuzzy"]`].
-4. Resize to `60x20` → whole parts drop in this order: the title first, then `Sort:`, then `Name:`, then the inactive scope; the `(k/N)` count is kept. At 60 columns the right side `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/4)` (57 columns) still fits without the title [picker:resume_header, drop loop].
+3. `Ctrl+N` → `Name: Named`; `Ctrl+S` → `Order: newest first`, then `Fuzzy` [picker:resume_header, `["Threaded","Recent","Fuzzy"]`].
+4. Resize to `60x20` → whole parts drop in this order: the title first, then `Sort:`, then `Name:`, then the inactive scope; the `(k/N)` count is kept. At 60 columns the right side `◉ Current Folder | ○ All  Name: All  Order: forks nested (1/4)` (57 columns) still fits without the title [picker:resume_header, drop loop].
 5. Resize to `30x10` → only `◉ Current Folder (1/4)` remains, clipped with `…` if still too wide [picker:resume_header, last line].
 6. Select an old session and press `Ctrl+D` → below the list, in the error colour: `Delete session? Enter confirm · Esc cancel`; at a width where that does not fit, `Delete? Enter yes · Esc no` [picker:delete_session].
 7. Resize while the question is open → the screen clears, the target session's title is shown muted on the first row (clipped with `…`), and the question is drawn again below it, so the user still sees which session `Enter` will delete [picker:delete_session, `Key::Resize` arm].
@@ -438,9 +438,9 @@
 4. `/goal Fix the flaky retry test and show the passing run` → one line `◆ Goal: Fix the flaky retry test and show the passing run` (`STORY-101`).
 5. The model reads files (no dialog), then calls `edit` with two pairs → dialog `Allow edit to src/retry.rs?` with `edit 1 of 2` / `edit 2 of 2` and `- `/`+ ` lines (`STORY-095`).
 6. Press `Esc` → the model receives the Deny text and asks how to proceed (`STORY-093`); the footer and goal line stay.
-7. Resize to `40x15` → hint becomes `↑↓ select   Enter choose   Esc deny` at 40 columns, narrower still `Enter choose   Esc deny` (`STORY-094`).
+7. Resize to `40x15` → hint becomes `↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny` at 40 columns, narrower still `Enter choose   Esc deny` (`STORY-094`).
 8. Answer "go ahead but keep the first change only"; the model proposes one pair; `Up` `Up` `Enter` (`Allow once`).
-9. The model runs `cargo test` via `bash`; choose `Allow bash for this session`.
+9. The model runs `cargo test` via `bash`; choose `Allow all bash commands until you exit`.
 10. `/permissions read-only`; the model tries a `write` → ``Tool `write` is blocked in `read-only` permission mode. …`` (`STORY-097`); `/permissions reload` returns to the configured mode.
 11. `/tree` → rows coloured by role; the goal row reads `user: ◆ Goal: …` (`STORY-100`).
 12. Move to the user message before the edit, `Shift+L`, paste `before\nretry\x1b[2Kfix` → saved label `before retry fix` (newline to space, ESC removed) (`STORY-100`).

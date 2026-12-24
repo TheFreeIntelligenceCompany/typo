@@ -75,3 +75,28 @@ fn broken_inputs_are_named() {
     assert!(said.contains("agent is a folder"), "{said}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn command_line_values_are_not_accepted_without_a_word() {
+    let root = folder("values");
+    let model = ["--offline", "--no-session", "--provider", "openrouter", "--model", "openai/gpt-4o-mini"];
+    let keyed = |args: &[&str]| typo(&root, &[&model[..], &["--api-key", "made-up"], args].concat());
+    for (args, expected) in [
+        (&["--prompt-template", "nope", "-p", "hi"][..], "--prompt-template path does not exist: nope"),
+        (&["--theme", "nope.json", "-p", "hi"][..], "--theme path does not exist: nope.json"),
+        (&["--use-theme", "nope", "-p", "hi"][..], "No theme \"nope\""),
+        (&["--mode", "rpc", "hello"][..], "RPC mode takes no message"),
+        (&["-p"][..], "-p needs a message"),
+    ] {
+        let (output, said) = keyed(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} {said}");
+        assert!(said.contains(expected), "{args:?} {said}");
+    }
+    // A missing skill is a warning, as in Pi.
+    let (_, said) = keyed(&["--skill", "nope", "-p", "/undo"]);
+    assert!(said.contains("Warning: skill path does not exist:"), "{said}");
+    let (output, said) = typo(&root, &["--api-key", "", "-p", "hi"]);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("--api-key requires a value"), "{said}");
+    std::fs::remove_dir_all(root).unwrap();
+}

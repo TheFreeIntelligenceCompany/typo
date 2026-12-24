@@ -537,7 +537,7 @@ fn describe_lists_subagent_modes_without_breaking_single_tasks() {
         let array = &properties[field];
         assert_eq!(array["type"], "array", "{field} must be an array");
         assert_eq!(array["minItems"].as_usize(), Some(1), "{field} minimum");
-        assert_eq!(array["maxItems"].as_usize(), Some(8), "{field} maximum");
+        assert_eq!(array["maxItems"].as_usize(), Some(if field == "tasks" { 100 } else { 8 }), "{field} maximum");
         let item = &array["items"];
         let item_properties = &item["properties"];
         let required = item["required"]

@@ -22,8 +22,8 @@
 
 ##### Steps
 1. Submit "run cargo test -q and tell me the failures" → the model calls `bash`; the policy returns `Ask` for a non-read-only tool in ask mode with reason ``bash` requires approval in `ask` permission mode.` [perm:1411-1414]. A Notification hook with `permission_prompt` also fires if one is configured [agent:5893-5898].
-2. Dialog opens. Title is a plain question: **`Allow bash to run this command?`** [perm:1585-1588]. Body shows the command indented two spaces (the preview comes first, the reason second, with the backticks removed from the reason) [perm:1655-1666]. Options: **`Allow once`**, **`Allow bash for this session`**, **`Deny`** [perm:1667-1670]. Title and selected option use the accent colour [CHANGELOG Unreleased, "approval prompt"]. A dim hint row reads `↑↓ select   Enter choose   Esc deny` (it narrows from the left: `Enter choose   Esc deny`, then `Esc deny`; see STORY-094) [picker:approval_hint].
-3. Press `Down` then `Enter` on `Allow bash for this session` → the call runs and `bash` is added to `session_allowed_tools`; later bash calls in this session skip the dialog [agent:5911-5915, perm:1403-1407]. A pick of `Allow once` runs this call only [agent:5910].
+2. Dialog opens. Title is a plain question: **`Allow bash to run this command?`** [perm:1585-1588]. Body shows the command indented two spaces (the preview comes first, the reason second, with the backticks removed from the reason) [perm:1655-1666]. Options: **`Allow once`**, **`Allow all bash commands until you exit`**, **`Deny`** [perm:1667-1670]. Title and selected option use the accent colour [CHANGELOG Unreleased, "approval prompt"]. A dim hint row reads `↑↓ move   Enter choose   Ctrl+C stop the reply   Esc deny` (it narrows from the left: `Enter choose   Esc deny`, then `Esc deny`; see STORY-094) [picker:approval_hint].
+3. Press `Down` then `Enter` on `Allow all bash commands until you exit` → the call runs and `bash` is added to `session_allowed_tools`; later bash calls in this session skip the dialog [agent:5911-5915, perm:1403-1407]. A pick of `Allow once` runs this call only [agent:5910].
 4. Variation: press `Esc` / `Ctrl+C` on the dialog → treated as Deny [perm:1672-1674].
 
 ##### Variations
@@ -176,7 +176,7 @@
 - **Alternate paths:** `typo -r` at startup [picker header]; `typo -c` for the latest.
 
 ##### Steps
-1. `/resume` `Enter` at `100x30` → header `Resume Session (Current Folder)` on the left and `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/N)` on the right (STORY-098) [picker:resume_header]; each row is `› title` on the left and, right-aligned and dim, `12 msgs  3h ago` (`1 msg`, `just now`, `5m ago`, `2d ago`) [picker:1823-1850, 1879-1960].
+1. `/resume` `Enter` at `100x30` → header `Resume Session (Current Folder)` on the left and `◉ Current Folder | ○ All  Name: All  Order: forks nested (1/N)` on the right (STORY-098) [picker:resume_header]; each row is `› title` on the left and, right-aligned and dim, `12 msgs  3h ago` (`1 msg`, `just now`, `5m ago`, `2d ago`) [picker:1823-1850, 1879-1960].
 2. Row colours: the current session's title is in the accent colour, named sessions use the warning colour, others plain [picker:1938-1950]. A session with no text shows `(no messages)` [picker:1917].
 3. `Tab` → `All folders`; at width >= 76 each row also shows the folder (home abbreviated to `~`, middle-clipped to 24 columns) before the count [picker:1827-1837].
 4. Resize to `50` columns → the metadata column disappears entirely (below 56) so titles get the room; the hint becomes two short lines `Enter open  Esc cancel  Tab dir  Ctrl+S sort` / `Ctrl+N named  Ctrl+P path  ^D del  ^R rename` [picker:1824-1826, 1990-2000].
@@ -645,18 +645,18 @@
 2. `/permissions` `Enter` → summary shows `Permissions mode: ask` and the four modes [inter:1763-1776]. She reads that deny rules and the credential block still apply.
 3. Prompt: "tests/retry.rs::backoff_caps is flaky; find out why". Model calls `grep` and `read` → no dialogs (read-only tools) [perm:1388-1393].
 4. Model proposes a fix with `edit` → dialog `Allow edit to src/retry.rs?` showing the change as `- old` / `+ new` lines (STORY-095) [perm:approval_question, approval_preview]. She chooses `Allow once`.
-5. Model runs `cargo test retry -q` via `bash` → dialog `Allow bash to run this command?` with the command preview. She chooses `Allow bash for this session` so test reruns do not interrupt her [perm:1655-1672].
+5. Model runs `cargo test retry -q` via `bash` → dialog `Allow bash to run this command?` with the command preview. She chooses `Allow all bash commands until you exit` so test reruns do not interrupt her [perm:1655-1672].
 6. Tests still fail. The collapsed bash card (`● Bash`) shows the last 4 lines of output and `… (N earlier lines · Ctrl+O to expand)` (the 10-line collapse is for commands the user runs with `!`); she presses `Ctrl+O` to see the whole log, `Ctrl+O` again to collapse [STORY-064].
 7. She dislikes the direction. `Esc` `Esc` on the empty editor → `/tree` opens [inter:3344]. Footer: `Ctrl+O filter`. She presses `Ctrl+U` (user-only) to see only her prompts and `Ctrl+D` to return to default [term:1490-1494].
 8. She moves to the first user message's child (the assistant's first reply) and presses `Shift+L`, types `before jitter fix`, `Enter` → label shown as `[before jitter fix]` [tree:450-466]. `Shift+T` toggles label times [tree:468].
 9. `Enter` on that entry → `Summarize branch?` appears; she picks `Summarize` → "Branch summarization" runs and the leaf moves back [tree:551-575, 600-612]. (Cancel with `Esc` shows `Branch summarization cancelled`.)
 10. New prompt: "try a deterministic clock instead of jitter". Model calls `write` with a new `tests/support/clock.rs` → dialog `Allow write to tests/support/clock.rs?` with the first lines of the file; `Allow once` [perm:1599-1627]. Tool card shows the first 4 lines plus `+N more lines, M total`.
-11. A second `edit` → because she earlier chose only `Allow once` for edits, the dialog appears again; she chooses `Allow edit for this session` this time [perm:1667-1670].
+11. A second `edit` → because she earlier chose only `Allow once` for edits, the dialog appears again; she chooses `Allow all file changes until you exit` this time [perm:1667-1670].
 12. Model tries `cat ~/.typo/agent/auth.json` while "checking provider config" (she did not ask for this) → denied before any dialog with `Blocked by hard safety floor…` [perm:731-770]; she sees it in the card and moves on (STORY-056).
 13. Tests pass. `/name Flaky retry: deterministic clock` → notice `Session name set: Flaky retry: deterministic clock`; `/session` shows bold headings, dim labels [inter:1967-2010, CHANGELOG Unreleased].
 14. She resizes the pane to `70x24` to make room for another window; the `Session name set…` notice is still in the transcript [STORY-063].
-15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker header `Resume Session (Current Folder)` / `◉ Current Folder | ○ All  Name: All  Sort: Threaded`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
-16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow … for this session` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
+15. `Ctrl+D` on the empty editor exits. Later: `typo -r` → picker header `Resume Session (Current Folder)` / `◉ Current Folder | ○ All  Name: All  Order: forks nested`; the row shows `Flaky retry: deterministic clock` in the warning colour with `34 msgs  2h ago` [picker:1879-1960].
+16. `Enter` → the session reopens; she types `/permissions` and finds the mode back at the configured `ask` (the in-session `Allow all … until you exit` approvals do not persist) [session_allowed_tools is in-memory, perm policy loaded at start: agent:5911-5915; persistence across restart **unverified**].
 17. `/tree` → her label `[before jitter fix]` is still shown, and `• ` marks every entry on the active path to the current leaf.
 18. She asks for a commit message, `/copy` `Enter` → last reply on the clipboard.
 
@@ -725,7 +725,7 @@
 
 ##### Steps
 1. In `/work/api` run `typo` and chat briefly (so a "current" session exists).
-2. `/resume` → header `Resume Session (Current Folder)` with `◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/5)` at the right [picker:resume_header]; current session title in the accent colour; rows end with `N msgs  Xh ago` [picker:1879-1950].
+2. `/resume` → header `Resume Session (Current Folder)` with `◉ Current Folder | ○ All  Name: All  Order: forks nested (1/5)` at the right [picker:resume_header]; current session title in the accent colour; rows end with `N msgs  Xh ago` [picker:1879-1950].
 3. Type a query `migration` → list narrows; `Esc` clears the query before closing [picker query handling, STORY-022].
 4. `Tab` → `All folders`; rows now show the folder column (`~/work/web`) at width >= 76 [picker:1827-1837]. Narrow to `50` columns: folder and counts vanish.
 5. `Ctrl+N` → only named sessions; none in this folder → `No named sessions in current folder. Press Ctrl+N to show all, or Tab to view all.` [picker:1857-1861].
@@ -986,7 +986,7 @@
 4. `/permissions reload` → returns to the configured mode: the `--permission-mode read-only` flag wins over the `ask` setting, as at startup [inter:1791-1792]; notice `Reloaded permissions.` plus summary.
 
 ##### Variations
-- Session-approved tools (`Allow bash for this session`) also survive reload [inter:1785, 1793].
+- Session-approved tools (`Allow all bash commands until you exit`) also survive reload [inter:1785, 1793].
 - `session import` path (`inter:1452`) also uses `replace_session`; mode carry-over there **unverified** in a run.
 
 ##### Edge Cases
@@ -1038,7 +1038,7 @@
 - **Alternate paths:** `typo -r`.
 
 ##### Steps
-1. At `80x24`, `/resume` `Enter` → header `Resume Session (Current Folder)  … ◉ Current Folder | ○ All  Name: All  Sort: Threaded (1/12)` fits in one line (90 columns are needed with the title, so at `80x24` the title is dropped and the right side, 58 columns, remains) [picker:resume_header].
+1. At `80x24`, `/resume` `Enter` → header `Resume Session (Current Folder)  … ◉ Current Folder | ○ All  Name: All  Order: forks nested (1/12)` fits in one line (90 columns are needed with the title, so at `80x24` the title is dropped and the right side, 58 columns, remains) [picker:resume_header].
 2. At `40x20` repeat → whole parts drop (title, then `Sort:`, then `Name:`, then the inactive scope) and `(1/12)` stays whole [picker:resume_header].
 3. Press `Down` three times → the counter becomes `(4/12)` [picker:1938].
 
@@ -1155,7 +1155,7 @@
 4. `/new` → still `ask mode` [STORY-086].
 5. `/goal --max 3` `Enter` → usage error, no turn [STORY-090]. Then `/goal --max 3 make cargo test pass`.
 6. Model runs a 20-line `bash` script → dialog opens on `Deny`; she reads the `… N more lines` row, denies, asks for a smaller command [STORY-089].
-7. Model proposes `cargo test -q` → dialog opens on `Allow once`; she picks `Allow bash for this session`.
+7. Model proposes `cargo test -q` → dialog opens on `Allow once`; she picks `Allow all bash commands until you exit`.
 8. Model runs `typo cron list` to check jobs → works through the end of PATH [STORY-091] (needs approval first if `bash` is not session-allowed).
 9. `/goal stop`; `/tree` → entries on the active path carry `• `; `Ctrl+U` then `Ctrl+D` returns the cursor to her row [STORY-087]. `Esc`.
 10. Narrow the pane to `40x20`; `/resume` → header keeps `(k/N)` [STORY-088]; pick the other session → `ask mode` still shown [STORY-086].

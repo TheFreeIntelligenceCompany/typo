@@ -229,7 +229,7 @@ fn skill_diagnostics(agent: &Agent) -> Option<String> {
     }
     for diagnostic in other {
         lines.push(format!("  {}", diagnostic_path(agent, &diagnostic.path)));
-        lines.push(format!("    {}", printable(&diagnostic.message)));
+        lines.push(format!("    {}", printable(&diagnostic.message).replace('\n', "\n    ")));
     }
     Some(format!("[Skill conflicts]\n{}", lines.join("\n")))
 }

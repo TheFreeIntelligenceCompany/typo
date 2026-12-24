@@ -1552,6 +1552,9 @@ impl Agent {
                 {
                     policy.inherit_mode(mode);
                 }
+                if child && std::env::var_os(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS).is_some() {
+                    policy.allow_for_session("edit");
+                }
                 // A child is given its parent's mode as the flag, so this is the parent's job.
                 use std::io::IsTerminal as _;
                 if args.permission_mode.is_none()
@@ -1741,6 +1744,14 @@ impl Agent {
 
     /// Says on stderr which `--tools` and `--exclude-tools` names match no tool: a script
     /// would otherwise believe it had switched a tool off.
+    /// Whether `--use-theme name` (or `day/night`) names a theme this session can show.
+    pub(crate) fn has_theme(&self, name: &str) -> bool {
+        self.listens("resources_discover")
+            || name.split('/').map(str::trim).all(|name| {
+                crate::canvas::is_builtin_theme(name) || self.settings.theme_files.contains_key(name)
+            })
+    }
+
     pub(crate) fn warn_unknown_tools(&self, args: &Args) {
         use std::io::Write as _;
         // Tools that may not be declared in this run, but exist.
@@ -2120,6 +2131,7 @@ impl Agent {
                 || self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse)
                 || self.extensions.listens("tool_call"),
             self.spend_left_for_agents(),
+            self.permissions.session_allowed_tools.contains("edit"),
         );
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
@@ -7183,11 +7195,15 @@ impl Agent {
             }
         }
         // Refused before anyone is asked to allow it.
-        if tool_name == "subagent"
-            && let Some(folder) = arguments["cwd"].as_str().filter(|s| !s.trim().is_empty())
-            && let Err(error) = self.subagents.child_cwd(folder)
-        {
-            return Ok(Some(error.to_string()));
+        if tool_name == "subagent" {
+            let group = arguments["tasks"].members().chain(arguments["chain"].members());
+            for folder in std::iter::once(arguments).chain(group).filter_map(|task| task["cwd"].as_str()) {
+                if !folder.trim().is_empty()
+                    && let Err(error) = self.subagents.child_cwd(folder)
+                {
+                    return Ok(Some(error.to_string()));
+                }
+            }
         }
         // After `/plan`, nothing is built until the user says so, whatever the mode or a hook allows.
         // A link named like a plan can lead to any file.
@@ -7284,6 +7300,8 @@ impl Agent {
             PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions.allow_for_session(tool_name);
+                // Agents started from now on get it too.
+                self.sync_delegation_policy();
                 Ok(None)
             }
             // Tell the model what a Deny means: retrying, or reaching the same goal

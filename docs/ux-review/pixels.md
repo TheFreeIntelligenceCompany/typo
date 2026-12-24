@@ -65,3 +65,36 @@ tool calls, approval dialog, running agents, background shells and their stop di
 Saved sessions held real user messages, a `!` command and real refusals from Anthropic. Sign-in by
 browser, real MCP servers, a git repository in the panel, images and a real terminal emulator
 (pictures are redrawn from tmux) were not seen. CJK and emoji widths were checked as cells only.
+
+## Final round (branch `claude/ux-final-pixels`)
+
+All items of the pixels part of the final brief are fixed, one commit each (the three `/model` items
+share one commit).
+
+| Item | Before | After |
+| --- | --- | --- |
+| Resize under an open question | chat, message box and footer gone | all three repainted |
+| `/resume` tip, notices | wrapped into column 1 | tip cut to one line, notices keep one margin |
+| Slash menu | descriptions at column 34 | next to the longest name shown |
+| Spelling | `colour` | `color` |
+| Search lines | no `›` | `› Search:` |
+| `/model` | no `✓`; no prices at 60-70 columns; name matches first | `✓`, short price, ID matches first, `no price` |
+| `/panel` at 60 | tabs 2-7 unnamed; `Nothing is running` twice | short names; once |
+| `/resume` | no sort at 60; one key alone at 80 | sort shown; keys balanced |
+| `/undo` rows | message cut at 40 letters | cut at the dialog's width |
+| Footer | thinking level missing at 80 | shown at every width |
+| Provider list | box ends high on the screen | footer at the bottom, as in `/model` |
+| First theme screen at 60 | `c` changed nothing visible | `c color-blind: on` / `off` |
+
+Test results: `cargo test --locked --test terminal` with `AWS_*` and `ANTHROPIC_*` unset: 64 pass,
+`clipboard_image_paste_through_the_terminal` fails. `--test slash_commands`, `panel` and `undo` pass.
+`--lib`: 1721 pass, 2 fail (`a_failed_undo_changes_nothing`,
+`room_grep_filters_protected_matches_and_explicit_globs`), both also on the base branch, run as root.
+
+Still open or not seen:
+
+- A tool approval during a model turn could not be opened (no model); the resize fix was checked with a
+  real extension `confirm` dialog.
+- After a resize, the startup header under an open dialog keeps the width it was drawn for until the
+  dialog closes.
+- `/undo` rows were not seen on screen: a checkpoint needs a sent message.

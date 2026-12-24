@@ -238,6 +238,12 @@ impl CacheWarmer {
             self.cancel("cache warming disabled");
             return;
         }
+        // FreePi publishes cache lifetimes for idle compaction only; replaying a request there
+        // would be an extra inference call, so an extension cannot turn it on either.
+        if crate::freepi::is_freepi_provider(&conn.provider) {
+            self.cancel("not used with FreePi models");
+            return;
+        }
         if conn.thinking != "off"
             && conn.descriptor["api"] == "anthropic-messages"
             && conn.descriptor["compat"]["forceAdaptiveThinking"] != true

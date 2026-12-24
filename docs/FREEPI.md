@@ -160,7 +160,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 | `src/freepi/credentials.rs` | Symlink-safe, origin-bound `0600` storage for `credentials.json`, `consent.json`, `attribution.json`, `pending-login.json` (also reads legacy `~/.free-pi/agent/credentials.json`) |
 | `src/freepi/api.rs` | Typed FreePi API client for `/client-version`, `/auth/*`, `/me*`, `/session/reset`, `/bug-reports`, `/tools/*`, and `/sites/*` |
 | `src/freepi/auth.rs` | Interactive consent (`CONSENT_VERSION = "4"`), version gate (`min`/`latest`), guest trial, browser connect login, GitHub device-code login, and `logout` (`/auth/logout-all`) |
-| `src/freepi/catalog.rs` | Dynamic catalog sync via `GET /client-version` cached in `models-store.json`, `free-pi-defense` splitting, per-model context windows, and `compat.supportsDeveloperRole = false` |
+| `src/freepi/catalog.rs` | Dynamic catalog sync via `GET /client-version` cached in `models-store.json`, `free-pi-defense` splitting, per-model context windows, optional `prompt_cache` lifetimes, and `compat.supportsDeveloperRole = false` |
 | `src/freepi/credits.rs` | Display-only credits math (`CREDITS_PER_USD = 40000 / 3`), footer credits meter, low-credit warnings, and `/usage` formatting |
 | `src/freepi/errors.rs` | Full FreePi `ERROR_CODES` taxonomy, user-friendly error rewriting, and non-retryable classification (`hourly_ceiling`, `concurrent_session`, `daily_cap`, etc.) |
 | `src/freepi/ads.rs` | `/ads/next` & `/ads/impression` (sends `x-ad-layout: 2` `x-ad-placement: freepi-cli-typo` and `x-ad-clicks: direct`), framed above-editor ad card, 5 rows or more for long copy, (`┌ Sponsored ──┐`) with lavender normal / amber hover highlight, full-banner OSC 8 + SGR click handling, and secret-redacted `x-ad-context` (`x-ad-context: none` when opted out) |
@@ -181,6 +181,7 @@ The provider modules live under `src/freepi/`. The interactive host, editor and 
 
 - Typo sends `x-client-name: typo` and `x-typo-version: <Cargo.toml version>` alongside `x-client-version` (`0.6.43`) on FreePi API requests so `api.freepi.ai` can manage Typo releases separately from npm `free-pi-cli`.
 - `GET /client-version` may return an optional `typo: { min, latest, notice }` object; the `Update Available` banner only appears when `typo.latest` / `typo.min` is newer than the running Typo binary.
+- `GET /client-version` models may carry an optional `prompt_cache: { supported, short, long, supports_long_retention }` (seconds), mapped to `promptCache.short` / `promptCache.long` and `compat.supportsLongCacheRetention` for both `free-pi` and `free-pi-defense`. A completion may carry `freepi_cache: { ttl_seconds, expires_at }`, which wins for that turn. Missing or malformed values mean the lifetime is unknown. See [Idle compaction](CONFIGURATION.md#idle-compaction).
 - Running `/update` inside Typo invokes `typo update --self` (SHA-256–verified GitHub Release update, or npm for a global npm install) and prompts `/reload` to hot-reload in place.
 
 ## Environment Variables

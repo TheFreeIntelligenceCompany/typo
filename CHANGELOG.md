@@ -13,6 +13,10 @@
 - Text drawn by an extension can no longer write to the clipboard, change the window title or move the cursor. Colours, links and images still work.
 - Extensions can import `parseSkillBlock`, `copyToClipboard`, `UserMessageComponent` and `SkillInvocationMessageComponent`, as in Pi. The Honcho memory extension needs them.
 - An extension can now call `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` after its handler has returned, for example when a request it did not wait for answers.
+- FreePi: compacting an idle conversation now uses the cache lifetime the FreePi server reports for each model and reply, and does nothing when the lifetime is unknown.
+- Text that a program started by an extension prints can no longer pass for an instruction to Typo.
+- Deny rules and approvals now also cover a tool call whose input an extension changed.
+- Error messages from extensions no longer carry control codes to the terminal.
 - Extensions are now documented in docs/EXTENSIONS.md, `typo guide extensions` and `typo guide extensions-reference`, with examples in examples/extensions/.
 
 ## 0.1.30

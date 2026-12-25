@@ -212,7 +212,7 @@ If you remove the provider your default model is on, `settings.json` records `re
 
 ## Custom Providers (`models.json`)
 
-`models.json` supports `//` line comments and trailing commas. Typo writes plain JSON, so before `/provider` or `/model` rewrites a file that holds comments, or before Typo rewrites a `models.json` or `settings.json` that is not UTF-8, the old file is copied beside it as `models.json.bak` (or `.bak.2`, and so on; an earlier copy is never replaced), with the same permissions, and the message says where. A `models.json` that cannot be used is named at start (on stderr in print, JSON and RPC modes). Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command. Without the `$` a name is sent as it is written; `typo auth check --provider <id>` and a refused key both point that out. `typo guide models` has a short version of this section.
+`models.json` supports `//` line comments and trailing commas. Typo writes plain JSON, so before `/provider` or `/model` rewrites a file that holds comments, or before Typo rewrites a `models.json` or `settings.json` that is not UTF-8, the old file is copied beside it as `models.json.bak` (or `.bak.2`, and so on; an earlier copy is never replaced), with the same permissions. For `models.json` a message says where. A `models.json` that cannot be used is named at start (on stderr in print, JSON and RPC modes). Values prefixed with `$` read environment variables, and values prefixed with `!` execute a shell command. Without the `$` a name is sent as it is written; `typo auth check --provider <id>` and a refused key both point that out. `typo guide models` has a short version of this section.
 
 ```json
 {

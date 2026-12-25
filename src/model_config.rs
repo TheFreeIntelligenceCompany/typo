@@ -14,7 +14,7 @@ thread_local! {
 
 /// Typo writes plain UTF-8 JSON, so a file that holds comments, or bytes that are not UTF-8,
 /// is copied aside before it is rewritten.
-pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
+pub(crate) fn keep_comments(path: &Path, announce: bool) -> std::io::Result<()> {
     let old = match crate::resources::read_regular(path) {
         Ok(old) => old,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -44,7 +44,7 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
                 file.write_all(&old)?;
                 file.set_permissions(fs::metadata(path)?.permissions())?;
                 file.sync_all()?;
-                if name == "models.json" {
+                if announce {
                     KEPT.set(Some(backup));
                 }
                 return Ok(());

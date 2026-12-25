@@ -986,7 +986,7 @@ pub(crate) fn update_json_with_indent_locked(
         // never overwrites the new owner's credential.
         lock.ensure_owned()?;
         if matches!(name, "models.json" | "settings.json") {
-            crate::model_config::keep_comments(path)?;
+            crate::model_config::keep_comments(path, name == "models.json")?;
         }
         fs::rename(&temp, &path)?;
         Ok(())

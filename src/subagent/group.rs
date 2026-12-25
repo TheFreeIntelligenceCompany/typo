@@ -340,6 +340,9 @@ pub(super) fn start_background(
     }
     if running > 0 {
         said.push("They run in the background. wait_subagent returns as soon as some finish: tell the user briefly what they found, then call it again. send_message reaches one.".into());
+        if manager.config.depth > 0 {
+            said.push("They are stopped if you answer before they finish: call wait_subagent first.".into());
+        }
     }
     object! {
         isError: running == 0,

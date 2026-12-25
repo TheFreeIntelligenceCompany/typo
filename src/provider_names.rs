@@ -249,6 +249,11 @@ pub(crate) fn key_page(id: &str) -> Option<&'static str> {
     KEYS.iter().find(|(key, ..)| *key == id).map(|(.., page)| *page)
 }
 
+/// Whether text starts the way a known provider's keys do.
+pub(crate) fn has_key_prefix(text: &str) -> bool {
+    text.starts_with("sk-") || KEYS.iter().any(|(_, prefix, _)| !prefix.is_empty() && text.starts_with(prefix))
+}
+
 /// The provider a pasted key belongs to, when that is clearly not `id`. Gateways that
 /// accept other providers' keys are not in the table, so they are never second-guessed.
 pub(crate) fn key_of_another(id: &str, key: &str) -> Option<&'static str> {

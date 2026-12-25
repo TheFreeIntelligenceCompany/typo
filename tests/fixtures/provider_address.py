@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as folder:
     env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm"}
     models = root / "models.json"
     models.write_text(json.dumps({"providers": {"acme": {"name": "Acme", "baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "models": [{"id": "test"}]}, "relay": {"name": "Relay", "baseUrl": f"http://127.0.0.1:{port}", "api": "anthropic-messages", "apiKey": "local", "models": [{"id": "test"}]}, "vault": {"name": "Vault", "baseUrl": f"https://127.0.0.1:{port}/v1", "api": "openai-completions", "apiKey": "made-up-key", "models": [{"id": "test"}]}}}))
+    (root / "settings.json").write_text(json.dumps({"enabledModels": ["relay/test", "vault/test"]}))
     master, slave = pty.openpty()
     proc = subprocess.Popen([sys.argv[1], "--no-session", "--tui-mode", "regular"], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -67,14 +68,38 @@ with tempfile.TemporaryDirectory() as folder:
         send("\x1b")
         expect(b"\x1b[7m \x1b[0m")
 
+        # Commands that do not apply here are answered, not sent to a model.
+        send("/d\r")
+        expect(b"This needs FreePi. Run /free on.")
+        send("/connect\r")
+        expect(b"Add or remove keys with /provider.")
+        send("/disconnect\r")
+        expect(b"Add or remove keys with /provider.")
+
+        # A key pasted as an address is refused and leaves the screen.
+        send("/provider custom\r")
+        expect(b"Add a provider")
+        send("gsk_testAAAAAAAAAAAAAAAAAAAAAAAA\r")
+        expect(b"That looks like an API key.")
+        send("z")
+        # What is typed next is alone in the field: the key was cleared.
+        expect(b"z\x1b[7m")
+        assert b"AAAz" not in output, "the refused key stayed in the field"
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
+
         send("/provider\r")
-        expect(b"Acme")
+        # "vault" has its key in models.json.
+        expect(b"key in models.json")
         send("Acme\r")
         expect(b"Provider options")
         send("\x1b[B\x1b[B\r")
         expect(b"Name \xc2\xb7 Acme")
         send("\r")
         expect(b"Enter")
+        send("\x15gsk_testAAAAAAAAAAAAAAAAAAAAAAAA\r")
+        expect(b"Type a name for the provider.")
+        assert "gsk_" not in models.read_text(), "a key was saved as a name"
         send("\x15Studio box\r")
         expect(b"Renamed Acme to Studio box.")
         saved = json.loads(models.read_text())["providers"]
@@ -135,6 +160,16 @@ with tempfile.TemporaryDirectory() as folder:
         time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("\r")
         expect(b"Removed Safe.")
+
+        # Its favourite is gone from /model too.
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
+        start = len(output)
+        send("/model\r")
+        expect(b"Esc ")
+        screen = bytes(output[start:])
+        assert b"relay" in screen.lower() and b"vault" not in screen.lower(), screen[-3000:]
+        send("\x1b")
     finally:
         proc.terminate()
         drain_wait(proc, 10, master)

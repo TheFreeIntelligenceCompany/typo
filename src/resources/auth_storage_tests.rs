@@ -862,3 +862,17 @@ fn saving_a_credential_leaves_an_auth_file_that_is_not_an_object_alone() {
     assert_eq!(fs::read(auth_path(&dir)).unwrap(), before);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_refused_credential_write_names_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("typo-auth-readonly-{}", crate::freepi::new_uuid()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let result = update_auth_json(&dir, |_| Ok(true));
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.starts_with("Could not save ") && error.contains("auth.json: permission denied"), "{error}");
+}

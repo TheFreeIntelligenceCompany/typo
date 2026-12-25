@@ -2031,6 +2031,11 @@ impl SubagentManager {
         true
     }
 
+    /// Changes every time all agents are stopped, so work that launches them in turn can end.
+    pub(crate) fn stop_generation(&self) -> u64 {
+        self.abort_generation.load(Ordering::Acquire)
+    }
+
     /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
     /// `abort`, `/new`, `/clear`, or coordinator drop).
     pub fn abort_all(&self) {
@@ -5587,6 +5592,43 @@ mod tests {
         assert_eq!(mgr.allocate_handle(Some("sa-2"), "sa-1"), "sa-1");
         assert_eq!(mgr.allocate_handle(Some("SA-07"), "sa-1"), "sa-1");
         assert_eq!(mgr.allocate_handle(Some("sa-docs"), "sa-1"), "sa-docs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_all_agents_ends_a_running_workflow() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-wf-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("wait.sh");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-wfstop".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(exe);
+        let mut steps = Value::new_array();
+        for i in 0..8 {
+            steps.push(object! { id: format!("s{i}"), prompt: "x" }).unwrap();
+        }
+        let spec = crate::workflows::WorkflowSpec::from_json(&object! { name: "stop", steps: steps }).unwrap();
+        let manager = mgr.clone();
+        let stopper = std::thread::spawn(move || {
+            let started = Instant::now();
+            while manager.running_count() == 0 && started.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            manager.user_stop_all();
+        });
+        let run = crate::workflows::execute_workflow(
+            &spec, &Default::default(), None, &dir, &mgr, &Default::default(), &[], &test_provider(), &Cancellation::default(),
+        )
+        .unwrap();
+        stopper.join().unwrap();
+        assert_eq!(run.status, "aborted");
+        assert!(mgr.records.lock().unwrap().len() <= 4, "steps were launched after the stop");
+        assert!(run.steps.iter().any(|s| s.status == "pending"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

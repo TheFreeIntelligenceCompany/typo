@@ -1253,8 +1253,12 @@ pub fn execute_workflow(
     let step_map: BTreeMap<&str, &WorkflowStep> =
         spec.steps.iter().map(|s| (s.id.as_str(), s)).collect();
 
+    // Stopping every agent stops the workflow that launches them, not only the ones now running.
+    let stops = subagents.stop_generation();
+    let stopped = || cancel.aborted() || subagents.stop_generation() != stops;
+
     loop {
-        if cancel.aborted() {
+        if stopped() {
             run.status = "aborted".to_owned();
             run.updated_at = crate::session::millis();
             save_run(agent_dir, &run)?;
@@ -1315,10 +1319,10 @@ pub fn execute_workflow(
         // A step is launched as a single agent, which is refused when every slot is taken, so wait
         // for one. With no slots at all none would ever free, and the launch says so.
         let max = subagents.config.max_concurrent;
-        while max > 0 && subagents.running_count() >= max && !cancel.aborted() {
+        while max > 0 && subagents.running_count() >= max && !stopped() {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        if cancel.aborted() {
+        if stopped() {
             continue;
         }
         // At most 4 per wave, so that wide waves do not exhaust OS threads.
@@ -1419,7 +1423,7 @@ pub fn execute_workflow(
     }
 
     let any_failed = run.steps.iter().any(|s| s.status == "failed");
-    run.status = if cancel.aborted() {
+    run.status = if stopped() {
         "aborted".to_owned()
     } else if any_failed {
         "failed".to_owned()

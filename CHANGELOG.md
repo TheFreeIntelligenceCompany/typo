@@ -4,6 +4,7 @@
 
 - A refused message to a finished agent no longer uses up an agent slot.
 - An agent can no longer be given a handle such as `sa-2` that is another agent's id.
+- Stopping all agents also stops a running workflow, which starts no more steps.
 
 ## 0.1.39
 

@@ -256,7 +256,7 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 | Section | What it is for |
 |---|---|
 | **1 Now** | What needs you (a waiting question, an MCP server to sign in to), what is running (agents, background commands, a goal, the task list) and this session's changes, permission mode and cost |
-| **2 Agents** | Follow, message or stop each agent |
+| **2 Agents** | Follow, message or stop each agent. With none yet, **Enter** puts an example request in your prompt |
 | **3 Changes** | The git branch, changed files with their diffs, and recent commits. **Space** stages a file and **C** commits what is staged, or everything if nothing is. If the commit fails, the message is still there next time |
 | **4 Schedule** | `/loop` prompts of this session and `typo cron` jobs of this computer: pause, resume, delete, read the last run |
 | **5 MCP** | Each server's state, tools and errors; sign in or out, reconnect, turn on or off |

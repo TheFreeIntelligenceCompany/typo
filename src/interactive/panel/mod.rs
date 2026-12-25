@@ -661,6 +661,9 @@ impl Panel {
             _ => {}
         }
         if agents {
+            if key == Key::Enter && self.filter.is_empty() && !self.agents.asking() && self.agents.offers_example(snap) {
+                return Ok(Some(Outcome::Draft(format!("{} ", tasks::EXAMPLE))));
+            }
             if matches!(key, Key::Text('X' | 's' | 'S')) && !self.filter.is_empty() {
                 // It stops agents the search hides too.
                 self.notice = Some((Tone::Warn, "Esc first: stopping all includes agents this search hides.".to_owned()));

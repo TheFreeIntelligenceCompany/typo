@@ -63,7 +63,7 @@ fn configured(agent_dir: &Path) -> Option<crate::harness::HarnessSpec> {
 }
 
 /// The program `command` names, found the way a shell finds it. It is not run.
-fn on_path(command: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+pub(crate) fn on_path(command: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     let runs = |file: PathBuf| {
         #[cfg(unix)]
         {

@@ -68,8 +68,9 @@ with tempfile.TemporaryDirectory() as folder:
         saved = json.loads(models.read_text())["providers"]
         assert list(saved) == ["acme", "relay", "vault"] and saved["acme"]["name"] == "Studio box" and saved["acme"]["models"][0]["id"] == "test", saved
 
-        # Esc ends the list that Rename returned to, then correct the other provider's address.
-        send("/provider\r")
+        # Rename returned to the provider; Esc goes to the list, to correct the other one's address.
+        expect(b"Provider options")
+        send("\x1b")
         expect(b"Relay")
         send("Relay\r")
         expect(b"Provider options")

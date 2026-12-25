@@ -373,7 +373,8 @@ pub(super) fn edit(agent: &mut Agent, args: &Args, sink: &Events, id: &str) -> R
     if after.base == before.base && after.api == before.api {
         let kept = crate::model_config::kept_note();
         super::super::emit_notice(agent.settings.fullscreen, canvas::success(&format!("Renamed {name} to {new_name}.{kept}")));
-        return Ok(true);
+        // Back to the provider, like every other change to it.
+        return Ok(false);
     }
     // A new address is worth trying at once.
     let note = format!("The new address is saved.{}", crate::model_config::kept_note());

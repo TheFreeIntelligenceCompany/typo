@@ -82,19 +82,25 @@ pub fn prepare(args: &Value, cwd: &Path, registry: &HarnessRegistry) -> Result<V
 }
 
 /// Format the configured harness registry for FreePi's `/agents` command.
-/// This is intentionally a configuration listing, not an executable probe.
+/// Looks for each program on PATH but runs none; `/provider` checks versions and sign-in.
 pub fn list(registry: &HarnessRegistry) -> String {
     let mut rows: Vec<_> = registry.all();
     rows.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut lines = vec!["Configured external agents:".to_owned()];
+    let mut lines = vec!["External coding agents:".to_owned()];
     if rows.is_empty() {
         lines.push("  No external harnesses are configured.".to_owned());
     }
     for spec in rows {
-        let status = if spec.enabled { "enabled" } else { "disabled" };
+        let status = if !spec.enabled {
+            "turned off"
+        } else if crate::claude_code::on_path(&spec.command, std::env::var_os("PATH").as_deref()).is_some() {
+            "installed"
+        } else {
+            "not installed"
+        };
         lines.push(format!("  {} ({status}; {})", spec.id, spec.display_name));
     }
-    lines.push("Typo uses one only when you name it.".to_owned());
+    lines.push("Typo uses one only when you name it. To set one up: /provider, External coding agents.".to_owned());
     lines.join("\n")
 }
 

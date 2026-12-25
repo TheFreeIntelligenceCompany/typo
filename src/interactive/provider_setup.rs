@@ -856,7 +856,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     Ok(true)
 }
 
-const HARNESS_NOTE: &str = "Coding agents installed on this computer that Typo can hand work to.";
+const HARNESS_NOTE: &str = "Coding agents that Typo can hand work to.";
 
 /// Manage official external harnesses (Claude Code, OpenAI Codex, OpenCode,
 /// Gemini CLI via API key, and custom ACP/CLI harnesses).
@@ -1188,8 +1188,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         // As in `/login`: text that matches nothing goes to the last row, which can be an address.
-        options.push("+ Not in the list? Add it by address\tanother url custom local server endpoint".into());
-        let title = if saved.is_empty() { "Providers" } else { "Your providers" };
+        options.push("+ Add a provider by address\tanother url custom local server endpoint".into());
+        let title = "Your providers";
         let title = if crate::freepi::tools::has_web_account() {
             title.to_owned()
         } else {
@@ -1427,7 +1427,13 @@ fn provider_menu(
             note = keys::manage(agent, id, &provider.name)?;
             Ok(false)
         }
-        Do::Edit => setup::edit(agent, args, sink, id),
+        Do::Edit => {
+            let done = setup::edit(agent, args, sink, id)?;
+            if let Some(now) = saved_providers(agent)?.iter().find(|p| p.id == provider.id && p.name != provider.name) {
+                note = format!("Renamed {} to {}.", provider.name, now.name);
+            }
+            Ok(done)
+        }
         Do::Account => {
             super::auth::login_account(agent, args, id, sink)
         }

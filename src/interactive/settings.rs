@@ -782,7 +782,7 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
             description: if setting.id == "model-thinking" {
                 &thinking_description
             } else if setting.id == "free-mode-at-startup" && !freepi_account {
-                "Start with FreePi when you have not chosen a model. Takes effect after you sign in with /free."
+                FREE_MODE_SIGNED_OUT
             } else {
                 setting.description
             },
@@ -817,9 +817,17 @@ pub(super) fn onboarding_theme(agent: &mut Agent, sink: &Events) -> Result<(), E
     theme::onboarding_picker(agent, sink, theme_setting())
 }
 
+const FREE_MODE_SIGNED_OUT: &str =
+    "Start with FreePi when you have not chosen a model. Takes effect after you sign in with /login free-pi.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_mode_at_startup_names_the_command_that_signs_in() {
+        assert!(FREE_MODE_SIGNED_OUT.ends_with("sign in with /login free-pi."));
+    }
 
     #[test]
     fn idle_compaction_row_persists_a_top_level_boolean() {

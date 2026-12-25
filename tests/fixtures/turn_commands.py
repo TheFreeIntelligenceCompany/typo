@@ -107,6 +107,20 @@ def check_alt_enter(exe, mode):
         return server.prompts
 
 
+def check_mistyped(exe, mode):
+    with held_turn(exe, mode) as (term, server, stops):
+        def visible(fragment):
+            return any(fragment in row["text"] for row in term.screen.snapshot())
+
+        os.write(term.master, b"/modle\r")
+        assert wait(term, lambda: visible("Did you mean /model?")), term.screen.snapshot()
+        assert not visible("Read after this step"), "a mistyped command was queued"
+        server.release.set()
+        assert wait(term, lambda: stops.exists()), "the reply never ended"
+        wait(term, lambda: server.requests > 1, 2)
+        assert server.prompts == ["initial"], server.prompts
+
+
 def check_input_dialog(exe, mode):
     extension = r"""
 import {appendFileSync} from "node:fs";
@@ -127,6 +141,8 @@ export default pi => pi.registerCommand("asktest", {handler: async (_args, ctx) 
 def main(exe):
     failures = []
     for mode in ("regular", "fullscreen"):
+        check_mistyped(exe, mode)
+        print(f"{mode} mistyped command passed", flush=True)
         check_input_dialog(exe, mode)
         print(f"{mode} live input dialog passed", flush=True)
         observed = check_live_command(exe, mode)

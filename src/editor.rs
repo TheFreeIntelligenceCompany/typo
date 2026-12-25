@@ -3547,10 +3547,11 @@ impl Editor {
                     ));
                     before.push('\n');
                 }
-                // A blank message is never sent while a reply runs (it would cost a
-                // paid reply of its own), nor as a follow-up.
+                // A blank message is never sent: while a reply runs it would cost a paid
+                // reply of its own, and when idle it only adds a line to the chat. An
+                // extension's input box may be answered with nothing.
                 Key::Enter | Key::Edit(EditKey::FollowUp)
-                    if (self.turn.is_some() || key != Key::Enter)
+                    if (self.dialog.is_none() || self.turn.is_some() || key != Key::Enter)
                         && pastes.expand(&format!("{before}{after}")).trim().is_empty() =>
                 {
                     continue;
@@ -4368,6 +4369,17 @@ mod tests {
             Default::default(),
         )));
         let keys = ["\r", "\x1b\r", " ", "\r", "\x1b[13;2u", "\r", "\x1b\r", "h", "i", "\r"];
+        let sent = submit_keys(&mut editor, &keys, |_, _, _, _| Ok(Vec::new()));
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent.as_deref(), Some("hi"));
+    }
+
+    /// When idle too, Enter on an empty box sends nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_blank_box_is_not_sent_when_idle() {
+        let (mut editor, root) = key_editor("blank-idle");
+        let keys = ["\r", " ", "\r", "h", "i", "\r"];
         let sent = submit_keys(&mut editor, &keys, |_, _, _, _| Ok(Vec::new()));
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(sent.as_deref(), Some("hi"));

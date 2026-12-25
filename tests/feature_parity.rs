@@ -816,6 +816,8 @@ with tempfile.TemporaryDirectory() as tmp:
         # erase must sit inside a DEC synchronized-output frame, or the terminal
         # can show a blank prompt or screen before the repaint arrives (flicker).
         drain(0.5)
+        while buf.rfind(b"\x1b[?2026h") > buf.rfind(b"\x1b[?2026l"):
+            drain(0.05)  # Recording must not start inside a frame.
         buf.clear()
         for key in [b"h", b"i", b"\x7f", b"\x1b[5~", b"\x1b[6~"]:
             os.write(m, key)

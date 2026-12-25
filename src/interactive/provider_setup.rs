@@ -251,6 +251,11 @@ impl Field<'_> {
                         });
                     } else if let Err(msg) = validate(text) {
                         problem = Some(msg);
+                        // A refused key must not stay readable on the screen.
+                        if !self.secret && (endpoint::looks_like_key(text) || crate::provider_names::has_key_prefix(text)) {
+                            value.clear();
+                            after = 0;
+                        }
                     } else {
                         *value = text.to_owned();
                         return Ok(Answer::Submit);
@@ -1321,7 +1326,10 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
                     _ if unchecked => "key saved, not checked".into(),
                     _ if auth[id].is_object() => "connected".into(),
                     _ => match crate::catalog::unset_key_names(&disk["providers"][id]) {
-                        names if names.is_empty() => "added, no key saved".into(),
+                        names if names.is_empty() => match disk["providers"][id]["apiKey"].as_str() {
+                            Some(key) if key != "local" => "key in models.json".into(),
+                            _ => "added, no key saved".into(),
+                        },
                         names => format!("needs {}, which is not set", names.join(", ")),
                     },
                 };
@@ -1504,6 +1512,8 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
             Ok(found)
         },
     )?;
+    // A favourite of a removed provider would stay in /model and lead nowhere.
+    agent.scope.retain(|favourite| favourite.model["provider"] != id);
     let was_default = resources::config(&dir, "settings.json")?["defaultProvider"] == id;
     // Otherwise Typo keeps looking for it, and the next model chosen is not remembered.
     resources::update_json_if(

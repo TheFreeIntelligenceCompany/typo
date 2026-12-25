@@ -603,26 +603,12 @@ const MAX_INTERPOLATED_STEP_CHARS: usize = 16_384;
 
 /// Extract step IDs referenced via `{{steps.<id>}}`, `{{steps.<id>.output}}`, or `{{steps.<id>.status}}`.
 fn referenced_step_ids(template: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            break;
-        };
-        let key = after[..end].trim();
-        if let Some(step_expr) = key.strip_prefix("steps.") {
-            let step_id = step_expr
-                .strip_suffix(".status")
-                .or_else(|| step_expr.strip_suffix(".output"))
-                .unwrap_or(step_expr);
-            if !step_id.is_empty() {
-                out.push(step_id.to_owned());
-            }
-        }
-        rest = &after[end + 2..];
-    }
-    out
+    placeholders(template)
+        .filter_map(|key| key.strip_prefix("steps."))
+        .map(|expr| expr.strip_suffix(".status").or_else(|| expr.strip_suffix(".output")).unwrap_or(expr))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The names inside each `{{…}}` of a template.
@@ -703,14 +689,15 @@ pub fn interpolate_template_checked(
 ) -> Result<String, Error> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str("{{");
-            rest = after;
+    while let Some(first) = rest.find("{{") {
+        let Some(close) = rest[first + 2..].find("}}").map(|i| first + 2 + i) else {
             break;
         };
+        // The placeholder opens at the last `{{` before the `}}`; earlier braces are text.
+        let start = rest[..close].rfind("{{").unwrap_or(first);
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = close - start - 2;
         let key = after[..end].trim();
         let replacement = if let Some(inp) = key.strip_prefix("inputs.") {
             match inputs.get(inp) {
@@ -737,12 +724,9 @@ pub fn interpolate_template_checked(
         } else {
             inputs.get(key).cloned()
         };
-        if let Some(val) = replacement {
-            out.push_str(&val);
-        } else {
-            out.push_str("{{");
-            out.push_str(key);
-            out.push_str("}}");
+        match replacement {
+            Some(val) => out.push_str(&val),
+            None => out.push_str(&rest[start..close + 2]),
         }
         rest = &after[end + 2..];
     }
@@ -1758,6 +1742,19 @@ mod tests {
         assert_eq!(load_run(&dir, "copy").unwrap().run_id, "copy");
         assert_eq!(list_runs(&dir, 5)[0].run_id, "copy");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn braces_that_are_not_a_placeholder_are_left_as_written() {
+        let inputs = BTreeMap::from([("topic".to_owned(), "tea".to_owned())]);
+        for (template, filled) in [
+            ("To write {{ literally. Topic: {{inputs.topic}}", "To write {{ literally. Topic: tea"),
+            ("{{ .Values.name }}", "{{ .Values.name }}"),
+            ("{{{inputs.topic}}}", "{tea}"),
+            ("{{ inputs.topic }} and {{", "tea and {{"),
+        ] {
+            assert_eq!(interpolate_template_checked(template, &inputs, &BTreeMap::new()).unwrap(), filled);
+        }
     }
 
     fn temp(name: &str) -> PathBuf {

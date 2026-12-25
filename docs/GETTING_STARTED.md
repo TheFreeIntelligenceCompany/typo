@@ -99,7 +99,7 @@ Then choose a Claude Code model in `/model` (`Shift+Tab` there sets its thinking
 typo --model claude-code/opus
 ```
 
-Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
+Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount, with how much of your 5-hour and weekly limits is used (`Claude API key` or `Claude cloud account` when Claude Code is signed in that way). Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
 
 ## 3. Configure a Model Provider via CLI / Environment
 
@@ -262,7 +262,7 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 | **5 MCP** | Each server's state, tools and errors; sign in or out, reconnect, turn on or off |
 | **6 Skills** | Read a skill (those named alike are grouped), put it in front of your message with **U**, and see why one was not loaded |
 | **7 Permissions** | Choose what Typo may do without asking, read the rules, and take back a tool you allowed |
-| **8 Usage** | Cost by model, tokens, messages, the session file, and FreePi credits when you use FreePi. `/usage` opens it |
+| **8 Usage** | Cost by model, tokens, messages, the session file, how much of your Claude and Codex subscription limits is used, and FreePi credits when you use FreePi. `/usage` opens it |
 
 **/** searches the section you are in: type words in any order, move with the arrows, and press **Esc** to see everything again.
 

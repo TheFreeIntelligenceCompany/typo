@@ -165,6 +165,9 @@ pub(crate) fn not_billed(
     if crate::freepi::is_freepi_provider(provider) {
         return Some(("FreePi models are not billed per token".into(), false));
     }
+    if crate::claude_code::is(provider) && crate::claude_code::billed() {
+        return None;
+    }
     if using_subscription(provider, registry) {
         return Some((format!("{id} is used through a subscription"), false));
     }
@@ -214,7 +217,7 @@ pub(crate) struct Footer {
 }
 
 /// Tokens, cost, and for TIMP the unknown costs and the balance or the lack of a proxy.
-type Shown = (u64, u64, i64, Option<crate::timp_proxy::Balance>, bool);
+type Shown = (u64, u64, i64, Option<crate::timp_proxy::Balance>, bool, Option<String>);
 
 /// One footer field as plain text. Directory, branch, session, model and task
 /// names come from outside, so none may carry terminal commands.
@@ -379,7 +382,7 @@ fn model(descriptor: &Value, provider: &str, id: &str, thinking: Option<&str>) -
     }
 }
 
-fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
+pub(crate) fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
     if provider == "kimi-coding" || provider == crate::claude_code::PROVIDER {
         return true;
     }
@@ -600,7 +603,8 @@ impl Footer {
         let mut changed = self.git.refresh();
         // The rows are kept between frames, so say when the running turn has spent more.
         let spent = self.spent_key();
-        changed |= std::mem::replace(&mut self.shown, spent) != spent;
+        changed |= self.shown != spent;
+        self.shown = spent;
         if let Some(status) = &self.status_line {
             let lines = status.lines();
             if lines != self.custom {
@@ -615,6 +619,12 @@ impl Footer {
         self.model.as_ref().is_some_and(|m| m.provider == crate::timp::ID)
     }
 
+    /// How much of the subscription in use is used up.
+    fn plan(&self, resets: bool) -> Option<String> {
+        let model = self.model.as_ref().filter(|_| self.subscription)?;
+        crate::plan_usage::footer(&model.provider, resets)
+    }
+
     fn spent_key(&self) -> Shown {
         let spent = self.spent().1;
         let (balance, problem) = if self.is_timp() {
@@ -622,7 +632,7 @@ impl Footer {
         } else {
             (None, false)
         };
-        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem)
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem, self.plan(true))
     }
 
     pub(crate) fn set_thinking(&mut self, level: &str) {
@@ -716,7 +726,7 @@ impl Footer {
             if totals.cost != 0. {
                 stats.push(crate::usage::money(totals.cost));
             }
-            stats.push("Claude subscription".to_owned());
+            stats.push(crate::claude_code::paid_by().0.to_owned());
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
@@ -753,6 +763,9 @@ impl Footer {
             String::new()
         };
         let (all, cost) = (stats.join(" "), stats.last().filter(|_| totals.cost != 0.).cloned());
+        if let Some(plan) = self.plan(true) {
+            stats.push(format!("· {plan}{}", if self.context_window > 0 { " ·" } else { "" }));
+        }
         let mut left = if context_styled.is_empty() {
             // With no model there is no context to fill.
             if self.context_window > 0 {
@@ -814,9 +827,16 @@ impl Footer {
             // Without room for both, that Typo runs without asking matters more than the plan.
             let mode = mode.filter(|_| !self.unprompted || unprompted + planning + 2 + model_width <= width).unwrap_or_default();
             let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
+            let plan = self.plan(false).map(|plan| dim(&format!("{all} · {plan}"))).unwrap_or_default();
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
+            // Claude Code keeps its own context, so there is none to show.
+            let context = if self.context_window > 0 { context.clone() } else { String::new() };
             let bare = context.trim_end_matches(auto);
-            let mut shorter = vec![(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            let mut shorter = Vec::new();
+            if !plan.is_empty() {
+                shorter.push((plan.as_str(), bare));
+            }
+            shorter.extend([(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", context.as_str()), ("", bare)]);
             if self.planning || self.unprompted {
                 // The words for what Typo may do come before any count.
                 shorter.push(("", ""));

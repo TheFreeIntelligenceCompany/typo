@@ -128,6 +128,7 @@ mod package_startup;
 mod packages;
 mod path_input;
 mod pi_messages;
+mod plan_usage;
 mod process_env;
 mod provider;
 mod provider_names;
@@ -1773,7 +1774,7 @@ pub fn describe_cli() -> JsonValue {
         "claudeCodeModels": {
             "provider": "claude-code",
             "example": "claude-code/opus",
-            "requires": "Claude Code installed and signed in with `claude auth login`",
+            "requires": "Claude Code installed, with any sign-in it accepts (`claude auth login`, an API key or a cloud account)",
             "startsWhen": "a claude-code model was chosen and a message is sent; never picked automatically"
         },
         "harnesses": {

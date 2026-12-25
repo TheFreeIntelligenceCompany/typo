@@ -687,6 +687,8 @@ pub fn request(
 
 #[derive(Clone)]
 pub struct Response {
+    /// Dollars the provider itself said this reply cost, in place of a price per token.
+    pub(crate) billed: f64,
     blocks: Vec<Value>,
     open: std::collections::HashMap<usize, (usize, Option<StreamingArguments>)>,
     transformations: Value,
@@ -706,6 +708,7 @@ pub struct Response {
 impl Default for Response {
     fn default() -> Self {
         Self {
+            billed: 0.0,
             blocks: Vec::new(),
             open: Default::default(),
             transformations: Value::Null,
@@ -747,6 +750,9 @@ impl Response {
             })
             .map_or(&model["cost"], |f| &f["cost"]);
         crate::session_message::price_usage(&mut usage, rates);
+        if self.billed > 0.0 {
+            usage["cost"]["total"] = self.billed.into();
+        }
         usage
     }
     fn apply_metadata(&self, msg: &mut Value, model: &Value) {

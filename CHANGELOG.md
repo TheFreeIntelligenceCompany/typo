@@ -1,5 +1,15 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.44
+
+- A `/goal` with line breaks no longer repeats down the screen while Typo works.
+- `/model` shows the thinking level of the highlighted model. `Shift+Tab` changes it, and Enter applies the model and the level together. Choosing the model already in use keeps a level set with `--thinking`.
+- Claude Code's short model names say which model they are: `opus · Opus 5.6`.
+- Claude Code models work with any sign-in Claude Code has: a subscription, an API key, or Bedrock, Vertex or Foundry. The footer and `/model` show which one pays. If the terminal has an `ANTHROPIC_API_KEY`, Typo asks once whether to use it or your Claude Code sign-in. `typo -p` and RPC cannot ask: there a key in the environment now pays, unless you have chosen the sign-in (`"claudeCodeUseApiKey": false` in `settings.json`).
+- The footer shows how much of your Claude or Codex subscription's 5-hour and weekly limits is used and when they reset. `/usage` shows all of them, with the early resets Codex gives you.
+- The spending limit covers Claude Code when an API key or a cloud account pays, with the cost Claude Code itself reports.
+- The Agents tab of `/panel` shows an example to start from when no agent has run yet. Enter tries it.
+
 ## 0.1.43
 
 - `/model` and `/thinking` say `Ctrl+S make default` instead of `Ctrl+S default`: Enter uses your choice now, Ctrl+S also starts Typo with it every time.

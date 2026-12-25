@@ -1618,7 +1618,7 @@ fn select_model(
                     price: if is_free_provider {
                         freepi_price(m)
                     } else if provider == crate::claude_code::PROVIDER {
-                        "your subscription".to_owned()
+                        crate::claude_code::paid_by().1.to_owned()
                     } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                     thinking: level_of(m),
@@ -5100,6 +5100,10 @@ pub fn run(
 ) -> Result<(), Error> {
     #[cfg(windows)]
     let _console = crate::windows_console::VirtualTerminalOutput::enable();
+    let _usage = crate::plan_usage::Open;
+    if io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) {
+        crate::claude_code::user_can_answer();
+    }
     #[cfg(any(unix, windows))]
     let mut fullscreen = args
         .tui_mode
@@ -6545,6 +6549,11 @@ pub fn run(
                 if let Some(h) = &herdr { h.blocked(); }
                 let mut prepared = None;
                 let decision = (|| {
+                    if agent.connection.as_ref().is_some_and(|c| c.provider == crate::claude_code::PROVIDER)
+                        && !crate::claude_code::choose_sign_in()?
+                    {
+                        return Ok(Some(false));
+                    }
                     if freepi::active(&agent) && !crate::resources::offline(args.offline) {
                         prepared = agent.prepare_interactive_prompt((line.clone(), images.clone()), &mut sink)?;
                         if prepared.is_none() {
@@ -6562,7 +6571,15 @@ pub fn run(
                 if !matches!(decision, Ok(Some(true))) {
                     agent.discard_prepared_guide();
                     crate::freepi::rooms::busy(true);
-                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                    // A goal whose first message was not sent has not started: give the command back.
+                    let unstarted = agent.goal.lock().unwrap().as_ref().filter(|goal| goal.initial_prompt() == line)
+                        .map(|goal| format!("/goal --max {} {}", goal.max_continuations, goal.objective));
+                    if unstarted.is_some() {
+                        crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                        agent.save_cancelled_goal()?;
+                        emit_notice(fullscreen, "The goal has not started. Press Enter to try again.");
+                    }
+                    sink.edit_draft(crate::events::EditorChange::Set(unstarted.unwrap_or(line)));
                     if let Err(error) = decision {
                         emit_notice(fullscreen, strip_ansi_and_controls(&error.to_string(), true));
                     }
@@ -6632,6 +6649,9 @@ pub fn run(
                     Ok(None) => {}
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
+            }
+            if agent.connection.as_ref().is_some_and(|connection| connection.provider == crate::plan_usage::CODEX) {
+                crate::plan_usage::refresh_codex(&agent.prompt_resources.providers, args.offline);
             }
             // An answer proves the key, whatever could be checked when it was pasted.
             if result.is_ok() && !sink.cancel.aborted() && let Some(connection) = &agent.connection {

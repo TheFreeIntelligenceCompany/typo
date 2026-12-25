@@ -1036,7 +1036,7 @@ fn login_with_method(
             true
         } else if p.id == "anthropic" && !account_only && !custom_oauth.iter().any(|custom| custom == &p.id) {
             asked = true;
-            let options = ["Use an API key", "My Claude subscription, through Claude Code"].map(str::to_owned);
+            let options = ["Use an API key", "Claude Code and its own sign-in"].map(str::to_owned);
             match select_provider("Connect Anthropic", &options, "")? {
                 Some(1) => {
                     if !crate::claude_code::installed() {

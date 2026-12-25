@@ -57,6 +57,10 @@ fn tokens(ctx: &Ctx) -> (u64, u64, u64) {
     (n("cacheRead"), n("input").saturating_add(n("cacheWrite")), n("output"))
 }
 
+fn plan_name(provider: &str) -> &'static str {
+    if provider == crate::plan_usage::CODEX { "Codex" } else { "Claude" }
+}
+
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let row = |id: &str, group: &'static str, title: &str, note: String| Item {
         id: id.to_owned(),
@@ -74,6 +78,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         row("session", "This session", "Session", ctx.src.cost.name.clone().unwrap_or_else(|| "not named".to_owned())),
     ];
     items.extend(models(ctx).into_iter().map(|(name, _, cost, known)| row(&format!("model:{name}"), "By model", &name, price(cost, known))));
+    items.extend(crate::plan_usage::all().into_iter().map(|(provider, plan)| row(&format!("plan:{provider}"), "Subscriptions", plan_name(provider), crate::plan_usage::short(&plan))));
     if let Some(credits) = &ctx.credits {
         let note = match credits {
             None => "reading…",
@@ -157,6 +162,20 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
             Some(Some(Err(why))) => vec![(Tone::Warn, why.clone())],
             _ => vec![dim("Reading…")],
         },
+        _ if id.starts_with("plan:") => {
+            let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(*name) == id.strip_prefix("plan:")) else { return Vec::new() };
+            let mut lines = Vec::new();
+            for window in &plan.windows {
+                let used = window.percent();
+                let tone = if used >= 90.0 { Tone::Warn } else { Tone::Good };
+                lines.extend([head(window.name()), (tone, bar(used, 100.0)), dim(window.resets_text()), plain("")]);
+            }
+            if plan.reset_credits > 0 {
+                let times = if plan.reset_credits == 1 { "once".to_owned() } else { format!("{} times", plan.reset_credits) };
+                lines.push(plain(format!("You can reset these limits early {times}, in Codex with /usage.")));
+            }
+            lines
+        }
         _ => {
             let models = models(ctx);
             let Some((_, tokens, cost, known)) = models.iter().find(|m| Some(m.0.as_str()) == id.strip_prefix("model:")) else { return Vec::new() };

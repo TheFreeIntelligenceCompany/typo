@@ -311,6 +311,9 @@ impl Panel {
                     // Connecting may have printed a warning over the panel.
                     drawn.clear();
                 }
+                if self.section == Section::Usage {
+                    crate::plan_usage::refresh_codex(&src.providers, src.offline);
+                }
                 if self.section == Section::Usage && src.freepi && !std::mem::replace(&mut reading, true) {
                     let credits = credits.clone();
                     std::thread::spawn(move || {

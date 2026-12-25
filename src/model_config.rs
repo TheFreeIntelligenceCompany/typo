@@ -95,7 +95,41 @@ pub(crate) fn parse(input: &str, path: &Path) -> Result<Value, Error> {
         )
         .into());
     }
+    let mut config = config;
+    whole_limits(&mut config);
     Ok(config)
+}
+
+/// A token count, also when written as `200000.0` or `1e6`.
+pub(crate) fn whole(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let n = value.as_f64()?;
+        (n >= 0.0 && n.fract() == 0.0 && n < 9e15).then_some(n as u64)
+    })
+}
+
+/// Readers of the limits take integers only, and would treat `1e6` as not set.
+fn whole_limits(config: &mut Value) {
+    let normalize = |model: &mut Value| {
+        for key in ["contextWindow", "maxTokens"] {
+            if let Some(n) = whole(&model[key]) {
+                model[key] = n.into();
+            }
+        }
+    };
+    let ids: Vec<String> = config["providers"].entries().map(|(id, _)| id.to_owned()).collect();
+    for id in ids {
+        let provider = &mut config["providers"][id.as_str()];
+        if provider["models"].is_array() {
+            for index in 0..provider["models"].len() {
+                normalize(&mut provider["models"][index]);
+            }
+        }
+        let overridden: Vec<String> = provider["modelOverrides"].entries().map(|(id, _)| id.to_owned()).collect();
+        for model in overridden {
+            normalize(&mut provider["modelOverrides"][model.as_str()]);
+        }
+    }
 }
 
 fn child_path(parent: &str, key: &str) -> String {
@@ -261,6 +295,19 @@ fn strip_comments(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_written_as_floats_or_with_an_exponent_still_count() {
+        let config = parse(
+            r#"{"providers":{"a":{"models":[{"id":"m","contextWindow":1e6,"maxTokens":3.2e4}],"modelOverrides":{"o":{"contextWindow":200000.0}}}}}"#,
+            Path::new("models.json"),
+        )
+        .unwrap();
+        let model = &config["providers"]["a"]["models"][0];
+        assert_eq!((model["contextWindow"].as_u64(), model["maxTokens"].as_u64()), (Some(1_000_000), Some(32_000)));
+        assert_eq!(config["providers"]["a"]["modelOverrides"]["o"]["contextWindow"].as_u64(), Some(200_000));
+        assert_eq!((whole(&1.5.into()), whole(&(-1).into())), (None, None));
+    }
 
     #[test]
     fn validates_nested_overrides_without_coercing_provider_data() {

@@ -13,6 +13,8 @@
 - A file name that is not UTF-8 is named in the message that says why there is no undo.
 - Session ids that differ only in dots or past 48 characters no longer share undo checkpoints. Checkpoints saved earlier under such a custom id are not listed any more.
 - Forking works at the first message after a damaged session line, instead of answering `Entry … not found`.
+- In RPC, reopening the current session while a background agent runs no longer makes every later write fail.
+- In RPC, a `compact` still waiting when input ends gets an answer.
 
 ## 0.1.39
 

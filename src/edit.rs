@@ -108,22 +108,39 @@ fn exact_matches<'a>(base: &'a str, old: &'a str) -> impl Iterator<Item = usize>
     .filter(move |&at| whole_characters(base, at, old.len()))
 }
 
-/// Where the normalized `old` text occurs in `base`, overlapping places included. If normalizing dropped whitespace from
-/// the end of `old`, only occurrences that end a line count: `foo ` must not match `foobar`.
-fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = usize> + 'a {
+/// Where the normalized `old` text occurs in `base`, overlapping places included, with the length
+/// matched there. If normalizing dropped whitespace from the end of `old`, only occurrences that end
+/// a line count: `foo ` must not match `foobar`. Whitespace after the last line break of `old` is
+/// indentation: the next line must start with it, unless that line is blank or missing.
+fn fuzzy_matches<'a>(base: &'a str, old: &str) -> impl Iterator<Item = (usize, usize)> + 'a {
     let needle = fuzzy(old);
     let last_line = old.rsplit('\n').next().unwrap_or(old);
     let whole_line = !needle.is_empty() && !needle.ends_with('\n') && last_line.nfkc().last().is_some_and(ignored_at_line_end);
+    let indent: String = if needle.ends_with('\n') && last_line.chars().all(ignored_at_line_end) {
+        last_line.nfkc().map(plain).collect()
+    } else {
+        String::new()
+    };
     let length = needle.len();
     let mut from = 0;
     std::iter::from_fn(move || {
-        while from <= base.len() {
+        // Whitespace alone normalizes to nothing, which is everywhere.
+        while !needle.is_empty() && from <= base.len() {
             let at = from + base[from..].find(&needle)?;
             let end = at + length;
             from = at + base[at..].chars().next().map_or(1, char::len_utf8);
             let ends_line = !whole_line || base[end..].is_empty() || base[end..].starts_with('\n');
-            if ends_line && whole_characters(base, at, length) {
-                return Some(at);
+            let rest = &base[end..];
+            let length = if indent.is_empty() || rest.is_empty() || rest.starts_with('\n') {
+                Some(length)
+            } else {
+                rest.starts_with(&indent).then_some(length + indent.len())
+            };
+            if let Some(length) = length
+                && ends_line
+                && whole_characters(base, at, length)
+            {
+                return Some((at, length));
             }
         }
         None
@@ -228,19 +245,24 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
     for (i, e) in edits.iter().enumerate() {
         let needle = fuzzy(&e.old);
         let found = &written[i];
+        let missing = || -> Error {
+            if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")}.into()
+        };
+        // Whitespace alone is matched only as written.
+        if needle.is_empty() && found.is_empty() {
+            return Err(missing());
+        }
         // Where the edit applies in the normalized text, when it is not there as written.
         let near = if found.is_empty() && fuzzy_needed {
             exact_matches(&normalized, &e.old).next().map(|a| (a, e.old.len()))
-                .or_else(|| fuzzy_matches(&normalized, &e.old).next().map(|a| (a, needle.len())))
+                .or_else(|| fuzzy_matches(&normalized, &e.old).next())
         } else {
             None
         };
         let count = if found.len() > 1 {
             found.len()
-        } else if found.len() == 1 && !fuzzy_needed {
+        } else if found.len() == 1 && (!fuzzy_needed || needle.is_empty()) {
             1
-        } else if needle.is_empty() {
-            normalized.encode_utf16().count().saturating_sub(1)
         } else {
             let normalized_count = fuzzy_matches(&normalized, &e.old).count();
             if fuzzy_needed { normalized_count.max(exact_matches(&normalized, &e.old).count()) } else { normalized_count }
@@ -254,14 +276,11 @@ fn apply(original: &str, edits: &[Edit], path: &str) -> Result<String, Error> {
             _ => near.and_then(|(at, length)| {
                 // Whitespace at a line end goes with the match only when `oldText` names it.
                 let start = original_offset(original, at, e.old.starts_with('\n'))?;
-                if length == 0 {
-                    return Some(start..start);
-                }
                 let named = !e.old.ends_with('\n') && e.old.nfkc().last().is_some_and(ignored_at_line_end);
                 Some(start..original_offset(original, at + length, named)?)
             }),
         }
-        .ok_or_else(||if single{format!("Could not find the exact text in {path}. The old text must match exactly including all whitespace and newlines.")} else {format!("Could not find edits[{i}] in {path}. The oldText must match exactly including all whitespace and newlines.")})?;
+        .ok_or_else(missing)?;
         matches.push(Match {
             span,
             index: i,
@@ -765,6 +784,31 @@ mod tests {
     fn fuzzy_edit_keeps_a_final_whitespace_line_without_a_newline() {
         assert_eq!(replace("x  \n   ", &[("x\n", "y\n")]).unwrap(), "y\n   ");
         assert_eq!(replace("“x”\n\t", &[("\"x\"", "y")]).unwrap(), "y\n\t");
+    }
+
+    #[test]
+    fn indentation_ending_old_text_is_not_dropped() {
+        let refused = |content, old| {
+            let error = replace(content, &[(old, "new\n    ")]).unwrap_err().to_string();
+            assert!(error.contains("Could not find"), "{content:?} {old:?}: {error}");
+        };
+        refused("if x:\n\treturn 1\n", "if x:\n    ");
+        refused("import os\nimport sys\n", "import os\n    ");
+        refused("def f():\n    x = 1\n", "def f(): \n\t");
+        // Indentation that is there is replaced with the text, not left to be doubled.
+        assert_eq!(replace("def f():\n    x = 1\n", &[("def f(): \n    ", "g:\n  ")]).unwrap(), "g:\n  x = 1\n");
+        // A blank or missing next line has none to disagree with.
+        assert_eq!(replace("a  \n    \nb\n", &[("a\n    ", "c\n")]).unwrap(), "c\n\nb\n");
+    }
+
+    #[test]
+    fn whitespace_that_is_not_in_the_file_is_not_found() {
+        for (content, old) in [("20", "   "), ("1\n", "\t"), ("", " "), ("ab", "\t\t")] {
+            let error = replace(content, &[(old, "zzz")]).unwrap_err().to_string();
+            assert!(error.contains("Could not find"), "{content:?} {old:?}: {error}");
+        }
+        // Found once as written, next to an edit that needs the normalized text.
+        assert_eq!(replace("a\tb\n\u{201c}q\u{201d}\n", &[("\t", "_"), ("\"q\"", "z")]).unwrap(), "a_b\nz\n");
     }
 
     #[test]

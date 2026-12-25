@@ -386,6 +386,14 @@ impl BackgroundShellManager {
         };
 
         if !shell.cwd.as_os_str().is_empty() {
+            if !shell.cwd.exists() {
+                return Err(format!(
+                    "Working directory does not exist: {}\nCannot execute {} commands.",
+                    shell.cwd.display(),
+                    if powershell { "PowerShell" } else { "bash" }
+                )
+                .into());
+            }
             cmd.current_dir(&shell.cwd);
         }
         cmd.stdin(Stdio::null())
@@ -917,6 +925,15 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_working_directory_is_named() {
+        let manager = BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) };
+        let gone = std::env::temp_dir().join("typo-no-such-folder");
+        let shell = crate::shell::test_settings(gone.clone(), None, None, Vec::new());
+        let error = manager.spawn(false, &shell, "true", None).err().unwrap().to_string();
+        assert!(error.contains(&*gone.to_string_lossy()), "{error}");
+    }
 
     #[cfg(unix)]
     #[test]

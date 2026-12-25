@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text and the rest is named.
 - A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.
 - An agent run by Claude Code, Codex or another harness no longer comes back empty when the harness writes bytes that are not UTF-8 to its error output, and a huge error line no longer becomes a huge error message.
 - A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.

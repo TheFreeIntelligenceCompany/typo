@@ -1,5 +1,8 @@
 use crate::Error;
-use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 use json::{JsonValue as Value, object};
 use std::{fs::OpenOptions, io::Write, path::PathBuf};
 
@@ -48,6 +51,23 @@ fn decode_blob(blob: &str) -> Option<Vec<u8>> {
     STANDARD_NO_PAD.decode(text).ok()
 }
 
+/// An image a provider takes, with padded base64 data. A wrong one would be refused on every
+/// later turn, because the result stays in the session: SVG is read as text, anything else is named.
+fn image(data: &Value, mime: &Value, server: &str, what: &str) -> Value {
+    let mime = mime.as_str().unwrap_or("unknown type");
+    let ty = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ty = if ty == "image/jpg" { "image/jpeg" } else { &ty };
+    let reason = match data.as_str().and_then(decode_blob).filter(|bytes| !bytes.is_empty()) {
+        Some(bytes) if ty == "image/svg+xml" => return text(String::from_utf8_lossy(&bytes)),
+        Some(bytes) if matches!(ty, "image/png" | "image/jpeg" | "image/gif" | "image/webp") => {
+            return object! {"type":"image",data:STANDARD.encode(bytes),mimeType:ty};
+        }
+        Some(_) => "the type is not PNG, JPEG, GIF or WebP",
+        None => "it has no valid base64 data",
+    };
+    text(format!("[{what} ({mime}) from MCP server {server} omitted: {reason}]"))
+}
+
 fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, Error> {
     let resource = &block["resource"];
     match block["type"].as_str() {
@@ -56,17 +76,16 @@ fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, E
             "[audio {} omitted]",
             block["mimeType"].as_str().unwrap_or("undefined")
         ))),
-        Some("image") => Ok(
-            object! {"type":"image",data:block["data"].clone(),mimeType:block["mimeType"].clone()},
-        ),
+        Some("image") => Ok(image(&block["data"], &block["mimeType"], server, "image")),
         Some("resource") if resource["text"].is_string() => {
             Ok(text(resource["text"].as_str().unwrap_or("")))
         }
         Some("resource") if resource["blob"].is_string() => {
             let mime = resource["mimeType"].as_str().unwrap_or("unknown type");
             let blob = resource["blob"].as_str().unwrap_or("");
-            if mime.starts_with("image/") {
-                return Ok(object! {"type":"image",data:blob,mimeType:mime});
+            if mime.to_ascii_lowercase().starts_with("image/") {
+                let what = format!("resource {}", resource["uri"].as_str().unwrap_or("undefined"));
+                return Ok(image(&resource["blob"], &resource["mimeType"], server, &what));
             }
             let Some(data) = decode_blob(blob) else {
                 // One bad block must not take the rest of the result with it.
@@ -252,6 +271,23 @@ mod tests {
             assert!(second == "hello" || blob == "not base64!" && second.contains("not valid base64"), "{blob:?}: {second}");
         }
         assert_eq!(decode_blob("PDw_Pz4-"), Some(b"<<??>>".to_vec()));
+    }
+    #[test]
+    fn only_images_a_provider_takes_reach_the_history() {
+        let blocks = json::array![
+            object! {type:"resource",resource:{uri:"file:///x.svg",mimeType:"image/svg+xml",blob:"PHN2Zy8+"}},
+            object! {type:"image"},
+            object! {type:"image",mimeType:"image/png",data:123},
+            object! {type:"image",mimeType:"image/bmp",data:"AAAA"},
+            object! {type:"resource",resource:{uri:"file:///a.png",mimeType:"image/png",blob:"aGVs\nbG8"}}
+        ];
+        let content = convert("peer", "draw", object! {content:blocks}, false).unwrap()["content"].clone();
+        assert_eq!(content[0], text("<svg/>"));
+        for at in 1..4 {
+            let said = content[at]["text"].as_str().unwrap();
+            assert!(said.contains("from MCP server peer omitted"), "{said}");
+        }
+        assert_eq!(content[4], object! {"type":"image",data:"aGVsbG8=",mimeType:"image/png"});
     }
     #[test]
     fn truncation_keeps_images_and_saves_complete_multibyte_output() {

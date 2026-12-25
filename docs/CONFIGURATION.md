@@ -286,6 +286,8 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
+A tool result passes PNG, JPEG, GIF and WebP images to the model. An SVG image is read as text; any other image, or one without valid base64 data, becomes a note that names the server.
+
 Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
 
 ### Saved Code Mode tools

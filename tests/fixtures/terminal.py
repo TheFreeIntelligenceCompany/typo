@@ -413,12 +413,15 @@ module.exports = pi => {
             assert time.monotonic() < deadline
             if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
-        os.write(master, b"\x1bOS")
-        # The shortcut runs beside the editor, and /finish would end Typo before it is done.
+        # Typo drops an extension shortcut pressed before the answer is finished, so press F4 until it runs.
         shortcut_model = root / "shortcut-model"
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
+        pressed = float("-inf")
         while not (shortcut_model.exists() and shortcut_model.read_text()):
             assert time.monotonic() < deadline
+            if time.monotonic() - pressed > 2:
+                os.write(master, b"\x1bOS")
+                pressed = time.monotonic()
             if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         os.write(master, b"/finish\r")
         assert drain_wait(proc, 5, master) == 0

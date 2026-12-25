@@ -1236,8 +1236,9 @@ eval(source.toString('utf8'));"#,
                     }
                     continue;
                 }
+                // A frame nothing here reads must not end the host for every extension.
                 let Some(id) = frame["requestId"].as_u64() else {
-                    break;
+                    continue;
                 };
                 let target = reader
                     .lock()

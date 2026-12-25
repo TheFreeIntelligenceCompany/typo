@@ -3837,8 +3837,8 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 setHiddenThinkingLabel:label=>write(JSON.stringify({hiddenThinkingLabel:label ?? null})+"\n"),
                 getToolsExpanded:()=>toolsExpanded,
                 setToolsExpanded:expanded=>{
-                    updateToolsExpanded(expanded);
-                    write(JSON.stringify({toolsExpanded:expanded})+"\n");
+                    updateToolsExpanded(!!expanded);
+                    write(JSON.stringify({toolsExpanded:!!expanded})+"\n");
                 },
                 getAllThemes:themeApi.getAllThemes,
                 getTheme:themeApi.getTheme,

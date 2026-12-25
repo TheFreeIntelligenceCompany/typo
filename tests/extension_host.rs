@@ -324,3 +324,37 @@ fn a_line_separator_inside_a_frame_does_not_split_it() {
     c.until("echo", |f| f["message"] == "[a\u{2028}b\u{2029}c]");
     c.ping();
 }
+
+/// `ctx.ui.setToolsExpanded` reaches Typo only from the terminal.
+#[test]
+fn set_tools_expanded_without_a_boolean_leaves_the_extensions_running() {
+    const SCRIPT: &str = r##"
+import os, pathlib, pty, re, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    (root / "e.js").write_text('''export default pi => {
+  pi.registerCommand("expand", {handler: async (_a, ctx) => { ctx.ui.setToolsExpanded(); ctx.ui.notify("expanded-done"); }});
+  pi.registerCommand("second", {handler: async (_a, ctx) => ctx.ui.notify("still-" + "running")});
+};''')
+    env = {"PATH": os.environ["PATH"], "HOME": temp, "TYPO_AGENT_DIR": temp, "TYPO_SKIP_ONBOARDING": "1", "PI_OFFLINE": "1", "TERM": "xterm-256color"}
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session", "-ne", "-e", "e.js"], stdin=s, stdout=s, stderr=s, env=env, cwd=temp, preexec_fn=os.setsid)
+    os.close(s)
+    buf = bytearray()
+    def wait(needle):
+        end = time.monotonic() + 20
+        while needle not in re.sub(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))", "", buf.decode("utf8", "replace")):
+            assert time.monotonic() < end, buf[-3000:]
+            if select.select([m], [], [], 0.05)[0]: buf.extend(os.read(m, 65536))
+    try:
+        wait("/help commands")
+        os.write(m, b"/expand\r")
+        wait("expanded-done")
+        os.write(m, b"/second\r")
+        wait("still-running")
+    finally:
+        p.kill(); p.wait(); os.close(m)
+"##;
+    let output = Command::new("python3").args(["-I", "-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}

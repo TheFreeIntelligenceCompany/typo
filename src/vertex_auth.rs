@@ -128,8 +128,6 @@ fn refresh_user_token(credential: &Value) -> Result<(String, u64), Error> {
             "--silent",
             "--max-time",
             "30",
-            "--write-out",
-            "\n%{http_code}",
             "--data-binary",
             "@-",
             "https://oauth2.googleapis.com/token",
@@ -150,25 +148,22 @@ fn refresh_user_token(credential: &Value) -> Result<(String, u64), Error> {
     }
     let response = token_reply(std::str::from_utf8(&response.stdout)?)?;
     Ok((
-        response["access_token"]
-            .as_str()
-            .ok_or("Google OAuth response missing access_token")?
-            .to_owned(),
+        response["access_token"].as_str().unwrap_or_default().to_owned(),
         response["expires_in"].as_u64().unwrap_or(0),
     ))
 }
 
-/// The token reply in curl's output, whose last line is the HTTP status.
-fn token_reply(output: &str) -> Result<Value, Error> {
-    let (body, status) = output.rsplit_once('\n').unwrap_or(("", output));
-    match status.parse::<u16>() {
-        Ok(200..=299) => Ok(json::parse(body)?),
-        Ok(status @ 400..=499) => {
-            let reason = json::parse(body).ok().and_then(|reply| reply["error"].as_str().map(str::to_owned));
-            let reason = reason.map_or_else(|| status.to_string(), |reason| format!("{status} {reason}"));
+/// The token in Google's reply, or what its refusal means for the user.
+fn token_reply(body: &str) -> Result<Value, Error> {
+    let reply = json::parse(body).unwrap_or(Value::Null);
+    if reply["access_token"].is_string() {
+        return Ok(reply);
+    }
+    match reply["error"].as_str() {
+        Some(reason) if !matches!(reason, "internal_failure" | "server_error" | "temporarily_unavailable") => {
             Err(format!("Google refused the saved Vertex sign-in ({reason}). Run gcloud auth application-default login.").into())
         }
-        _ => Err(format!("Google could not renew the Vertex sign-in (HTTP {status}). Try again.").into()),
+        _ => Err("Google could not renew the Vertex sign-in. Try again.".into()),
     }
 }
 
@@ -188,8 +183,8 @@ mod tests {
 
     #[test]
     fn a_refused_sign_in_says_how_to_sign_in_again() {
-        let error = token_reply("{\"error\":\"invalid_grant\"}\n400").unwrap_err().to_string();
+        let error = token_reply("{\"error\":\"invalid_grant\"}").unwrap_err().to_string();
         assert!(error.contains("invalid_grant") && error.contains("gcloud auth application-default login"), "{error}");
-        assert!(token_reply("{\"access_token\":\"t\"}\n200").is_ok());
+        assert!(token_reply("{\"access_token\":\"t\"}").is_ok());
     }
 }

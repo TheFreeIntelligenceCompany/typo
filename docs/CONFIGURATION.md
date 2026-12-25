@@ -59,7 +59,7 @@ The trust prompt marks settings that run code, including `packages`, `extensions
 
 Package commands (`typo list`, `typo remove`) keep working when a configured package cannot be installed. A local package whose folder was moved or deleted is named in a warning at start and marked `(missing)` by `typo list`. A git package whose first install was interrupted is cloned again. Passwords and tokens in HTTP package URLs are hidden in Typo's messages, though git still receives them, so prefer a credential helper. Package git commands ignore `GIT_DIR` and related variables.
 
-Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values is rejected.
+Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values, or that nests more than 100 levels deep, is rejected.
 
 The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there. Claude Code settings in the folder (`.claude/settings.json`, `.claude/settings.local.json`) are named too: a Claude Code agent that Typo starts follows them only in a trusted folder.
 

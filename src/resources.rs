@@ -1718,6 +1718,21 @@ fn frontmatter_parse_error(yaml: &str, error: yaml_rust::ScanError) -> Error {
 
 /// The YAML loader copies an anchored value at every alias, so a few lines can ask
 /// for billions of values. Count what loading would build first.
+/// yaml-rust reads nesting by recursion, and a deep enough file overflows the stack.
+/// Its scanner does not, so the depth is counted there first.
+pub(crate) fn yaml_too_deep(source: &str) -> bool {
+    use yaml_rust::scanner::{Scanner, TokenType};
+    let mut depth = 0u32;
+    Scanner::new(source.chars()).any(|token| {
+        match token.1 {
+            TokenType::BlockSequenceStart | TokenType::BlockMappingStart | TokenType::FlowSequenceStart | TokenType::FlowMappingStart => depth += 1,
+            TokenType::BlockEnd | TokenType::FlowSequenceEnd | TokenType::FlowMappingEnd => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth > 100
+    })
+}
+
 fn check_alias_expansion(source: &str) -> Result<(), Error> {
     use yaml_rust::parser::{Event, MarkedEventReceiver, Parser};
     #[derive(Default)]
@@ -1788,6 +1803,9 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
             terminated = format!("{yaml}\n");
             &terminated
         };
+        if yaml_too_deep(source) {
+            return Err("YAML frontmatter is nested more than 100 levels deep".into());
+        }
         check_alias_expansion(source)?;
         let fields = YamlLoader::load_from_str(source)
             .map_err(|error| frontmatter_parse_error(yaml, error))?
@@ -1881,6 +1899,17 @@ mod tests {
                 .to_string()
                 .contains("at line 1, column 10")
         );
+    }
+
+    #[test]
+    fn deeply_nested_frontmatter_is_refused_not_a_stack_overflow() {
+        for open in ["- ", "[", "{a: "] {
+            let nested = format!("---\na:\n {}x\n---\nbody", open.repeat(100_000));
+            let error = frontmatter(&nested).unwrap_err().to_string();
+            // yaml-rust itself stops unclosed flow collections at 255 levels.
+            assert!(error.contains("100 levels") || error.contains("recursion limit"), "{open}: {error}");
+        }
+        assert!(frontmatter(&format!("---\na: {}{}\n---\n", "[".repeat(50), "]".repeat(50))).is_ok());
     }
 
     #[test]

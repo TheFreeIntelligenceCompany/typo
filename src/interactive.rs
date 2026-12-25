@@ -301,6 +301,33 @@ fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::at
     terminal.replay_component_input(typed);
 }
 
+/// A file that opens with a session header, as `Session::import` requires.
+fn is_session_file(path: &std::path::Path) -> bool {
+    // Only a plain file: reading a pipe would wait forever.
+    path.is_file()
+        && std::fs::File::open(path)
+            .is_ok_and(|file| crate::session::read_header(&mut io::BufReader::new(file)).is_some())
+}
+
+/// A history in the `/import` list: when it was last used, and how it began.
+#[cfg(any(unix, windows))]
+fn history_label(number: usize, history: &crate::freepi::import::SessionRef) -> String {
+    let used = history.modified.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let date = crate::session::timestamp(used.as_millis() as u64);
+    let text = if history.first.trim().is_empty() { &history.id } else { &history.first };
+    let text = strip_ansi_and_controls(text, false).split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{number}. {}  {}", date.get(..10).unwrap_or(&date), text.chars().take(90).collect::<String>())
+}
+
+/// An export error names its path once.
+fn export_failure(path: &str, error: &str) -> String {
+    if error.starts_with("Could not save") || error.contains(path) {
+        printable(error)
+    } else {
+        format!("Could not export to {}: {error}", printable(path))
+    }
+}
+
 /// The draft a hot reload hands to the new program.
 /// Messages still waiting to be sent come first, as when dequeued.
 fn reload_draft(context: &Value, queued: &std::collections::VecDeque<String>) -> String {
@@ -350,7 +377,7 @@ fn keep_mode(agent: &mut Agent, fullscreen: bool) {
 fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     use crate::permissions::PermissionMode;
     let dir = crate::resources::agent_dir()?;
-    if !crate::permissions::asks_mode_at_start(&dir, agent.args.permission_mode.as_deref(), &agent.permissions) {
+    if crate::modal::quit_requested() || !crate::permissions::asks_mode_at_start(&dir, agent.args.permission_mode.as_deref(), &agent.permissions) {
         return Ok(());
     }
     agent.permissions.mode = PermissionMode::Ask;
@@ -1702,7 +1729,7 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
 }
 
 /// The provider's display name and address, for errors in plain words.
-fn endpoint(agent: &Agent) -> Option<(String, String)> {
+pub(crate) fn endpoint(agent: &Agent) -> Option<(String, String)> {
     let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
     let name = crate::provider_names::shown_name(&c.provider);
     Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
@@ -2148,7 +2175,7 @@ fn command(
             if agent.prompt_resources.providers.llama
                 && agent.extension_commands().resolve(line).is_none() =>
         {
-            llama::run()?
+            llama::run(fullscreen)?
         }
         "/context" if arg.is_empty() && agent.extension_commands().resolve(line).is_none() => {
             emit_notice(fullscreen, context_line(agent));
@@ -2270,14 +2297,14 @@ fn command(
             let bare = name.strip_prefix('/').unwrap_or(name);
             let free = agent.connection.as_ref()
                 .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
-            if !free && !matches!(bare, "update" | "tools" | "tos" | "privacy-policy") {
+            if !free && !matches!(bare, "update" | "tos" | "privacy-policy") {
                 emit_notice(fullscreen, "This needs FreePi. Run /free on.");
             } else if let Some(output) = crate::freepi::commands::handle_for_mode(bare, arg, free)? {
                 emit_notice(fullscreen, output);
             }
         }
         "/copy-code" => copy_code(agent, arg.trim(), fullscreen)?,
-        "/changelog" if arg.trim().is_empty() => changelog::show()?,
+        "/changelog" if arg.trim().is_empty() => emit_notice(fullscreen, changelog::show()),
         "/trust" if arg.trim().is_empty() => {
             let current = agent.prompt_resources.trusted;
             if let Some(trusted) =
@@ -2297,7 +2324,7 @@ fn command(
             };
             // OS errors ("No such file or directory") don't say which path failed.
             let file = exported.map_err(|e| match path {
-                Some(path) => format!("Could not export to {}: {e}", printable(path)),
+                Some(path) => export_failure(path, &e.to_string()),
                 None => format!("Could not export: {e}"),
             })?;
             // Alone on its line with no period, so it copies whole.
@@ -2331,8 +2358,7 @@ fn command(
                 return Ok(true);
             }
             let labels: Vec<_> = histories.iter().enumerate().map(|(i, history)| {
-                let id = strip_ansi_and_controls(&history.id, false);
-                format!("{}. {}", i + 1, id.chars().take(90).collect::<String>())
+                history_label(i + 1, history)
             }).collect();
             let options: Vec<_> = labels.iter().map(String::as_str).collect();
             let title = format!("Import a {} history into a new session · newest first", source.label());
@@ -2362,6 +2388,9 @@ fn command(
             let resolved = crate::export::resolve(input)?;
             if !resolved.exists() {
                 return Err(format!("Cannot import {}: no such file", printable(input)).into());
+            }
+            if !is_session_file(&resolved) {
+                return Err(format!("Cannot import {}: not a session file.", printable(input)).into());
             }
             let message = format!("Replace current session with {input}?");
             #[cfg(any(unix, windows))]
@@ -2808,14 +2837,14 @@ fn command(
                     .lock()
                     .unwrap()
                     .update(id.trim(), None, None, Some(false), None, now_ms)?;
-                emit_notice(fullscreen, format!("Paused {}.", job.id));
+                emit_notice(fullscreen, crate::automation::said_of("Paused", &panel::schedule::title(&job)));
             } else if let Some(id) = trimmed.strip_prefix("resume ") {
                 let job = agent
                     .crons
                     .lock()
                     .unwrap()
                     .update(id.trim(), None, None, Some(true), None, now_ms)?;
-                emit_notice(fullscreen, format!("Resumed {} [{}].", job.id, job.schedule_raw));
+                emit_notice(fullscreen, crate::automation::said_of("Resumed", &panel::schedule::title(&job)));
             } else {
                 let (schedule, prompt) = crate::tasks_loop::parse_loop_command(trimmed)?;
                 let job = agent
@@ -2975,7 +3004,7 @@ fn command(
             sink.set_terminal_progress(true)?;
             // Summarizing can take a while; show it like a turn's working line.
             #[cfg(any(unix, windows))]
-            let label = crate::working_indicator::swap_message("Compacting context");
+            let label = crate::working_indicator::swap_message(crate::working_indicator::COMPACTING);
             #[cfg(any(unix, windows))]
             crate::working_indicator::active(true)?;
             let compacted = cancellable(&sink.cancel, || {
@@ -3851,30 +3880,29 @@ fn fast_command(
                 crate::canvas::success(&format!(
                     "Speed mode: {icon} {tier} · OpenAI/Codex service_tier=\"{tier}\""
                 ))
-            } else if api == "anthropic-messages" {
-                if matches!(tier, "fast" | "ultrafast" | "priority") {
-                    crate::canvas::success(&format!(
-                        "Speed mode: {icon} {tier} · Anthropic speed=\"fast\" + fast-mode beta"
-                    ))
-                } else {
-                    crate::canvas::warning(&format!(
-                        "Speed mode: {tier} saved · inactive on Anthropic (use fast/priority)"
-                    ))
-                }
-            } else {
-                let route = match (provider.is_empty(), api.is_empty()) {
-                    (false, false) => format!("{provider} ({api})"),
-                    (false, true) => provider.clone(),
-                    _ => "none".to_owned(),
-                };
-                crate::canvas::warning(&format!(
-                    "Speed mode: {tier} saved · inactive on {route} (Responses/Anthropic only)"
+            } else if api == "anthropic-messages" && matches!(tier, "fast" | "ultrafast" | "priority") {
+                crate::canvas::success(&format!(
+                    "Speed mode: {icon} {tier} · Anthropic speed=\"fast\" + fast-mode beta"
                 ))
+            } else {
+                crate::canvas::warning(&speed_not_offered(tier, &provider))
             }
         }
     };
     emit_notice(fullscreen, summary);
     Ok(())
+}
+
+/// The saved speed does nothing with this provider: say so, and how to turn it off.
+fn speed_not_offered(tier: &str, provider: &str) -> String {
+    let mut name = tier.to_owned();
+    name[..1].make_ascii_uppercase();
+    let who = match provider {
+        "" => "no provider is connected to offer it".to_owned(),
+        id => format!("{} does not offer it", crate::provider_names::display_name(id)),
+    };
+    let models = if tier == "flex" { "OpenAI and Codex models" } else { "OpenAI, Codex and Anthropic models" };
+    format!("{name} mode is saved, but {who}. It works with {models}. /fast off turns it off.")
 }
 
 fn agent_command(
@@ -3959,32 +3987,32 @@ fn agent_command(
         #[cfg(any(unix, windows))]
         {
             let active_name = agent.active_agent.as_ref().map(|m| m.name.as_str());
-            let mut labels: Vec<String> = Vec::with_capacity(modes.len() + 1);
-            let mut names: Vec<Option<String>> = Vec::with_capacity(modes.len() + 1);
-            labels.push(if active_name.is_none() {
-                "default (active) — standard Typo assistant".to_owned()
-            } else {
-                "default — standard Typo assistant".to_owned()
-            });
-            names.push(None);
+            // The rows stay short; the descriptions above them wrap and scroll, and are never cut.
+            let mut names: Vec<Option<String>> = vec![None];
+            let mut labels = vec!["default".to_owned()];
+            let mut about = vec!["default: standard Typo assistant".to_owned()];
             for m in &modes {
-                let marker = if active_name == Some(m.name.as_str()) {
-                    " (active)"
-                } else {
-                    ""
-                };
                 let desc = if m.description.is_empty() {
                     "Custom agent mode"
                 } else {
                     m.description.as_str()
                 };
-                labels.push(format!("{}{marker} [{}] — {desc}", m.name, m.scope));
+                labels.push(format!("{} [{}]", m.name, m.scope));
+                about.push(format!("{}: {desc}", m.name));
                 names.push(Some(m.name.clone()));
             }
+            let current = names.iter().position(|n| n.as_deref() == active_name).unwrap_or(0);
+            for (i, label) in labels.iter_mut().enumerate() {
+                label.insert_str(0, if i == current { "✓ " } else { "  " });
+            }
             let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            if let Some(choice) =
-                crate::session_picker::select_dialog("Select Agent Mode (/agent)", &refs)?
-                && let Some(pos) = labels.iter().position(|l| l == &choice)
+            if let Some(choice) = crate::session_picker::select_dialog_with_message(
+                "Agent mode",
+                Some(&about.join("\n")),
+                &refs,
+                Some(current),
+                true,
+            )? && let Some(pos) = labels.iter().position(|l| l == &choice)
             {
                 Some(names[pos].clone())
             } else {
@@ -4117,9 +4145,9 @@ fn agent_command(
         agent.pending_goal_prompt = Some(prompt);
     } else if target.is_some() && agent.connection.is_some() {
         let kickoff = if handoff.is_some() {
-            "You have just been activated via /agent with carried-over context. Briefly confirm you are ready and ask how to proceed."
+            crate::tasks_loop::MODE_KICKOFF_CARRIED
         } else {
-            "You have just been activated via /agent. Briefly greet the user according to your instructions and ask how to get started."
+            crate::tasks_loop::MODE_KICKOFF
         };
         agent.pending_goal_prompt = Some(kickoff.to_owned());
     }
@@ -4805,7 +4833,7 @@ fn viewport_messages(agent: &Agent, fullscreen: bool) -> Vec<(bool, String)> {
 
 #[cfg(any(unix, windows))]
 fn write_debug_log(
-    editor: &crate::editor::Editor,
+    editor: &mut crate::editor::Editor,
     agent: &Agent,
     fullscreen: bool,
     before: &str,
@@ -4872,10 +4900,7 @@ fn write_debug_log(
         writeln!(out)?;
     }
     out.flush()?;
-    println!(
-        "✓ Debug log written\n{}",
-        printable(&path.display().to_string())
-    );
+    editor.show_status(&format!("✓ Debug log written\n{}", printable(&path.display().to_string())));
     Ok(())
 }
 
@@ -4949,7 +4974,7 @@ fn cycle_model(
     agent: &mut Agent,
     direction: crate::model_scope::Direction,
     sink: &Events,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     // Cycling stays in the same mode. Entering FreePi requires the
     // explicit disclosure in /model or /free. Leaving may incur paid usage.
     let free = agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider));
@@ -4979,16 +5004,13 @@ fn cycle_model(
             String::new()
         };
         let label = if free { crate::freepi::credits::switch_label(next) } else { printable(name) };
-        println!("Switched to {label}{thinking}");
-        if let Some(notice) = notice {
-            println!("{notice}");
-        }
+        let notice = notice.map(|notice| format!("\n{notice}")).unwrap_or_default();
+        Ok(format!("Switched to {label}{thinking}{notice}"))
     } else if agent.scope.is_empty() {
-        println!("Only one model available");
+        Ok("Only one model available".into())
     } else {
-        println!("Only one model in scope");
+        Ok("Only one model in scope".into())
     }
-    Ok(())
 }
 
 pub fn run(
@@ -5209,7 +5231,7 @@ pub fn run(
         eprintln!("{}", printable(&error.to_string()));
     }
     #[cfg(any(unix, windows))]
-    if fullscreen && prompts.is_empty() && !agent.has_conversation_turns() {
+    if fullscreen && prompts.is_empty() && !agent.has_conversation_turns() && !crate::modal::quit_requested() {
         // Loads the theme colours the card asks about.
         markdown::Markdown::for_agent(&agent);
         crate::crew::show_release()?;
@@ -5364,7 +5386,8 @@ pub fn run(
     let mut last_journal_entry = agent.session.as_ref().map(|s| s.leaf_id().clone());
     let journal_bg_notice: std::sync::Arc<std::sync::Mutex<Option<(std::path::PathBuf, String)>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
-    while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 {
+    crate::modal::first_start_over();
+    while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 && !crate::modal::quit_requested() {
         if let Ok(mut slot) = journal_bg_notice.lock()
             && let Some((path, msg)) = slot.take()
             && agent.session.as_ref().is_some_and(|s| s.path == path)
@@ -5868,8 +5891,11 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::CycleModel(direction) => {
-                                if let Err(error) = cycle_model(&mut agent, direction, &sink) {
-                                    eprintln!("{}", printable(&error.to_string()));
+                                match cycle_model(&mut agent, direction, &sink) {
+                                    // Printed, full screen would paint over it.
+                                    Ok(said) if fullscreen => editor.show_status(&said),
+                                    Ok(said) => println!("{said}"),
+                                    Err(error) => eprintln!("{}", printable(&error.to_string())),
                                 }
                             }
                             crate::terminal::EditorEvent::Dequeue => editor.show_dequeue_status(0),
@@ -5907,7 +5933,7 @@ pub fn run(
                 }
                 #[cfg(any(unix, windows))]
                 if line.trim() == "/debug" {
-                    if let Err(error) = write_debug_log(&editor, &agent, fullscreen, "", "") {
+                    if let Err(error) = write_debug_log(&mut editor, &agent, fullscreen, "", "") {
                         eprintln!(
                             "Could not write debug log: {}",
                             printable(&error.to_string())
@@ -7035,5 +7061,40 @@ mod retried_attempts_tests {
         let mut found: Vec<_> = super::retried_attempts(&entries.iter().collect::<Vec<_>>()).into_iter().collect();
         found.sort_unstable();
         assert_eq!(found, ["b", "d"]);
+    }
+}
+
+#[cfg(test)]
+mod plain_answer_tests {
+    use super::*;
+
+    #[test]
+    fn an_unoffered_speed_is_said_in_plain_words() {
+        assert_eq!(
+            speed_not_offered("fast", "openrouter"),
+            "Fast mode is saved, but OpenRouter does not offer it. It works with OpenAI, Codex and Anthropic models. /fast off turns it off."
+        );
+        assert!(speed_not_offered("flex", "anthropic").starts_with("Flex mode is saved, but Anthropic does not offer it. It works with OpenAI and Codex models."));
+    }
+
+    #[test]
+    fn an_export_error_names_its_path_once() {
+        let save = "Could not save /no/a.html. Check that the folder exists and you can write to it.";
+        assert_eq!(export_failure("/no/a.html", save), save);
+        assert_eq!(export_failure("a.html", "disk full"), "Could not export to a.html: disk full");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn an_imported_history_is_listed_by_date_and_first_message() {
+        let history = crate::freepi::import::SessionRef {
+            source: crate::freepi::import::Source::Claude,
+            path: "h.jsonl".into(),
+            id: "0000-1111".into(),
+            cwd: "/p".into(),
+            modified: std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400),
+            first: "fix the\nlogin bug".into(),
+        };
+        assert_eq!(history_label(2, &history), "2. 1970-01-02  fix the login bug");
     }
 }

@@ -223,8 +223,8 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
         None,
         false,
     )? else {
-        // Not decided yet: open Typo anyway and ask again next time.
-        return Ok(true);
+        // Not decided yet: open Typo anyway and ask again next time. Ctrl+C leaves.
+        return Ok(!crate::modal::quit_requested());
     };
     let _ = FIRST_RUN.set(if choice == FREE { "free-pi" } else { "" });
     resources::update_global_settings(|global| {

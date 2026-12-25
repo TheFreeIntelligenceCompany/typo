@@ -2068,6 +2068,9 @@ impl Editor {
             viewport.search_touch();
             return Ok(());
         }
+        if viewport.scrollbar_pointer(mouse) {
+            return Ok(());
+        }
         // Selection only starts on the primary button, like upstream. Other
         // buttons and motion reports without a press are ignored.
         let row = mouse.y;
@@ -3560,10 +3563,14 @@ impl Editor {
                     // Full screen, the frame stays as it is until the turn repaints it.
                     let stays = self.viewport.is_some()
                         && !before.trim_start().starts_with(['/', '!']);
-                    if !self.widgets.is_empty() && !stays {
-                        let text = format!("{before}{after}");
+                    // Nothing repaints it while `/compact` runs, so the command leaves the box now.
+                    let leaves = self.term.is_fullscreen()
+                        && format!("{before}{after}").split_whitespace().next() == Some("/compact");
+                    if leaves || (!self.widgets.is_empty() && !stays) {
+                        let text = if leaves { String::new() } else { format!("{before}{after}") };
+                        let cursor = before.len().min(text.len());
                         let empty = crate::editor_layout::Widgets::default();
-                        self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;
+                        self.draw_draft(&text, cursor, &pastes, &mut frame, Some(&empty))?;
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);

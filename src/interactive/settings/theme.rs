@@ -690,8 +690,13 @@ pub(super) fn onboarding_picker(
             &hint,
             None,
         )?;
-        match term.key()? {
-            Key::Cancel => {
+        let key = {
+            // Ctrl+C here leaves Typo, as on the other first-start questions.
+            let _esc = modal::esc_says("skip");
+            term.key()?
+        };
+        match key {
+            Key::Cancel if !modal::quit_requested() => {
                 // Esc: keep the fullscreen default (obsidian) and save it, so the
                 // picker does not come back on every launch.
                 agent.settings.theme_preview = None;
@@ -700,7 +705,7 @@ pub(super) fn onboarding_picker(
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
             }
-            Key::Interrupt | Key::Eof | Key::Delete => {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
                 agent.settings.color_blind = color_blind_at_start;
                 let _ = Markdown::for_agent(agent);

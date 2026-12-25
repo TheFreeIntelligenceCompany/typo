@@ -1472,6 +1472,9 @@ impl Terminal {
                 let Some(&first) = bytes.first() else {
                     return Key::Ignore;
                 };
+                if first == 3 || first == 27 && decode_escape_sequence(bytes, Mode::InlineEditor) == Key::Interrupt {
+                    crate::modal::ctrl_c_pressed();
+                }
                 if first == 27 {
                     return decode_escape_sequence(bytes, self.mode);
                 }

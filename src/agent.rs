@@ -8926,10 +8926,7 @@ impl Agent {
         let count = incoming.len();
         for env in incoming {
             let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
-            sink.emit(object! {
-                "type": "agent_message",
-                "message": rec.to_json(),
-            })?;
+            sink.emit(agent_message_event(&rec, sink.cancel.aborted()))?;
             // Not `append_turn_input`: a report is not the user replying, so it must
             // not lift a Deny's pause on goal follow-ups.
             self.user(env.format_for_llm(), Vec::new(), sink, new_messages)?;
@@ -11815,6 +11812,16 @@ impl Agent {
             }
         }
     }
+}
+
+/// A stopped run still keeps the message, for a run that continues it, but no model
+/// reads it now: `unread` says so to the parent.
+pub(crate) fn agent_message_event(rec: &crate::subagent::BusMessageRecord, stopped: bool) -> Value {
+    let mut event = object! {"type":"agent_message","message":rec.to_json()};
+    if stopped {
+        event["unread"] = true.into();
+    }
+    event
 }
 
 #[cfg(test)]

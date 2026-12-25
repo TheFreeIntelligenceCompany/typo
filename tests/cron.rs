@@ -94,11 +94,11 @@ fn jobs_are_added_listed_paused_resumed_and_removed_by_name_or_id() {
     let json = json::parse(&env.out(&["list", "--json"])).unwrap();
     assert_eq!(json[0]["permissionMode"], "read-only");
     assert!(env.out(&["show", "build"]).contains("check the build"));
-    assert!(env.out(&["pause", "build"]).contains("Paused"));
+    assert!(env.out(&["pause", "build"]).contains("Paused build."));
     assert!(env.out(&["list"]).contains("paused"));
-    assert!(env.out(&["resume", "build"]).contains("Resumed"));
+    assert!(env.out(&["resume", "build"]).contains("Resumed build."));
     assert!(env.out(&["next", "2"]).lines().count() == 2);
-    assert!(env.out(&["rm", "build"]).contains("Removed 1 job"));
+    assert!(env.out(&["rm", "build"]).contains("Removed 1 job: build."));
     assert!(env.out(&["list"]).contains("No scheduled jobs"));
     assert!(!env.typo(&["show", "build"]).status.success());
     for bad in [&["add", "not a schedule", "x"][..], &["add", "5m", "x", "--permission-mode", "bogus"], &["add", "5m"], &["add", "5m", "x", "--timeout", "soon"]] {

@@ -957,7 +957,11 @@ fn delivery(r: &SubagentRecord, m: &BusMessageRecord) -> &'static str {
     } else if is_working(r.status) {
         "waiting, read after this step"
     } else {
-        "not read: it finished first"
+        match r.status {
+            SubagentStatus::Aborted => "not read: stopped first",
+            SubagentStatus::Failed => "not read: it failed first",
+            _ => "not read: it finished first",
+        }
     }
 }
 
@@ -1798,6 +1802,8 @@ mod tests {
         }];
         let shown = |snap: &SubagentSnapshot| screen(snap, &BrowserState::new(TaskFilter::All), 120, 36);
         assert!(shown(&snap).contains("You: hurry (waiting, read after this step)"));
+        snap.records[0].status = SubagentStatus::Aborted;
+        assert!(shown(&snap).contains("You: hurry (not read: stopped first)"));
         snap.messages[0].read = true;
         assert!(shown(&snap).contains("You: hurry (read)"));
         assert!(!shown(&snap).contains("coordinator"));

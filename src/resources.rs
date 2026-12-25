@@ -1490,6 +1490,8 @@ impl Resources {
 
     pub(crate) fn for_package_command(cwd: &Path, approval: Option<bool>) -> Result<Self, Error> {
         use std::io::IsTerminal;
+        // Not the first start of Typo: Ctrl+C at the trust question means "not trusted".
+        crate::modal::first_start_over();
         let interactive =
             cfg!(unix) && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
         let args = typo::Args {
@@ -1577,8 +1579,12 @@ impl Resources {
                         Some("always") => true,
                         Some("never") => false,
                         _ if interactive => {
-                            crate::session_picker::select_trust(&resources.cwd, None, args.and_then(|a| a.use_theme.as_deref()))?
-                                .unwrap_or(false)
+                            let answer = crate::session_picker::select_trust(&resources.cwd, None, args.and_then(|a| a.use_theme.as_deref()))?;
+                            if crate::modal::quit_requested() {
+                                // Stops the load; `run_cli` exits quietly.
+                                return Err("Stopped at the trust question.".into());
+                            }
+                            answer.unwrap_or(false)
                         }
                         _ => false,
                     },

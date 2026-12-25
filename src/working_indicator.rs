@@ -404,6 +404,9 @@ impl Drop for WaitingInLine {
         swap_message(&self.0);
     }
 }
+/// The working line of `/compact` and of an automatic compaction.
+pub(crate) const COMPACTING: &str = "Compacting context · Esc to stop";
+
 /// The label and whether the line showed, from before an automatic compaction.
 static BEFORE_COMPACTING: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
@@ -413,7 +416,7 @@ pub(crate) fn compacting(on: bool) -> io::Result<()> {
     let mut before = BEFORE_COMPACTING.lock().unwrap_or_else(|e| e.into_inner());
     if on {
         let shown = INDICATOR.0.lock().unwrap().active;
-        *before = Some((swap_message("Compacting context"), shown));
+        *before = Some((swap_message(COMPACTING), shown));
         // A fresh start, so the time on the line is the compaction's own.
         active(false)?;
         active(true)

@@ -525,6 +525,30 @@ fn configured(id: &str, saved: &Saved) -> Result<Option<Endpoint>, Error> {
     }))
 }
 
+/// What leaving the key screen drops. A provider that is already saved stays saved.
+fn leave_question(name: &str, lost: &str, saved_already: bool) -> String {
+    if saved_already {
+        format!("Discard the new {lost} for {name}? What you typed will be lost.")
+    } else {
+        format!("Exit without saving {name}? The {lost} you typed will be lost.")
+    }
+}
+
+/// What the key screen asks for. After a refusal there is nothing else to choose there.
+fn key_instruction(allow_blank: bool, can_reuse: bool, offline: bool, refused: bool) -> &'static str {
+    if allow_blank && can_reuse {
+        "Leave blank to use the configured key."
+    } else if allow_blank {
+        "Paste your key, or leave this blank if the server needs none."
+    } else if offline {
+        "Paste your key.\nYou are offline, so it is not checked."
+    } else if refused {
+        "Paste your key."
+    } else {
+        "Typo checks the key first. If that fails, you choose what to do."
+    }
+}
+
 fn key_prompt(
     ep: &Endpoint,
     saved: &Saved,
@@ -544,15 +568,7 @@ fn key_prompt(
         && !required
         && action != Action::Key
         && (can_reuse || saved.auth.is_null() && !needs_key);
-    let instruction = if allow_blank && can_reuse {
-        "Leave blank to use the configured key."
-    } else if allow_blank {
-        "Paste your key, or leave this blank if the server needs none."
-    } else if offline {
-        "Paste your key.\nYou are offline, so it is not checked."
-    } else {
-        "Typo checks the key first. If that fails, you choose what to do."
-    };
+    let instruction = key_instruction(allow_blank, can_reuse, offline, !issue.is_empty());
     let title = if replacing && !allow_blank {
         format!("Replace API key · {name}")
     } else {
@@ -881,7 +897,8 @@ fn attempt(
                         (false, true) => "name",
                         (false, false) => return Ok(false),
                     };
-                    if crate::session_picker::confirm_leaving(&format!("Exit without saving {name}? The {lost} you typed will be lost."))? {
+                    let saved_already = saved.provider.is_object() || saved.auth.is_object();
+                    if crate::session_picker::confirm_leaving(&leave_question(&name, lost, saved_already))? {
                         return Ok(false);
                     }
                     continue;
@@ -1149,6 +1166,14 @@ mod address_tests {
 
 #[cfg(test)]
 mod spelling_tests {
+    #[test]
+    fn a_key_screen_names_what_leaving_drops_and_promises_no_choice_after_a_refusal() {
+        assert_eq!(super::leave_question("Acme", "key", true), "Discard the new key for Acme? What you typed will be lost.");
+        assert!(super::leave_question("Acme", "key", false).starts_with("Exit without saving Acme?"));
+        assert_eq!(super::key_instruction(false, false, false, true), "Paste your key.");
+        assert!(super::key_instruction(false, false, false, false).contains("you choose what to do"));
+    }
+
     #[test]
     fn a_typed_key_stays_only_with_its_server() {
         assert!(super::same_server("https://api.acme.com/v1", "https://api.acme.com"));

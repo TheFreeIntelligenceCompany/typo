@@ -953,15 +953,23 @@ pub fn load_latest() -> Option<JournalSummary> {
 
 /// Render a crisp, dark-native ANSI terminal visualization card for the journal summary.
 pub fn render_ansi_card(summary: &JournalSummary, md_path: Option<&Path>) -> String {
+    ansi_card(summary, md_path, crate::interactive::terminal_width())
+}
+
+fn ansi_card(summary: &JournalSummary, md_path: Option<&Path>, terminal: usize) -> String {
     let mut out = String::new();
     let (_, time) = today_and_time();
     let header = format!(
         "TYPO JOURNAL · {} · {} · {}",
         summary.window_label, summary.model_used, time
     );
+    // Both borders take this width; two cells are left for the notice's indent.
+    let width = (crate::width::visible_width(&header) + 6).min(terminal.saturating_sub(2)).max(8);
+    let header = crate::session_picker::clipped_ellipsis(&header, width - 6);
+    let fill = "─".repeat(width - 6 - crate::width::visible_width(&header));
     out.push_str(&format!(
         "{}\n",
-        crate::canvas::bold_accent(&format!("╭─ {header} ─╮"))
+        crate::canvas::bold_accent(&format!("╭─ {header} {fill}─╮"))
     ));
     out.push_str(&format!("  {}\n", crate::canvas::accent(&summary.headline)));
     out.push_str(&format!(
@@ -1037,7 +1045,7 @@ pub fn render_ansi_card(summary: &JournalSummary, md_path: Option<&Path>) -> Str
             ))
         ));
     }
-    out.push_str(&crate::canvas::muted("╰──────────────────────────────────────────────────────────────────╯"));
+    out.push_str(&crate::canvas::muted(&format!("╰{}╯", "─".repeat(width - 2))));
     out
 }
 
@@ -1271,6 +1279,21 @@ mod tests {
         assert!(excerpt.len() <= MAX_TRANSCRIPT_CHARS);
         assert!(excerpt.contains("step-199") && !excerpt.contains("step-000"), "{excerpt}");
         assert!(excerpt.find("step-198") < excerpt.find("step-199"), "kept in order");
+    }
+
+    #[test]
+    fn the_card_borders_are_one_width_within_the_terminal() {
+        let summary = JournalSummary::from_json(&json::object! {
+            generatedAtMs: 0, window: "last 24 hours", model: "openrouter/openai/gpt-4o-mini", headline: "h"
+        })
+        .unwrap();
+        for terminal in [40, 60, 100] {
+            let card = ansi_card(&summary, None, terminal);
+            let width = |line: Option<&str>| crate::width::visible_width(line.unwrap());
+            let (top, bottom) = (width(card.lines().next()), width(card.lines().last()));
+            assert_eq!(top, bottom, "{card}");
+            assert!(top <= terminal - 2, "{card}");
+        }
     }
 
     #[test]

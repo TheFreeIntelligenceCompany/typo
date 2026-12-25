@@ -357,6 +357,11 @@ impl Markdown {
         {
             return self.goal_line(objective, full_width);
         }
+        if kind == "user"
+            && let Some(label) = crate::tasks_loop::mode_label(src)
+        {
+            return format!("{}{}\n", " ".repeat(self.output_pad), self.bold(&label));
+        }
         let plan = (kind == "user").then(|| crate::builtin_files::typed_plan(src)).flatten();
         let src = plan.as_deref().unwrap_or(src);
         let mut role_theme;
@@ -1662,6 +1667,10 @@ mod tests {
             crate::tasks_loop::goal_label_flat(&crate::session_list::clean(&prompt)).as_deref(),
             Some("◆ Goal: Reply with the word hi and finish")
         );
+        // Nor is the greeting request of an agent mode shown as the user's words.
+        for kickoff in [crate::tasks_loop::MODE_KICKOFF, crate::tasks_loop::MODE_KICKOFF_CARRIED] {
+            assert_eq!(md.render(kickoff, 100, "user", false).trim_end(), " ◆ Agent mode started");
+        }
         // Ordinary prompts are untouched.
         assert!(md.render("[Goal Mode Active] is a phrase", 80, "user", false).contains('❯'));
     }

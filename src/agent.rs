@@ -4000,7 +4000,12 @@ impl Agent {
         Ok(())
     }
 
-    fn compact_before_next_turn(&mut self, sink: &Events) -> Result<(), Error> {
+    fn compact_before_next_turn(&mut self, sink: &Events, pending: &[crate::rpc::TurnInput]) -> Result<(), Error> {
+        // The user has just written, so there is no pause for lack of their input. An error
+        // here would drop the message, which is already off the queue.
+        if pending.iter().any(|input| matches!(input, crate::rpc::TurnInput::User((text, _)) if crate::tasks_loop::lifts_goal_pause(text))) {
+            self.freepi_recovery.reset_input();
+        }
         if !self.settings.auto_compaction.get() || sink.cancel.aborted() {
             return Ok(());
         }
@@ -11630,7 +11635,7 @@ impl Agent {
                     self.check_threshold(sink, true)?;
                     return Ok(final_text);
                 }
-                self.compact_before_next_turn(sink)?;
+                self.compact_before_next_turn(sink, &pending)?;
                 // `/goal clear` may have landed during compaction: drop the stale nudge.
                 if goal_nudge && self.goal.lock().unwrap().is_none() {
                     pending.clear();
@@ -11802,7 +11807,7 @@ impl Agent {
                 self.check_threshold(sink, true)?;
                 return Ok(reply["content"].as_str().unwrap_or("").to_owned());
             }
-            self.compact_before_next_turn(sink)?;
+            self.compact_before_next_turn(sink, &pending)?;
             if pending.is_empty() {
                 pending = self.dequeue_checked(sink, false)?;
             }
@@ -12115,6 +12120,28 @@ mod tool_guard_tests {
             .collect();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("sa-1: count the files"), "{told:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_queued_message_is_not_dropped_by_the_pause_for_input() {
+        let dir = temp("queued-pause");
+        let mut agent = agent(&dir);
+        agent.session = Some(session::Session::fresh(None, &dir, Some(&dir), None).unwrap());
+        // As on FreePi, at its limit of replies without input, with compaction due. Nothing is sent.
+        let connection = agent.connection.as_mut().unwrap();
+        connection.provider = crate::freepi::PROVIDER_ID.into();
+        connection.descriptor["contextWindow"] = 1.into();
+        for _ in 0..1000 {
+            agent.freepi_recovery.turn_finished();
+        }
+        agent.session.as_mut().unwrap().append_entry(object! {"type":"message",
+            message:{role:"user",content:"count the files in this folder"}}).unwrap();
+        let sink = Events::terminal(false, false, false);
+        let paused = agent.compact_before_next_turn(&sink, &[]).unwrap_err().to_string();
+        assert!(paused.contains("FreePi paused"), "{paused}");
+        let pending = [crate::rpc::TurnInput::User(("go on".into(), Vec::new()))];
+        agent.compact_before_next_turn(&sink, &pending).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

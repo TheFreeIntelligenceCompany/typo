@@ -27,6 +27,7 @@
 - `typo cron show` no longer sends control codes from a job's prompt to the terminal.
 - A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
 - A job the agent schedules with a relative folder uses the folder under the session's, not the process's.
+- A message typed during a long FreePi run is no longer lost when the pause for input and compaction fall together.
 
 ## 0.1.39
 

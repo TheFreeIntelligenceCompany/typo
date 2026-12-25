@@ -1745,7 +1745,8 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
 pub(crate) fn endpoint(agent: &Agent) -> Option<(String, String)> {
     let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
     let name = crate::provider_names::shown_name(&c.provider);
-    Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
+    // The address asked, not the catalog's, which can hold a `{location}` to fill in.
+    Some((name, c.asked_url()))
 }
 
 /// Words people try for a command that has another name.

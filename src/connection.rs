@@ -1182,6 +1182,11 @@ impl Connection {
         Ok(self.url.clone())
     }
 
+    /// Where a request goes now, for naming the host in an error.
+    pub(crate) fn asked_url(&self) -> String {
+        self.inference_url(&self.key).unwrap_or_else(|_| self.url.clone())
+    }
+
     fn authenticated_base_url(&self, key: &str) -> Option<String> {
         self.copilot_oauth
             .then(|| crate::copilot_oauth::base_url(key, self.copilot_enterprise.as_deref()))

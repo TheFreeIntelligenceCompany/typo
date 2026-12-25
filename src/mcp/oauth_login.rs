@@ -350,6 +350,9 @@ fn pasted(input: &str, state: &str) -> Pasted {
 }
 
 pub(crate) fn open_browser(url: &Url) {
+    if crate::freepi::auth::headless() {
+        return;
+    }
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {

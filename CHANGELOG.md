@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- `/model` and `/thinking` say `Ctrl+S make default` instead of `Ctrl+S default`: Enter uses your choice now, Ctrl+S also starts Typo with it every time.
+- Signing in over SSH, or on Linux without a desktop, no longer tries to open a browser there. The address is shown to open yourself.
+
 ## 0.1.42
 
 - A Codex reply over WebSocket that the server or network cuts off is tried again, and the close code is shown.

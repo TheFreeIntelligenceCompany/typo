@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as directory:
     curl = root/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{root}/errors"\n')
     curl.chmod(0o700)
-    env = dict(HOME=directory, PI_CODING_AGENT_DIR=directory, PATH=directory+":/bin:/usr/bin",TERM="xterm",
+    env = dict(SSH_CONNECTION="test", HOME=directory, PI_CODING_AGENT_DIR=directory, PATH=directory+":/bin:/usr/bin",TERM="xterm",
                KIMI_CODE_OAUTH_HOST="https://oauth.example.invalid/tenant/", KIMI_OAUTH_HOST="https://unused.invalid")
     master, slave = pty.openpty()
     cmd = [sys.argv[1],"--no-session","--tui-mode","regular"]

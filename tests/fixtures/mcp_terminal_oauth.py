@@ -68,7 +68,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
         # The sign-in box wraps the link, so read it where the browser gets it.
         p.write_text('#!/bin/sh\nprintf %s "$1" > ' + d + '/opened.tmp && mv ' + d + '/opened.tmp ' + d + '/opened\n')
         p.chmod(448)
-    env = dict(PATH=d + ':' + os.environ['PATH'], HOME=d, PI_CODING_AGENT_DIR=d, PI_OFFLINE='1', TERM='xterm', OPENROUTER_API_KEY='fixture')
+    env = dict(DISPLAY=':0', PATH=d + ':' + os.environ['PATH'], HOME=d, PI_CODING_AGENT_DIR=d, PI_OFFLINE='1', TERM='xterm', OPENROUTER_API_KEY='fixture')
     master, slave = pty.openpty()
     proc = subprocess.Popen([sys.argv[1], '--offline', '--tui-mode', 'regular', '--no-session', '--model', 'openrouter/openai/gpt-4o-mini'], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)

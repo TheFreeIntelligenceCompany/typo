@@ -133,6 +133,18 @@ fn the_command_suggested_for_a_gone_folder_removes_the_entry() {
     assert!(json::parse(&project).unwrap()["packages"].is_empty(), "{project}");
 }
 #[test]
+fn an_unfetchable_package_at_start_says_how_to_go_on() {
+    let f = Fixture::new("unfetchable");
+    // Nothing listens on port 1.
+    let source = "git://127.0.0.1:1/team/repo";
+    fs::write(f.agent.join("settings.json"), format!(r#"{{"packages":["{source}"]}}"#)).unwrap();
+    let out = f.command().args(["--mode", "rpc", "--no-session"]).stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("--offline") && said.contains(&format!("typo remove {source}")), "{said}");
+    f.success(&["remove", source]);
+    assert!(f.cfg()["packages"].is_empty());
+}
+#[test]
 fn entries_that_cannot_load_are_refused_or_named() {
     let f = Fixture::new("unloadable");
     let settings = f.agent.join("settings.json");

@@ -52,7 +52,7 @@ impl Preparation {
                     eprintln!("Warning: Could not install package: {error}");
                     None
                 }
-                result => result?,
+                result => result.map_err(|error| next_step(error, scope, &source))?,
             };
             if installed.is_none() {
                 if scope != "temporary"
@@ -69,6 +69,17 @@ impl Preparation {
         }
         Ok(())
     }
+}
+
+/// Starting needs every package, so the error says how to start without this one.
+fn next_step(error: Error, scope: &str, source: &str) -> Error {
+    let source = crate::packages::redact(source);
+    let way = match scope {
+        "temporary" => format!("leave out -e {source}"),
+        "project" => format!("run: typo remove {source} -l"),
+        _ => format!("run: typo remove {source}"),
+    };
+    format!("{error}\nStart with --offline to skip the package, or {way}").into()
 }
 
 /// Say once that a configured package folder is gone: its tools and commands are too.

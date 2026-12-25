@@ -15,6 +15,9 @@
 - Forking works at the first message after a damaged session line, instead of answering `Entry … not found`.
 - In RPC, reopening the current session while a background agent runs no longer makes every later write fail.
 - In RPC, a `compact` still waiting when input ends gets an answer.
+- `typo mcp add` and `typo mcp remove` accept an `mcp.json` that starts with a byte order mark.
+- `typo mcp serve` answers each request of a JSON-RPC batch instead of rejecting the whole array.
+- An MCP result with line-wrapped, unpadded or URL-safe base64 is read. A blob that cannot be read is named in place, and the rest of the result is kept.
 
 ## 0.1.39
 

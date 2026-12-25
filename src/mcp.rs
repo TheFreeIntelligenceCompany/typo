@@ -413,7 +413,8 @@ fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<St
                 })
                 .unwrap_or("  ")
                 .to_owned();
-            Ok((json::parse(&text)?, indent))
+            // Read as `mcp list` and sessions read it, byte order mark and all.
+            Ok((json::parse(text.trim_start_matches('\u{feff}'))?, indent))
         },
         |doc| {
             if !doc.is_object() || doc.has_key("mcpServers") && !doc["mcpServers"].is_object() {

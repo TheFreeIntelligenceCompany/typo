@@ -41,7 +41,14 @@ impl Item {
                 .clone(),
         )
     }
+    /// Names come from files, packages among them: none may write to the terminal.
     fn name(&self) -> String {
+        one_line(&self.raw_name())
+    }
+    fn group(&self) -> String {
+        one_line(&self.raw_group())
+    }
+    fn raw_name(&self) -> String {
         if self.source == "builtin" {
             return self
                 .path
@@ -71,7 +78,7 @@ impl Item {
             settings::relative(&self.base, &self.path)
         }
     }
-    fn group(&self) -> String {
+    fn raw_group(&self) -> String {
         if self.package {
             return format!("{} ({})", self.source, self.scope);
         }
@@ -96,6 +103,10 @@ impl Item {
             .unwrap_or_else(|| self.base.clone());
         format!("{scope} ({}/)", base.display())
     }
+}
+
+fn one_line(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn list(r: &Resources) -> Vec<Item> {

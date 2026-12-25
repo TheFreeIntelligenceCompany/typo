@@ -3613,7 +3613,8 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
                     };
                     if !theme_known(theme, custom) {
                         let msg = format!(
-                            "settings.json warning: unknown theme \"{theme}\" (falling back to default)"
+                            "settings.json warning: unknown theme \"{}\" (falling back to default)",
+                            printable(theme)
                         );
                         if fullscreen {
                             emit_notice(true, crate::canvas::warning(&msg));
@@ -4716,6 +4717,7 @@ fn builtin_header(agent: &Agent) -> String {
 
     let home = crate::path_input::home_dir();
     let cwd = crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref());
+    // From settings.json or an extension, so it may hold control characters.
     let theme_name = agent
         .extension_commands()
         .active_theme()
@@ -4727,6 +4729,7 @@ fn builtin_header(agent: &Agent) -> String {
                 "system".into()
             }
         });
+    let theme_name = printable(&theme_name);
     let subtitle = if agent.connection.is_some() {
         "A terminal coding assistant."
     } else if has_models(agent) {

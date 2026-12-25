@@ -104,6 +104,18 @@ fn resume_does_not_delete_a_session_another_typo_is_working_in() {
 }
 
 #[test]
+fn names_from_settings_and_files_cannot_drive_the_terminal() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/terminal_escapes.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn reopened_calls_keep_their_order_and_their_results() {
     let status = Command::new("python3")
         .args([

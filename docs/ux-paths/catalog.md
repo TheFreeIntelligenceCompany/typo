@@ -821,11 +821,11 @@ All 77 stories from `docs/ux-paths/topics/01-*.md` through `10-*.md` are consoli
   2. Priya presses `Enter` on `Anthropic (anthropic) · active`.
   3. Prompt 1 opens: `Add model to Anthropic (anthropic) — Model ID` (required, placeholder `model-id`). Priya enters `claude-sonnet-5-preview` and presses `Enter`.
   4. Prompt 2 opens: `Add model (claude-sonnet-5-preview) — Display name (optional)` with subtitle `Press Enter to reuse the Model ID` and placeholder `claude-sonnet-5-preview`. Priya types `Claude Sonnet 5 Preview` and presses `Enter`.
-  5. Prompt 3 opens: `Add model (claude-sonnet-5-preview) — Context window tokens (optional)` with subtitle `Press Enter for default 200000` and placeholder `200000`. Priya types `1,000,000` (commas and underscores are stripped before parsing) and presses `Enter`.
+  5. Prompt 3 opens: `Add model (claude-sonnet-5-preview) — Context window tokens (optional)` with subtitle `Press Enter for default 128000` and placeholder `128000`. Priya types `1,000,000` (commas and underscores are stripped before parsing) and presses `Enter`.
   6. Typo writes the model entry (`id`, `name`, `contextWindow: 1000000`, `maxTokens: 16384`) under `providers.anthropic.models` in `~/.typo/agent/models.json`, validates `models.json`, switches the active session to `anthropic/claude-sonnet-5-preview`, updates `defaultProvider`/`defaultModel` in `settings.json`, and prints `✓ Added model "claude-sonnet-5-preview" to Anthropic and selected anthropic/claude-sonnet-5-preview.`.
 - **Ideal path:** The newly added model is validated, saved in `models.json`, active in the current session, and searchable in `/model` with its custom display name and 1M context window.
 - **Alternate paths:**
-  - **Minimal fast entry:** Pressing `Enter` on both Display name and Context window reuses the Model ID as the display name and sets `contextWindow` to `200000`.
+  - **Minimal fast entry:** Pressing `Enter` on both Display name and Context window reuses the Model ID as the display name and sets `contextWindow` to `128000`.
   - **Custom provider target:** Selecting a custom provider previously added to `models.json` appends the second model to that provider's `models` array without disturbing `baseUrl` or `api`.
 - **Edge cases:**
   - **Invalid context window:** Typing `1M` or `-500` fails validation with `Context window must be a positive integer` and does not write `models.json`.

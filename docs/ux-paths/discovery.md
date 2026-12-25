@@ -194,7 +194,7 @@ Sources: `src/editor_completion.rs` (`BUILTINS`), `src/interactive.rs` (`command
      - Step 3/5: API Protocol selector (`openai-completions`, `openai-responses`, `anthropic-messages`)
      - Step 4/5: API Key (masked, optional — blank stores `"local"` in `models.json`)
      - Step 5/5: Model ID (writes `models.json` with `contextWindow: 128000`, `maxTokens: 16384`, validates schema, switches active model)
-   - **Add Model Wizard (`/model add` or `/provider model`):** Provider selector (active provider first) → Model ID → Display name (optional) → Context window tokens (optional, default `200000`) → writes `models.json` and activates if provider has credentials.
+   - **Add Model Wizard (`/model add` or `/provider model`):** Provider selector (active provider first) → Model ID → Display name (optional) → Context window tokens (optional, default `128000`) → writes `models.json` and activates if provider has credentials.
 6. **`/model` Fuzzy Model Selector (`src/session_picker.rs::select_model`)**
    - Searchable preference picker (`/` and space tokenize queries; supports `re:` regex). Shows `· default` badge, optional `Scope: scoped | all` toggle (`Tab`) when scoped models are configured. `Enter` selects for session; `Ctrl+S` saves as global default (and adds to `enabledModels` if scoped).
 7. **`/theme` Picker & Automatic Mode Submenu (`src/interactive/settings/theme.rs`)**

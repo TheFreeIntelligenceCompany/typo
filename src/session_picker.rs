@@ -2192,6 +2192,15 @@ fn is_address(text: &str) -> bool {
         })
 }
 
+use crate::interactive::provider_setup::is_key;
+
+/// Whether choosing this row asks for a key next, so that a key pasted early belongs there.
+fn opens_key_field(label: &str) -> bool {
+    ["Use an API key", "Use an existing FreePi token", "Add a key", "Replace the key", "Change the key", "Google Cloud API key"]
+        .iter()
+        .any(|row| label.starts_with(row))
+}
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -2209,6 +2218,8 @@ fn select_preference(
     let mut highlight_current = true;
     let mut cursor = 0;
     let mut retain_selection = None;
+    // What to say after a key was pasted here, where nothing takes one.
+    let mut key_note = String::new();
     loop {
         // Not for `new`: there a miss is an address to add, taken as typed.
         let meant = if new { query.to_owned() } else { crate::fuzzy::forgive(query, search.iter().map(String::as_str)) };
@@ -2285,7 +2296,12 @@ fn select_preference(
         // A handful of choices needs no search box, but typing still filters them.
         if labels.len() > 8 || !query.is_empty() {
             let hint = if new { "type a name or paste an address" } else { "type to filter" };
-            modal.rows.push(modal::search_with(query, hint, w));
+            // A key must not stay readable on the screen.
+            let shown = if new && is_key(typed) { "•".repeat(typed.chars().count()) } else { query.to_owned() };
+            modal.rows.push(modal::search_with(&shown, hint, w));
+        }
+        if !key_note.is_empty() {
+            modal.rows.extend(modal::text(&key_note, w, crate::canvas::warning));
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(
@@ -2310,7 +2326,7 @@ fn select_preference(
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
             let add = unknown.then(|| {
-                if typed.contains(['.', ':', '/']) {
+                if typed.contains(['.', ':', '/']) && !is_key(typed) {
                     format!("+ Add {typed}")
                 } else {
                     "+ Not in the list? Add it by address".to_owned()
@@ -2323,7 +2339,11 @@ fn select_preference(
             modal.rows.push(crate::canvas::muted(&format!("{empty}. Ctrl+U clears the search.")));
         }
         modal.draw(&mut term)?;
-        match term.key()? {
+        let key = term.key()?;
+        if !matches!(key, Key::Resize) {
+            key_note.clear();
+        }
+        match key {
             Key::Scope if has_scope => {
                 only_scoped = !only_scoped;
                 highlight_current = true;
@@ -2375,8 +2395,19 @@ fn select_preference(
                 if thinking {
                     retain_selection = rows.get(cursor).map(|r| r.0);
                 }
-                query.push_str(&term.paste_line()?);
-                cursor = 0;
+                let pasted = term.paste_line()?;
+                let key_row = labels.iter().position(|label| opens_key_field(label)).filter(|_| !new && is_key(&pasted));
+                if let Some(row) = key_row {
+                    let label = labels[row].split('\t').next().unwrap_or_default();
+                    key_note = format!("That looks like a key. Press Enter for \"{label}\", then paste it there.");
+                    query.clear();
+                    retain_selection = key_row;
+                } else if !new && pasted.trim().starts_with("sk-") {
+                    key_note = "That looks like a key. Typo did not search for it.".to_owned();
+                } else {
+                    query.push_str(&pasted);
+                    cursor = 0;
+                }
             }
             _ => {}
         }
@@ -2937,6 +2968,14 @@ mod tests {
             modified,
             file_modified: modified,
             message_count: count,
+        }
+    }
+
+    #[test]
+    fn only_rows_that_ask_for_a_key_take_one_that_was_pasted_early() {
+        assert!(super::opens_key_field("Use an API key"));
+        for row in ["Mistral · saved key", "Save the key anyway", "Ollama  needs no key", "Sign in with an account"] {
+            assert!(!super::opens_key_field(row), "{row}");
         }
     }
 

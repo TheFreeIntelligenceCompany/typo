@@ -54,6 +54,18 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Add a provider")
         send("\x1b")
         expect(b"\x1b[7m \x1b[0m")
+        # A key pasted one screen early is not shown, and the row that takes it is chosen.
+        send("/login openrouter\r")
+        expect(b"Use an API key")
+        send("\x1b[200~sk-or-v1-pasted-too-early\x1b[201~")
+        expect(b"That looks like a key.")
+        send("\r")
+        expect("API key · OpenRouter".encode())
+        assert b"pasted-too-early" not in output, "the pasted key was shown"
+        send("\x1b")
+        expect(b"Use an API key")
+        send("\x1b")
+        expect(b"\x1b[7m \x1b[0m")
 
         send("/provider\r")
         expect(b"Acme")

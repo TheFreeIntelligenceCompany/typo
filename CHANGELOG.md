@@ -19,6 +19,9 @@
 - `typo mcp serve` answers each request of a JSON-RPC batch instead of rejecting the whole array.
 - An MCP result with line-wrapped, unpadded or URL-safe base64 is read. A blob that cannot be read is named in place, and the rest of the result is kept.
 - An MCP server that stops reading its input no longer holds Typo past timeouts and cancel.
+- A theme that cannot be used is named together with the colour that is wrong or missing, on `--export` too.
+- `/import` saves the copy of a damaged old session beside the imported one, not under a hidden temporary name.
+- A `keybindings.json` that cannot be read is named at start and by `/reload`, instead of being ignored silently.
 
 ## 0.1.39
 

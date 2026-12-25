@@ -116,6 +116,18 @@ fn names_from_settings_and_files_cannot_drive_the_terminal() {
 }
 
 #[test]
+fn a_broken_keybindings_file_is_named() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/broken_keybindings.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn reopened_calls_keep_their_order_and_their_results() {
     let status = Command::new("python3")
         .args([

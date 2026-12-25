@@ -1431,6 +1431,15 @@ impl Session {
             match fs::hard_link(&temporary, destination) {
                 Ok(()) => {
                     imported.path = destination.to_owned();
+                    // Loading kept the lines it could not read beside the temporary copy.
+                    let kept = temporary.with_extension("jsonl.damaged");
+                    if kept.try_exists()? {
+                        let beside = destination.with_extension("jsonl.damaged");
+                        // A file of that name is from an earlier session: leave both.
+                        let beside = if beside.try_exists()? { kept.clone() } else { fs::rename(&kept, &beside)?; beside };
+                        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        imported.damage = imported.damage.map(|said| said.replace(&name(&kept), &name(&beside)));
+                    }
                     Ok(Some(imported))
                 }
                 // Windows reports an existing destination as PermissionDenied
@@ -2213,6 +2222,19 @@ mod discovery_tests {
             .unwrap()
             .to_string();
         assert!(error.contains("bad.jsonl") && !error.contains(".import-"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_old_session_keeps_its_backup_beside_the_import() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("old.jsonl");
+        fs::write(&source, "{\"type\":\"session\",\"version\":2,\"id\":\"old\",\"cwd\":\"/tmp\"}\ngarbage line\n").unwrap();
+        let imported = Session::import(&source, &root.join("stored"), |_| Ok(true)).unwrap().unwrap();
+        assert!(root.join("stored/old.jsonl.damaged").is_file());
+        let said = imported.damage.unwrap();
+        assert!(said.contains("saved as old.jsonl.damaged"), "{said}");
         fs::remove_dir_all(root).unwrap();
     }
 

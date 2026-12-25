@@ -2145,10 +2145,15 @@ fn reload_notice(agent: &Agent) -> String {
         .and_then(|dir| crate::resources::config(&dir, "models.json"))
         .err()
         .map(|error| format!("models.json error: {error}\n"));
+    let keys_error = crate::resources::agent_dir()
+        .and_then(|dir| crate::keybinding_config::load(&dir))
+        .err()
+        .map(|error| printable(&format!("keybindings.json error (using defaults): {error}")) + "\n");
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
+        .chain(keys_error)
         .chain(models_error)
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
@@ -3629,6 +3634,14 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
     for problem in theme_problems(theme_files) {
         let problem = crate::canvas::warning(&printable(&problem));
         if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
+    }
+    if let Err(error) = crate::keybinding_config::load(&dir) {
+        let msg = printable(&format!("keybindings.json error (using defaults): {error}"));
+        if fullscreen {
+            emit_notice(true, crate::canvas::warning(&msg));
+        } else {
+            eprintln!("{msg}");
+        }
     }
     if let Err(error) = crate::resources::config(&dir, "models.json") {
         let msg = format!("models.json error: {error}");

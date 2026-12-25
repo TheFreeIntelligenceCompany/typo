@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An emoji split between two streamed pieces shows as the emoji, not as internal marker codes.
 - A refused sign-in refresh says to run `/login`.
 - A streamed reply that holds half a surrogate pair no longer gets quadratically slower as it grows.
 - The Codex WebSocket follows `httpIdleTimeoutMs`, as SSE does, instead of giving up after 180 seconds of silence.

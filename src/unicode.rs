@@ -144,6 +144,16 @@ pub(crate) fn sanitize(text: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
+/// Streamed text as the screen shows it: markers never appear, and while more is coming
+/// the first half of a surrogate pair is held back until the second arrives.
+pub(crate) fn displayable(text: &str, streaming: bool) -> Cow<'_, str> {
+    let held = text.rfind(MARKER).filter(|&at| {
+        streaming
+            && marker_at(text, at).is_some_and(|marker| marker.high && !marker.literal && at + marker.len == text.len())
+    });
+    replace_lone(&text[..held.unwrap_or(text.len())])
+}
+
 /// Convert internal markers to valid UTF-8 for stdout/files (Node replaces lone
 /// UTF-16 surrogates with U+FFFD when encoding to UTF-8).
 pub(crate) fn replace_lone(text: &str) -> Cow<'_, str> {
@@ -275,6 +285,20 @@ mod join_tests {
             combine_markers(&mut whole);
             assert_eq!(joined, whole, "seed {seed}");
         }
+    }
+
+    #[test]
+    fn a_pair_split_across_deltas_reaches_the_screen_whole() {
+        let mut live = crate::interactive::transcript::Live::default();
+        let mut out = Vec::new();
+        for delta in ["smile \u{fdd0}hd83d", "\u{fdd0}lde00 end \u{fdd0}ldc00"] {
+            let event = json::object! {"type":"message_update",assistantMessageEvent:{"type":"text_delta",contentIndex:0,delta:delta}};
+            live.render(&event, false, false, &Default::default(), &mut out).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            live.flush_held(&mut out).unwrap();
+        }
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.contains('\u{1f600}') && shown.contains('\u{fffd}') && !shown.contains(MARKER), "{shown:?}");
     }
 
     #[test]

@@ -3151,7 +3151,7 @@ impl Live {
                         if self.stream.source.is_empty() {
                             self.stream.continuation = continuation;
                         }
-                        self.stream.source.push_str(delta);
+                        crate::unicode::push_joined(&mut self.stream.source, delta);
                         self.flush_held(&mut out)?;
                     } else if first && !continuation {
                         write!(

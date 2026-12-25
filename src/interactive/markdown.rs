@@ -347,6 +347,7 @@ impl Markdown {
     pub(crate) fn render(&self, src: &str, width: usize, kind: &str, streaming: bool) -> String {
         let full_width = width;
         let width = width.saturating_sub(2 * self.output_pad).max(1);
+        let src = &*crate::unicode::displayable(src, streaming);
         let transformed = self
             .transformer
             .as_ref()

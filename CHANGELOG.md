@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A Codex reply over WebSocket that the server or network cuts off is tried again, and the close code is shown.
+
 ## 0.1.41
 
 - `/provider` can remove just a provider's key. A server on this computer then works without one.

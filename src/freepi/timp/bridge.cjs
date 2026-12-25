@@ -177,6 +177,7 @@ async function main() {
         const upstreamCode = errorBody?.error?.code;
         if (upstreamCode === "timp_attestation_failed") code = "E_ATTESTATION";
         else if (upstreamCode === "timp_e2ee_unencrypted_response") code = "E_UNENCRYPTED";
+        else if (upstreamCode === "timp_e2ee_invalid_response") code = "E_E2EE";
         else if (response.status >= 400 && response.status < 500) code = "E_UPSTREAM";
       } catch {}
       throw new Error(code);

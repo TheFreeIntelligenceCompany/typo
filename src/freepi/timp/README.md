@@ -1,14 +1,32 @@
 # FreePi TIMP bridge
 
-`UPSTREAM.js` contains the published `free-pi-cli@0.6.41` TIMP-E2EE-v1
+`UPSTREAM.js` started as the published `free-pi-cli@0.6.41` TIMP-E2EE-v1
 implementation from `dist/main-0j3w064b.js`, spans 12576–13038, 13039–13112,
 and 13113–13405. Its MIT license is recorded in
 [`../../builtin_skills/freepi/LICENSE`](../../builtin_skills/freepi/LICENSE).
 The bundled NaCl module binding is replaced with the caller-provided public
-`tweetnacl@1.0.3` CommonJS object named `nacl`. The protocol, quote parsing,
-signature verification, sealing, and decryption functions are copied from the
-published artifact without algorithm changes. The proxy's test-only fetch and
+`tweetnacl@1.0.3` CommonJS object named `nacl`. The proxy's test-only fetch and
 verifier injection points are removed, and its upstream fetch rejects redirects.
+
+It is no longer an unmodified copy. It was changed here to speak TIMP-E2EE-v2
+and `timp.attest.v2`; v1 is refused. The changes are:
+
+- Prefixes and `v` are 2, and the sealed request has `type: "request"`.
+- An opened answer must have the expected sealed `type` and `rid`, and a chunk
+  also the expected `seq`.
+- A stream must end with a sealed final chunk (`final`, `finish_reason`,
+  `chunks`) before `[DONE]`. Chunks after it are refused.
+- `finish_reason` is read only from inside the seal. Only `id`, `object`,
+  `created`, `model` and `usage` are forwarded from outside it.
+- The quote's `report_data` is the v2 hash, which includes the E2EE public key,
+  followed by 32 zero bytes. A `report_data_scheme` other than
+  `timp.attest.v2` is refused.
+- An accepted proof is never reused. Each request verifies the enclave again,
+  so new enclave keys after a restart are picked up.
+
+`v2.test.cjs` checks these against `v2-vectors.json`, which was sealed with
+throwaway keys by the TIMP protocol's Python `e2ee.py`. `cargo test` runs it;
+`node --test src/freepi/timp/v2.test.cjs` runs it alone.
 
 `bridge.cjs` is concatenated after `UPSTREAM.js` and invoked with Node 24. It
 reads one JSON object from stdin and writes no prompts, tokens, or internal
@@ -38,13 +56,13 @@ IP literals, requires nonempty MRTD and RTMR3 pins, and requires the request
 model to match the target. It supplies `x-ad-context: none` itself and does not
 accept an authorization header from `headers`.
 
-The helper starts the published proxy on an ephemeral loopback port for one
+The helper starts that proxy on an ephemeral loopback port for one
 request, closes the listener, and then exits. It does not support reusable
 sessions or an open-ended server. Non-stream responses are read with a 32 MiB
 bound before output. Encrypted upstream bodies and errors have 64 MiB and 1 MiB
 bounds; SSE lines/envelopes have 2 MiB bounds. Decrypted streams are forwarded
-as they arrive and capped at 32 MiB. The helper requires the final `[DONE]`
-marker before it exits successfully. If a stream fails after output began, the
+as they arrive and capped at 32 MiB. The helper requires the sealed final chunk
+and then the `[DONE]` marker before it exits successfully. If a stream fails after output began, the
 caller must discard all stdout when the helper exits nonzero. When
 `includeHeaders` is true, stdout starts with an HTTP status line and minimal
 headers; streamed output uses connection-close framing without Content-Length.
@@ -58,15 +76,15 @@ one-shot proxy clears its ephemeral client secret key from the backing buffer.
 
 ## Verification boundary
 
-This adapter reuses the published verifier. It does not add Intel DCAP
+This adapter uses the published verifier with the v2 binding. It does not add Intel DCAP
 collateral revocation or current TCB-status evaluation. A successful result
-therefore means the published verifier accepted the quote and the required
+therefore means that verifier accepted the quote and the required
 measurements, not that current Intel revocation/TCB collateral was checked.
 Do not describe this as a complete current-TPM/TDX health verdict until that
 collateral check is provided by a trusted verifier.
 
-The quote's `report_data` binds the meter address, live TLS SPKI hash and fresh
-nonce. The optional report `model_id` is carried by the TLS response, not by
+The quote's `report_data` binds the meter address, live TLS SPKI hash, E2EE
+public key and fresh nonce. The optional report `model_id` is carried by the TLS response, not by
 that `report_data` digest. The verifier rejects a nonempty mismatched model ID;
 when it is absent, the proof display uses the requested catalog model ID. The
 MRTD and RTMR3 pins remain the measured-code boundary.

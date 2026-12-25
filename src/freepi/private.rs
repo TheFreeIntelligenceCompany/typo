@@ -1,5 +1,5 @@
 //! The private catalog has a dedicated, fail-closed transport. Keep the
-//! published verifier and wire implementation together in timp/UPSTREAM.js.
+//! verifier and wire implementation together in timp/UPSTREAM.js.
 use super::{PRIVATE_PROVIDER_ID, api, catalog};
 use crate::Error;
 use json::{JsonValue as Value, object};
@@ -255,6 +255,22 @@ mod tests {
         assert!(catalog_models(super::super::DEFAULT_BASE_URL, &info).is_empty());
         let (public, _) = catalog::split_catalog_models(super::super::DEFAULT_BASE_URL, &info);
         assert!(public.iter().all(|m| m["id"] != "private/model"));
+    }
+
+    // The TIMP wire format and hardware binding, against vectors made by the Python client.
+    #[test]
+    fn timp_v2_javascript_tests_pass() {
+        let output = std::process::Command::new("node")
+            .args(["--test", "src/freepi/timp/v2.test.cjs"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("Node.js runs");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

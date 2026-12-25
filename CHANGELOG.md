@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Private FreePi models use TIMP-E2EE-v2 and `timp.attest.v2`. v1 is refused. A cut or altered sealed answer is an error, and the enclave is verified again for every request.
+
 ## 0.1.36
 
 - One name for one thing: the bottom line now says `run freely`, the name `/permissions` uses, and both provider lists call the last row "+ Add a provider by address".

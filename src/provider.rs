@@ -1978,6 +1978,7 @@ fn post_with_headers<T>(
                 "E_UNENCRYPTED" => "The enclave returned an unencrypted response.",
                 "E_UPSTREAM" => "The gateway rejected the request. Check your login and model access.",
                 "E_INCOMPLETE" => "The response ended before completion.",
+                "E_E2EE" => "The encrypted response could not be verified.",
                 _ => "Check Node.js 24, the pinned model, and your connection.",
             };
             return Err(format!("Private FreePi request failed. {reason} No public fallback was used.").into());

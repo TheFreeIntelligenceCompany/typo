@@ -165,6 +165,9 @@ pub(crate) fn not_billed(
     if crate::freepi::is_freepi_provider(provider) {
         return Some(("FreePi models are not billed per token".into(), false));
     }
+    if crate::claude_code::is(provider) {
+        return Some((format!("{id} runs in Claude Code, and Typo does not count what that costs"), false));
+    }
     if using_subscription(provider, registry) {
         return Some((format!("{id} is used through a subscription"), false));
     }

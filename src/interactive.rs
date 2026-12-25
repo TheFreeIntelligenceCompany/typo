@@ -5100,6 +5100,9 @@ pub fn run(
 ) -> Result<(), Error> {
     #[cfg(windows)]
     let _console = crate::windows_console::VirtualTerminalOutput::enable();
+    if io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) {
+        crate::claude_code::user_can_answer();
+    }
     #[cfg(any(unix, windows))]
     let mut fullscreen = args
         .tui_mode
@@ -6567,7 +6570,15 @@ pub fn run(
                 if !matches!(decision, Ok(Some(true))) {
                     agent.discard_prepared_guide();
                     crate::freepi::rooms::busy(true);
-                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                    // A goal whose first message was not sent has not started: give the command back.
+                    let unstarted = agent.goal.lock().unwrap().as_ref().filter(|goal| goal.initial_prompt() == line)
+                        .map(|goal| format!("/goal --max {} {}", goal.max_continuations, goal.objective));
+                    if unstarted.is_some() {
+                        crate::tasks_loop::cancel_goal(&agent.todos, &agent.goal);
+                        agent.save_cancelled_goal()?;
+                        emit_notice(fullscreen, "The goal has not started. Press Enter to try again.");
+                    }
+                    sink.edit_draft(crate::events::EditorChange::Set(unstarted.unwrap_or(line)));
                     if let Err(error) = decision {
                         emit_notice(fullscreen, strip_ansi_and_controls(&error.to_string(), true));
                     }

@@ -414,7 +414,7 @@ pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
             // Claude Code's own sentence names the time when the event did not.
             None => text.trim().to_owned(),
         };
-        return format!("Your Claude subscription has reached its {which}usage limit. {reset} You can go on with another model from /model.");
+        return format!("Claude Code has reached its {which}usage limit. {reset} You can go on with another model from /model.");
     }
     if text.trim().is_empty() { "Claude Code could not answer.".to_owned() } else { text.trim().to_owned() }
 }
@@ -457,6 +457,7 @@ impl Host {
         let prompt = request["system"].members().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n");
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
+        let use_key = billing()?;
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -465,9 +466,9 @@ impl Host {
         let said: Vec<Value> = new.iter().flat_map(|m| m["content"].members()).filter(|b| !is_result(b)).cloned().collect();
         let only_user = new.iter().all(|m| m["role"] == "user");
         let fits = start.is_some() && only_user && self.claude.as_mut().is_some_and(|claude| {
-            // A new thinking level waits for the end of a turn whose calls are open: a restart
+            // A new thinking level or another payer waits for the end of a turn whose calls are open: a restart
             // would leave them without a result.
-            claude.alive() && claude.prompt == prompt && (claude.args == args || !claude.open.is_empty() && claude.model == conn.model)
+            claude.alive() && claude.prompt == prompt && (claude.args == args && claude.use_key == use_key || !claude.open.is_empty() && claude.model == conn.model)
                 && results.len() == claude.open.len() && claude.open.iter().all(|id| results.contains_key(id))
         });
         if fits && let Some(claude) = &mut self.claude {
@@ -487,7 +488,7 @@ impl Host {
         }
         let new = if self.known.is_none() { messages } else { new };
         let resume = self.known.as_ref().map(|known| known.session.as_str());
-        let mut claude = Claude::start(&self.cwd, &conn.model, args, prompt, tools, resume)?;
+        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume)?;
         claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
@@ -540,20 +541,53 @@ pub(crate) fn complete(
 
 /// The user's answer to [`choose_sign_in`]: `true` for the key in the environment.
 const USE_KEY: &str = "claudeCodeUseApiKey";
-const KEY_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+/// In the order Claude Code prefers them.
+const KEY_ENV: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
+/// A cloud account pays before any key or sign-in does.
+const CLOUD_ENV: [&str; 3] = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+/// Set for the agents of a session whose user can still be asked.
+pub(crate) const ENV_ASKS: &str = "TYPO_CLAUDE_CODE_ASKS";
+static ASKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn key_in_env() -> Option<&'static str> {
-    KEY_ENV.into_iter().find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+/// A person sits at this session: nothing may be billed to a key before they have chosen.
+pub(crate) fn user_can_answer() {
+    ASKS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn use_key() -> Option<bool> {
-    crate::resources::config(&crate::resources::agent_dir().ok()?, "settings.json").ok()?[USE_KEY].as_bool()
+pub(crate) fn asks() -> bool {
+    ASKS.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os(ENV_ASKS).is_some()
+}
+
+/// The key that would pay, when there is a choice to make.
+fn key_to_choose(set: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if CLOUD_ENV.into_iter().any(&set) { None } else { KEY_ENV.into_iter().find(|name| set(name)) }
+}
+
+fn key_in_env() -> Option<&'static str> {
+    key_to_choose(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Unreadable settings are an error: the answer in them may be "not the key".
+fn use_key() -> Result<Option<bool>, Error> {
+    Ok(crate::resources::config(&crate::resources::agent_dir()?, "settings.json")?[USE_KEY].as_bool())
+}
+
+/// Every request passes here, also those no message was sent for: a summary, a workflow, an extension.
+fn billing() -> Result<Option<bool>, Error> {
+    let answer = use_key()?;
+    if answer.is_none() && asks() && let Some(name) = key_in_env() {
+        return Err(format!("This terminal has an API key ({name}). Send a message with a Claude Code model first: Typo then asks what should pay for Claude Code.").into());
+    }
+    Ok(answer)
 }
 
 /// Claude Code asks this in its own terminal and not when a program starts it: there a key in
 /// the environment always pays. Asked once, before the first message. `false`: do not send.
 pub(crate) fn choose_sign_in() -> Result<bool, Error> {
-    let Some(name) = key_in_env().filter(|_| use_key().is_none()) else { return Ok(true) };
+    let Some(name) = key_in_env() else { return Ok(true) };
+    if use_key()?.is_some() {
+        return Ok(true);
+    }
     let options = ["My Claude Code sign-in", "The API key"];
     let answer = crate::session_picker::ask_over_chat(
         "What should pay for Claude Code?",
@@ -588,10 +622,8 @@ impl Payer {
         }
     }
 
-    fn note(account: &Value) {
-        if let Some(payer) = Self::of(account) {
-            *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some(payer);
-        }
+    fn note(payer: Option<Self>) {
+        *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer;
     }
 }
 
@@ -659,7 +691,7 @@ fn follow(
         match line["type"].as_str() {
             Some("stream_event") if line["parent_tool_use_id"].is_null() => {
                 let mut event = line["event"].clone();
-                // The subscription pays and Claude Code watches its own context: nothing to count.
+                // Typo does not bill these replies and Claude Code watches its own context: nothing to count.
                 event.remove("usage");
                 event["message"].remove("usage");
                 match event["type"].as_str() {
@@ -709,7 +741,9 @@ fn follow(
             Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
-                Payer::note(&line);
+                if let Some(payer) = Payer::of(&line) {
+                    Payer::note(Some(payer));
+                }
             }
             _ => claude.serve(&line)?,
         }
@@ -735,6 +769,7 @@ struct Claude {
     requests: usize,
     model: String,
     args: Vec<String>,
+    use_key: Option<bool>,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -748,7 +783,7 @@ struct Claude {
 }
 
 impl Claude {
-    fn start(cwd: &Path, model: &str, args: Vec<String>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
+    fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
         let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
         let mut command = Command::new(program);
@@ -760,7 +795,7 @@ impl Claude {
         for name in REMOVED_ENV {
             command.env_remove(name);
         }
-        if use_key() == Some(false) {
+        if use_key == Some(false) {
             // With the address, or the sign-in would go to the server the key is for.
             for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
                 command.env_remove(name);
@@ -800,7 +835,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, prompt, tools,
             listed: 0, session: None, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
@@ -815,7 +850,7 @@ impl Claude {
                 Ok(line) => {
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
-                        Payer::note(&line["response"]["response"]["account"]);
+                        Payer::note(Payer::of(&line["response"]["response"]["account"]));
                         return Ok(());
                     }
                 }
@@ -1083,6 +1118,11 @@ mod tests {
         assert_eq!(Payer::of(&object! {apiProvider:"bedrock"}), Some(Payer::Cloud));
         // A key pays even when a subscription is signed in as well.
         assert_eq!(Payer::of(&object! {subscriptionType:"Claude Pro",apiKeySource:"ANTHROPIC_API_KEY"}), Some(Payer::ApiKey));
+        // Asked about the key Claude Code would take, and not when a cloud account pays anyway.
+        assert_eq!(key_to_choose(|name| KEY_ENV.contains(&name)), Some("ANTHROPIC_AUTH_TOKEN"));
+        assert_eq!(key_to_choose(|name| name == "ANTHROPIC_API_KEY"), Some("ANTHROPIC_API_KEY"));
+        assert_eq!(key_to_choose(|_| true), None);
+        assert_eq!(key_to_choose(|_| false), None);
         // `none` in the `init` line does not undo what the first answer said.
         assert_eq!(Payer::of(&object! {apiKeySource:"none"}), None);
     }

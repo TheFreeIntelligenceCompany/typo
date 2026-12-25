@@ -4495,6 +4495,9 @@ impl SubagentManager {
             .env_remove(ENV_SUBAGENT_CUSTOM_PROVIDER)
             .env_remove(ENV_SUBAGENT_CUSTOM_MODEL)
             .env_remove(ENV_SUBAGENT_CUSTOM_API);
+        if crate::claude_code::asks() {
+            cmd.env(crate::claude_code::ENV_ASKS, "1");
+        }
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider
             && let Some(key) = &spec.inherited_provider.api_key

@@ -396,11 +396,10 @@ impl Response {
 
     pub fn event(&mut self, chunk: &Value, model: &Value, events: &Events) -> Result<(), Error> {
         if !chunk["error"].is_null() {
-            return Err(chunk["error"]["message"]
-                .as_str()
-                .unwrap_or("Google provider error")
-                .to_owned()
-                .into());
+            return Err(crate::stream::coded_message(chunk, "Google provider error").into());
+        }
+        if let Some(reason) = chunk["promptFeedback"]["blockReason"].as_str() {
+            return Err(format!("Google blocked this prompt ({reason}). Change what you asked, or switch models with /model.").into());
         }
         if self.id.is_null() && !chunk["responseId"].is_empty() {
             self.id = chunk["responseId"].clone();

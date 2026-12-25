@@ -1039,6 +1039,15 @@ pub(crate) fn consume_openai_nonstream_response(
     }
 }
 
+/// The message of `body["error"]`, led by its numeric code: that tells whether trying again can help.
+pub(crate) fn coded_message(body: &Value, fallback: &str) -> String {
+    let said = body["error"]["message"].as_str().filter(|text| !text.is_empty()).unwrap_or(fallback);
+    match body["error"]["code"].as_u32() {
+        Some(code) if !said.contains(&code.to_string()) => format!("{code}: {said}"),
+        _ => said.to_owned(),
+    }
+}
+
 /// The message of a JSON error sent with a success status instead of a stream.
 fn error_instead_of_stream(body: &str) -> Option<String> {
     let body = json::parse(body).ok()?;
@@ -1098,11 +1107,7 @@ pub fn read(
             input.read_to_string(&mut document)?;
             let mut body = json::parse(&document)?;
             if !body["error"].is_null() {
-                return Err(body["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Provider error")
-                    .to_owned()
-                    .into());
+                return Err(coded_message(&body, "Provider error").into());
             }
             if headerless && let Some(start) = start {
                 start.publish(None, events)?;
@@ -1181,6 +1186,12 @@ pub fn read(
                     }
                 }
                 if model["api"] == "mistral-conversations" && !packet["choices"].is_array() {
+                    if packet["error"].is_object() {
+                        return Err(coded_message(&packet, "Mistral stream error").into());
+                    }
+                    if packet["object"] == "error" && let Some(said) = packet["message"].as_str() {
+                        return Err(said.into());
+                    }
                     return Err("Invalid Mistral streaming event".into());
                 }
                 if headerless
@@ -1300,6 +1311,30 @@ mod tests {
         read(&mut stream, input, &model, &Events::new(false), None, None, false, None)
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_google_stream_error_keeps_its_code() {
+        let error = run("google-generative-ai", b"data: {\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\"}}\n\n").unwrap_err();
+        assert!(crate::retry::retryable(&error), "{error}");
+        let whole = run("google-generative-ai", b"{\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\"}}").unwrap_err();
+        assert_eq!(whole, error);
+    }
+
+    #[test]
+    fn a_blocked_google_prompt_says_so_and_is_not_repeated() {
+        let error = run("google-generative-ai", b"data: {\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}\n\n").unwrap_err();
+        assert!(error.contains("PROHIBITED_CONTENT") && !crate::retry::retryable(&error), "{error}");
+    }
+
+    #[test]
+    fn a_mistral_stream_error_keeps_its_message() {
+        for body in [
+            &b"data: {\"error\":{\"message\":\"Rate limit exceeded\"}}\n\n"[..],
+            b"data: {\"object\":\"error\",\"message\":\"Rate limit exceeded\"}\n\n",
+        ] {
+            assert_eq!(run("mistral-conversations", body), Err("Rate limit exceeded".into()));
+        }
     }
 
     #[test]

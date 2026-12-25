@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A Codex reply over WebSocket that the server or network cuts off is tried again, and the close code is shown.
+- A prompt Gemini or Vertex blocks says so and is not sent again. A Google error inside a successful reply keeps its code, so a busy service is tried again. A Mistral error in mid-reply shows the server's message.
 
 ## 0.1.41
 

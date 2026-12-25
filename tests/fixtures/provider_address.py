@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     try:
         expect(b"\x1b[7m \x1b[0m")
-        # A misspelt name puts the provider first, not "Not in the list?".
+        # A misspelt name puts the provider first, not "Add a provider by address".
         send("/login\r")
         expect(b"Search:")
         send("antrhopic")

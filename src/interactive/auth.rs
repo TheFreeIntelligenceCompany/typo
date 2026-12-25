@@ -956,7 +956,7 @@ fn login_with_method(
     }
     let (rows, mut labels): (Vec<Row>, Vec<String>) = rows.into_iter().unzip();
     if allow_custom {
-        labels.push("+ Not in the list? Add it by address\tanother url custom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
+        labels.push("+ Add a provider by address\tanother url custom local server vllm llama.cpp openai anthropic compatible endpoint".to_owned());
     }
     let mut picked = None;
     let mut guest_result = None;

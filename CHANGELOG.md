@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- One name for one thing: the bottom line now says `run freely`, the name `/permissions` uses, and both provider lists call the last row "+ Add a provider by address".
+
 ## 0.1.35
 
 - Pasting a key while Typo still asks how to connect no longer shows it as a search with no matches. The key stays hidden, and Typo says where to paste it.

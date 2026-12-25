@@ -2253,7 +2253,7 @@ fn select_preference(
         if guessed && !rows.iter().any(|r| r.0 + 1 == labels.len()) {
             rows.push((labels.len() - 1, 0));
         }
-        // Letters scattered over its search words must not put "Not in the list?" first.
+        // Letters scattered over its search words must not put "Add a provider by address" first.
         if new
             && let Some(at) = rows.iter().position(|r| r.0 + 1 == labels.len())
             && !filter.literal(&search[labels.len() - 1])
@@ -2329,7 +2329,7 @@ fn select_preference(
                 if typed.contains(['.', ':', '/']) && !is_key(typed) {
                     format!("+ Add {typed}")
                 } else {
-                    "+ Not in the list? Add it by address".to_owned()
+                    "+ Add a provider by address".to_owned()
                 }
             });
             modal.rows.push(modal::choice(add.as_deref().unwrap_or(label), row == cursor, w));

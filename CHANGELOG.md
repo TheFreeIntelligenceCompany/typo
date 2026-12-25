@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `/resume` no longer deletes a session another Typo is working in.
+- A package that is a single file can be switched off in `typo config`, globally and for one project. Before, it showed as off and still loaded.
 
 ## 0.1.39
 

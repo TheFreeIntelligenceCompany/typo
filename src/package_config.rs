@@ -24,6 +24,7 @@ struct Item {
     scope: &'static str,
     package: bool,
     local_package: bool,
+    file_package: bool,
     kind: &'static str,
     enabled: bool,
 }
@@ -116,6 +117,7 @@ fn list(r: &Resources) -> Vec<Item> {
                     scope: "user",
                     package: false,
                     local_package: false,
+                    file_package: false,
                     kind,
                     enabled: resource_paths::builtin_enabled(r, name),
                 });
@@ -133,6 +135,7 @@ fn list(r: &Resources) -> Vec<Item> {
                 kind,
                 package: true,
                 local_package,
+                file_package: p.file,
             };
             if seen.insert(item.key()) {
                 output.push(item)
@@ -195,6 +198,7 @@ fn list(r: &Resources) -> Vec<Item> {
                     kind,
                     package: false,
                     local_package: false,
+                    file_package: false,
                 };
                 if seen.insert(item.key()) {
                     output.push(item)

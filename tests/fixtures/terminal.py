@@ -413,9 +413,16 @@ module.exports = pi => {
             assert time.monotonic() < deadline
             if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
-        os.write(master, b"\x1bOS/finish\r")
+        os.write(master, b"\x1bOS")
+        # The shortcut runs beside the editor, and /finish would end Typo before it is done.
+        shortcut_model = root / "shortcut-model"
+        deadline = time.monotonic() + 10
+        while not (shortcut_model.exists() and shortcut_model.read_text()):
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
+        os.write(master, b"/finish\r")
         assert drain_wait(proc, 5, master) == 0
-        assert json.loads((root / "shortcut-model").read_text()) == [True,"openai/gpt-4o-mini"]
+        assert json.loads(shortcut_model.read_text()) == [True,"openai/gpt-4o-mini"]
         records = [json.loads(line) for line in (root / "session-events").read_text().splitlines()]
         assert all(r["idle"] for r in records)
         assert all(r.get("name") == r.get("contextName") for r in records)

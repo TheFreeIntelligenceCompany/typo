@@ -27,7 +27,8 @@ pub(crate) struct Plan {
 }
 
 static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
-static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+/// When Codex was asked, and for which account.
+static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 fn plans() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, Plan>> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner())
@@ -88,7 +89,7 @@ fn codex_plan(body: &Value) -> Plan {
     Plan { windows, reset_credits: body["rate_limit_reset_credits"]["available_count"].as_u64().unwrap_or(0) }
 }
 
-fn read_codex(registry: &crate::catalog::ProviderRegistrations) -> Result<(), Error> {
+fn read_codex(registry: &crate::catalog::ProviderRegistrations, wanted: &str) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
     let cancel = Cancellation::default();
     let credential = crate::extensions::oauth::credential_with_validity(
@@ -96,6 +97,9 @@ fn read_codex(registry: &crate::catalog::ProviderRegistrations) -> Result<(), Er
     )?;
     let token = credential["access"].as_str().ok_or("Codex is not signed in")?;
     let account = crate::codex_responses::account_id(token).ok_or("Failed to extract accountId from token")?;
+    if account != wanted {
+        return Err("Another account signed in meanwhile".into());
+    }
     let headers = [
         format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {account}"), "originator: pi".to_owned(),
         format!("User-Agent: {}", crate::connection::user_agent()), "Accept: application/json".to_owned(),
@@ -104,23 +108,35 @@ fn read_codex(registry: &crate::catalog::ProviderRegistrations) -> Result<(), Er
     if status != 200 {
         return Err(format!("Codex answered {status}").into());
     }
-    plans().insert(CODEX, codex_plan(&json::parse(&body)?));
+    let plan = codex_plan(&json::parse(&body)?);
+    let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if asked.as_ref().is_some_and(|(_, account)| account == wanted) {
+        plans().insert(CODEX, plan);
+    }
     Ok(())
 }
 
 /// Ask Codex in the background, when its subscription is signed in. What was known stays when it fails.
 pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, offline: bool) {
-    if crate::resources::offline(offline) || !crate::footer::using_subscription(CODEX, registry) {
-        return;
-    }
+    // An extension's own Codex sign-in is not for ChatGPT's address.
+    let account = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
+        .then(|| crate::resources::usable_auth_config(&crate::resources::agent_dir().ok()?).ok())
+        .flatten()
+        .and_then(|auth| crate::codex_responses::account_id(auth[CODEX]["access"].as_str()?));
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.is_some_and(|at| at.elapsed() < EVERY) {
+    if asked.as_ref().map(|(_, account)| account) != account.as_ref() {
+        // Signed out, or another account.
+        *asked = None;
+        forget(CODEX);
+    }
+    let Some(account) = account else { return };
+    if crate::resources::offline(offline) || asked.as_ref().is_some_and(|(at, _)| at.elapsed() < EVERY) {
         return;
     }
-    *asked = Some(Instant::now());
+    *asked = Some((Instant::now(), account.clone()));
     let registry = registry.clone();
     std::thread::spawn(move || {
-        let _ = read_codex(&registry);
+        let _ = read_codex(&registry, &account);
     });
 }
 
@@ -158,7 +174,7 @@ impl Window {
         match until(self.resets, now()) {
             Some(left) => {
                 let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
-                let (year, month, day, hour, minute, _) = crate::clock::civil((self.resets * 1000).saturating_add_signed(offset));
+                let (year, month, day, hour, minute, _) = crate::clock::civil(self.resets.saturating_mul(1000).saturating_add_signed(offset));
                 format!("Resets {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} (in {left})")
             }
             _ if self.resets > 0 => "Has reset".to_owned(),
@@ -169,6 +185,10 @@ impl Window {
 
 /// `5h 12%, resets in 3h · week 13%, resets in 6d`
 pub(crate) fn short(plan: &Plan) -> String {
+    line(plan, true)
+}
+
+fn line(plan: &Plan, resets: bool) -> String {
     plan.windows.iter().filter(|window| window.key.1.is_empty()).map(|window| {
         let name = match window.key.0 {
             WEEK => "week".to_owned(),
@@ -176,14 +196,14 @@ pub(crate) fn short(plan: &Plan) -> String {
             minutes if minutes % 1440 == 0 => format!("{}d", minutes / 1440),
             minutes => format!("{}h", minutes.div_ceil(60)),
         };
-        let resets = until(window.resets, now()).map(|left| format!(", resets in {left}")).unwrap_or_default();
+        let resets = until(window.resets, now()).filter(|_| resets).map(|left| format!(", resets in {left}")).unwrap_or_default();
         format!("{name} {:.0}%{resets}", window.percent())
     }).collect::<Vec<_>>().join(" · ")
 }
 
-/// For the footer of a chat on `provider`.
-pub(crate) fn footer(provider: &str) -> Option<String> {
-    plans().get(provider).map(short).filter(|text| !text.is_empty())
+/// For the footer of a chat on `provider`; without the reset times where it is narrow.
+pub(crate) fn footer(provider: &str, resets: bool) -> Option<String> {
+    plans().get(provider).map(|plan| line(plan, resets)).filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -196,10 +216,11 @@ mod tests {
         let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");
         claude_report(&json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
             limits:[{kind:"weekly_all",percent:13},{kind:"weekly_scoped",percent:2,resets_at:at(60),scope:{model:{display_name:"Fable"}}}]}});
-        assert_eq!(footer("claude-code").unwrap(), "week 13%, resets in 6d");
+        assert_eq!(footer("claude-code", true).unwrap(), "week 13%, resets in 6d");
         // A reply names both, and the limit for one model stays.
         claude_event(&json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
-        assert_eq!(footer("claude-code").unwrap(), "5h 50%, resets in 3h · week 0%");
+        assert_eq!(footer("claude-code", true).unwrap(), "5h 50%, resets in 3h · week 0%");
+        assert_eq!(footer("claude-code", false).unwrap(), "5h 50% · week 0%");
         let plan = plans()["claude-code"].clone();
         assert_eq!(plan.windows.iter().map(Window::name).collect::<Vec<_>>(), ["5 hours", "Week", "Week, Fable only"]);
 

@@ -620,9 +620,9 @@ impl Footer {
     }
 
     /// How much of the subscription in use is used up.
-    fn plan(&self) -> Option<String> {
+    fn plan(&self, resets: bool) -> Option<String> {
         let model = self.model.as_ref().filter(|_| self.subscription)?;
-        crate::plan_usage::footer(&model.provider)
+        crate::plan_usage::footer(&model.provider, resets)
     }
 
     fn spent_key(&self) -> Shown {
@@ -632,7 +632,7 @@ impl Footer {
         } else {
             (None, false)
         };
-        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem, self.plan())
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem, self.plan(true))
     }
 
     pub(crate) fn set_thinking(&mut self, level: &str) {
@@ -763,7 +763,7 @@ impl Footer {
             String::new()
         };
         let (all, cost) = (stats.join(" "), stats.last().filter(|_| totals.cost != 0.).cloned());
-        if let Some(plan) = self.plan() {
+        if let Some(plan) = self.plan(true) {
             stats.push(format!("· {plan}{}", if self.context_window > 0 { " ·" } else { "" }));
         }
         let mut left = if context_styled.is_empty() {
@@ -827,9 +827,16 @@ impl Footer {
             // Without room for both, that Typo runs without asking matters more than the plan.
             let mode = mode.filter(|_| !self.unprompted || unprompted + planning + 2 + model_width <= width).unwrap_or_default();
             let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
+            let plan = self.plan(false).map(|plan| dim(&format!("{all} · {plan}"))).unwrap_or_default();
             let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
+            // Claude Code keeps its own context, so there is none to show.
+            let context = if self.context_window > 0 { context.clone() } else { String::new() };
             let bare = context.trim_end_matches(auto);
-            let mut shorter = vec![(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", &context), ("", bare)];
+            let mut shorter = Vec::new();
+            if !plan.is_empty() {
+                shorter.push((plan.as_str(), bare));
+            }
+            shorter.extend([(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", context.as_str()), ("", bare)]);
             if self.planning || self.unprompted {
                 // The words for what Typo may do come before any count.
                 shorter.push(("", ""));

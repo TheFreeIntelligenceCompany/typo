@@ -616,7 +616,8 @@ pub(crate) fn choose_sign_in() -> Result<bool, Error> {
 }
 
 /// Who pays for Claude Code, as it said itself the last time it ran in this process.
-static PAYER: Mutex<Option<Payer>> = Mutex::new(None);
+/// With the answer it ran under: after another answer nobody knows yet.
+static PAYER: Mutex<Option<(Payer, Option<bool>)>> = Mutex::new(None);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Payer { Subscription, ApiKey, Cloud }
@@ -636,16 +637,21 @@ impl Payer {
     }
 
     fn note(payer: Option<Self>) {
-        if payer != Some(Self::Subscription) {
-            crate::plan_usage::forget(PROVIDER);
-        }
-        *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer;
+        // It may be another account than before.
+        crate::plan_usage::forget(PROVIDER);
+        let answer = use_key().ok().flatten();
+        *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer.map(|payer| (payer, answer));
     }
+}
+
+fn payer() -> Option<Payer> {
+    let known = *PAYER.lock().unwrap_or_else(|e| e.into_inner());
+    known.filter(|(_, answer)| use_key().is_ok_and(|now| now == *answer)).map(|(payer, _)| payer)
 }
 
 /// Whether replies cost the user money per token, so that the spending limit covers them.
 pub(crate) fn billed() -> bool {
-    match *PAYER.lock().unwrap_or_else(|e| e.into_inner()) {
+    match payer() {
         Some(payer) => payer != Payer::Subscription,
         // It has not run yet: a cloud account or a key pays unless the user said otherwise.
         None => cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false),
@@ -654,7 +660,7 @@ pub(crate) fn billed() -> bool {
 
 /// Who pays, for the footer and for the price column of `/model`.
 pub(crate) fn paid_by() -> (&'static str, &'static str) {
-    match *PAYER.lock().unwrap_or_else(|e| e.into_inner()) {
+    match payer() {
         Some(Payer::Subscription) => ("Claude subscription", "your subscription"),
         Some(Payer::ApiKey) => ("Claude API key", "your API key"),
         Some(Payer::Cloud) => ("Claude cloud account", "your cloud account"),
@@ -716,7 +722,7 @@ fn follow(
         match line["type"].as_str() {
             Some("stream_event") if line["parent_tool_use_id"].is_null() => {
                 let mut event = line["event"].clone();
-                // Claude Code watches its own context, and says itself what a reply cost: see `cost_of_reply`.
+                // Claude Code watches its own context, and says itself what a reply cost: see `count`.
                 event.remove("usage");
                 event["message"].remove("usage");
                 match event["type"].as_str() {
@@ -737,7 +743,7 @@ fn follow(
                 stream.anthropic.event(&event, model, sink)?;
                 stream.publish_updates(model, sink, None)?;
                 if event["type"] == "message_stop" && calls && stopping.is_none() {
-                    stream.anthropic.billed = claude.cost_of_reply(sink)?;
+                    stream.anthropic.billed = claude.cost_of_step(sink)?;
                     let (reply, reason) = stream.anthropic.finish_stream(model)?;
                     claude.open = reply["tool_calls"].members().map(|call| call["id"].to_string()).collect();
                     reached(host, Some(digest(&as_message(&reply))));
@@ -745,6 +751,12 @@ fn follow(
                 }
             }
             Some("result") => {
+                // It names the total, also of a reply that failed or was stopped.
+                claude.count(&line["total_cost_usd"]);
+                stream.anthropic.billed = claude.take_cost();
+                if stream.anthropic.billed > 0.0 {
+                    stream.publish_updates(model, sink, None)?;
+                }
                 if stopping.is_some() {
                     reached(host, None);
                     return Err(ABORTED.into());
@@ -760,7 +772,6 @@ fn follow(
                     host.claude = None;
                     return Err(plain_error(&said, &limit).into());
                 }
-                stream.anthropic.billed = claude.cost_of_reply(sink)?;
                 let (reply, reason) = stream.anthropic.finish_stream(model)?;
                 reached(host, Some(digest(&as_message(&reply))));
                 return Ok((reply, reason));
@@ -869,7 +880,7 @@ impl Claude {
         }));
         let mut claude = Self {
             pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, prompt, tools,
-            listed: 0, session: None, spent: None, unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
+            listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
         claude.request(first)?;
@@ -964,9 +975,24 @@ impl Claude {
     }
 
     /// Answer what Claude Code itself asks: it is the client of Typo's tools.
-    /// What the reply that just ended cost, when a key or a cloud account pays. Claude Code knows the price of every
-    /// model it runs. The amount is asked for after each step, so that the spending limit can stop a long turn.
-    fn cost_of_reply(&mut self, sink: &Events) -> Result<f64, Error> {
+    /// Count up to a new total. An answer that was overtaken by a later one changes nothing.
+    fn count(&mut self, total: &Value) {
+        let Some(total) = total.as_f64() else { return };
+        // Without a first amount, what a continued conversation had cost before is unknown.
+        let before = self.spent.unwrap_or(total);
+        self.unpriced += (total - before).max(0.0);
+        self.spent = Some(total.max(before));
+    }
+
+    /// What no reply has been given yet, when a key or a cloud account pays.
+    fn take_cost(&mut self) -> f64 {
+        let cost = std::mem::take(&mut self.unpriced);
+        if billed() { cost } else { 0.0 }
+    }
+
+    /// What the step before a tool call cost. Claude Code knows the price of every model it runs, and
+    /// is asked after each step, so that the spending limit can stop a long turn.
+    fn cost_of_step(&mut self, sink: &Events) -> Result<f64, Error> {
         if !billed() {
             return Ok(0.0);
         }
@@ -977,6 +1003,9 @@ impl Claude {
         while asked.elapsed() < Duration::from_secs(3) && !sink.cancel.aborted() {
             match self.lines.recv_timeout(Duration::from_millis(50)) {
                 Ok(line) => {
+                    if line["type"] == "rate_limit_event" {
+                        crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                    }
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == id.as_str() {
                         break;
@@ -986,14 +1015,13 @@ impl Claude {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        Ok(std::mem::take(&mut self.unpriced))
+        Ok(self.take_cost())
     }
 
     fn serve(&mut self, line: &Value) -> Result<(), Error> {
         let answer = &line["response"]["response"];
-        if line["type"] == "control_response" && let Some(total) = answer["session"]["total_cost_usd"].as_f64() {
-            // The first amount is from before this program's first reply.
-            self.unpriced += (total - self.spent.replace(total).unwrap_or(total)).max(0.0);
+        if line["type"] == "control_response" && !answer["session"].is_null() {
+            self.count(&answer["session"]["total_cost_usd"]);
             if !billed() {
                 crate::plan_usage::claude_report(answer);
             }

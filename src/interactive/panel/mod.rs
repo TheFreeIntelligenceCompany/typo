@@ -594,6 +594,9 @@ impl Panel {
             _ => {}
         }
         if agents {
+            if matches!(key, Key::Text('n' | 'N')) && !self.agents.asking() && self.agents.offers_example(snap) {
+                return Ok(Some(Outcome::Draft(tasks::EXAMPLE.into())));
+            }
             return Ok(self.agents.key(snap, key, space).then_some(Outcome::Close));
         }
         let page = space.1.saturating_sub(3).max(1);

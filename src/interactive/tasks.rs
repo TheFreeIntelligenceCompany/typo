@@ -476,6 +476,11 @@ pub(crate) struct BrowserState {
 }
 
 impl BrowserState {
+    /// Whether the view shows [`EXAMPLE`], which `N` then puts in the prompt.
+    pub(crate) fn offers_example(&self, snap: &SubagentSnapshot) -> bool {
+        self.enabled && nothing_yet(snap, self)
+    }
+
     pub(crate) fn new(filter: TaskFilter) -> Self {
         Self {
             filter,
@@ -1147,15 +1152,54 @@ fn list_lines(
     lines
 }
 
-fn empty_lines(enabled: bool, earlier: bool, width: usize) -> Vec<String> {
-    let text = if enabled && earlier {
-        "No agents since this session was opened again.\n\nWhat the earlier ones answered is in the conversation. New agents appear here while they work."
-    } else if enabled {
-        "No agents yet.\n\nAsk for work to be split up, for example:\n\n  Use 3 agents in parallel: each writes a haiku about a different color.\n\nThey appear here while they work, so you can watch, message or stop them."
+/// What `N` puts in the prompt when there are no agents.
+pub(crate) const EXAMPLE: &str = "Use 3 agents in parallel: each writes a haiku about a different color.";
+
+/// No agents at all, rather than none under the open filter.
+fn nothing_yet(snap: &SubagentSnapshot, state: &BrowserState) -> bool {
+    snap.records.is_empty() && state.filter == TaskFilter::All && visible_entries(snap, state.filter).is_empty()
+}
+
+/// Shown instead of the list while there are no agents, in the middle of the view.
+fn empty_lines(enabled: bool, earlier: bool, width: usize, room: usize) -> Vec<String> {
+    let (title, about) = if !enabled {
+        (
+            "Agents are turned off.",
+            "--tools, --no-tools, --no-builtin-tools, --no-subagents and the subagents or defaultTools settings do that.\n\nTo use them, restart typo with --subagents, and without --no-tools or --no-subagents.",
+        )
+    } else if earlier {
+        (
+            "No agents since this session was opened again.",
+            "What the earlier ones answered is in the conversation. New agents appear here while they work.",
+        )
     } else {
-        "Agents are turned off. --tools, --no-tools, --no-builtin-tools, --no-subagents and the subagents or defaultTools settings do that.\n\nTo use them, restart typo with --subagents, and without --no-tools or --no-subagents."
+        ("No agents yet.", "Ask for work to be split up. Agents appear here while they work, so you can watch, message or stop them.")
     };
-    wrap(text, "", width)
+    // Wide enough for the example on one line.
+    let column = width.min(72);
+    let mut lines: Vec<String> = wrap(title, "", column).iter().map(|l| crate::canvas::bold_accent(l)).collect();
+    lines.push(String::new());
+    lines.extend(wrap(about, "", column).iter().map(|l| crate::canvas::muted(l)));
+    if enabled {
+        lines.push(String::new());
+        lines.extend(wrap(EXAMPLE, "", column));
+        lines.push(String::new());
+        lines.extend(wrap("Press N to put this in your prompt.", "", column).iter().map(|l| crate::canvas::muted(l)));
+        let (w, h) = crate::crew::PORTRAIT;
+        if crate::crew::enabled() && width >= w * 3 + 4 && room > lines.len() + h {
+            let bots = [1, 2, 3].map(|n| crate::crew::portrait(n, crate::crew::Mood::Done, 0));
+            let mut art: Vec<String> = (0..h).map(|y| bots.each_ref().map(|b| b[y].as_str()).join("  ")).collect();
+            art.push(String::new());
+            lines.splice(0..0, art);
+        }
+    }
+    // A little above the middle, where the eye lands first.
+    let top = room.saturating_sub(lines.len()) / 3;
+    let centered = lines.into_iter().map(|l| match width.saturating_sub(crate::width::visible_width(&l)) / 2 {
+        _ if l.is_empty() => l,
+        left => format!("{}{l}", " ".repeat(left)),
+    });
+    std::iter::repeat_n(String::new(), top).chain(centered).collect()
 }
 
 /// The whole view as rows, with what can be clicked and the keys that work now.
@@ -1244,8 +1288,11 @@ fn render(
             }));
             lines
         };
-        if snap.records.is_empty() && entries.is_empty() && state.filter == TaskFilter::All {
-            rows.extend(empty_lines(state.enabled, snap.earlier, inner).into_iter().take(room));
+        if nothing_yet(snap, state) {
+            rows.extend(empty_lines(state.enabled, snap.earlier, inner, room).into_iter().take(room));
+            if state.offers_example(snap) {
+                keys.push(("N try the example", 1));
+            }
         } else if selected.is_none() {
             rows.extend(list_lines(snap, &entries, state, inner, room, tick).into_iter().map(|(l, _)| l));
         } else if inner >= 98 {
@@ -1713,6 +1760,15 @@ mod tests {
         snap.peer_bus_enabled = false;
         let text = screen(&snap, &BrowserState::new(TaskFilter::All), 80, 24);
         assert!(text.contains("No agents yet.") && text.contains("Use 3 agents in parallel"), "{text}");
+        assert!(text.contains("N try the example"), "{text}");
+        // The smallest panel still says what to ask for.
+        let small = screen(&snap, &BrowserState::new(TaskFilter::All), 60, 14);
+        assert!(small.contains("Use 3 agents in parallel"), "{small}");
+        // Turned off, there is nothing to try.
+        let mut off = BrowserState::new(TaskFilter::All);
+        off.enabled = false;
+        let text = screen(&snap, &off, 80, 24);
+        assert!(text.contains("Agents are turned off.") && !text.contains("N try the example"), "{text}");
     }
 
     #[test]

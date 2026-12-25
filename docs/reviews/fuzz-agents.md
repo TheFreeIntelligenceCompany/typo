@@ -8,6 +8,10 @@ Scope: `src/agent.rs`, `src/subagent.rs`, `src/subagent/`, `src/workflows.rs`, `
 
 Eight agents: three fuzzers, two readers and three refuters. The refuters ran or traced each of the 33 raw findings. 26 survived and are fixed, one commit each. 7 were dropped. No model was called: there is no API key, and there were no mock providers or fake servers. Child processes in tests are `/bin/false` or small fixed scripts.
 
+## Full test run
+
+`cargo test --locked --no-fail-fast` on the branch is not clean here: 56 suites, 2,776 passed, 137 failed, 24 ignored. The 11 targets with failures were also run on unchanged `origin/main`, and every test that failed on the branch failed there too. The session runs as root and cannot download `fd` or reach `pi.dev`, which explains at least some of the failures; the rest were not diagnosed. Because those tests fail on both sides, they give no assurance about the code they cover, including agent-loop paths in `tests/events.rs`. Run the suite on a normal machine or in CI before merging.
+
 ## What was fuzzed
 
 The fuzz loops were throwaway and are not in the tree.

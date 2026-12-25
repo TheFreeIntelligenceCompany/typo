@@ -2,7 +2,9 @@
    Changed here for TIMP-E2EE-v2 and timp.attest.v2; see README.md. */
 const import_tweetnacl = { default: nacl };
 const { createHash: createHash5, createPublicKey, randomBytes, timingSafeEqual, verify: cryptoVerify, X509Certificate } = require("node:crypto");
-const { createServer } = require("node:http");
+const { createServer, request: httpRequest } = require("node:http");
+const { request: httpsRequest } = require("node:https");
+const { Readable } = require("node:stream");
 const { setTimeout: delay } = require("node:timers/promises");
 const { connect: tlsConnect } = require("node:tls");
 const AD_CONTEXT_HEADER = "x-ad-context";
@@ -147,6 +149,7 @@ function openE2eePayload(opts) {
 
 // The answer broke off before it was complete. Only this kind of failure may be asked for again.
 class TimpIncompleteError extends Error {}
+class RedirectError extends Error {}
 function brokenRead(err) {
   throw new TimpIncompleteError(`TIMP upstream connection broke: ${err instanceof Error ? err.message : String(err)}`);
 }
@@ -692,6 +695,26 @@ function sendJsonError(res, status, code, message) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(body);
 }
+// Headers may come only with the first output. Node's fetch gives up on them after 300 s;
+// node:http has no such limit, so only the caller's signal ends the wait.
+function post(url, { headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const send = new URL(url).protocol === "https:" ? httpsRequest : httpRequest;
+    send(url, { method: "POST", headers: { ...headers, "Content-Length": Buffer.byteLength(body) }, signal }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        res.destroy();
+        reject(new RedirectError("TIMP request was redirected"));
+        return;
+      }
+      const empty = res.statusCode === 204 || res.statusCode === 205;
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(res), {
+        status: res.statusCode,
+        headers: Object.entries(res.headers).filter(([, value]) => typeof value === "string")
+      }));
+    }).on("error", reject).end(body);
+  });
+}
 async function readResponseLimited(response, maxBytes) {
   if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
@@ -825,7 +848,7 @@ async function repeatSealedSend({ send, read, pause, signal, hasOutput }) {
     } catch (err) {
       const network = response
         ? response.ok && err instanceof TimpIncompleteError
-        : err?.cause?.message !== "unexpected redirect";
+        : !(err instanceof RedirectError);
       if (!network || last || signal.aborted || hasOutput()) throw err;
     }
     await pause(attempt === 0 ? 1000 : 3000);
@@ -948,7 +971,7 @@ async function startTimpE2eeProxy(opts) {
       // Sealed once: a repeat must carry identical bytes, so the gateway can return the paid answer.
       const payload = JSON.stringify(upstreamBody);
       const answer = await repeatSealedSend({
-        send: () => fetch(upstreamUrl, { method: "POST", headers, body: payload, signal: ac.signal, redirect: "error" }),
+        send: () => post(upstreamUrl, { headers, body: payload, signal: ac.signal }),
         read: (response) => readSealedAnswer(response, {
           clientSecretKey: clientKeyPair.secretKey,
           enclavePubkey: proof.e2eePubkeyHex,

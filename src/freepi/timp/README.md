@@ -15,8 +15,9 @@ and `timp.attest.v2`; v1 is refused. The changes are:
 - An opened answer must have the expected sealed `type` and `rid`, and a chunk
   also the expected `seq`.
 - A stream must end with a sealed final chunk (`final`, `finish_reason`,
-  `chunks`) before `[DONE]`. Every chunk carries the same nonempty `aid`. Chunks after it are refused. A stream may instead
-  carry one whole sealed `response`, as `timp up` sends it.
+  `chunks`) before `[DONE]`. Chunks after it are refused. Every chunk carries
+  the same nonempty `aid`. A stream may instead carry one whole sealed
+  `response`, as `timp up` sends it.
 - A tool call without an `index` gets its position in the list.
 - The quote must come from a TD that is not in debug mode, with a QE report
   from Intel's TD quoting enclave that is not in debug mode.
@@ -32,8 +33,8 @@ and `timp.attest.v2`; v1 is refused. The changes are:
   the gateway can return the answer it already has. This happens only while
   nothing has been written to the caller. Nothing is sealed or verified again.
 - The bridge and Typo wait up to 15 minutes for the first output of a private
-  answer. The proxy's own request to the gateway keeps Node's 300 s header
-  timeout, after which the same bytes are sent again as above.
+  answer. Requests use `node:http` and `node:https`, because `fetch` in Node
+  gives up after 300 s without headers.
 - An accepted proof is never reused. Each request verifies the enclave again,
   so new enclave keys after a restart are picked up.
 

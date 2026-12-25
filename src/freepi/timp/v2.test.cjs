@@ -10,7 +10,7 @@ const vectors = require("./v2-vectors.json");
 
 // The same concatenation private.rs builds, without the one-request wrapper.
 const source = `const nacl = (() => { const module = { exports: {} };\n${readFileSync(join(__dirname, "../../../vendor/tweetnacl/nacl-fast.js"), "utf8")}\nreturn module.exports; })();\n${readFileSync(join(__dirname, "UPSTREAM.js"), "utf8")}`;
-const timp = new Function("require", `${source}\nreturn { nacl, repeatSealedSend, readSealedAnswer, verifyEnclaveAttestation, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
+const timp = new Function("require", `${source}\nreturn { nacl, post, repeatSealedSend, readSealedAnswer, verifyEnclaveAttestation, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
 
 const bytes = (hex) => new Uint8Array(Buffer.from(hex.replace(/^0x/, ""), "hex"));
 const clientSecretKey = bytes(vectors.clientSecretKey);
@@ -309,4 +309,23 @@ test("gives up after three attempts with the last error", async () => {
   const down = await repeat([() => reply("down", 503)]);
   assert.equal(down.sent.length, 3);
   assert.deepEqual([down.value.kind, down.value.status, down.value.text], ["error", 503, "down"]);
+});
+
+test("post returns the reply, refuses redirects and reports a broken body", async (t) => {
+  const server = require("node:http").createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    if (req.url === "/moved") return res.writeHead(307, { location: "/ok" }).end();
+    res.writeHead(req.url === "/ok" ? 200 : 503, { "content-type": "text/plain", "x-should-retry": "false" });
+    if (req.url === "/cut") return res.write("part", () => res.destroy());
+    res.end(body);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const send = (path) => timp.post(`http://127.0.0.1:${server.address().port}${path}`, { headers: {}, body: "é", signal: AbortSignal.timeout(5000) });
+  const ok = await send("/ok");
+  assert.deepEqual([ok.status, ok.headers.get("x-should-retry"), await ok.text()], [200, "false", "é"]);
+  assert.equal((await send("/other")).status, 503);
+  await assert.rejects(send("/moved"), /redirected/);
+  await assert.rejects((await send("/cut")).text());
 });

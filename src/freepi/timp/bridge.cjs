@@ -4,8 +4,6 @@
 const MAX_STDIN = 8 * 1024 * 1024;
 const MAX_OUTPUT = 32 * 1024 * 1024;
 const { once } = require("node:events");
-const { request: httpRequest } = require("node:http");
-const { Readable } = require("node:stream");
 const ALLOWED_HEADERS = new Set([
   "x-session-id",
   "x-client-version",
@@ -52,25 +50,6 @@ async function readLimited(response, limit) {
 
 async function writeStdout(bytes) {
   if (!process.stdout.write(bytes)) await once(process.stdout, "drain");
-}
-
-// The local proxy sends headers only with the first output. Node's fetch gives up on headers
-// after 300 s; node:http has no such limit, so only the caller's signal ends the wait.
-function postLoopback(url, { headers, body, signal }) {
-  return new Promise((resolve, reject) => {
-    httpRequest(url, { method: "POST", headers, signal }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400) {
-        res.destroy();
-        reject(new Error("E_PROXY"));
-        return;
-      }
-      resolve(new Response(Readable.toWeb(res), {
-        status: res.statusCode,
-        statusText: res.statusMessage,
-        headers: { "content-type": res.headers["content-type"] ?? "application/json; charset=utf-8" },
-      }));
-    }).on("error", reject).end(body);
-  });
 }
 
 function emitHeaders(response, includeHeaders, contentLength, isStream) {
@@ -176,7 +155,7 @@ async function main() {
     const timer = setTimeout(() => abort.abort(), 15 * 60 * 1000);
     let response;
     try {
-      response = await postLoopback(`${helper.baseUrl}/chat/completions`, {
+      response = await post(`${helper.baseUrl}/chat/completions`, {
         headers: {
           Authorization: `Bearer ${helper.localToken}`,
           "Content-Type": "application/json",

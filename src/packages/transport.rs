@@ -380,6 +380,20 @@ fn repair_git_dependencies(target: &Path, npm: &Npm) -> Result<(), Error> {
 
 fn fetch_git_target(target: &Path, reference: Option<&str>) -> Result<String, Error> {
     if let Some(reference) = reference {
+        // A short commit id installs, but a server has no ref of that name to fetch.
+        if reference.len() < 40
+            && reference.bytes().all(|b| b.is_ascii_hexdigit())
+            && git(target, &["ls-remote", "--exit-code", "origin", reference]).is_err()
+        {
+            git_mutate(target, &["fetch", "origin"])?;
+            let commit = format!("{reference}^{{commit}}");
+            return git(target, &["rev-parse", "--verify", &commit])
+                .ok()
+                .filter(|id| id.starts_with(&reference.to_ascii_lowercase()))
+                .ok_or_else(|| {
+                    format!("No commit or ref \"{reference}\" in the repository. Install it again with a full commit id or a tag.").into()
+                });
+        }
         git_mutate(target, &["fetch", "origin", reference])?;
         return Ok("FETCH_HEAD".into());
     }

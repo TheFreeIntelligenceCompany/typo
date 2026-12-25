@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A git package pinned to a short commit id no longer makes `typo update --extensions` fail.
 - When a package cannot be fetched at start, the error now says to start with `--offline` or names the `typo remove` command.
 - The `typo remove` command suggested for a package folder that is gone now works: it names the full folder, with `-l` for a project package.
 - An HTTP MCP server that says `retry: 0` and closes at once no longer makes Typo start curl over and over without pause.

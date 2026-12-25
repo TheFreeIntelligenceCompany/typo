@@ -145,6 +145,28 @@ fn an_unfetchable_package_at_start_says_how_to_go_on() {
     assert!(f.cfg()["packages"].is_empty());
 }
 #[test]
+fn a_package_pinned_to_a_short_commit_id_updates() {
+    let f = Fixture::new("short-id");
+    let repo = f.dir.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Fixture"]);
+    git(&repo, &["config", "user.email", "test@example.test"]);
+    fs::write(repo.join("sample"), "one").unwrap();
+    git(&repo, &["add", "sample"]);
+    git(&repo, &["commit", "-m", "first"]);
+    let head = successful(Command::new("git").current_dir(&repo).args(["rev-parse", "--short", "HEAD"]));
+    let id = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    fs::write(repo.join("sample"), "two").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let config = f.dir.join("gitconfig");
+    let rewrite = format!("url.file://{}.insteadOf", repo.display());
+    git(&repo, &["config", "--file", config.to_str().unwrap(), &rewrite, "https://git.fixture.test/team/pkg"]);
+    f.success(&["install", &format!("git:git.fixture.test/team/pkg@{id}")]);
+    f.success(&["update", "--extensions"]);
+    assert_eq!(fs::read_to_string(f.agent.join("git/git.fixture.test/team/pkg/sample")).unwrap(), "one");
+}
+#[test]
 fn entries_that_cannot_load_are_refused_or_named() {
     let f = Fixture::new("unloadable");
     let settings = f.agent.join("settings.json");

@@ -645,7 +645,7 @@ pub fn write_capability(
                 } else {
                     description.to_owned()
                 };
-                format!("---\nname: {name}\ndescription: {desc}\n---\n\n{raw_content}")
+                format!("---\nname: {name}\ndescription: {}\n---\n\n{raw_content}", quoted(&desc))
             };
             (
                 path,
@@ -691,7 +691,7 @@ pub fn write_capability(
             {
                 raw_content.to_owned()
             } else {
-                format!("---\ndescription: {description}\n---\n\n{raw_content}")
+                format!("---\ndescription: {}\n---\n\n{raw_content}", quoted(description))
             };
             (
                 path,
@@ -724,6 +724,12 @@ pub fn write_capability(
         bytes: final_content.len(),
         note,
     })
+}
+
+/// A description as a YAML string, so that one containing `: ` or `#` still loads. A JSON
+/// string is a YAML one.
+fn quoted(text: &str) -> String {
+    json::JsonValue::from(text).dump()
 }
 
 fn sanitize_filename(name: &str) -> Result<String, String> {
@@ -853,6 +859,20 @@ mod tests {
         assert!(bad.unwrap_err().contains("invalid `mode: bogus_mode`"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_description_with_a_colon_is_saved_so_that_it_loads() {
+        let dir = std::env::temp_dir().join(format!("typo_cap_colon_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for kind in ["skill", "prompt"] {
+            let said = "Profile: \"hot\" loops # fast";
+            let args = object! { kind: kind, name: "colon", scope: "user", description: said, content: "Do the steps." };
+            let saved = write_capability(&args, &dir, &dir).unwrap();
+            let (fields, _) = crate::resources::read_frontmatter(&saved.path).unwrap();
+            assert_eq!(fields["description"].as_str(), Some(said), "{kind}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

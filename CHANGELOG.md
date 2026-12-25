@@ -14,6 +14,7 @@
 - Hook settings in the wrong shape now warn instead of being dropped or changed silently.
 - Problems in hook settings are now shown at start and after `/reload`, not only in `/hooks`.
 - `/reload` names a `settings.json` it cannot read and says the previous settings are still in force.
+- A skill or prompt saved by `save_capability` with `: ` in its description now loads.
 
 ## 0.1.41
 

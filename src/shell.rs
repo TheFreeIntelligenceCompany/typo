@@ -629,6 +629,7 @@ pub(crate) fn scrub_internal_env(cmd: &mut Command) {
         .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
         .env_remove(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS)
         .env_remove("TYPO_SUBAGENT_DETACHED")
+        .env_remove("TYPO_SUBAGENT_CONVERSATIONS")
         .env_remove("TYPO_SUBAGENT_RESULT_FILE");
 }
 

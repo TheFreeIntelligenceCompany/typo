@@ -1481,6 +1481,34 @@ mod tests {
         }
     }
 
+    /// The agent directory comes from the environment, so this runs again in a child process.
+    #[cfg(unix)]
+    #[test]
+    fn latest_json_is_replaced_not_rewritten() {
+        const CHILD: &str = "TYPO_TEST_JOURNAL_LATEST";
+        if std::env::var_os(CHILD).is_some() {
+            save_journal(&deterministic_summary("15m", ActivityStats::default())).unwrap();
+            // A reader that already has the file open keeps a whole summary.
+            let mut held = fs::File::open(journal_dir().unwrap().join("latest.json")).unwrap();
+            save_journal(&deterministic_summary("1h", ActivityStats::default())).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut held, &mut text).unwrap();
+            assert_eq!(json::parse(&text).unwrap()["window"], "15m");
+            assert_eq!(load_latest().unwrap().window_label, "1h");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-journal-latest-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "journal::tests::latest_json_is_replaced_not_rewritten"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn parses_fenced_json_summary_and_renders_ansi_and_html() {
         let raw = "```json\n{\"headline\":\"Shipped journal feature\",\"completed\":[\"Added src/journal.rs\"],\"in_progress\":[\"Testing\"],\"next_steps\":[\"Release\"],\"waiting_on_user\":[\"Approve npm publish\"],\"notable_decisions\":[\"Defaulted interval to 15m\"]}\n```";

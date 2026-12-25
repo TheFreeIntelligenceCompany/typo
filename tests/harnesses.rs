@@ -757,3 +757,20 @@ fn a_line_that_is_not_utf8_is_skipped_and_the_run_goes_on() {
     let (failed, text) = run_program("stdout-bytes", "claude", "claude-stream-json", script, 20);
     assert!(!failed && text.contains("ANSWER"), "{text}");
 }
+
+#[test]
+fn a_harness_that_dies_part_way_is_reported_as_failed() {
+    let delta = r#"echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"half an ans"}}}'"#;
+    let message = r#"echo '{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"I will now"}}'"#;
+    let text_line = r#"echo '{"type":"text","part":{"text":"half"}}'"#;
+    for (id, protocol, body, partial) in [
+        ("claude", "claude-stream-json", format!("{delta}\nkill -9 $$"), "half an ans"),
+        ("codex", "codex-exec-json", format!("{message}\nexit 1"), "I will now"),
+        ("claude", "claude-stream-json", "exit 3".to_owned(), "exit status: 3"),
+        ("opencode-run", "opencode-jsonl", format!("{text_line}\nexit 1"), "half"),
+    ] {
+        let script = format!("#!/bin/sh\ncat >/dev/null\n{body}\n");
+        let (failed, text) = run_program("dies", id, protocol, &script, 20);
+        assert!(failed && text.contains("ended before finishing") && text.contains(partial), "{id}: {text}");
+    }
+}

@@ -122,24 +122,39 @@ pub fn terminate_process_group(pid: u32, _grace: Duration) {
 }
 
 /// Reap a child process, escalating to process-group termination if it lingers.
-pub fn reap_harness_child(child: &mut Child, pid: u32) {
+/// Returns how the child ended by itself, or `None` when it had to be stopped.
+pub fn reap_harness_child(child: &mut Child, pid: u32) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + Duration::from_millis(600);
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return,
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() >= deadline => {
                 terminate_process_group(pid, Duration::from_millis(300));
                 let _ = child.kill();
                 let _ = child.wait();
-                return;
+                return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(_) => {
-                let _ = child.wait();
-                return;
-            }
+            Err(_) => return child.wait().ok(),
         }
     }
+}
+
+/// The error for a harness that ended without saying that its answer was complete.
+pub(crate) fn unfinished(name: &str, status: Option<std::process::ExitStatus>, errors: &str, partial: &str) -> String {
+    let status = status.map_or_else(|| "Typo had to stop it".to_owned(), |status| status.to_string());
+    let mut message = format!(
+        "{name} ended before finishing its answer ({status}). Run the task again, or check the program with `typo harnesses check`."
+    );
+    if !errors.is_empty() {
+        message.push_str(&format!("\nIts error output: {errors}"));
+    }
+    let skipped = partial.chars().count().saturating_sub(2000);
+    if !partial.is_empty() {
+        message.push_str("\nText so far: ");
+        message.extend(partial.chars().skip(skipped));
+    }
+    message
 }
 
 /// How much of a harness's error output is kept, from the end.
@@ -278,8 +293,8 @@ fn kill_leftovers(pid: u32) {
 
 /// Reap a harness whose output has ended, stop whatever it left behind, and let its error reader
 /// finish. A process that left the group can still hold the pipe, so the wait is bounded.
-pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<std::thread::JoinHandle<()>>) {
-    reap_harness_child(child, pid);
+pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<std::thread::JoinHandle<()>>) -> Option<std::process::ExitStatus> {
+    let status = reap_harness_child(child, pid);
     kill_leftovers(pid);
     if let Some(thread) = stderr {
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -290,6 +305,7 @@ pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<s
             let _ = thread.join();
         }
     }
+    status
 }
 
 /// Write the task to the harness and close its input, from its own thread: a harness that is slow

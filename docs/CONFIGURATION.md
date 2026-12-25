@@ -496,6 +496,8 @@ Manage harnesses, launch official CLI login (`claude auth login`, `codex login`,
 }
 ```
 
+An agent whose program ends before saying its answer is complete (Claude Code's `result` event, Codex's `turn.completed`, an ACP prompt response, or exit status 0 for `opencode run`) is reported as failed, with the exit status, the end of its error output and the text so far.
+
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for the full architecture and adversarial review examples.
 
 ## Live Account Model Refresh (`/model refresh`)

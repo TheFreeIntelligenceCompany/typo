@@ -5,7 +5,7 @@
 //! so ZERO secrets appear in CLI argv and ZERO temp files are written to disk.
 
 use super::process::{
-    ErrorOutput, next_line,
+    ErrorOutput, next_line, unfinished,
     apply_bus_bridge_env, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
@@ -190,6 +190,7 @@ pub(crate) fn run(
     let mut turn_error: Option<String> = None;
 
     let mut read_error = None;
+    let mut completed = false;
     loop {
         match next_line(&mut reader, &mut line) {
             Ok(true) => {}
@@ -206,11 +207,12 @@ pub(crate) fn run(
         let Ok(ev) = json::parse(trimmed) else {
             continue;
         };
+        completed |= ev["type"] == "turn.completed";
         parse_codex_event(&ev, &mut final_text, &mut turn_error, on_event);
     }
 
     let timed_out = watchdog.finish();
-    finish_harness_child(&mut child, pid, stderr_thread);
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -223,6 +225,9 @@ pub(crate) fn run(
     }
     if let Some(err) = turn_error {
         return Err(err.into());
+    }
+    if !completed {
+        return Err(unfinished("OpenAI Codex", status, &errors.text(), &final_text).into());
     }
     if final_text.is_empty() {
         let stderr = errors.text();

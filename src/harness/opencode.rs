@@ -5,7 +5,7 @@
 //!   `OPENCODE_CONFIG_CONTENT` private env injection of `typo mcp bus-bridge`.
 
 use super::process::{
-    ErrorOutput, next_line,
+    ErrorOutput, next_line, unfinished,
     configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe, scrub_typo_secrets,
 };
 use super::{
@@ -179,7 +179,7 @@ pub(crate) fn run_jsonl(
     }
 
     let timed_out = watchdog.finish();
-    finish_harness_child(&mut child, pid, stderr_thread);
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -192,6 +192,10 @@ pub(crate) fn run_jsonl(
     }
     if let Some(err) = turn_error {
         return Err(err.into());
+    }
+    // `opencode run` sends no closing event, so its exit status says whether it finished.
+    if status.is_some_and(|status| !status.success()) {
+        return Err(unfinished("OpenCode", status, &errors.text(), &final_text).into());
     }
     if final_text.is_empty() {
         let stderr = errors.text();

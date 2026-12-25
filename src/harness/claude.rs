@@ -6,7 +6,7 @@
 //! directly on Typo's authenticated Tree Bus.
 
 use super::process::{
-    ErrorOutput, next_line,
+    ErrorOutput, next_line, unfinished,
     PrivateTempFile, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
@@ -239,6 +239,7 @@ pub(crate) fn run(
     let mut turn_error: Option<String> = None;
 
     let mut read_error = None;
+    let mut completed = false;
     loop {
         match next_line(&mut reader, &mut line) {
             Ok(true) => {}
@@ -255,6 +256,7 @@ pub(crate) fn run(
         let Ok(ev) = json::parse(trimmed) else {
             continue;
         };
+        completed |= ev["type"] == "result";
         parse_claude_event(
             &ev,
             &mut streamed_text,
@@ -265,7 +267,7 @@ pub(crate) fn run(
     }
 
     let timed_out = watchdog.finish();
-    finish_harness_child(&mut child, pid, stderr_thread);
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
     drop(mcp_file);
 
     if cancel.aborted() {
@@ -280,6 +282,9 @@ pub(crate) fn run(
     if let Some(err) = turn_error {
         let env_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.is_empty());
         return Err(explain_error(err, env_key).into());
+    }
+    if !completed {
+        return Err(unfinished("Claude Code", status, &errors.text(), &streamed_text).into());
     }
     let output = if !final_result_text.is_empty() {
         final_result_text

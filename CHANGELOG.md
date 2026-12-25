@@ -9,6 +9,7 @@
 - An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
 - An ACP agent that asks for something Typo does not offer is told so, instead of waiting until the run times out.
 - A process a harness leaves outside its process group no longer makes an agent ignore its time limit or cancel.
+- `typo harnesses list` and `/agents` no longer wait for a background program the probed command left running.
 
 ## 0.1.41
 

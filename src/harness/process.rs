@@ -407,8 +407,9 @@ pub fn run_bounded_probe(
         .map_err(|e| format!("failed to spawn `{command}`: {e}"))?;
     let pid = child.id();
 
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stdout_pipe = child.stdout.take().map(|pipe| Output::new(pipe, stopped.clone()));
+    let stderr_pipe = child.stderr.take().map(|pipe| Output::new(pipe, stopped.clone()));
     let out_thread = stdout_pipe.map(|p| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -440,6 +441,14 @@ pub fn run_bounded_probe(
             Err(_) => break None,
         }
     };
+
+    // Whatever the command left running still holds its output open.
+    kill_leftovers(pid);
+    let grace = Instant::now() + Duration::from_millis(500);
+    while [&out_thread, &err_thread].into_iter().flatten().any(|t| !t.is_finished()) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    stopped.store(true, Ordering::Relaxed);
 
     let stdout = out_thread
         .and_then(|h| h.join().ok())
@@ -516,6 +525,17 @@ mod tests {
             finish_harness_child(&mut child, pid, Some(errors));
             assert_eq!(output, "done\n", "{script}");
             assert!(!timed_out && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_probe_does_not_wait_for_what_the_command_left_running() {
+        for script in ["sleep 9 & echo v1.0", "setsid sleep 9 & echo v1.0"] {
+            let started = Instant::now();
+            let args = ["-c".to_owned(), script.to_owned()];
+            let out = run_bounded_probe("sh", &args, Duration::from_millis(2500)).unwrap();
+            assert_eq!(out.stdout, "v1.0", "{script}");
+            assert!(out.success() && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
         }
     }
 

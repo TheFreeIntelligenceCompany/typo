@@ -86,6 +86,9 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
     if !address_like {
         return Err(BAD_ENDPOINT.to_owned());
     }
+    if !has_scheme && looks_like_key(text) {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
     let candidate = if has_scheme {
         text.to_owned()
     } else {
@@ -284,7 +287,25 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
 /// Whether text typed where an address belongs is a key, which must not be shown.
 pub(super) fn looks_like_key(text: &str) -> bool {
     let text = text.trim();
-    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' '])
+    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' ']) || punctuated_key(text)
+}
+
+/// Keys with dots or slashes, which would otherwise read as a host name: `hex.secret`,
+/// a JSON web token, Google's `AQ.` keys and base64.
+fn punctuated_key(text: &str) -> bool {
+    if text.len() < 24 || text.contains([':', ' ', '?', '#', '@']) {
+        return false;
+    }
+    let first = text.split(['.', '/']).next().unwrap_or_default();
+    let mixed = |is: fn(&u8) -> bool| text.bytes().any(|b| is(&b));
+    first.len() >= 32 && first.bytes().all(|b| b.is_ascii_hexdigit()) && text[first.len()..].starts_with('.')
+        || text.starts_with("eyJ") && text.matches('.').count() >= 2
+        || text.starts_with("AQ.")
+        || !text.contains(['.', '-'])
+            && text.contains('/')
+            && mixed(u8::is_ascii_uppercase)
+            && mixed(u8::is_ascii_lowercase)
+            && mixed(u8::is_ascii_digit)
 }
 
 /// What went wrong with text typed where an address belongs, when that is recognizable.
@@ -822,6 +843,24 @@ mod tests {
         }
         assert!(key_problem("https://api.example.com").is_some());
         assert_eq!(key_problem("sk-good"), None);
+    }
+
+    #[test]
+    fn a_key_with_dots_or_slashes_is_not_taken_for_a_host_name() {
+        for key in [
+            "0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp",
+            "AQ.Ab8RN6Kx9fQ2mZpLq7TtUv3W",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        ] {
+            assert!(super::looks_like_key(key), "{key}");
+            assert!(parse(key).is_err(), "{key}");
+            assert!(super::address_problem(key).is_some_and(|note| note.contains("API key")), "{key}");
+        }
+        for address in ["box.local:8000", "my-server:8000", "api.example.com/v1", "meta-llama/Llama-3.1-8B-Instruct"] {
+            assert!(!super::looks_like_key(address), "{address}");
+            assert!(parse(address).is_ok() || address.starts_with("meta"), "{address}");
+        }
     }
 
     #[test]

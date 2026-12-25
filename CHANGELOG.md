@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A key with dots or slashes pasted where an address goes is masked and refused, not saved and contacted as a host name.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

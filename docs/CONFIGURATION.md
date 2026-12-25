@@ -560,6 +560,7 @@ Use `read-only` or `ask` mode when these matter.
 - `edit` and `write` check the opened file, so a path swapped for a link to a credential file after the permission check is refused.
 - `grep` shows at most 1000 context lines around a match, stops formatting once the 50 KB output is full, and shows only the matched line of a file larger than 100 MiB.
 - `grep` context lines are counted by line feeds, like its line numbers, and carriage returns are removed from them. Pi also breaks context at a lone carriage return, which shows the wrong lines around a match.
+- `grep` returns the matches it found when some path cannot be read, with a note naming it, and decodes UTF-16 files (with a byte order mark) for context lines too.
 - `grep` shows matches from files whose names are not UTF-8, with `U+FFFD` for the unreadable bytes. The credential-file and `deny` rule filters are applied to the real name first.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)

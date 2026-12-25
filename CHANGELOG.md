@@ -7,6 +7,9 @@
 - An image of more than 128 megapixels is left out with a message, instead of taking gigabytes of memory and sometimes ending the program.
 - A very thin image (such as 5000x1) is scaled down instead of being refused.
 - With `images.autoResize` off, a damaged image is no longer sent to the model.
+- `grep` keeps the matches it found when one folder cannot be read, and says which; before, only the error came back.
+- `grep` with context lines reads UTF-16 files correctly.
+- A `.gitignore` line such as `build**` now hides files from skills, prompts and themes, as in git.
 
 ## 0.1.41
 

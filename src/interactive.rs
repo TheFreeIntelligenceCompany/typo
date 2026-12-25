@@ -2755,7 +2755,7 @@ fn command(
                     .collect();
                 let current = modes.iter().position(|mode| *mode == agent.permissions.mode);
                 let Some(index) = crate::session_picker::select_provider_at(
-                    "What may Typo do without asking?\nThis choice lasts until you exit. To keep one, choose it in /settings.",
+                    "What may Typo do without asking?\nThis choice lasts until you exit. /permissions save keeps it.",
                     &labels,
                     "",
                     current,
@@ -6119,7 +6119,7 @@ pub fn run(
                                 .unwrap_or(error));
                             if fullscreen {
                                 if had_overlay {
-                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
                                 }
                                 flush_notices(&mut editor);
                                 // A bare eprintln lands inside the editor frame in fullscreen.

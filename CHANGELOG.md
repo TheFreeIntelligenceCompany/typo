@@ -3,7 +3,7 @@
 ## Unreleased
 
 - One name for one thing: the bottom line now says `run freely`, the name `/permissions` uses, and both provider lists call the last row "+ Add a provider by address".
-- `/permissions` says that a choice lasts until you exit and that `/settings` keeps it.
+- `/permissions` says that a choice lasts until you exit and that `/permissions save` keeps it.
 - Removing a provider you just renamed names it correctly.
 - In the agent list, "Finished" also counts stopped and failed agents, so the tabs add up.
 - `/help` ends with Quick Start, the part a full screen shows first.

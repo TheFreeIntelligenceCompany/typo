@@ -6,6 +6,7 @@
 - A package that is a single file can be switched off in `typo config`, globally and for one project. Before, it showed as off and still loaded.
 - Deeply nested YAML frontmatter in a skill, prompt or agent file is refused with a message. It used to crash Typo with a stack overflow.
 - Control characters in an MCP server's messages, a package file's name, a prompt's file name or a theme setting are no longer written to the terminal by `typo mcp list`, `typo config` and startup.
+- `/import` lists a history that begins with a large record, such as a pasted screenshot, instead of leaving it out.
 
 ## 0.1.39
 

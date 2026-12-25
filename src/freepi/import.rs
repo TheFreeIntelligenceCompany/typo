@@ -103,14 +103,14 @@ fn metadata(source: Source, path: &Path) -> Result<(String, PathBuf), crate::Err
     if !safe_file(path) {
         return Err(err("History file is unsafe."));
     }
-    // Claude Code transcripts can open with records that have no cwd.
-    let mut lines = BufReader::new(fs::File::open(path)?.take(256 * 1024)).lines();
+    // Claude Code transcripts can open with records that have no cwd, or with a
+    // pasted image far longer than the records that follow.
+    let mut lines = BufReader::new(fs::File::open(path)?.take(MAX_FILE));
+    let mut line = Vec::new();
     let (mut id, mut cwd) = (String::new(), String::new());
     let mut first = true;
-    while (id.is_empty() || cwd.is_empty())
-        && let Some(Ok(line)) = lines.next()
-    {
-        let v = json::parse(&line).unwrap_or(V::Null);
+    while (id.is_empty() || cwd.is_empty()) && next_line(&mut lines, &mut line).unwrap_or(false) {
+        let v = std::str::from_utf8(&line).ok().and_then(|line| json::parse(line).ok()).unwrap_or(V::Null);
         if std::mem::take(&mut first) && source == Source::Codex && v["type"] != "session_meta" {
             return Err(err("Not a Codex session metadata record."));
         }
@@ -183,12 +183,14 @@ fn opencode_time(v: &V) -> SystemTime {
 
 fn first_message(source: Source, path: &Path) -> String {
     // ponytail: only the start of the file, so a huge history does not slow the list.
-    let Ok(file) = fs::File::open(path) else { return String::new() };
-    let events = json_events(source, BufReader::new(file.take(256 * 1024))).unwrap_or_default();
-    // Text in angle brackets is what the other tool added, not the user.
-    events.kept.into_iter()
-        .find(|e| e.role == "user" && !e.text.trim_start().starts_with('<'))
-        .map_or_else(String::new, |e| e.text)
+    let asked = |limit: u64| {
+        let file = fs::File::open(path).ok()?;
+        let events = json_events(source, BufReader::new(file.take(limit))).ok()?;
+        // Text in angle brackets is what the other tool added, not the user.
+        events.kept.into_iter().find(|e| e.role == "user" && !e.text.trim_start().starts_with('<')).map(|e| e.text)
+    };
+    // The rest is read only when the start holds no message, as after a pasted image.
+    asked(256 * 1024).or_else(|| asked(MAX_FILE)).unwrap_or_default()
 }
 
 /// Enumerate sessions only from the explicitly selected source and current project.
@@ -321,19 +323,24 @@ fn add_event(events: &mut Events, role: &'static str, text: String) {
         });
     }
 }
+/// The next line of a history into `line`; `false` at the end.
+/// A line longer than `MAX_LINE` is skipped without being held.
+fn next_line(history: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<bool> {
+    loop {
+        line.clear();
+        if (&mut *history).take(MAX_LINE as u64 + 1).read_until(b'\n', line)? == 0 {
+            return Ok(false);
+        }
+        if line.len() <= MAX_LINE || line.ends_with(b"\n") {
+            return Ok(true);
+        }
+        history.skip_until(b'\n')?;
+    }
+}
 fn json_events(source: Source, mut history: impl BufRead) -> std::io::Result<Events> {
     let mut out = Events::default();
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut history).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
-        // A line longer than that is skipped without being held.
-        if line.len() > MAX_LINE && !line.ends_with(b"\n") {
-            history.skip_until(b'\n')?;
-            continue;
-        }
+    while next_line(&mut history, &mut line)? {
         let Some(v) = std::str::from_utf8(&line).ok().and_then(|line| json::parse(line).ok()) else {
             continue;
         };
@@ -502,6 +509,17 @@ mod tests {
         let events = json_events(Source::Codex, raw.as_bytes()).unwrap().kept;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].role, "assistant");
+    }
+    #[test]
+    fn a_history_that_opens_with_a_large_record_is_still_listed() {
+        let dir = std::env::temp_dir().join(format!("typo-import-large-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.jsonl");
+        let record = |text: &str| format!("{{\"type\":\"user\",\"sessionId\":\"abc\",\"cwd\":\"/project\",\"message\":{{\"content\":\"{text}\"}}}}\n");
+        fs::write(&path, record(&"x".repeat(400_000)) + &record("hello")).unwrap();
+        assert_eq!(metadata(Source::Claude, &path).unwrap(), ("abc".to_owned(), PathBuf::from("/project")));
+        assert!(first_message(Source::Claude, &path).starts_with("xxx"));
+        fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn redacts_common_credentials_before_truncating_text() {

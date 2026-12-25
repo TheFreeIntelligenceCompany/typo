@@ -74,7 +74,7 @@ pub(crate) fn read_auth_config(
 
 /// Read a configuration file that a project may supply. A link to a device or an
 /// enormous file must not exhaust memory.
-fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
     const LIMIT: u64 = 64 * 1024 * 1024;
     let metadata = fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() > LIMIT {

@@ -15,7 +15,7 @@ thread_local! {
 /// Typo writes plain UTF-8 JSON, so a file that holds comments, or bytes that are not UTF-8,
 /// is copied aside before it is rewritten.
 pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
-    let old = match fs::read(path) {
+    let old = match crate::resources::read_regular(path) {
         Ok(old) => old,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -63,7 +63,7 @@ pub(crate) fn kept_note() -> String {
 }
 
 pub(crate) fn load(path: &Path) -> Result<Value, Error> {
-    match std::fs::read(path) {
+    match crate::resources::read_regular(path) {
         Ok(bytes) => parse(&String::from_utf8_lossy(&bytes), path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
         Err(e) => Err(format!(

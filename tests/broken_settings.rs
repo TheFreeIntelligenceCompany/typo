@@ -97,3 +97,55 @@ fn a_flag_or_a_good_file_is_unchanged() {
         assert!(ran && !stderr.contains(SAID), "{name}: {stderr}");
     }
 }
+
+/// Runs `typo --list-models` over one `models.json`, giving up after ten seconds.
+fn list_models(name: &str, prepare: impl FnOnce(&std::path::Path)) -> std::process::Output {
+    let root = std::env::temp_dir().join(format!("typo-list-models-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    prepare(&root.join("models.json"));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--offline", "--list-models"])
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TYPO_AGENT_DIR", &root)
+        .env("HOME", &root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed().as_secs() >= 10 {
+            child.kill().unwrap();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    output
+}
+
+#[test]
+fn a_model_id_with_control_characters_stays_on_its_row() {
+    let output = list_models("control", |models| {
+        let config = r#"{"providers":{"acme":{"baseUrl":"http://127.0.0.1:9/v1","api":"openai-completions","apiKey":"k","models":[{"id":"a\u001b]0;title\u0007\nfake-row"}]}}}"#;
+        std::fs::write(models, config).unwrap();
+    });
+    let table = String::from_utf8_lossy(&output.stdout);
+    assert!(!table.contains(['\u{1b}', '\u{7}']), "{table:?}");
+    assert!(!table.lines().any(|line| line.starts_with("fake-row")), "{table:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_models_file_that_is_a_pipe_is_refused_not_waited_for() {
+    let output = list_models("pipe", |models| {
+        assert!(Command::new("mkfifo").arg(models).status().unwrap().success());
+    });
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.code().is_some() && said.contains("not a regular file"), "{said}");
+}

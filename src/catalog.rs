@@ -1829,8 +1829,8 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         }
     }
     for m in all {
-        let p = m["provider"].to_string();
-        let id = m["id"].to_string();
+        // An ID from a config or an extension must not drive the terminal or add a row.
+        let [p, id] = ["provider", "id"].map(|key| crate::interactive::strip_ansi_and_controls(&m[key].to_string(), false));
         rows.push([
             p,
             id,

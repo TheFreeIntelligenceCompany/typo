@@ -300,7 +300,9 @@ pub fn fork_point<'a>(entries: &'a [Value], id: &str) -> Result<(Option<&'a str>
         .rfind(|e| e["id"] == id)
         .filter(|e| e["type"] == "message" && e["message"]["role"] == "user")
         .ok_or("Invalid entry ID for forking")?;
-    Ok((entry["parentId"].as_str(), user_text(&entry["message"])))
+    // A parent lost to a damaged line: the branch starts here, as the loaded one does.
+    let parent = entry["parentId"].as_str().filter(|parent| entries.iter().any(|e| e["id"] == *parent));
+    Ok((parent, user_text(&entry["message"])))
 }
 
 pub fn last_assistant_text<'a>(

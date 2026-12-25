@@ -12,6 +12,7 @@
 - One damaged undo checkpoint no longer takes `/undo` away from the whole session or stops new ones.
 - A file name that is not UTF-8 is named in the message that says why there is no undo.
 - Session ids that differ only in dots or past 48 characters no longer share undo checkpoints. Checkpoints saved earlier under such a custom id are not listed any more.
+- Forking works at the first message after a damaged session line, instead of answering `Entry … not found`.
 
 ## 0.1.39
 

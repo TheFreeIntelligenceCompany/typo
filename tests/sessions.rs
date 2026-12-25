@@ -588,6 +588,27 @@ fn upgrading_an_old_session_through_a_link_keeps_the_link() {
 }
 
 #[test]
+fn forks_at_the_first_message_after_a_damaged_line() {
+    let p = Project::new("session-fork-damaged");
+    let header = json::object! {type:"session",version:3,id:"cut",cwd:p.0.to_str().unwrap()};
+    fs::write(
+        p.0.join("cut.jsonl"),
+        format!(
+            "{}\n{}\n{}\n",
+            header.dump(),
+            "{\"type\":\"message\",\"id\":\"a1\",\"parentId\":null,\"mess",
+            "{\"type\":\"message\",\"id\":\"u2\",\"parentId\":\"a1\",\"message\":{\"role\":\"user\",\"content\":\"again\"}}",
+        ),
+    )
+    .unwrap();
+    let mut child = p.command().args(["--mode", "rpc", "--offline", "--session", "cut.jsonl"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"{\"type\":\"fork\",\"entryId\":\"u2\"}\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.lines().any(|line| line.contains("\"command\":\"fork\"") && line.contains("\"success\":true") && line.contains("again")), "{said}");
+}
+
+#[test]
 fn invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes() {
     // Upstream: session-manager/file-operations.test.ts
     // "throws and preserves non-empty file without valid header" and

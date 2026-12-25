@@ -38,13 +38,13 @@ The built binary was run with a new HOME and a closed proxy port against bad spe
 | Long tool-call ids were cut into duplicates after a model switch. | A cut id ends in a hash of the whole id. | `long_ids_stay_distinct_after_switching_model` |
 | Gemini below 3: images from parallel tool results split the function responses across turns. | The images go in one turn after the last result. | `every_function_response_stays_in_the_turn_after_the_calls` |
 | Handing two images in a row to Claude Code added an empty text block. | Empty text is left out. | `handing_over_two_images_in_a_row_adds_no_empty_text` |
-| An unreachable Vertex was named `{location}-aiplatform.googleapis.com`. | The error names the address that was asked. | Checked with the binary; no new test (see below) |
+| An unreachable Vertex was named `{location}-aiplatform.googleapis.com`. | The error names the address that was asked. | `an_unreachable_vertex_names_the_host_that_was_asked` (`tests/vertex_error_address.rs`) |
 | A refused or unreachable Vertex token refresh said only "Google OAuth token refresh failed". | The two are told apart, and a refusal says what to run. | `a_refused_sign_in_says_how_to_sign_in_again` |
 | A damaged Vertex credentials file gave a bare parser error. | The error names the file and what to do. | `a_broken_credentials_file_is_named` |
 | `AZURE_OPENAI_RESOURCE_NAME` given an address built a wrong host. | Refused, pointing to `AZURE_OPENAI_BASE_URL`. | `an_address_is_not_taken_as_a_resource_name` |
 | A very large spending limit was saved as `1e21`, which Typo then refused at startup. | A saved number is read as a number. | `a_very_large_saved_limit_reads_back` |
 
-The Vertex address fix has no regression test: the one proposed starts the binary against a closed proxy port, and I did not add it. I ran that case by hand and saw `aiplatform.googleapis.com`.
+The findings were reproduced on the unfixed code by a finder or a refuter. Of the final tests, only the Vertex address one was run again with its fix removed, where it fails.
 
 Also corrected: `docs/ux-paths` still gave 200000 as the default context window; the code uses 128000.
 

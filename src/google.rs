@@ -253,8 +253,21 @@ pub fn request(
     let mut contents: Vec<Value> = Vec::new();
     let mut system = Vec::new();
     let vision = conn.descriptor["input"].members().any(|v| v == "image");
+    // Images of tool results below Gemini 3 go in one turn after the last
+    // result: the responses to one reply's calls must share a turn.
+    let mut shown: Vec<Value> = Vec::new();
+    let flush = |contents: &mut Vec<Value>, shown: &mut Vec<Value>| {
+        if !shown.is_empty() {
+            let mut parts = vec![object! {text:"Tool result image:"}];
+            parts.append(shown);
+            contents.push(object! {role:"user",parts:parts});
+        }
+    };
     for msg in history.members() {
         let role = msg["role"].as_str().unwrap_or("");
+        if role != "tool" {
+            flush(&mut contents, &mut shown);
+        }
         if role == "system" {
             if let Some(s) = system_text(&msg["content"]) {
                 system.push(s);
@@ -306,14 +319,12 @@ pub fn request(
             } else {
                 contents.push(object! {role:"user",parts:vec![part]});
             }
-            if !images.is_empty() {
-                images.insert(0, object! {text:"Tool result image:"});
-                contents.push(object! {role:"user",parts:images});
-            }
+            shown.append(&mut images);
         } else if !parts.is_empty() {
             contents.push(object! {role:if role=="assistant" {"model"} else {"user"},parts:parts});
         }
     }
+    flush(&mut contents, &mut shown);
     let mut body =
         object! {contents:contents,generationConfig:object!{maxOutputTokens:options.output_limit}};
     if conn.descriptor["samplingParams"]["temperature"].is_number() {
@@ -574,6 +585,27 @@ mod tests {
 
     fn assistant_msg(blocks: Value) -> Value {
         object! {_sourceBlocks:{api:"google-generative-ai",provider:"google",model:"gemini-3-pro-preview",blocks:blocks}}
+    }
+
+    #[test]
+    fn every_function_response_stays_in_the_turn_after_the_calls() {
+        let model = object! {id:"gemini-2.5-pro",api:"google-generative-ai",provider:"google",input:["text","image"]};
+        let mut conn = Connection::for_upstream_test(model, "off", None);
+        conn.provider = "google".into();
+        conn.model = "gemini-2.5-pro".into();
+        let call = |id: &str| object! {type:"toolCall",id:id,name:"read",arguments:{}};
+        let image = object! {type:"image_url",image_url:{url:"data:image/png;base64,AA=="}};
+        let history = json::array![
+            object! {role:"user",content:"compare"},
+            object! {role:"assistant",_sourceBlocks:{api:"google-generative-ai",provider:"google",model:"gemini-2.5-pro",blocks:[call("1"),call("2")]}},
+            object! {role:"tool",tool_call_id:"1",name:"read",content:json::array![image.clone()]},
+            object! {role:"tool",tool_call_id:"2",name:"read",content:json::array![image.clone()]}
+        ];
+        let options = RequestOptions { message_start: None, observer: None, output_limit: 100, block_images: false, cache_retention: None, cache_session: None, sdk_hooks: None, request_metadata: None };
+        let body = request(&conn, &history, &json::array![], &options).unwrap();
+        let responses = body["contents"][2]["parts"].members().filter(|p| p.has_key("functionResponse")).count();
+        assert_eq!(responses, 2, "{}", body["contents"].dump());
+        assert_eq!(body["contents"][3]["parts"].members().filter(|p| p.has_key("inlineData")).count(), 2);
     }
 
     // Upstream packages/ai/test/google-shared-signed-empty-blocks.test.ts (4 cases).

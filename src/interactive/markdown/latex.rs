@@ -7,6 +7,7 @@ const NEGATIVE_SPACE: char = '\u{0}';
 const OPERATOR_END: &str = "\u{f0005}";
 const MARKER_START: char = '\u{f0000}';
 const MAX_MATRIX_CELLS: usize = 4096;
+const MAX_MATRIX_SIZE: usize = 1 << 16;
 const MARKER_END: char = '\u{f0001}';
 const PROTECTED_SPACE: char = '\u{f0002}';
 /// Recursion limit for groups, commands and environments. It also bounds how
@@ -1775,6 +1776,11 @@ impl<'a> Parser<'a> {
                     .unwrap_or(0)
             })
             .collect();
+        // One wide cell pads its whole column, so the cell count alone does not bound the size.
+        if matrix.len().saturating_mul(widths.iter().sum()) > MAX_MATRIX_SIZE {
+            self.supported = false;
+            return String::new();
+        }
         let rows: Vec<String> = matrix
             .iter()
             .map(|row| {
@@ -1951,5 +1957,15 @@ mod tests {
             let source = format!("\\frac{{{marker}0{}}}{{2}}", super::MARKER_END);
             assert_eq!(super::render(&source, true), None, "{source:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn a_wide_cell_and_many_rows_are_not_padded_to_megabytes() {
+        let source = format!("\\begin{{matrix}}{}\\\\{}\\end{{matrix}}", "a".repeat(4000), "b\\\\".repeat(4000));
+        let length = super::render(&source, true).map_or(0, |out| out.len());
+        assert!(length < 100_000, "{length}");
     }
 }

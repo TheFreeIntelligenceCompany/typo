@@ -192,3 +192,42 @@ fn a_second_interrupt_leaves_no_hook_behind() {
     assert_eq!(code, Some(130));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_hook_that_cannot_be_installed_is_reported_at_start() {
+    let dir = scratch("warned");
+    let out = run(&dir, r#"{"hooks":{"PreToolUse":[{"matcher":"(","hooks":[{"command":"exit 2"}]}],
+        "UserPromptSubmit":[{"hooks":[{"command":"exit 2"}]}]}}"#, "hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Warning: hooks: user settings: PreToolUse: invalid matcher"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reload_names_a_settings_file_it_cannot_read() {
+    const SCRIPT: &str = r##"
+import os, pathlib, pty, re, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    (root / "settings.json").write_text("{}")
+    env = {"PATH": os.environ["PATH"], "HOME": temp, "TYPO_AGENT_DIR": temp, "TYPO_SKIP_ONBOARDING": "1", "PI_OFFLINE": "1", "TERM": "xterm-256color"}
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session"], stdin=s, stdout=s, stderr=s, env=env, cwd=temp, preexec_fn=os.setsid)
+    os.close(s)
+    buf = bytearray()
+    def wait(needle):
+        end = time.monotonic() + 20
+        while needle not in re.sub(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))", "", buf.decode("utf8", "replace")):
+            assert time.monotonic() < end, buf[-3000:]
+            if select.select([m], [], [], 0.05)[0]: buf.extend(os.read(m, 65536))
+    try:
+        wait("/help commands")
+        (root / "settings.json").write_text('{"hooks":{')
+        os.write(m, b"/reload\r")
+        wait("settings.json error (kept the previous settings)")
+    finally:
+        p.kill(); p.wait(); os.close(m)
+"##;
+    let output = Command::new("python3").args(["-I", "-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}

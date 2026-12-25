@@ -159,7 +159,7 @@ External harnesses receive **messaging and discovery tools only** (never `subage
 4. `wait_for_message(from?, topic?, timeout_secs?)` — blocks until a matching message arrives (preserving non-matching messages) or unblocks immediately on coordinator `MessageKind::Abort`.
 
 ### Startup-Race & Reconnect Hardening (`src/bus.rs`)
-- **Pre-registration + `pending_mailboxes`**: Before spawning any external harness, `SubagentManager` pre-registers the peer on `LocalUdsBusServer`. Messages sent before `typo mcp bus-bridge` finishes booting buffer (up to 64/peer; further direct messages are refused with an error) and flush automatically upon `auth_ok`. A peer that stops reading for 3 seconds is disconnected, and a direct message that reaches no one returns an error to the sender.
+- **Pre-registration + `pending_mailboxes`**: Before spawning any external harness, `SubagentManager` pre-registers the peer on `LocalUdsBusServer`. Messages sent before `typo mcp bus-bridge` finishes booting buffer (up to 64/peer; further direct messages are refused with an error) and flush automatically upon `auth_ok`. A peer that stops reading for 3 seconds is disconnected, and a direct message that reaches no one, including one to a peer that has finished or disconnected, returns an error to the sender.
 - **Reconnect-safe sequence numbers**: `auth_ok` returns `"nextSeq"` from `ReplayGuard`, preventing false replay errors if a harness restarts its MCP server mid-run.
 - **Pointer-safe disconnect cleanup**: Stale connection threads only remove their own writer entry (`Arc::ptr_eq`), never clobbering a freshly reconnected bridge.
 

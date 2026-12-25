@@ -59,7 +59,14 @@ impl Credentials {
         {
             return Ok(token.clone());
         }
-        let document = json::parse(&fs::read_to_string(&self.file)?)?;
+        let broken = |error: &dyn std::fmt::Display| {
+            format!(
+                "Could not read the Google credentials file {}: {error}. Run gcloud auth application-default login, or fix GOOGLE_APPLICATION_CREDENTIALS.",
+                self.file.display()
+            )
+        };
+        let text = fs::read_to_string(&self.file).map_err(|error| broken(&error))?;
+        let document = json::parse(&text).map_err(|error| broken(&error))?;
         let (token, lifetime) = if document["type"] == "authorized_user" {
             refresh_user_token(&document)?
         } else {
@@ -75,7 +82,7 @@ impl Credentials {
             // gcloud emits only the token. Its expiry is unknown.
             (
                 crate::connection::bounded_command(command, Duration::from_secs(30)).map_err(
-                    |e| format!("Could not resolve Vertex credentials with gcloud: {e}"),
+                    |e| format!("Could not resolve Vertex credentials with gcloud: {e}. Run gcloud auth application-default login."),
                 )?,
                 0,
             )
@@ -119,7 +126,6 @@ fn refresh_user_token(credential: &Value) -> Result<(String, u64), Error> {
         .args([
             "--disable",
             "--silent",
-            "--fail",
             "--max-time",
             "30",
             "--data-binary",
@@ -138,14 +144,47 @@ fn refresh_user_token(credential: &Value) -> Result<(String, u64), Error> {
     let response = child.wait_with_output()?;
     sent?;
     if !response.status.success() {
-        return Err("Google OAuth token refresh failed".into());
+        return Err("Could not reach Google (oauth2.googleapis.com) to renew the Vertex sign-in. Check your connection, then try again.".into());
     }
-    let response = json::parse(std::str::from_utf8(&response.stdout)?)?;
+    let response = token_reply(std::str::from_utf8(&response.stdout)?)?;
     Ok((
-        response["access_token"]
-            .as_str()
-            .ok_or("Google OAuth response missing access_token")?
-            .to_owned(),
+        response["access_token"].as_str().unwrap_or_default().to_owned(),
         response["expires_in"].as_u64().unwrap_or(0),
     ))
+}
+
+/// The token in Google's reply, or what its refusal means for the user.
+fn token_reply(body: &str) -> Result<Value, Error> {
+    let reply = json::parse(body).unwrap_or(Value::Null);
+    if reply["access_token"].is_string() {
+        return Ok(reply);
+    }
+    match reply["error"].as_str() {
+        Some(reason) if !matches!(reason, "internal_failure" | "server_error" | "temporarily_unavailable") => {
+            Err(format!("Google refused the saved Vertex sign-in ({reason}). Run gcloud auth application-default login.").into())
+        }
+        _ => Err("Google could not renew the Vertex sign-in. Try again.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_credentials_file_is_named() {
+        let path = std::env::temp_dir().join(format!("typo-adc-{}.json", std::process::id()));
+        std::fs::write(&path, "garbage").unwrap();
+        let vars = json::object! {GOOGLE_CLOUD_PROJECT:"p", GOOGLE_CLOUD_LOCATION:"us-central1", GOOGLE_APPLICATION_CREDENTIALS:path.to_str().unwrap()};
+        let error = Credentials::discover(&vars).unwrap().token().err().unwrap().to_string();
+        std::fs::remove_file(&path).unwrap();
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+    }
+
+    #[test]
+    fn a_refused_sign_in_says_how_to_sign_in_again() {
+        let error = token_reply("{\"error\":\"invalid_grant\"}").unwrap_err().to_string();
+        assert!(error.contains("invalid_grant") && error.contains("gcloud auth application-default login"), "{error}");
+        assert!(token_reply("{\"access_token\":\"t\"}").is_ok());
+    }
 }

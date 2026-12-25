@@ -363,7 +363,10 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
             for part in parts {
                 match part["type"].as_str() {
                     Some("image") => {
-                        content.push(object! {"type":"text",text:std::mem::take(&mut text)});
+                        // Two images in a row have no text between them, and an empty block is refused.
+                        if !text.is_empty() {
+                            content.push(object! {"type":"text",text:std::mem::take(&mut text)});
+                        }
                         content.push(part.clone());
                     }
                     Some("tool_use") => text.push_str(&format!("[Assistant called {} as {}: {}]\n\n", part["name"], part["id"], part["input"].dump())),
@@ -895,6 +898,18 @@ impl Drop for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handing_over_two_images_in_a_row_adds_no_empty_text() {
+        let image = object! {"type":"image",source:{type:"base64",media_type:"image/png",data:"AA=="}};
+        let messages = vec![
+            object! {role:"user",content:[{"type":"text",text:"compare"}, image.clone(), image.clone()]},
+            object! {role:"assistant",content:[{"type":"text",text:"ok"}]},
+            object! {role:"user",content:[{"type":"text",text:"go on"}]},
+        ];
+        let out = handed_over(&messages);
+        assert!(!out.iter().any(|b| b["type"] == "text" && b["text"] == ""), "{out:?}");
+    }
 
     #[test]
     fn a_shorter_model_list_does_not_drop_a_model_seen_before() {

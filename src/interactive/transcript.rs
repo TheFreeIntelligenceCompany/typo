@@ -162,9 +162,11 @@ fn status_of(raw: &str) -> Option<u16> {
 }
 
 fn is_transport(lower: &str) -> bool {
-    ["curl: (", "could not resolve", "connection refused", "failed to connect", "couldn't connect", "timed out"]
-        .iter()
-        .any(|sign| lower.contains(sign))
+    // A credential command that fails or hangs is not the network: its own words say more.
+    !lower.contains("credential command")
+        && ["curl: (", "could not resolve host", "could not resolve proxy", "connection refused", "failed to connect", "couldn't connect", "timed out"]
+            .iter()
+            .any(|sign| lower.contains(sign))
 }
 
 /// A model the server cannot give Typo's tools to, said by name.
@@ -4549,6 +4551,18 @@ mod saved_blocks_tests {
             plain_saved_error(&message, Some(&current)).unwrap(),
             "Could not reach Groq (127.0.0.1:9999). Start it, or change its address in /provider."
         );
+    }
+
+    #[test]
+    fn a_credential_failure_is_not_called_a_network_failure() {
+        let cloud = ("Amazon Bedrock".to_owned(), "https://bedrock-runtime.us-east-1.amazonaws.com".to_owned());
+        for raw in [
+            "Could not resolve AWS credentials. Configure an AWS profile or access keys, or install AWS CLI v2 for the credential provider chain.",
+            "Could not resolve Vertex credentials with gcloud: Provider credential command failed",
+            "Provider credential command timed out",
+        ] {
+            assert_eq!(plain_error(raw, Some(&cloud)), None, "{raw}");
+        }
     }
 
     #[test]

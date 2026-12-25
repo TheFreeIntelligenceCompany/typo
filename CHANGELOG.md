@@ -1,5 +1,78 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.42
+
+- A Codex reply over WebSocket that the server or network cuts off is tried again, and the close code is shown.
+- A prompt Gemini or Vertex blocks says so and is not sent again. A Google error inside a successful reply keeps its code, so a busy service is tried again. A Mistral error in mid-reply shows the server's message.
+- After a model switch, long tool-call ids stay distinct instead of being cut into duplicates.
+- Gemini below 3: images from several tool results no longer split the results into separate turns.
+- Handing a session with two images in a row to Claude Code no longer adds an empty text block.
+- A missing or failing AWS or Google credential is no longer reported as a network failure.
+- An unreachable Vertex names the real host, not `{location}-aiplatform.googleapis.com`.
+- Vertex sign-in errors say whether Google refused or could not be reached, name a damaged credentials file, and say what to run.
+- `AZURE_OPENAI_RESOURCE_NAME` given an address says so instead of building a wrong one.
+- A very large spending limit no longer stops Typo from starting.
+- `/reload-app` and other hot restarts keep `/loop` and `cron_*` jobs.
+- RPC: after `new_session`, `switch_session`, `fork` or `clone`, the peer bus, `abort` and the agent commands act on the new session.
+- The HTML export of a long session no longer opens empty.
+- Idle compaction no longer doubles the escapes of the previous checkpoint until they push out the history.
+- Agent files may have comments after their values, and `/agent` says why a file was not loaded.
+- `/undo` and checkpoints:
+  - The line saying what was restored is shown once, not twice.
+  - A lock left by a killed Git no longer stops every later checkpoint, and a session whose saved checkpoints are all damaged saves new ones again.
+  - Undo no longer refuses with `core.filemode=false`, or when an ignored file sits under a path Git tracks as a file.
+  - Files ignored through your own `core.excludesFile` are not saved or removed.
+  - `/undo back` removes what the undo created, also where a tracked link had been or when the file is ignored.
+  - New files that the undone `.gitignore` rules no longer cover are named.
+  - "Restore only" works where a folder took a file's place.
+  - A restore that fails on a full disk puts files back in an order that frees room first, and goes on past a file it cannot put back.
+- A message to an agent that has left is reported as not delivered.
+- Two terminals on one session can both send to other sessions.
+- A workspace message that was sent but not acknowledged is reported as unconfirmed, not as "peer not found".
+- Reopening the current session through a link no longer leaves it refusing every later save.
+- A session missing its last newline opens from a file that cannot be written.
+- `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
+- "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent` in the same folder. A session of another folder asks again.
+- `edit` no longer doubles a line's indentation when `oldText` ends in spaces or tabs the file does not have; it says the text was not found. An `oldText` of only whitespace that is not in the file is no longer inserted at the start of a tiny file.
+- `edit` and `write` on a file another program has locked can now be cancelled with Esc, and give up after 30 seconds with a message, instead of waiting for ever.
+- An image of more than 128 megapixels is left out with a message, instead of taking gigabytes of memory and sometimes ending the program.
+- A very thin image (such as 5000x1) is scaled down instead of being refused.
+- With `images.autoResize` off, a damaged image is no longer sent to the model.
+- `grep` keeps the matches it found when one folder cannot be read, and says which; before, only the error came back.
+- `grep` with context lines reads UTF-16 files correctly.
+- A `.gitignore` line such as `build**` now hides files from skills, prompts and themes, as in git.
+- A tool call whose arguments break off at an unescaped quote followed by `}` is no longer run with half its content.
+- Code Mode says which tool calls were cancelled because the script did not await them, and which `edit` or `write` calls failed; a cancelled `write` no longer leaves a new file empty.
+- Code Mode scripts that look up the model catalog many times at once no longer use gigabytes of memory.
+- Math after a URL is rendered again in Chinese and Japanese text and before `\)`.
+- A formula with one very wide matrix cell and thousands of rows is shown as source instead of padding to megabytes; many URLs written without spaces no longer slow the screen; quotes nested with lists no longer run one column past the window.
+- A git package pinned to a short commit id no longer makes `typo update --extensions` fail.
+- When a package cannot be fetched at start, the error now says to start with `--offline` or names the `typo remove` command.
+- The `typo remove` command suggested for a package folder that is gone now works: it names the full folder, with `-l` for a project package.
+- An HTTP MCP server that says `retry: 0` and closes at once no longer makes Typo start curl over and over without pause.
+- After a message over 16 MB or cut short, an MCP server is restarted on the next call instead of that call failing too, and the error names the server.
+- A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.
+- A helper program that ignores SIGTERM is no longer left running after its MCP server stops.
+- An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text, a BMP is converted, and the rest is named.
+- A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.
+- An agent run by Claude Code, Codex or another harness no longer comes back empty when the harness writes bytes that are not UTF-8 to its error output, and a huge error line no longer becomes a huge error message.
+- A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.
+- An agent whose harness crashes or exits with an error before finishing is reported as failed, with the exit status and the text so far, not as a success with part of the answer.
+- An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
+- An ACP agent that asks for something Typo does not offer is told so, instead of waiting until the run times out.
+- A process a harness leaves outside its process group no longer makes an agent ignore its time limit or cancel.
+- `typo harnesses list` and `/agents` no longer wait for a background program the probed command left running.
+- A Codex agent that reports an error, recovers and completes its turn is no longer marked failed.
+- Hook settings in the wrong shape now warn instead of being dropped or changed silently.
+- Problems in hook settings are now shown at start and after `/reload`, not only in `/hooks`.
+- `/reload` names a `settings.json` it cannot read and says the previous settings are still in force.
+- A skill or prompt saved by `save_capability` with `: ` in its description now loads.
+- `save_capability` no longer puts a second frontmatter in front of one written with CRLF or a byte order mark, which dropped an agent's `mode: read_only`.
+- `ctx.ui.setToolsExpanded()` without a boolean no longer stops every extension with "Extension host exited".
+- An extension whose `session_start` or `session_shutdown` handler never returns no longer leaves Typo unusable or unable to quit: after 30 or 10 seconds the extension is named and Typo goes on.
+- When the extension host ends, the message no longer sends an RPC or ACP client to `/reload`, which only the terminal has.
+- A program an extension started with `pi.exec` no longer keeps running after Typo quits.
+
 ## 0.1.41
 
 - `/provider` can remove just a provider's key. A server on this computer then works without one.

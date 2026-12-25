@@ -805,4 +805,27 @@ mod may_replace_tests {
         assert!(!super::may_replace(&dir, &id));
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// A conversation is as deep as it is long, so the viewer may not recurse per entry.
+    /// Its tree functions run under `node`; without it there is nothing to run them with.
+    #[test]
+    fn the_viewer_builds_the_tree_of_a_long_conversation() {
+        let script = include_str!("../assets/export/template.js");
+        let from = script.find("      function buildTree()").unwrap();
+        let to = script.find("      function buildTreePrefix(").unwrap();
+        let program = format!(
+            "const labelMap = new Map(); const byId = new Map(); const entries = [];\n\
+             for (let i = 0; i < 100000; i++) entries.push({{ id: 'e' + i, parentId: i ? 'e' + (i - 1) : null, timestamp: i }});\n\
+             for (const e of entries) byId.set(e.id, e);\n{}\n\
+             const rows = flattenTree(buildTree(), buildActivePathIds('e99999'));\n\
+             console.log(rows.length + ' ' + findNewestLeaf('e0'));",
+            &script[from..to]
+        );
+        let path = std::env::temp_dir().join(format!("typo-viewer-{}.js", std::process::id()));
+        std::fs::write(&path, program).unwrap();
+        let output = std::process::Command::new("node").arg(&path).output();
+        std::fs::remove_file(&path).unwrap();
+        let Ok(output) = output else { return };
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "100000 e99999\n", "{}", String::from_utf8_lossy(&output.stderr));
+    }
 }

@@ -1976,6 +1976,19 @@ impl Registry {
     fn insert(&mut self, entries: Vec<(String, Tool)>, definitions: &mut Value) {
         self.order.retain(|name| self.tools.contains_key(name));
         for (name, mut tool) in entries {
+            // Two servers can spell one name (`a` with `b__c`, `a__b` with `c`): the first keeps it.
+            if let Some(Tool { target: Target::Server { server: first, .. }, .. }) =
+                self.tools.get(&name)
+                && let Target::Server { server, original } = &tool.target
+                && first != server
+                && (self.searchable.contains(&name)
+                    || definitions.members().any(|d| d["function"]["name"] == name.as_str()))
+            {
+                eprintln!(
+                    "Warning: MCP: {server}: tool \"{original}\" is not offered: server \"{first}\" already has {name}. Rename one of the two servers."
+                );
+                continue;
+            }
             if let (Some(catalog), Some(info)) = (&mut self.tool_info, tool.info.take()) {
                 catalog[&name] = info;
             }
@@ -2643,7 +2656,7 @@ impl Registry {
         let method = call.tool.method();
         let page = result.and_then(|page| {
             pages
-                .append(method, call.tool.key(), &page)
+                .append("", method, call.tool.key(), &page)
                 .map_err(|e| e.to_string())
         });
         let listing = match page {

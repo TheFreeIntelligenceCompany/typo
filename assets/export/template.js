@@ -98,14 +98,11 @@
           }
         }
 
-        // Sort children by timestamp
-        function sortChildren(node) {
-          node.children.sort((a, b) =>
-            new Date(a.entry.timestamp).getTime() - new Date(b.entry.timestamp).getTime()
-          );
-          node.children.forEach(sortChildren);
-        }
-        roots.forEach(sortChildren);
+        // Sort children by timestamp. No recursion here or below: a conversation is as
+        // deep as it is long, and the call stack is not.
+        nodeMap.forEach(node => node.children.sort((a, b) =>
+          new Date(a.entry.timestamp).getTime() - new Date(b.entry.timestamp).getTime()
+        ));
 
         return roots;
       }
@@ -144,6 +141,15 @@
         return path;
       }
 
+      /** Every node of the tree, each before its children. */
+      function allNodes(roots) {
+        const nodes = [...roots];
+        for (let i = 0; i < nodes.length; i++) {
+          for (const child of nodes[i].children) nodes.push(child);
+        }
+        return nodes;
+      }
+
       // Tree node lookup for finding leaves
       let treeNodeMap = null;
 
@@ -157,11 +163,9 @@
         if (!treeNodeMap) {
           treeNodeMap = new Map();
           const tree = buildTree();
-          function mapNodes(node) {
+          for (const node of allNodes(tree)) {
             treeNodeMap.set(node.entry.id, node);
-            node.children.forEach(mapNodes);
           }
-          tree.forEach(mapNodes);
         }
 
         const node = treeNodeMap.get(nodeId);
@@ -186,15 +190,11 @@
 
         // Mark which subtrees contain the active leaf
         const containsActive = new Map();
-        function markActive(node) {
-          let has = activePathIds.has(node.entry.id);
-          for (const child of node.children) {
-            if (markActive(child)) has = true;
-          }
-          containsActive.set(node, has);
-          return has;
+        // Children first, so each parent can look at theirs.
+        for (const node of allNodes(roots).reverse()) {
+          containsActive.set(node, activePathIds.has(node.entry.id) ||
+            node.children.some(child => containsActive.get(child)));
         }
-        roots.forEach(markActive);
 
         // Stack: [node, indent, justBranched, showConnector, isLast, gutters, isVirtualRootChild]
         const stack = [];

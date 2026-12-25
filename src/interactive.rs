@@ -1745,7 +1745,8 @@ fn copy_message(agent: &Agent, fullscreen: bool) -> Result<(), Error> {
 pub(crate) fn endpoint(agent: &Agent) -> Option<(String, String)> {
     let c = agent.connection.as_ref().filter(|c| !crate::freepi::is_freepi_provider(&c.provider))?;
     let name = crate::provider_names::shown_name(&c.provider);
-    Some((name, c.descriptor["baseUrl"].as_str().unwrap_or("").to_owned()))
+    // The address asked, not the catalog's, which can hold a `{location}` to fill in.
+    Some((name, c.asked_url()))
 }
 
 /// Words people try for a command that has another name.
@@ -2154,12 +2155,20 @@ fn reload_notice(agent: &Agent) -> String {
         .and_then(|dir| crate::keybinding_config::load(&dir))
         .err()
         .map(|error| printable(&format!("keybindings.json error (using defaults): {error}")) + "\n");
+    let project = agent.settings.shell.cwd.join(".pi");
+    let settings_errors = [crate::resources::agent_dir().ok(), agent.prompt_resources.project_files_trusted.then_some(project)]
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| crate::resources::config(&dir, "settings.json").err())
+        .map(|error| printable(&format!("settings.json error (kept the previous settings): {error}")) + "\nFix it and run /reload again.\n");
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(keys_error)
+        .chain(settings_errors)
         .chain(models_error)
+        .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| printable(&format!("hooks: {warning}")) + "\n"))
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
         .collect()
@@ -2282,7 +2291,12 @@ fn command(
                 "/secret-shield" => freepi::shield_command(arg)?,
                 _ => crate::freepi::spending::command(arg)?,
             };
-            if !output.is_empty() { emit_notice(fullscreen, output); }
+            // A finished undo is saved in the conversation, which is drawn again after its dialog.
+            let drawn = fullscreen
+                && agent.session.as_ref().and_then(|s| s.transcript.last()).is_some_and(|entry| {
+                    entry["customType"] == "undo" && entry["details"]["said"] == output.as_str()
+                });
+            if !output.is_empty() && !drawn { emit_notice(fullscreen, output); }
         }
         "/drive" => {
             if !agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {
@@ -5135,6 +5149,9 @@ pub fn run(
         handoff_notice = Some(crate::canvas::success(&format!(
             "↻ Harness hot-reloaded{reason_part}{sub_part}"
         )));
+        if let Some(saved) = &handoff.scheduled {
+            *agent.crons.lock().unwrap() = crate::tasks_loop::CronScheduler::from_handoff(saved);
+        }
         if !handoff.composer_draft.is_empty() {
             handoff_draft = Some(handoff.composer_draft);
         }
@@ -6214,6 +6231,7 @@ pub fn run(
                                 reload_count_window: agent.reload_window.count,
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
+                                scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                             };
                             // The new process reads the session file: write waiting entries first.
                             agent.flush_extension_entries(&sink)?;
@@ -6705,6 +6723,7 @@ pub fn run(
                         reload_count_window: agent.reload_window.count,
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
+                        scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                     };
                     // The new process reads the session file: write waiting entries first.
                     agent.flush_extension_entries(&sink)?;

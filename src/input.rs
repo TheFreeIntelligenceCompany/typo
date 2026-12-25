@@ -47,20 +47,14 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
             continue;
         }
         if let Some(mime) = image::mime(&bytes) {
-            if !image::readable(&bytes) {
-                eprintln!(
-                    "Warning: {} could not be read as an image; the file may be damaged or incomplete. It was not attached.",
-                    path.display()
-                );
-                writeln!(text, "<file name=\"{}\">{}</file>", path.display(), image::UNREADABLE)?;
-                continue;
-            }
             // Convert formats at ingestion. Apply the selected model's size limits
             // once the prompt and its attachments reach the agent.
             let image = image::process(&bytes, mime, &JsonValue::Null, false);
             if let Some(encoded) = image.encoded {
                 let url = format!("data:{};base64,{encoded}", image.mime);
                 images.push(object! {"type":"image_url",image_url:object!{url:url}});
+            } else {
+                eprintln!("Warning: {} was not attached. {}", path.display(), image.hints.join(" "));
             }
             writeln!(
                 text,

@@ -696,7 +696,12 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
     let only = only.map(|path| strip_ansi_and_controls(path, false));
     let done = if let Some(only) = only {
-        format!("Restored only {only}. /undo back brings back what this replaced.")
+        let also = match result.removed.len() {
+            0 => String::new(),
+            1 => " Removed 1 file that was in the way.".to_owned(),
+            n => format!(" Removed {n} files that were in the way."),
+        };
+        format!("Restored only {only}.{also} /undo back brings back what this replaced.")
     } else { format!(
         "{}{} /undo back brings back what this replaced.",
         match result.restored.seq {

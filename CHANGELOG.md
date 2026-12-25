@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `/undo` and checkpoints:
+  - A lock left by a killed Git no longer stops every later checkpoint, and a session whose saved checkpoints are all damaged saves new ones again.
+  - Undo no longer refuses with `core.filemode=false`, or when an ignored file sits under a path Git tracks as a file.
+  - Files ignored through your own `core.excludesFile` are not saved or removed.
+  - `/undo back` removes what the undo created, also where a tracked link had been or when the file is ignored.
+  - New files that the undone `.gitignore` rules no longer cover are named.
+  - "Restore only" works where a folder took a file's place.
+  - A restore that fails on a full disk puts files back in an order that frees room first, and goes on past a file it cannot put back.
 - A message to an agent that has left is reported as not delivered.
 - Two terminals on one session can both send to other sessions.
 - A workspace message that was sent but not acknowledged is reported as unconfirmed, not as "peer not found".

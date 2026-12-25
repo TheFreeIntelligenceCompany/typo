@@ -163,7 +163,18 @@ fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
     prefix
 }
 
+/// `text` as one screen row. A line break in it would take rows the redraw does not know
+/// about, and every redraw would leave a copy behind.
 pub(crate) fn status_line(text: &str, width: usize) -> String {
+    let one_row;
+    let text = if text.contains(['\n', '\r']) {
+        one_row = text.trim_end().split(['\n', '\r']).enumerate()
+            .map(|(i, line)| if i == 0 { line.trim_end() } else { line.trim() })
+            .filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+        one_row.as_str()
+    } else {
+        text
+    };
     let styles = crate::interactive::transcript::styles();
     if crate::width::visible_width(text) <= width {
         return text.to_owned();
@@ -596,6 +607,14 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_row_with_line_breaks_stays_one_row() {
+        // A pasted `/goal` was drawn again under itself on every redraw.
+        let goal = " ◆ Goal (step 1/9): Build it.\r\n\n  ## 1. Rules\nBe careful\n";
+        assert_eq!(status_line(goal, 80), " ◆ Goal (step 1/9): Build it. ## 1. Rules Be careful");
+        assert_eq!(status_line(goal, 24), " ◆ Goal (step 1/9): B...");
+    }
 
     #[test]
     fn extension_footer_truncates_one_line_at_grapheme_boundaries() {

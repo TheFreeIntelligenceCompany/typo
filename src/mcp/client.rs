@@ -52,6 +52,27 @@ mod batch_tests {
         assert!(client.request("ping", object! {}).unwrap().is_object());
     }
 
+    #[test]
+    fn an_oversized_message_closes_the_connection_and_names_the_server() {
+        // Answers the handshake, then a line over the limit; stays up.
+        let script = r#"
+import sys, json
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "big", "version": "1"}}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+    elif "id" in m:
+        print("x" * (17 * 1024 * 1024), flush=True)
+"#;
+        let config = object! {command:"python3",args:["-c",script],timeout:20};
+        let (mut client, _, _) =
+            Client::connect("big", &config, None, &std::env::temp_dir()).unwrap();
+        let said = client.request("ping", object! {}).unwrap_err().to_string();
+        assert!(said.starts_with("MCP server \"big\": ") && said.contains("exceeds"), "{said}");
+        assert!(client.is_closed());
+    }
+
     /// A listener that takes connections and never answers. The receiver reports
     /// each one that the client closes, which it does when its curl has ended.
     fn silent_listener() -> (String, std::sync::mpsc::Receiver<()>) {
@@ -428,7 +449,10 @@ impl Client {
                     }
                     Transport::Stdio(transport) => match transport.messages.recv_timeout(wait) {
                         Ok(frame) => {
-                            let (received, line) = frame?;
+                            let (received, line) = match frame {
+                                Ok(frame) => frame,
+                                Err(error) => return Err(self.frame_error(error)),
+                            };
                             Some(BatchFrame {
                                 received,
                                 request: None,
@@ -915,7 +939,8 @@ impl Client {
                 wait
             };
             let (received, line) = match self.receive_frame(interval) {
-                Ok(frame) => frame?,
+                Ok(Ok(frame)) => frame,
+                Ok(Err(error)) => return Err(self.frame_error(error)),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     self.expire_tool_refresh(Instant::now());
                     continue;
@@ -968,6 +993,23 @@ impl Client {
             }
             return validated_result(method, msg["result"].clone());
         }
+    }
+
+    /// A stdio frame that cannot be read ends the reader, so the connection is over and the next
+    /// call reconnects. HTTP errors pass through as they are.
+    fn frame_error(&mut self, error: std::io::Error) -> Error {
+        if !matches!(self.transport, Transport::Stdio(_)) {
+            return error.into();
+        }
+        self.closed = true;
+        if !self.established {
+            return error.into();
+        }
+        format!(
+            "MCP server \"{}\": {error}. The next call restarts it; ask the tool for less output if one result was too large.",
+            self.server_name
+        )
+        .into()
     }
 
     fn receive_frame(
@@ -1029,7 +1071,10 @@ impl Client {
                     break;
                 }
             };
-            let (received, line) = frame?;
+            let (received, line) = match frame {
+                Ok(frame) => frame,
+                Err(error) => return Err(self.frame_error(error)),
+            };
             self.expire_tool_refresh(received);
             let Some(msg) = self.decode_message(&line)? else {
                 continue;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After a message over 16 MB or cut short, an MCP server is restarted on the next call instead of that call failing too, and the error names the server.
 - A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.
 - A helper program that ignores SIGTERM is no longer left running after its MCP server stops.
 - An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text and the rest is named.

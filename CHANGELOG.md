@@ -13,6 +13,7 @@
 - An apostrophe inside a word, as in `q=what's`, is kept and no longer swallows the arguments after it.
 - `typo workflow` no longer sends control codes from workflow files or step output to the terminal.
 - An unfinished title sequence in `!command` output no longer hides everything printed after it.
+- A very long line of background output no longer starts with a broken character.
 
 ## 0.1.39
 

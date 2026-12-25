@@ -241,7 +241,7 @@ fn take_line(line: &mut Vec<u8>, cut: &mut usize) -> String {
     let mut start = line.len().saturating_sub(MAX_LINE_BYTES);
     // Do not begin inside a UTF-8 character.
     let limit = (start + 3).min(line.len());
-    while start > 0 && start < limit && line[start] & 0xc0 == 0x80 {
+    while (start > 0 || *cut > 0) && start < limit && line[start] & 0xc0 == 0x80 {
         start += 1;
     }
     let text = String::from_utf8_lossy(&line[start..]);
@@ -907,6 +907,17 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_line_is_cut_between_characters() {
+        // Lengths around the cut, so the front of the line is dropped at every offset.
+        for count in [13333, 10923, 16000, 20000] {
+            let text = "€".repeat(count) + "\n";
+            let mut lines = Vec::new();
+            read_lines(text.as_bytes(), |line| lines.push(line));
+            assert!(lines.len() == 1 && !lines[0].contains('\u{fffd}'), "{count}: {:.60}", lines[0]);
+        }
+    }
 
     #[cfg(unix)]
     #[test]

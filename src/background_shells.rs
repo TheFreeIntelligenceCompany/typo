@@ -174,7 +174,17 @@ fn strip_control(input: &str) -> String {
     while let Some(ch) = chars.next() {
         // A sequence starts with ESC and a byte, or with the single C1 form of the pair.
         let introducer = match ch {
-            '\x1b' => chars.next_if(|c| matches!(c, '[' | ']')),
+            // DCS, SOS, PM and APC carry a string, as OSC does.
+            '\x1b' => match chars.next_if(|c| matches!(c, '[' | ']' | 'P' | 'X' | '^' | '_')) {
+                Some('[') => Some('['),
+                Some(_) => Some(']'),
+                None => {
+                    // A short sequence such as `ESC =` or `ESC ( B`.
+                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
+                    chars.next_if(|c| ('0'..='~').contains(c));
+                    None
+                }
+            },
             '\u{9b}' => Some('['),
             '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => Some(']'),
             _ => None,
@@ -907,6 +917,11 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_control_removes_short_and_string_sequences() {
+        assert_eq!(strip_control("a\x1b(Bb\x1b[mc \x1b=d \x1b7e \x1bPq#data\x1b\\f"), "abc d e f");
+    }
 
     #[test]
     fn a_long_line_is_cut_between_characters() {

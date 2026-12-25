@@ -362,7 +362,7 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     let _esc = crate::modal::esc_says("skip");
     let choice = crate::session_picker::select_dialog_with_message(
         "What may Typo do without asking?",
-        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nUntil you choose, Typo asks first and shows this again next start."),
+        Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /settings.\nUntil you choose, Typo asks first and shows this again next start."),
         &[ASK, FREE],
         None,
         false,
@@ -2186,7 +2186,7 @@ fn command(
         "/trust" if arg.trim().is_empty() => {
             let current = agent.prompt_resources.trusted;
             if let Some(trusted) =
-                crate::session_picker::select_trust(&agent.settings.shell.cwd, Some(current))?
+                crate::session_picker::select_trust(&agent.settings.shell.cwd, Some(current), agent.args.use_theme.as_deref())?
             {
                 decisions.insert(agent.settings.shell.cwd.clone(), current);
                 emit_notice(fullscreen, freepi::trust_saved(agent, trusted));
@@ -5865,6 +5865,8 @@ pub fn run(
                 let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
                 #[cfg(any(unix, windows))]
                 let theme_before = agent.settings.theme.clone();
+                #[cfg(any(unix, windows))]
+                let dialogs_before = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
                 // In the editor a `!command` runs like a turn: live, inside the conversation.
                 let handled = if cfg!(any(unix, windows)) && shell_script(line).is_some() {
                     Ok(false)
@@ -5967,6 +5969,8 @@ pub fn run(
                                 pending_commands.push_front(goal_prompt);
                             }
                             let needs_redraw = sync_theme
+                                // Any dialog leaves the screen to be painted again.
+                                || crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed) != dialogs_before
                                 || line.trim().starts_with('!')
                                 || matches!(
                                     cmd_name,
@@ -6078,7 +6082,8 @@ pub fn run(
                         #[cfg(any(unix, windows))]
                         {
                             let cmd_name = line.trim().split_whitespace().next().unwrap_or("");
-                            let had_overlay = matches!(
+                            let had_overlay = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed) != dialogs_before
+                                || matches!(
                                 cmd_name,
                                 "/settings"
                                     | "/theme"

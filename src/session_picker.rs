@@ -1131,7 +1131,8 @@ fn fit_summary(mut summary: Vec<String>, budget: usize) -> Vec<String> {
     summary
 }
 
-pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, Error> {
+/// `use_theme` is the `--use-theme` of this run; it outranks the saved theme.
+pub fn select_trust(cwd: &Path, current: Option<bool>, use_theme: Option<&str>) -> Result<Option<bool>, Error> {
     let cwd = cwd.canonicalize()?;
     let cwd = cwd.as_path();
     let dir = crate::resources::agent_dir()?;
@@ -1153,7 +1154,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>) -> Result<Option<bool>, E
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
     let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
-    let _ = crate::interactive::markdown::Markdown::startup(configured.as_deref());
+    let _ = crate::interactive::markdown::Markdown::startup(use_theme.or(configured.as_deref()));
     loop {
         let layout = Layout::of(&term);
         let w = layout.width;

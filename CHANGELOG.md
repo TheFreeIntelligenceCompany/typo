@@ -7,6 +7,9 @@
 - Removing a provider you just renamed names it correctly.
 - In the agent list, "Finished" also counts stopped and failed agents, so the tabs add up.
 - `/help` ends with Quick Start, the part a full screen shows first.
+- Closing `/permissions` with Esc no longer leaves a blank screen; every command that opens a dialog now repaints.
+- `--use-theme` also colours the first-start and folder trust questions.
+- An agent's card is as wide as the other boxes, and marks a shortened answer with "…".
 - The first-start questions say `Esc skip`, which is what Esc does there.
 
 ## 0.1.35

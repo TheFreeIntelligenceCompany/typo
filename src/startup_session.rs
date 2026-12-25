@@ -214,7 +214,7 @@ fn choose_startup_mode(args: &Args) -> Result<bool, Error> {
         return Ok(true);
     }
     const FREE: &str = "Free models with FreePi";
-    crate::interactive::markdown::Markdown::startup(settings["theme"].as_str());
+    crate::interactive::markdown::Markdown::startup(args.use_theme.as_deref().or(settings["theme"].as_str()));
     let _esc = crate::modal::esc_says("skip");
     let Some(choice) = session_picker::select_dialog_with_message(
         "How should Typo start?",

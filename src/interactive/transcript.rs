@@ -698,7 +698,7 @@ pub(crate) fn render_subagent_card(
             .collect();
         return lines.join("\n");
     }
-    let box_w = width.saturating_sub(2).clamp(36, 108);
+    let box_w = width.saturating_sub(2).max(36);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
         details["handle"].as_str().unwrap_or("agent"),
@@ -807,7 +807,7 @@ pub(crate) fn render_subagent_card(
 
     if !task.trim().is_empty() {
         let task_budget = inner_w.saturating_sub(9);
-        let task_clip = crate::session_picker::clipped(task.trim(), task_budget);
+        let task_clip = crate::session_picker::clipped_ellipsis(task.trim(), task_budget);
         rows.push(wrap_row(&format!(
             "  {} {}",
             crate::canvas::dim("Task:"),
@@ -952,6 +952,9 @@ pub(crate) fn render_subagent_card(
                     wrapped_lines.push(std::mem::take(&mut cur));
                     cur_w = 0;
                     if wrapped_lines.len() >= 2 {
+                        // More follows: Ctrl+O shows it.
+                        let last = &mut wrapped_lines[1];
+                        *last = format!("{}…", crate::session_picker::clipped(last, body_w - 1));
                         break;
                     }
                 }
@@ -4183,7 +4186,7 @@ mod renderer_text_tests {
         for expanded in [false, true] {
             for w in [40usize, 56, 80, 120] {
                 let card = super::render_subagent_card(&details, false, result_text, expanded, w);
-                let expected_w = 1 + w.saturating_sub(2).clamp(36, 108);
+                let expected_w = 1 + w.saturating_sub(2).max(36);
                 assert!(!card.contains("[31m"), "CSI debris leaked at w={w}");
                 assert!(!card.contains("31m"), "C1 CSI debris leaked at w={w}");
                 if !expanded {

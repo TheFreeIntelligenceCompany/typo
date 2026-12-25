@@ -160,7 +160,24 @@ impl Hooks {
                 ));
                 continue;
             };
+            if !groups.is_array() {
+                self.warnings.push(format!(
+                    "{scope} settings: {name} must be an array of {{\"matcher\", \"hooks\"}} groups; its hooks are not installed"
+                ));
+                continue;
+            }
             for group in groups.members() {
+                if !group["hooks"].is_array() {
+                    self.warnings.push(format!(
+                        "{scope} settings: {name}: each group needs a `hooks` array of {{\"command\"}} objects; one without it is not installed"
+                    ));
+                    continue;
+                }
+                if !group["matcher"].is_null() && !group["matcher"].is_string() {
+                    self.warnings.push(format!(
+                        "{scope} settings: {name}: `matcher` must be a string such as \"bash|write\"; this group matches everything"
+                    ));
+                }
                 let matcher = match anchored(group["matcher"].as_str().unwrap_or("")) {
                     Ok(matcher) => matcher,
                     Err(error) => {
@@ -176,7 +193,14 @@ impl Hooks {
                             .push(format!("{scope} settings: {name}: only `command` hooks with a command are supported"));
                         continue;
                     };
-                    let timeout = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds).unwrap_or(DEFAULT_TIMEOUT);
+                    let given = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds);
+                    if given.is_none() && !hook["timeout"].is_null() {
+                        self.warnings.push(format!(
+                            "{scope} settings: {name}: `timeout` must be a number of seconds above 0; using {}",
+                            DEFAULT_TIMEOUT.as_secs()
+                        ));
+                    }
+                    let timeout = given.unwrap_or(DEFAULT_TIMEOUT);
                     let entry = Entry {
                         matcher: matcher.clone(),
                         pattern: group["matcher"].as_str().unwrap_or("").trim().to_owned(),
@@ -430,6 +454,19 @@ mod tests {
         assert!(hooks.has(Event::PreToolUse));
         assert_eq!(hooks.warnings.len(), 4, "{:?}", hooks.warnings);
         assert!(hooks.warnings[0].contains("unknown hook event `Nope`"));
+    }
+
+    #[test]
+    fn settings_in_the_wrong_shape_are_reported() {
+        for (settings, said) in [
+            (r#"{"hooks":{"PreToolUse":{"hooks":[{"command":"x"}]}}}"#, "must be an array"),
+            (r#"{"hooks":{"UserPromptSubmit":[{"command":"exit 2"}]}}"#, "needs a `hooks` array"),
+            (r#"{"hooks":{"PreToolUse":[{"matcher":["bash"],"hooks":[{"command":"x"}]}]}}"#, "`matcher` must be a string"),
+            (r#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"x","timeout":"5"}]}]}}"#, "`timeout` must be a number"),
+        ] {
+            let warnings = load(settings).warnings;
+            assert!(warnings.len() == 1 && warnings[0].contains(said), "{settings}: {warnings:?}");
+        }
     }
 
     #[test]

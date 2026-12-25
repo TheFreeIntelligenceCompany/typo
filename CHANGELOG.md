@@ -11,6 +11,7 @@
 - A process a harness leaves outside its process group no longer makes an agent ignore its time limit or cancel.
 - `typo harnesses list` and `/agents` no longer wait for a background program the probed command left running.
 - A Codex agent that reports an error, recovers and completes its turn is no longer marked failed.
+- Hook settings in the wrong shape now warn instead of being dropped or changed silently.
 
 ## 0.1.41
 

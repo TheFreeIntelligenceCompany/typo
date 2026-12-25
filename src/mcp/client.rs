@@ -218,17 +218,30 @@ impl Batch {
 #[derive(Default)]
 pub(super) struct Pages {
     cursors: HashSet<String>,
+    names: HashSet<String>,
     pub(super) items: Vec<Value>,
 }
 
 impl Pages {
     pub(super) fn append(
         &mut self,
+        // Named in the warning about a tool listed twice.
+        server: &str,
         method: &str,
         key: &str,
         page: &Value,
     ) -> Result<Option<Value>, Error> {
-        self.items.extend(page[key].members().cloned());
+        for item in page[key].members() {
+            // A provider refuses a request that declares one tool name twice.
+            if key == "tools"
+                && let Some(name) = item["name"].as_str()
+                && !self.names.insert(name.to_owned())
+            {
+                eprintln!("Warning: MCP: {server}: lists the tool \"{name}\" twice; the first is used.");
+                continue;
+            }
+            self.items.push(item.clone());
+        }
         let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
@@ -1140,7 +1153,7 @@ impl Client {
                 .into())
         } else {
             validated_result("tools/list", msg["result"].clone())
-                .and_then(|page| refresh.pages.append("tools/list", "tools", &page))
+                .and_then(|page| refresh.pages.append(&self.server_name, "tools/list", "tools", &page))
         };
         match outcome {
             Ok(Some(params)) => {
@@ -1212,7 +1225,7 @@ impl Client {
         let mut pages = Pages::default();
         loop {
             let result = self.request_with_cancel(method, params, cancel)?;
-            let Some(next) = pages.append(method, key, &result)? else {
+            let Some(next) = pages.append(&self.server_name, method, key, &result)? else {
                 return Ok(pages.items);
             };
             params = next;

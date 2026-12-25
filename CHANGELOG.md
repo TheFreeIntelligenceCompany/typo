@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.
 - A helper program that ignores SIGTERM is no longer left running after its MCP server stops.
 - An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text and the rest is named.
 - A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.

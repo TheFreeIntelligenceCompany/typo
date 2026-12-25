@@ -74,7 +74,7 @@ pub(crate) fn read_auth_config(
 
 /// Read a configuration file that a project may supply. A link to a device or an
 /// enormous file must not exhaust memory.
-fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
     const LIMIT: u64 = 64 * 1024 * 1024;
     let metadata = fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() > LIMIT {
@@ -949,12 +949,6 @@ pub(crate) fn update_json_with_indent_locked(
     if !update(&mut settings)? {
         return Ok(settings);
     }
-    // Settings are read with other encodings' bytes replaced, so that Typo still starts.
-    // Writing that back would lose them.
-    if name == "settings.json" && fs::read(path).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_err()) {
-        return Err(format!("{} is not UTF-8 text. Nothing was saved; save it as UTF-8 and try again.", path.display()).into());
-    }
-
     let mut nonce = [0; 16];
     getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
     let temp = path.with_file_name(format!(".{name}-{:032x}.tmp", u128::from_be_bytes(nonce)));
@@ -991,7 +985,7 @@ pub(crate) fn update_json_with_indent_locked(
         // written. Refuse the atomic replace in that case so a stale rotation
         // never overwrites the new owner's credential.
         lock.ensure_owned()?;
-        if name == "models.json" {
+        if matches!(name, "models.json" | "settings.json") {
             crate::model_config::keep_comments(path)?;
         }
         fs::rename(&temp, &path)?;

@@ -14,6 +14,7 @@ const ANTHROPIC: &str = "anthropic-messages";
 const GOOGLE: &str = "google-generative-ai";
 const BAD_ENDPOINT: &str = "That is not an address or a provider Typo knows. Try https://api.example.com/v1.";
 const BAD_KEY: &str = "Enter a valid API key value.";
+const COPY_AGAIN: &str = "That key has a character no key has, such as … from a shortened copy. Copy it again.";
 const NAMED_KEY: &str = "Paste the key itself, not the name of a variable.";
 const BUILTINS: &[(&str, &str, &str)] = &[
     ("anthropic", "https://api.anthropic.com", ANTHROPIC),
@@ -84,6 +85,9 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
         || text.contains('.')
         || text.eq_ignore_ascii_case("localhost");
     if !address_like {
+        return Err(BAD_ENDPOINT.to_owned());
+    }
+    if !has_scheme && looks_like_key(text) {
         return Err(BAD_ENDPOINT.to_owned());
     }
     let candidate = if has_scheme {
@@ -284,7 +288,25 @@ pub(super) fn provider_id(raw: &str) -> Result<String, String> {
 /// Whether text typed where an address belongs is a key, which must not be shown.
 pub(super) fn looks_like_key(text: &str) -> bool {
     let text = text.trim();
-    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' '])
+    text.starts_with("sk-") || text.len() >= 24 && !text.contains(['.', '/', ':', ' ']) || punctuated_key(text)
+}
+
+/// Keys with dots or slashes, which would otherwise read as a host name: `hex.secret`,
+/// a JSON web token, Google's `AQ.` keys and base64.
+fn punctuated_key(text: &str) -> bool {
+    if text.len() < 24 || text.contains([':', ' ', '?', '#', '@']) {
+        return false;
+    }
+    let first = text.split(['.', '/']).next().unwrap_or_default();
+    let mixed = |is: fn(&u8) -> bool| text.bytes().any(|b| is(&b));
+    first.len() >= 32 && first.bytes().all(|b| b.is_ascii_hexdigit()) && text[first.len()..].starts_with('.')
+        || text.starts_with("eyJ") && text.matches('.').count() >= 2
+        || text.starts_with("AQ.")
+        || !text.contains(['.', '-'])
+            && text.contains('/')
+            && mixed(u8::is_ascii_uppercase)
+            && mixed(u8::is_ascii_lowercase)
+            && mixed(u8::is_ascii_digit)
 }
 
 /// What went wrong with text typed where an address belongs, when that is recognizable.
@@ -315,6 +337,8 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(BAD_KEY.into());
     }
+    // Web pages leave zero-width characters in copied text. They are never part of a key.
+    let raw: String = raw.chars().filter(|ch| !matches!(ch, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')).collect();
     let original = raw.trim();
     if original.is_empty() {
         return Ok(String::new());
@@ -383,6 +407,9 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
     {
         return Err(BAD_KEY.into());
     }
+    if !value.is_ascii() {
+        return Err(COPY_AGAIN.into());
+    }
     Ok(value.to_owned())
 }
 
@@ -435,7 +462,8 @@ fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
     if host == "lmstudio" {
         return ("lmstudio".into(), OPENAI);
     }
-    if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+    // `::` and `0.0.0.0` are what a server bound to every interface prints.
+    if matches!(host, "localhost" | "127.0.0.1" | "::1" | "::" | "0.0.0.0") {
         return match port {
             Some(11434) => ("ollama".into(), OPENAI),
             Some(1234) => ("lmstudio".into(), OPENAI),
@@ -443,7 +471,8 @@ fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
             None => ("local".into(), OPENAI),
         };
     }
-    (host_name(host), OPENAI)
+    let name = host_name(host);
+    (if name.is_empty() { "server".into() } else { name }, OPENAI)
 }
 
 /// A provider name people recognize: `api.example.com` is `example`.
@@ -822,6 +851,39 @@ mod tests {
         }
         assert!(key_problem("https://api.example.com").is_some());
         assert_eq!(key_problem("sk-good"), None);
+    }
+
+    #[test]
+    fn a_key_with_dots_or_slashes_is_not_taken_for_a_host_name() {
+        for key in [
+            "0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp",
+            "AQ.Ab8RN6Kx9fQ2mZpLq7TtUv3W",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        ] {
+            assert!(super::looks_like_key(key), "{key}");
+            assert!(parse(key).is_err(), "{key}");
+            assert!(super::address_problem(key).is_some_and(|note| note.contains("API key")), "{key}");
+        }
+        for address in ["box.local:8000", "my-server:8000", "api.example.com/v1", "meta-llama/Llama-3.1-8B-Instruct"] {
+            assert!(!super::looks_like_key(address), "{address}");
+            assert!(parse(address).is_ok() || address.starts_with("meta"), "{address}");
+        }
+    }
+
+    #[test]
+    fn every_address_gets_a_provider_name() {
+        assert_eq!(parse("http://[::]:8000/v1").unwrap().id, "local-8000");
+        assert_eq!(parse("http://0.0.0.0:11434/v1").unwrap().id, "ollama");
+        assert!(!parse("http://[::ffff:0:0]/v1").unwrap().id.is_empty());
+    }
+
+    #[test]
+    fn invisible_and_non_ascii_characters_do_not_end_up_in_a_saved_key() {
+        assert_eq!(api_key("\u{feff}sk-or-v1-abc\u{200b}def").as_deref(), Ok("sk-or-v1-abcdef"));
+        for key in ["sk-or-v1-abc\u{2026}def", "sk-abc\u{202e}def", "sk-ключ"] {
+            assert!(api_key(key).is_err(), "{key}");
+        }
     }
 
     #[test]

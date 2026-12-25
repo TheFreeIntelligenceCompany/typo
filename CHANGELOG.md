@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.40
 
 - A refused message to a finished agent no longer uses up an agent slot.
 - An agent can no longer be given a handle such as `sa-2` that is another agent's id.
@@ -33,7 +33,6 @@
 - Deeply nested YAML frontmatter in a skill, prompt or agent file is refused with a message. It used to crash Typo with a stack overflow.
 - Control characters in an MCP server's messages, a package file's name, a prompt's file name or a theme setting are no longer written to the terminal by `typo mcp list`, `typo config` and startup.
 - `/import` lists a history that begins with a large record, such as a pasted screenshot, instead of leaving it out.
-- Saving a setting or installing a package no longer replaces bytes that are not UTF-8 in `settings.json`. Nothing is saved and the file is named.
 - Opening an old session through a symbolic link upgrades the file it points to and keeps the link.
 - One damaged undo checkpoint no longer takes `/undo` away from the whole session or stops new ones.
 - A file name that is not UTF-8 is named in the message that says why there is no undo.
@@ -62,6 +61,25 @@
 - Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.
 - URLs containing `$` or ending in a bracket are shown and linked whole.
 - A very long line without spaces next to a URL no longer stalls the screen.
+- An emoji split between two streamed pieces shows as the emoji, not as internal marker codes.
+- A refused sign-in refresh says to run `/login`.
+- A streamed reply that holds half a surrogate pair no longer gets quadratically slower as it grows.
+- The Codex WebSocket follows `httpIdleTimeoutMs`, as SSE does, instead of giving up after 180 seconds of silence.
+- A server that answers a chat request with a JSON error and a success status now has its message shown.
+- A byte that is not UTF-8 in a streamed reply becomes `\ufffd` instead of failing the whole reply.
+- Denying access in the browser ends a ChatGPT or Codex sign-in and says so.
+- Typed sign-in text with a stray quote or bracket stays, with a message, instead of vanishing on Enter.
+- A failed GitHub Copilot sign-in no longer prints the server's whole web page.
+- `/login llama.cpp` accepts `localhost:8080`, and a wrong or unreachable address stays in the field instead of closing the sign-in.
+- On a short terminal the key and address fields keep their error message and shorten the explanation instead.
+- Zero-width characters are removed from a pasted key, and other non-ASCII characters, such as the … of a shortened copy, are refused.
+- Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.
+- `--list-models` strips control characters from model and provider IDs.
+- A `models.json` that is a named pipe or a device is refused instead of hanging the start.
+- Saving a `models.json` or `settings.json` that is not UTF-8 first keeps a `.bak` copy of the original bytes.
+- `contextWindow` and `maxTokens` written as `1e6` or `200000.0`, in `models.json` or a model list, are no longer silently ignored.
+- A provider error page over 16,000 characters is cut to its first 4,000, and errors printed by `typo -p` can no longer send control sequences to the terminal.
+- A key with dots or slashes pasted where an address goes is masked and refused, not saved and contacted as a host name.
 
 ## 0.1.39
 

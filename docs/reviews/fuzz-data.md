@@ -34,7 +34,7 @@ No fuzz loop was kept in the tests. The regression tests below are the only addi
 | 5 | Escape sequences in MCP server stderr or args reach the terminal through `typo mcp list` | Controls stripped from the text output | `mcp_list_strips_terminal_controls_from_what_a_server_prints` |
 | 6 | The same through package file names in `typo config`, prompt file names at startup, and the theme setting | Controls stripped | `names_from_settings_and_files_cannot_drive_the_terminal` |
 | 7 | `/import claude` with a first record over 256 KiB: history not listed | Read line by line, skipping over-long lines | `a_history_that_opens_with_a_large_record_is_still_listed` |
-| 8 | Any save of a `settings.json` with non-UTF-8 bytes turned them into U+FFFD | Nothing is written; the file is named | `saving_leaves_a_settings_file_that_is_not_utf8_as_it_was` |
+| 8 | Any save of a `settings.json` with non-UTF-8 bytes turned them into U+FFFD | A `.bak` copy is kept first (changed when the reviews were combined) | `saving_a_settings_file_that_is_not_utf8_keeps_a_copy_as_it_was` |
 | 9 | Opening a v2 session through a symlink replaced the link with a file | The link's target is rewritten | `upgrading_an_old_session_through_a_link_keeps_the_link` |
 | 10 | One empty or missing checkpoint commit: `/undo` failed for the whole session and saved nothing more | Unreadable ones are left out; their numbers are not reused | `a_damaged_checkpoint_leaves_the_others_usable` |
 | 11 | Session ids `v1.2` and `v12` shared checkpoints | A hash is added when the id had to be shortened or cleaned | `session_ids_that_clean_up_alike_do_not_share_checkpoints` |

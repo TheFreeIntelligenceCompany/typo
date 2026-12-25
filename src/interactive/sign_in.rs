@@ -148,14 +148,9 @@ impl Prompt {
                 self.status = "Input cleared.".into();
             }
             Key::Enter => {
-                let input = match normalize(&self.input) {
-                    Ok(input) => input,
-                    Err(_) => {
-                        self.input.clear();
-                        self.status = "Waiting for your browser".into();
-                        self.render(term)?;
-                        return Ok(Decision::Continue);
-                    }
+                let Some(input) = self.submitted() else {
+                    self.render(term)?;
+                    return Ok(Decision::Continue);
                 };
                 match parse(&input) {
                     Ok(value) => {
@@ -174,6 +169,15 @@ impl Prompt {
         }
         self.render(term)?;
         Ok(Decision::Continue)
+    }
+
+    /// What Enter hands over. Text that cannot be read stays, with a message about it.
+    fn submitted(&mut self) -> Option<String> {
+        let input = normalize(&self.input).ok();
+        if input.is_none() {
+            self.status = if self.input.trim().is_empty() { "Waiting for your browser" } else { "Paste one complete URL or code." }.into();
+        }
+        input
     }
 
     pub(crate) fn notice(&mut self, term: &mut Terminal, status: &str) -> Result<(), Error> {
@@ -369,7 +373,9 @@ pub(crate) fn authorization_code(
 
 fn retry_message(error: &str) -> String {
     let error = error.to_ascii_lowercase();
-    if error.contains("state") {
+    if error.contains("declined") {
+        "Declined in the browser. Esc, then /login.".into()
+    } else if error.contains("state") {
         "Wrong login. Use the latest link.".into()
     } else if error.contains("origin")
         || error.contains("callback url")
@@ -380,6 +386,17 @@ fn retry_message(error: &str) -> String {
     } else {
         "Try the latest code or URL.".into()
     }
+}
+
+pub(crate) const DECLINED: &str = "Sign-in was declined in the browser. Run /login to try again.";
+
+/// Whether a callback link for this sign-in says access was denied, which no retry of
+/// the same link can change.
+pub(crate) fn declined(input: &str, state: &str, redirect: &url::Url) -> bool {
+    normalize(input).ok().and_then(|input| url::Url::parse(&input).ok()).is_some_and(|url| {
+        let has = |name: &str, value: &str| url.query_pairs().any(|(key, found)| key == name && found == value);
+        url.origin() == redirect.origin() && url.path() == redirect.path() && has("state", state) && has("error", "access_denied")
+    })
 }
 
 /// The status, wrapped and never cut, with the time on its last row.
@@ -417,5 +434,28 @@ mod tests {
         );
         assert!(normalize("<https://example.test/callback?code=abc").is_err());
         assert!(normalize("<https://example.test/callback?code=ab\u{1b}[2Jc>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod declined_and_unreadable_tests {
+    use super::*;
+
+    #[test]
+    fn a_denial_for_this_sign_in_is_recognised_and_others_are_not() {
+        let redirect = url::Url::parse("http://localhost:1455/auth/callback").unwrap();
+        let link = "http://localhost:1455/auth/callback?error=access_denied&state=current";
+        assert!(declined(link, "current", &redirect));
+        assert!(!declined(link, "another", &redirect));
+        assert!(!declined("http://localhost:1455/auth/callback?code=a&state=current", "current", &redirect));
+        assert!(retry_message(DECLINED).starts_with("Declined"));
+    }
+
+    #[test]
+    fn enter_keeps_what_cannot_be_read_and_says_so() {
+        let mut prompt = Prompt::link("Codex", "https://example.test", "", "");
+        prompt.input = "<abc".into();
+        assert_eq!(prompt.submitted(), None);
+        assert_eq!((prompt.input.as_str(), prompt.status.as_str()), ("<abc", "Paste one complete URL or code."));
     }
 }

@@ -12,16 +12,17 @@ thread_local! {
     static KEPT: Cell<Option<PathBuf>> = const { Cell::new(None) };
 }
 
-/// Typo writes plain JSON, so a file that holds comments is copied aside before it is rewritten.
+/// Typo writes plain UTF-8 JSON, so a file that holds comments, or bytes that are not UTF-8,
+/// is copied aside before it is rewritten.
 pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
-    let old = match fs::read(path) {
+    let old = match crate::resources::read_regular(path) {
         Ok(old) => old,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     let text = String::from_utf8_lossy(&old);
     // Stripping shortens the text only when there is a comment to remove.
-    if strip_comments(&text).len() == text.len() {
+    if std::str::from_utf8(&old).is_ok() && strip_comments(&text).len() == text.len() {
         return Ok(());
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -43,7 +44,9 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
                 file.write_all(&old)?;
                 file.set_permissions(fs::metadata(path)?.permissions())?;
                 file.sync_all()?;
-                KEPT.set(Some(backup));
+                if name == "models.json" {
+                    KEPT.set(Some(backup));
+                }
                 return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
@@ -55,12 +58,12 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
 /// What to add to the message after a save that made such a copy; empty otherwise.
 pub(crate) fn kept_note() -> String {
     KEPT.take()
-        .map(|path| format!(" The old file, with your comments, is kept in {}.", path.display()))
+        .map(|path| format!(" The old file, as you wrote it, is kept in {}.", path.display()))
         .unwrap_or_default()
 }
 
 pub(crate) fn load(path: &Path) -> Result<Value, Error> {
-    match std::fs::read(path) {
+    match crate::resources::read_regular(path) {
         Ok(bytes) => parse(&String::from_utf8_lossy(&bytes), path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
         Err(e) => Err(format!(
@@ -95,7 +98,41 @@ pub(crate) fn parse(input: &str, path: &Path) -> Result<Value, Error> {
         )
         .into());
     }
+    let mut config = config;
+    whole_limits(&mut config);
     Ok(config)
+}
+
+/// A token count, also when written as `200000.0` or `1e6`.
+pub(crate) fn whole(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let n = value.as_f64()?;
+        (n >= 0.0 && n.fract() == 0.0 && n < 9e15).then_some(n as u64)
+    })
+}
+
+/// Readers of the limits take integers only, and would treat `1e6` as not set.
+fn whole_limits(config: &mut Value) {
+    let normalize = |model: &mut Value| {
+        for key in ["contextWindow", "maxTokens"] {
+            if let Some(n) = whole(&model[key]) {
+                model[key] = n.into();
+            }
+        }
+    };
+    let ids: Vec<String> = config["providers"].entries().map(|(id, _)| id.to_owned()).collect();
+    for id in ids {
+        let provider = &mut config["providers"][id.as_str()];
+        if provider["models"].is_array() {
+            for index in 0..provider["models"].len() {
+                normalize(&mut provider["models"][index]);
+            }
+        }
+        let overridden: Vec<String> = provider["modelOverrides"].entries().map(|(id, _)| id.to_owned()).collect();
+        for model in overridden {
+            normalize(&mut provider["modelOverrides"][model.as_str()]);
+        }
+    }
 }
 
 fn child_path(parent: &str, key: &str) -> String {
@@ -261,6 +298,39 @@ fn strip_comments(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_file_that_is_not_utf8_keeps_the_original_bytes() {
+        let dir = std::env::temp_dir().join(format!("typo-latin1-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, old) in [
+            ("models.json", &b"{\"providers\":{\"a\":{\"name\":\"Jos\xe9\"}}}"[..]),
+            ("settings.json", &b"{\"shellPath\":\"/opt/caf\xe9/bash\"}"[..]),
+        ] {
+            fs::write(dir.join(name), old).unwrap();
+            crate::resources::update_json(&dir, name, |config| {
+                config["theme"] = "dark".into();
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(fs::read(dir.join(format!("{name}.bak"))).unwrap(), old, "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+        KEPT.take();
+    }
+
+    #[test]
+    fn limits_written_as_floats_or_with_an_exponent_still_count() {
+        let config = parse(
+            r#"{"providers":{"a":{"models":[{"id":"m","contextWindow":1e6,"maxTokens":3.2e4}],"modelOverrides":{"o":{"contextWindow":200000.0}}}}}"#,
+            Path::new("models.json"),
+        )
+        .unwrap();
+        let model = &config["providers"]["a"]["models"][0];
+        assert_eq!((model["contextWindow"].as_u64(), model["maxTokens"].as_u64()), (Some(1_000_000), Some(32_000)));
+        assert_eq!(config["providers"]["a"]["modelOverrides"]["o"]["contextWindow"].as_u64(), Some(200_000));
+        assert_eq!((whole(&1.5.into()), whole(&(-1).into())), (None, None));
+    }
 
     #[test]
     fn validates_nested_overrides_without_coercing_provider_data() {

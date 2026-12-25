@@ -91,6 +91,32 @@ fn prompt_step(
     Ok(matches!(prompt.read(value, validate)?, Answer::Submit))
 }
 
+/// Checks a key field before anything is sent.
+pub(super) fn valid_key(text: &str) -> Result<(), String> {
+    setup::valid_key(text)
+}
+
+/// The key in the text of a key field.
+pub(super) fn clean_key(raw: &str) -> Result<String, Error> {
+    Ok(endpoint::api_key(raw)?)
+}
+
+/// A field that is shown again after a failure: `value` keeps what was typed and `note`
+/// says what went wrong. `false` on Esc.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retry_field(
+    action: &str,
+    title: &str,
+    subtitle: &str,
+    secret: bool,
+    value: &mut String,
+    note: &str,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<bool, Error> {
+    let field = Field { title, subtitle, placeholder: "", secret, allow_blank: true, action, options: false };
+    Ok(matches!(field.read_with_note(value, validate, note)?, Answer::Submit))
+}
+
 /// A model ID as typed or pasted, without the quotes and spaces around it.
 fn bare_id(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || "\"'`\u{201c}\u{201d}\u{2018}\u{2019}".contains(c))
@@ -227,12 +253,9 @@ impl Field<'_> {
         // Characters after the cursor, so it stays at the end until an arrow moves it.
         let mut after = 0;
         loop {
-            let width = Layout::of(&term).width;
+            let layout = Layout::of(&term);
+            let width = layout.width;
             let mut modal = Modal::new(self.title);
-            modal.rows = modal::text(self.subtitle, width, muted);
-            if !modal.rows.is_empty() {
-                modal.rows.push(String::new());
-            }
             let space = width.saturating_sub(3).max(1);
             let cursor = "\x1b[7m \x1b[27m";
             let count = value.chars().count();
@@ -246,12 +269,10 @@ impl Field<'_> {
             } else {
                 format!("{}{cursor}", clipped_middle(value, space))
             };
-            modal.rows.push(format!("{} {shown}", accent("›")));
             // The message row is always there, so an error does not move the hint.
-            match &problem {
-                Some(note) => modal.rows.extend(modal::text(note, width, error)),
-                None => modal.rows.push(String::new()),
-            }
+            let message = problem.as_ref().map_or_else(|| vec![String::new()], |note| modal::text(note, width, error));
+            let input = format!("{} {shown}", accent("›"));
+            modal.rows = field_rows(modal::text(self.subtitle, width, muted), input, message, layout.rows);
             let options = if self.options { "   Tab options" } else { "" };
             modal.hint = format!("Enter {}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
@@ -319,6 +340,19 @@ impl Field<'_> {
             problem = None;
         }
     }
+}
+
+/// The box cuts what does not fit at its end, so the explanation gives way to the field
+/// and the message about it.
+fn field_rows(mut above: Vec<String>, input: String, message: Vec<String>, room: usize) -> Vec<String> {
+    if !above.is_empty() {
+        above.push(String::new());
+    }
+    let left = room.saturating_sub(1 + message.len());
+    above.truncate(left);
+    above.push(input);
+    above.extend(message);
+    above
 }
 
 /// Where the cursor is, `after` characters from the end.
@@ -1671,5 +1705,18 @@ mod model_id_tests {
             assert_eq!(super::bare_id(typed), "qwen3:32b", "{typed}");
         }
         assert_eq!(super::bare_id("\"\""), "");
+    }
+}
+
+#[cfg(test)]
+mod field_row_tests {
+    #[test]
+    fn a_short_screen_keeps_the_field_and_its_message() {
+        let lines = |name: &str, count| (0..count).map(|n| format!("{name}{n}")).collect::<Vec<_>>();
+        for room in [4, 8, 30] {
+            let mut rows = super::field_rows(lines("about", 7), "› key".into(), lines("error", 3), room);
+            rows.truncate(room);
+            assert!(rows.contains(&"› key".to_owned()) && rows.contains(&"error2".to_owned()), "{room}: {rows:?}");
+        }
     }
 }

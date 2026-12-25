@@ -296,6 +296,9 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
                                     .is_ok()
                                 },
                             ) {
+                                Ok(Some(url)) if sign_in::declined(url.as_str(), &state, &setup.redirect) => {
+                                    return Err(sign_in::DECLINED.into());
+                                }
                                 Ok(Some(url)) => match callback(
                                     url.as_str(),
                                     &state,
@@ -333,6 +336,9 @@ pub(crate) fn login(existing_client_id: Option<&str>) -> Result<Option<Value>, E
             prompt.tick(term)?;
             if let Some(key) = term.wait_key(Duration::from_millis(30))? {
                 match prompt.key(term, key, |input| {
+                    if sign_in::declined(input, &state, &setup.redirect) {
+                        return Err(sign_in::DECLINED.into());
+                    }
                     callback(input, &state, &setup.redirect, existing_client_id)
                 })? {
                     sign_in::Decision::Continue => {}

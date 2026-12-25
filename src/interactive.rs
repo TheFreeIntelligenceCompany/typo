@@ -768,9 +768,9 @@ pub fn render(event: &Value, mut out: impl Write) -> io::Result<()> {
                 write!(
                     out,
                     "{}",
-                    crate::width::normalize_terminal_text(&printable(
+                    crate::width::normalize_terminal_text(&printable(&crate::unicode::replace_lone(
                         update["delta"].as_str().unwrap_or("")
-                    ))
+                    )))
                 )?;
             }
         }

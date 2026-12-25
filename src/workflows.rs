@@ -856,23 +856,37 @@ fn scan_workflows(
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        // Two files can hold one name: `<name>.json` wins, then the first by file name, so the
+        // choice does not depend on the order the directory is read in.
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        let mut found: BTreeMap<String, SavedWorkflow> = BTreeMap::new();
+        let mut unusable = Vec::new();
+        for path in paths {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
+            let stem = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned);
             match read_workflow(&path) {
                 Ok(spec) => {
-                    broken.remove(&spec.name);
-                    by_name.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                    if stem.as_deref() == Some(spec.name.as_str()) || !found.contains_key(&spec.name) {
+                        found.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                    }
                 }
                 Err(error) => {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        by_name.remove(stem);
-                        broken.insert(stem.to_owned(), format!("{}: {error}", path.display()));
+                    if let Some(stem) = stem {
+                        unusable.push((stem, format!("{}: {error}", path.display())));
                     }
                 }
             }
+        }
+        for (name, workflow) in found {
+            broken.remove(&name);
+            by_name.insert(name, workflow);
+        }
+        for (stem, why) in unusable {
+            by_name.remove(&stem);
+            broken.insert(stem, why);
         }
     }
     (by_name, broken)
@@ -1686,6 +1700,23 @@ mod tests {
         let error = load_workflow("w", &agent_dir, &cwd, true).err().expect("broken file").to_string();
         assert!(error.contains("w.json"), "{error}");
         assert!(list_workflows(&agent_dir, &cwd, true).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn of_two_files_with_one_name_the_one_named_after_it_is_used() {
+        let dir = temp("twins");
+        let folder = global_workflows_dir(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        let body = |description: &str| format!(r#"{{"name":"deploy","description":"{description}","steps":[{{"id":"a","prompt":"x"}}]}}"#);
+        // Enough backups that directory order alone would not pick the right file.
+        for n in 0..20 {
+            fs::write(folder.join(format!("old{n}.json")), body("backup")).unwrap();
+        }
+        fs::write(folder.join("deploy.json"), body("current")).unwrap();
+        assert_eq!(load_workflow("deploy", &dir, &dir, false).unwrap().spec.description, "current");
+        fs::write(folder.join("deploy.json"), "{").unwrap();
+        assert!(load_workflow("deploy", &dir, &dir, false).is_err(), "a backup ran in place of the broken file");
         let _ = fs::remove_dir_all(&dir);
     }
 

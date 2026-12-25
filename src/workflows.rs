@@ -1287,7 +1287,7 @@ pub fn execute_workflow(
 
         // Find all pending steps whose dependencies are satisfied.
         let mut ready: Vec<usize> = Vec::new();
-        let mut any_failed_blocking = false;
+        let mut blocked: Vec<usize> = Vec::new();
         for (idx, sr) in run.steps.iter().enumerate() {
             if sr.status != "pending" {
                 continue;
@@ -1306,7 +1306,7 @@ pub fn execute_workflow(
                     "completed" => {}
                     "failed" | "skipped" if dep_def.on_error == "continue" => {}
                     "failed" | "skipped" => {
-                        any_failed_blocking = true;
+                        blocked.push(idx);
                         all_ready = false;
                     }
                     _ => {
@@ -1320,14 +1320,15 @@ pub fn execute_workflow(
         }
 
         if ready.is_empty() {
-            if any_failed_blocking {
-                for sr in &mut run.steps {
-                    if sr.status == "pending" {
-                        sr.status = "skipped".to_owned();
-                    }
-                }
+            // Skip only what waits on a failure, then look again: a step after a skipped one
+            // that says `continue` still runs.
+            if blocked.is_empty() {
+                break;
             }
-            break;
+            for idx in blocked {
+                run.steps[idx].status = "skipped".to_owned();
+            }
+            continue;
         }
 
         // A step is launched as a single agent, which is refused when every slot is taken, so wait
@@ -1717,6 +1718,30 @@ mod tests {
         assert_eq!(load_workflow("deploy", &dir, &dir, false).unwrap().spec.description, "current");
         fs::write(folder.join("deploy.json"), "{").unwrap();
         assert!(load_workflow("deploy", &dir, &dir, false).is_err(), "a backup ran in place of the broken file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn a_skipped_step_that_says_continue_does_not_block_the_next() {
+        let dir = temp("skip-continue");
+        let manager = crate::subagent::SubagentManager::new(Default::default(), dir.clone(), "sess-skip".into(), None).unwrap();
+        let mut spec = WorkflowSpec::from_json(&object! { name: "s", steps: [
+            { id: "a", prompt: "x" },
+            { id: "b", dependsOn: ["a"], onError: "continue", prompt: "x" },
+            { id: "c", dependsOn: ["b"], prompt: "x" },
+        ] }).unwrap();
+        // `a` and `c` fail on their templates before any agent is started, so no model is needed.
+        for id in [0, 2] {
+            spec.steps[id].prompt = "{{inputs.missing}}".into();
+        }
+        let provider = InheritedProvider {
+            provider: "local".into(), model: "none".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        };
+        let run = execute_workflow(&spec, &BTreeMap::new(), None, &dir, &manager, &Default::default(), &[], &provider, &Cancellation::default()).unwrap();
+        let states: Vec<&str> = run.steps.iter().map(|s| s.status.as_str()).collect();
+        assert_eq!(states, ["failed", "skipped", "failed"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

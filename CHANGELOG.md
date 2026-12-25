@@ -7,6 +7,7 @@
 - Stopping all agents also stops a running workflow, which starts no more steps.
 - The agents view no longer lets a child's tool name send control codes to the terminal.
 - Of two workflow files with the same name, `<name>.json` is used, not whichever the folder listed first.
+- A workflow step runs when the step it waits for was skipped and says `onError: continue`.
 
 ## 0.1.39
 

@@ -5,6 +5,7 @@
 //!   `OPENCODE_CONFIG_CONTENT` private env injection of `typo mcp bus-bridge`.
 
 use super::process::{
+    ErrorOutput,
     configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe, scrub_typo_secrets,
 };
 use super::{
@@ -16,7 +17,6 @@ use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
@@ -149,21 +149,7 @@ pub(crate) fn run_jsonl(
     }
 
     let stdout = child.stdout.take().ok_or("missing opencode stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
     let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
@@ -201,7 +187,7 @@ pub(crate) fn run_jsonl(
         return Err(err.into());
     }
     if final_text.is_empty() {
-        let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+        let stderr = errors.text();
         if !stderr.is_empty() {
             return Err(format!("OpenCode exited without output: {stderr}").into());
         }

@@ -10,6 +10,7 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
+    ErrorOutput,
     configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
@@ -135,21 +136,7 @@ pub(crate) fn run(
 
     let stdin = Arc::new(Mutex::new(child.stdin.take()));
     let stdout = child.stdout.take().ok_or("missing ACP stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
     let session_id_holder: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let done_flag = Arc::new(AtomicBool::new(false));
@@ -238,7 +225,7 @@ pub(crate) fn run(
     match run_result {
         Ok(text) => {
             if text.is_empty() {
-                let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+                let stderr = errors.text();
                 if !stderr.is_empty() {
                     return Err(format!("ACP harness `{}` exited without output: {stderr}", spec.id).into());
                 }
@@ -246,7 +233,7 @@ pub(crate) fn run(
             Ok(text)
         }
         Err(e) => {
-            let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+            let stderr = errors.text();
             if stderr.is_empty() {
                 Err(e)
             } else {

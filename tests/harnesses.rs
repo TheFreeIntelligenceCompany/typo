@@ -708,3 +708,45 @@ time.sleep(60)
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Runs `script` as the program of the built-in harness `id` and returns whether the agent
+/// failed and what it said.
+fn run_program(label: &str, id: &str, protocol: &str, script: &str, seconds: u64) -> (bool, String) {
+    let dir = make_temp_dir(label);
+    fs::create_dir_all(dir.join(".pi")).unwrap();
+    let program = dir.join("harness");
+    write_executable(&program, script);
+    let spec = object! { protocol: protocol, command: program.to_string_lossy().into_owned(), args: [] };
+    let mut harnesses = object! {};
+    harnesses[id] = spec;
+    fs::write(dir.join(".pi/harnesses.json"), object! { harnesses: harnesses }.dump()).unwrap();
+    let result = make_manager(&dir).execute_subagent(
+        &object! { harness: id, handle: "faulty", task: "Answer", timeout_secs: seconds },
+        &["read", "bash", "edit", "write"].map(str::to_owned),
+        &dummy_inherited(),
+        &Cancellation::default(),
+        |_| {},
+    );
+    let _ = fs::remove_dir_all(&dir);
+    match result {
+        Ok(reply) => (
+            reply["isError"] == true,
+            reply["content"][0]["text"].as_str().unwrap_or_default().to_owned(),
+        ),
+        Err(error) => (true, error.to_string()),
+    }
+}
+
+#[test]
+fn bytes_that_are_not_utf8_on_stderr_do_not_lose_the_answer() {
+    let script = "#!/bin/sh\nprintf 'caf\\351\\n' >&2\nsleep 0.5\necho log >&2\necho '{\"type\":\"result\",\"result\":\"ANSWER\"}'\n";
+    let (failed, text) = run_program("stderr-bytes", "claude", "claude-stream-json", script, 20);
+    assert!(!failed && text.contains("ANSWER"), "{text}");
+}
+
+#[test]
+fn a_huge_stderr_line_gives_a_short_error() {
+    let script = "#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\0' x >&2\necho boom >&2\nexit 1\n";
+    let (failed, text) = run_program("stderr-huge", "claude", "claude-stream-json", script, 20);
+    assert!(failed && text.len() < 20_000 && text.contains("boom"), "{} bytes", text.len());
+}

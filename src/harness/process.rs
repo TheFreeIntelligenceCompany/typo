@@ -142,6 +142,44 @@ pub fn reap_harness_child(child: &mut Child, pid: u32) {
     }
 }
 
+/// How much of a harness's error output is kept, from the end.
+const ERROR_TAIL: usize = 8192;
+
+/// Reads a harness's error output to the last byte on its own thread, so that the harness never
+/// writes into a closed or full pipe, and keeps the end of it. The bytes need not be UTF-8.
+pub(crate) struct ErrorOutput {
+    tail: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl ErrorOutput {
+    pub(crate) fn drain(pipe: Option<std::process::ChildStderr>) -> (Self, Option<std::thread::JoinHandle<()>>) {
+        let tail = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = tail.clone();
+        let thread = pipe.map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut chunk = [0; 4096];
+                loop {
+                    let n = match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    let mut tail = kept.lock().unwrap();
+                    tail.extend_from_slice(&chunk[..n]);
+                    let over = tail.len().saturating_sub(ERROR_TAIL);
+                    tail.drain(..over);
+                }
+            })
+        });
+        (Self { tail }, thread)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8_lossy(&self.tail.lock().unwrap()).trim().to_owned()
+    }
+}
+
 /// Stops a harness that is cancelled or out of time while the caller reads its output.
 pub(crate) struct Watchdog {
     done: Arc<AtomicBool>,

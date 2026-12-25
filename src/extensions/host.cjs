@@ -5078,15 +5078,18 @@ process.stdin.on("data", chunk => {
 // Typo is done with the host: it closed the pipe, died or sent SIGTERM. A live timer would
 // otherwise keep Node running.
 let stopping = false;
-function stopHost() {
+function stopHost(leave) {
     if (stopping) return;
     stopping = true;
-    if (execChildren.size === 0) process.exit(0);
+    if (execChildren.size === 0) leave();
     for (const child of execChildren) child.kill("SIGTERM");
     setTimeout(() => {
         for (const child of execChildren) child.kill("SIGKILL");
-        process.exit(0);
+        leave();
     }, 500);
 }
-process.on("SIGTERM", stopHost);
-process.stdin.on("end", stopHost).on("close", stopHost);
+// Answer SIGTERM by dying of SIGKILL: a Node that exits by itself first puts the terminal back as
+// it found it, which would take Typo's screen out of raw mode under it.
+process.on("SIGTERM", () => stopHost(() => process.kill(process.pid, "SIGKILL")));
+const inputClosed = () => stopHost(() => process.exit(0));
+process.stdin.on("end", inputClosed).on("close", inputClosed);

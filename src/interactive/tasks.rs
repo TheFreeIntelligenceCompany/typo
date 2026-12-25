@@ -1181,8 +1181,13 @@ fn empty_lines(enabled: bool, earlier: bool, width: usize, room: usize) -> Vec<S
     lines.push(String::new());
     lines.extend(wrap(about, "", column).iter().map(|l| crate::canvas::muted(l)));
     if enabled {
+        let example = wrap(EXAMPLE, "", column);
+        // A short window keeps the example, which its key refers to, over the explanation.
+        if lines.len() + 1 + example.len() > room {
+            lines.truncate(1);
+        }
         lines.push(String::new());
-        lines.extend(wrap(EXAMPLE, "", column));
+        lines.extend(example);
         lines.push(String::new());
         lines.extend(wrap("Press N to put this in your prompt.", "", column).iter().map(|l| crate::canvas::muted(l)));
         let (w, h) = crate::crew::PORTRAIT;
@@ -1453,7 +1458,7 @@ mod tests {
 
     #[test]
     fn agents_turned_off_names_every_cause_and_the_way_out() {
-        let text = empty_lines(false, false, 200).join("\n");
+        let text = empty_lines(false, false, 200, 24).join("\n");
         assert!(text.contains("--tools,") && text.contains("with --subagents"), "{text}");
     }
 
@@ -1762,8 +1767,10 @@ mod tests {
         assert!(text.contains("No agents yet.") && text.contains("Use 3 agents in parallel"), "{text}");
         assert!(text.contains("N try the example"), "{text}");
         // The smallest panel still says what to ask for.
-        let small = screen(&snap, &BrowserState::new(TaskFilter::All), 60, 14);
-        assert!(small.contains("Use 3 agents in parallel"), "{small}");
+        for (w, h) in [(60, 14), (80, 11), (34, 9)] {
+            let small = screen(&snap, &BrowserState::new(TaskFilter::All), w, h);
+            assert!(small.contains("Use 3 agents in"), "{small}");
+        }
         // Turned off, there is nothing to try.
         let mut off = BrowserState::new(TaskFilter::All);
         off.enabled = false;

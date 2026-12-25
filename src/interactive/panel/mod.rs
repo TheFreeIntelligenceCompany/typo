@@ -595,7 +595,7 @@ impl Panel {
         }
         if agents {
             if matches!(key, Key::Text('n' | 'N')) && !self.agents.asking() && self.agents.offers_example(snap) {
-                return Ok(Some(Outcome::Draft(tasks::EXAMPLE.into())));
+                return Ok(Some(Outcome::Draft(format!("{} ", tasks::EXAMPLE))));
             }
             return Ok(self.agents.key(snap, key, space).then_some(Outcome::Close));
         }

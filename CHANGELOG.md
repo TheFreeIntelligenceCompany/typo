@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Withdrawing the Esc hint while a reply that quotes it is streaming no longer crashes.
 - A commit from `/panel` no longer changes how git hooks read path patterns, so a `*.js` check in a pre-commit hook runs again.
 - A subscript or matrix inside the limits of a displayed `\sum` or `\lim` is drawn, not shown as unprintable characters.
 - A huge or very uneven LaTeX matrix is shown as source, and deeply nested lists and quotes stop indenting part way across the window.

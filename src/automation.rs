@@ -822,7 +822,7 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
         }
         Ok(())
     })?;
-    if let Ok(text) = fs::read_to_string(&record.log) {
+    if let Ok(text) = read_log(&record.log) {
         print!("{text}");
     }
     println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
@@ -945,6 +945,11 @@ fn job_logs(job: &Job) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
+/// A log holds the run's raw output, which need not be UTF-8.
+fn read_log(path: &Path) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
 pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
@@ -954,7 +959,7 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     }
     let mut out = Vec::new();
     for file in files.iter().rev().take(last.max(1)).rev() {
-        let text = fs::read_to_string(file)?;
+        let text = read_log(file)?;
         let lines: Vec<&str> = text.lines().collect();
         let skipped = lines.len().saturating_sub(200);
         out.push(if skipped > 0 { format!("… {skipped} earlier lines omitted\n{}", lines[skipped..].join("\n")) } else { text });
@@ -988,13 +993,13 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
     }
     if list {
         for file in &files {
-            let status = fs::read_to_string(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
+            let status = read_log(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
             println!("{}  {}", file.file_name().unwrap_or_default().to_string_lossy(), status.trim_start_matches("# "));
         }
         return Ok(ExitCode::SUCCESS);
     }
     for file in files.iter().rev().take(last).rev() {
-        print!("{}", fs::read_to_string(file)?);
+        print!("{}", read_log(file)?);
         println!();
     }
     Ok(ExitCode::SUCCESS)
@@ -1443,6 +1448,20 @@ mod tests {
         tool(&object! { action: "create", schedule: "1h", prompt: "x \u{1b}]0;T\u{7}\u{1b}[2J\ny", name: "e" }, &cwd, "auto").unwrap();
         let shown = show_text("e").unwrap();
         assert!(!shown.contains('\u{1b}') && !shown.contains('\u{7}') && shown.contains("\ny"), "{shown:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_with_a_byte_that_is_not_utf8_is_still_shown() {
+        if !in_own_agent_dir("a_log_with_a_byte_that_is_not_utf8_is_still_shown") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "u" }, &cwd, "auto").unwrap();
+        let runs = dir().unwrap().join("runs").join(&jobs().unwrap()[0].id);
+        fs::create_dir_all(&runs).unwrap();
+        fs::write(runs.join("1.log"), b"hi \xff\n# ok\n").unwrap();
+        assert!(latest_logs("u", 1).unwrap().contains("# ok"));
     }
 
     #[test]

@@ -25,6 +25,7 @@
 - Resuming a scheduled job that has used all its `--max-runs` says so instead of running it again.
 - `typo cron logs 2024` finds the job named 2024.
 - `typo cron show` no longer sends control codes from a job's prompt to the terminal.
+- A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
 
 ## 0.1.39
 

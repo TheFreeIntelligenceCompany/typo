@@ -1043,6 +1043,15 @@ pub(crate) fn consume_openai_nonstream_response(
     }
 }
 
+/// The message of a JSON error sent with a success status instead of a stream.
+fn error_instead_of_stream(body: &str) -> Option<String> {
+    let body = json::parse(body).ok()?;
+    let said = [&body["error"]["message"], &body["error"], &body["message"]]
+        .into_iter()
+        .find_map(|value| value.as_str().filter(|text| !text.is_empty()))?;
+    (!body["error"].is_null()).then(|| crate::provider::truncate_error_body(said).into_owned())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn read(
     stream: &mut Stream,
@@ -1069,6 +1078,8 @@ pub fn read(
     let google = crate::google::uses_api(model);
     let sdk_openai = uses_openai_sdk(model);
     let mut event_name = String::new();
+    // What a server says in place of a stream, kept until the first data line.
+    let mut unframed = Some(String::new());
     loop {
         let eof = !event_line(&mut input, &mut line, &mut after_cr)?;
         // A stray byte costs one replacement character, not the whole reply.
@@ -1227,6 +1238,7 @@ pub fn read(
                 break;
             }
         } else if let Some(field) = value.strip_prefix("data:") {
+            unframed = None;
             if saw_data {
                 data.push('\n')
             }
@@ -1236,7 +1248,16 @@ pub fn read(
             && let Some(field) = value.strip_prefix("event:")
         {
             event_name = field.strip_prefix(' ').unwrap_or(field).into();
+        } else if let Some(text) = &mut unframed
+            && text.len() < 8192
+            && !value.starts_with(':')
+        {
+            text.push_str(value);
+            text.push('\n');
         }
+    }
+    if let Some(said) = unframed.as_deref().and_then(error_instead_of_stream) {
+        return Err(said.into());
     }
     if model["api"] == "pi-messages" {
         return Err(format!(
@@ -1283,6 +1304,15 @@ mod tests {
     fn a_stray_byte_does_not_lose_the_reply() {
         let body = b": ping \xc3\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\xffb\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
         assert_eq!(run("openai-completions", body), Ok(()));
+    }
+
+    #[test]
+    fn a_json_error_sent_as_success_is_reported() {
+        let body = br#"{"error":{"message":"Invalid model: qwen9"}}"#;
+        for api in ["openai-completions", "openai-responses", "anthropic-messages"] {
+            assert_eq!(run(api, body), Err("Invalid model: qwen9".into()), "{api}");
+        }
+        assert_eq!(run("openai-completions", b": keep-alive\n\n"), Err("Stream ended without finish_reason".into()));
     }
 
     #[test]

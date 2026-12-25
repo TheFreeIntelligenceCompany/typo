@@ -863,8 +863,8 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             _ => prompt_step(
                 "save",
                 &format!("Context window · {}", bare_id(&model_id)),
-                "How many tokens the model can read at once. Press Enter for 200000.",
-                "200000",
+                "How many tokens the model can read at once. Press Enter for 128000.",
+                "128000",
                 false,
                 true,
                 &mut ctx_str,
@@ -874,7 +874,7 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
                     }
                     match input.replace([',', '_'], "").parse::<u64>() {
                         Ok(n) if n > 0 => Ok(()),
-                        _ => Err("Enter a number of tokens, such as 200000.".into()),
+                        _ => Err("Enter a number of tokens, such as 128000.".into()),
                     }
                 },
             )?,
@@ -884,12 +884,12 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
     let (provider_id, provider_name) = &entries[picked.unwrap_or(0)];
     let model_id = bare_id(&model_id).to_owned();
     let context_window: u64 = if ctx_str.is_empty() {
-        200_000
+        128_000
     } else {
         ctx_str
             .replace([',', '_'], "")
             .parse::<u64>()
-            .unwrap_or(200_000)
+            .unwrap_or(128_000)
     };
 
     let keep = keep_default(agent, args)?;
@@ -1430,6 +1430,7 @@ fn provider_menu(
         Key,
         AddKey,
         ExtraKeys,
+        RemoveKey,
         Edit,
         Account,
         Remove,
@@ -1446,7 +1447,7 @@ fn provider_menu(
         choices.push(("Sign in again", Do::Account));
     } else {
         if setup::can_list(id)? {
-            choices.push((if has_models { "Reload its model list" } else { "Load its models" }, Do::Reload));
+            choices.push(("Load its models", Do::Reload));
         }
         choices.push((if !provider.stored || !provider.has_key { "Add a key" } else { "Replace the key" }, Do::Key));
         if keys::allowed(id, provider.keys) {
@@ -1455,12 +1456,16 @@ fn provider_menu(
                 choices.push(("See or remove extra keys", Do::ExtraKeys));
             }
         }
+        // Without an address of its own, removing the provider is the same thing.
+        if provider.own_address && provider.keys > 0 {
+            choices.push((if provider.keys > 1 { "Remove all its keys" } else { "Remove the key" }, Do::RemoveKey));
+        }
     }
     if provider.own_address {
         choices.push(("Provider options: name, address, format", Do::Edit));
     }
     if provider.stored {
-        choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else { "Remove" }, Do::Remove));
+        choices.push((if crate::freepi::is_freepi_provider(id) { "Sign out" } else if provider.own_address { "Remove the provider" } else { "Remove" }, Do::Remove));
     }
     let labels: Vec<_> = choices.iter().map(|(label, _)| (*label).to_owned()).collect();
     // Two servers can offer the same models: the address tells them apart.
@@ -1499,6 +1504,15 @@ fn provider_menu(
             note = keys::manage(agent, id, &provider.name)?;
             Ok(false)
         }
+        Do::RemoveKey => {
+            let dir = resources::agent_dir()?;
+            let auth = resources::auth_config(&dir)?;
+            if super::auth::remove_key(agent, &dir, &auth, id, &provider.name, false)? {
+                agent.update_footer_providers()?;
+                note = "Removed its key.".into();
+            }
+            Ok(false)
+        }
         Do::Edit => {
             let done = setup::edit(agent, args, sink, id)?;
             if let Some(now) = saved_providers(agent)?.iter().find(|p| p.id == provider.id && p.name != provider.name) {
@@ -1520,6 +1534,21 @@ fn provider_menu(
         Some(provider) => provider_menu(agent, args, sink, provider, note, name),
         None => Ok(false),
     }
+}
+
+/// A server on this computer that lost its key is asked without one from now on, as when it is
+/// added without a key.
+pub(super) fn keep_without_key(dir: &std::path::Path, id: &str) -> Result<(), Error> {
+    let provider = &resources::config(dir, "models.json")?["providers"][id];
+    let local = provider["baseUrl"].as_str().and_then(|base| endpoint::parse(base).ok()).is_some_and(|ep| endpoint::is_local(&ep));
+    if provider["typoSetup"] != true || provider.has_key("apiKey") || !local || catalog::env_name(id).is_some() {
+        return Ok(());
+    }
+    resources::update_json_if(dir, "models.json", || resources::config(dir, "models.json"), |doc| {
+        doc["providers"][id]["apiKey"] = "local".into();
+        Ok(true)
+    })?;
+    Ok(())
 }
 
 /// Forget a provider: its key or sign-in, and the address and models Typo saved for it.

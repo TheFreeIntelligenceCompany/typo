@@ -1,5 +1,20 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.41
+
+- `/provider` can remove just a provider's key. A server on this computer then works without one.
+- Removing a key no longer drops the model in use when it can still be reached, for example with a key from your environment.
+- A renamed provider has its new name in the welcome box and in error messages too.
+- After a misspelled provider name or address, Enter takes the correction instead of asking you to type it out.
+- Provider screens use one name per action: **Replace the key**, **Load its models**, **Add a model by its ID**, **Add a provider by address**.
+- llama.cpp is listed once in `/login`, as a server on this computer.
+- A model added by its ID gets a 128,000-token context unless you type another, the same on both screens.
+- A key pasted with spaces in it, or into the ChatGPT sign-in, says what is wrong.
+- `/settings` shows the whole permission mode name at 60 columns, and `/panel` Skills no longer cuts off the note about an untrusted project.
+- The full-screen scrollbar no longer covers the last letter of a notice.
+- A stopped agent no longer shows its last step as still running.
+- A resumed session shows what `/undo` restored or removed, where it happened.
+
 ## 0.1.40
 
 - A refused message to a finished agent no longer uses up an agent slot.

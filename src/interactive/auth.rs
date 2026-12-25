@@ -327,7 +327,8 @@ fn credential(
     if provider.id == crate::llama::ID {
         let default =
             std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| crate::llama::DEFAULT_URL.into());
-        let title = format!("llama.cpp server URL [{default}]");
+        let title = "llama.cpp server address";
+        let subtitle = format!("Press Enter for {default}, or type another address.");
         let valid_url = |typed: &str| {
             if super::provider_setup::is_key(typed) {
                 Err("That looks like an API key. Type the server's address; the key is asked for next.".to_owned())
@@ -339,7 +340,7 @@ fn credential(
         };
         let (mut entered, mut key, mut note) = (String::new(), String::new(), String::new());
         loop {
-            if !super::provider_setup::retry_field("next", &title, "", false, &mut entered, &note, valid_url)? {
+            if !super::provider_setup::retry_field("next", title, &subtitle, false, &mut entered, &note, valid_url)? {
                 return Ok(None);
             }
             note.clear();
@@ -908,7 +909,7 @@ fn login_with_method(
     // Stock providers not connected yet. A connected one is among the choices already.
     let stock: Vec<_> = crate::provider_names::STOCK
         .iter()
-        .filter(|(id, ..)| allow_custom && !LOCAL.contains(id) && !choices.iter().any(|p| p.id == *id))
+        .filter(|(id, ..)| allow_custom && !LOCAL.contains(id) && *id != "llama-cpp" && !choices.iter().any(|p| p.id == *id))
         .collect();
     let name_width = choices.iter().map(|p| crate::width::visible_width(&name_of(p))).max().unwrap_or(0).min(28);
     enum Row {
@@ -924,6 +925,7 @@ fn login_with_method(
             let keyless = disk["providers"][&p.id]["apiKey"] == "local" && !auth[&p.id].is_object();
             let method = match (p.oauth, p.api && !account_only) {
                 _ if keyless => "needs no key",
+                _ if p.id == crate::llama::ID => "this computer",
                 (true, true) => "account or key",
                 (true, false) => "account",
                 _ if p.id == "anthropic" => "account or key",
@@ -939,7 +941,7 @@ fn login_with_method(
             // at 60 columns, and `/provider` words a connected row the same way.
             let note = if status.is_empty() { method } else { status };
             // After the tab: words the search also finds.
-            (Row::Known(index), format!("{name}{pad}  {note}\t{} {} {}", p.id, p.name, crate::provider_names::also(&p.id)))
+            (Row::Known(index), format!("{name}{pad}  {note}\t{} {} {}{}", p.id, p.name, crate::provider_names::also(&p.id), if p.id == crate::llama::ID { " local server free offline" } else { "" }))
         })
         .collect();
     // The best-known local servers follow the popular providers, where they are seen without scrolling.
@@ -1352,6 +1354,11 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         return Ok(());
     };
     let (id, name, oauth) = stored[index];
+    remove_key(agent, &dir, &auth, id, name, oauth).map(|_| ())
+}
+
+/// Asks, then forgets a provider's keys or sign-in. Its address and models stay.
+pub(super) fn remove_key(agent: &mut Agent, dir: &Path, auth: &Value, id: &str, name: &str, oauth: bool) -> Result<bool, Error> {
     let keys = crate::connection::key_count(&auth[id]);
     let question = if oauth || crate::freepi::is_freepi_provider(id) {
         format!("Sign out of {name}? You can sign in again at any time.")
@@ -1361,18 +1368,19 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
         format!("Remove the {name} key? Typo forgets it. You can paste it again at any time.")
     };
     if !crate::session_picker::confirm(&question)? {
-        return Ok(());
+        return Ok(false);
     }
     if crate::freepi::is_freepi_provider(id) {
-        let msg = crate::freepi::auth::run_logout(&dir)?;
+        let msg = crate::freepi::auth::run_logout(dir)?;
         let next = after_removal(agent, id)?;
         super::emit_notice(agent.settings.fullscreen, format!("{msg}{next}"));
-        return Ok(());
+        return Ok(true);
     }
-    resources::update_auth_json(&dir, |doc| {
+    resources::update_auth_json(dir, |doc| {
         doc.remove(id);
         Ok(true)
     })?;
+    super::provider_setup::keep_without_key(dir, id)?;
     let next = after_removal(agent, id)?;
     if oauth {
         super::emit_notice(
@@ -1396,7 +1404,7 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
             ),
         );
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1409,6 +1417,15 @@ mod tests {
             let record = llama_record("http://127.0.0.1:8080", key);
             let client = crate::llama::Client::with_stored_key(&record).unwrap().unwrap();
             assert_eq!(client.inference_key(), key);
+        }
+    }
+
+    #[test]
+    fn short_and_long_json_text_equals_the_same_string() {
+        for text in ["groq", "a-provider-name-longer-than-thirty-bytes"] {
+            let parsed = &json::parse(&format!("{{\"provider\":\"{text}\"}}")).unwrap()["provider"];
+            let owned = text.to_owned();
+            assert!(*parsed == owned && parsed == owned && owned == *parsed, "{text}");
         }
     }
 

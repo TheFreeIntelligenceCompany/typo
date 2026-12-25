@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"You are offline")
         time.sleep(0.3)
         send("\r")
-        expect(b"Model ID")
+        expect("Add a model · ".encode())
         send('"made-up-model"\r')
         expect(b"Selected made-up-model. Next start")
         assert chosen() == default, chosen()

@@ -1042,7 +1042,9 @@ fn detail_lines(
             let mark = match t.status.as_str() {
                 "ok" => "✓",
                 "error" => "✗",
-                _ => "…",
+                _ if is_working(r.status) => "…",
+                // Cut off when the agent stopped.
+                _ => "✗",
             };
             // The name is whatever the child's model or harness sent.
             let line = format!("  {mark} {} {}", first_line(&t.name), first_line(&t.summary));

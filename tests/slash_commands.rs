@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"ollama\r")  # a local server is not asked for a key
         wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")
-        wait_for(b"Model ID")
+        wait_for("Add a model \u00b7 ".encode())
         os.write(m, b"qwen3:32b\r")
         wait_for(b"Saved Ollama.")
 
@@ -299,7 +299,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"\r")  # blank key is valid for offline setup
         wait_for(b"You are offline")
         os.write(m, b"\x1b[13;1:1u")  # enter a model ID manually
-        wait_for(b"Model ID")
+        wait_for("Add a model \u00b7 ".encode())
         os.write(m, b"proxy-m1\r")
         wait_for(b"Saved my-proxy.")
 

@@ -13,7 +13,7 @@ const RESPONSES: &str = "openai-responses";
 const ANTHROPIC: &str = "anthropic-messages";
 const GOOGLE: &str = "google-generative-ai";
 const BAD_ENDPOINT: &str = "That is not an address or a provider Typo knows. Try https://api.example.com/v1.";
-const BAD_KEY: &str = "Enter a valid API key value.";
+const BAD_KEY: &str = "That is not a key. Paste only the key: it has no spaces inside it.";
 const COPY_AGAIN: &str = "That key has a character no key has, such as … from a shortened copy. Copy it again.";
 const NAMED_KEY: &str = "Paste the key itself, not the name of a variable.";
 const BUILTINS: &[(&str, &str, &str)] = &[
@@ -252,7 +252,7 @@ pub(super) fn names_format(typed: &str, parsed: &Endpoint) -> bool {
 }
 
 /// `http//host`, `https:/host` or `htp://host`, written out the way it was meant.
-fn broken_scheme(text: &str) -> Option<String> {
+pub(super) fn broken_scheme(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let spelled = [
         ("https", "https"), ("http", "http"), ("htttps", "https"), ("htttp", "http"), ("httpss", "https"),

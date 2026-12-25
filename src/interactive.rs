@@ -486,7 +486,7 @@ pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
     }
     // Styled rows own their text, so the result must hold an escape.
     if text.contains(NOTE_MARK) {
-        return Some(format!("\x1b[0m{}", notice_block_at(&text.replace(NOTE_MARK, ""), width + 1)));
+        return Some(format!("\x1b[0m{}", notice_block_at(&text.replace(NOTE_MARK, ""), width)));
     }
     if text.contains(TIP_MARK) {
         let lines: Vec<String> = text
@@ -504,7 +504,7 @@ pub(crate) fn laid_out(text: &str, width: usize) -> Option<String> {
     shown
         .trim_start_matches('\n')
         .starts_with(" ! ")
-        .then(|| format!("\x1b[0m{}", notice_block_at(text, width + 1)))
+        .then(|| format!("\x1b[0m{}", notice_block_at(text, width)))
 }
 
 #[cfg(any(unix, windows))]
@@ -3433,6 +3433,11 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             output.push((false, text));
             continue;
         }
+        // What /undo said, so a resumed session does not show replies about files that are gone.
+        if let Some(said) = entry["details"]["said"].as_str().filter(|_| entry["customType"] == "undo") {
+            output.push((false, notice_text(&markdown, &strip_ansi_and_controls(said, true))));
+            continue;
+        }
         if let Some(text) = transcript::custom_entry(
             entry,
             renderers,
@@ -4758,7 +4763,7 @@ fn builtin_header(agent: &Agent) -> String {
     let model_value = match agent.connection.as_ref() {
         Some(c) => crate::canvas::success(&format!(
             "● {}",
-            printable(&format!("{}/{}", c.provider, c.model))
+            printable(&format!("{}/{}", if crate::provider_names::shown_name(&c.provider) == crate::provider_names::display_name(&c.provider) { c.provider.clone() } else { crate::provider_names::shown_name(&c.provider) }, c.model))
         )),
         None if has_models(agent) => crate::canvas::warning("none chosen, run /model"),
         None => crate::canvas::warning("not connected, run /login"),

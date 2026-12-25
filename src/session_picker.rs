@@ -2081,7 +2081,13 @@ pub fn settings_menu(
                 "false" => "off",
                 other => named.as_deref().unwrap_or(other),
             };
-            let value = clipped_ellipsis(current, w.saturating_sub(label_col + 4 + suffix.width()));
+            let room = w.saturating_sub(label_col + 4 + suffix.width());
+            // Without room for both, the name alone is clearer than a cut value.
+            let current = match current.split_once(" (") {
+                Some((name, _)) if named.is_some() && current.width() > room => name,
+                _ => current,
+            };
+            let value = clipped_ellipsis(current, room);
             modal.rows.push(if cursor == selected {
                 modal::choice(&format!("{label}{pad}{value}{suffix}"), true, w)
             } else {
@@ -2230,7 +2236,7 @@ use crate::interactive::provider_setup::is_key;
 
 /// Whether choosing this row asks for a key next, so that a key pasted early belongs there.
 fn opens_key_field(label: &str) -> bool {
-    ["Use an API key", "Use an existing FreePi token", "Add a key", "Replace the key", "Change the key", "Google Cloud API key"]
+    ["Use an API key", "Use an existing FreePi token", "Add a key", "Replace the key", "Google Cloud API key"]
         .iter()
         .any(|row| label.starts_with(row))
 }

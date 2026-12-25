@@ -422,9 +422,11 @@ fn collect_from_files(
         {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else {
+        // One bad byte, such as a last line cut mid-character, must not drop the whole session.
+        let Ok(bytes) = fs::read(&path) else {
             continue;
         };
+        let text = String::from_utf8_lossy(&bytes);
         let mut session_lines: Vec<String> = Vec::new();
         let mut session_had_activity = false;
         let mut session_cwd = String::new();
@@ -1443,6 +1445,19 @@ mod tests {
             let saved = summary.to_json().dump();
             assert!(!saved.contains("title") && !saved.contains("u001b") && !saved.contains("u0007"), "{saved}");
         }
+    }
+
+    #[test]
+    fn a_session_cut_mid_character_is_still_counted() {
+        let dir = std::env::temp_dir().join(format!("typo-journal-cut-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let mut text = b"{\"type\":\"session\",\"cwd\":\"/w\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n{\"type\":\"".to_vec();
+        text.push(0xc3);
+        fs::write(&path, text).unwrap();
+        let stats = collect_from_files(vec![path], None, None);
+        assert_eq!((stats.sessions, stats.turns), (1, 1));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

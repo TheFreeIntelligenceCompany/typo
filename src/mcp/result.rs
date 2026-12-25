@@ -62,7 +62,16 @@ fn image(data: &Value, mime: &Value, server: &str, what: &str) -> Value {
         Some(bytes) if matches!(ty, "image/png" | "image/jpeg" | "image/gif" | "image/webp") => {
             return object! {"type":"image",data:STANDARD.encode(bytes),mimeType:ty};
         }
-        Some(_) => "the type is not PNG, JPEG, GIF or WebP",
+        // Named by another type, such as a BMP screenshot: converted when the bytes are an image.
+        Some(bytes) => {
+            if let Some(ty) = crate::image::mime(&bytes) {
+                let converted = crate::image::process(&bytes, ty, &Value::Null, false);
+                if let Some(data) = converted.encoded {
+                    return object! {"type":"image",data:data,mimeType:converted.mime};
+                }
+            }
+            "the type is not PNG, JPEG, GIF or WebP"
+        }
         None => "it has no valid base64 data",
     };
     text(format!("[{what} ({mime}) from MCP server {server} omitted: {reason}]"))
@@ -288,6 +297,16 @@ mod tests {
             assert!(said.contains("from MCP server peer omitted"), "{said}");
         }
         assert_eq!(content[4], object! {"type":"image",data:"aGVsbG8=",mimeType:"image/png"});
+    }
+    #[test]
+    fn a_bmp_from_a_server_is_converted_not_dropped() {
+        // One white pixel, 24 bits.
+        let mut bmp = b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+        bmp.resize(54, 0);
+        bmp.extend([0xff, 0xff, 0xff, 0]);
+        let blocks = json::array![object! {type:"image",mimeType:"image/bmp",data:STANDARD.encode(&bmp)}];
+        let content = convert("peer", "shot", object! {content:blocks}, false).unwrap()["content"].clone();
+        assert_eq!(content[0]["mimeType"], "image/png", "{content}");
     }
     #[test]
     fn truncation_keeps_images_and_saves_complete_multibyte_output() {

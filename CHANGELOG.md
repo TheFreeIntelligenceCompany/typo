@@ -31,7 +31,7 @@
 - Reopening the current session through a link no longer leaves it refusing every later save.
 - A session missing its last newline opens from a file that cannot be written.
 - `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
-- "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent`.
+- "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent` in the same folder. A session of another folder asks again.
 - `edit` no longer doubles a line's indentation when `oldText` ends in spaces or tabs the file does not have; it says the text was not found. An `oldText` of only whitespace that is not in the file is no longer inserted at the start of a tiny file.
 - `edit` and `write` on a file another program has locked can now be cancelled with Esc, and give up after 30 seconds with a message, instead of waiting for ever.
 - An image of more than 128 megapixels is left out with a message, instead of taking gigabytes of memory and sometimes ending the program.
@@ -52,7 +52,7 @@
 - After a message over 16 MB or cut short, an MCP server is restarted on the next call instead of that call failing too, and the error names the server.
 - A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.
 - A helper program that ignores SIGTERM is no longer left running after its MCP server stops.
-- An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text and the rest is named.
+- An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text, a BMP is converted, and the rest is named.
 - A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.
 - An agent run by Claude Code, Codex or another harness no longer comes back empty when the harness writes bytes that are not UTF-8 to its error output, and a huge error line no longer becomes a huge error message.
 - A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.

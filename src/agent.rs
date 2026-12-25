@@ -2572,8 +2572,13 @@ impl Agent {
             (old, new, Some(project)) if old != new => mode.stricter(project),
             _ => mode,
         };
-        // "Allow all" was promised until Typo exits, not until the next conversation.
-        let allowed = std::mem::take(&mut self.permissions.session_allowed_tools);
+        // "Allow all" was promised until Typo exits, not until the next conversation. It was said
+        // of this folder: another project that asks first must still ask.
+        let allowed = if self.permissions.cwd == next.permissions.cwd {
+            std::mem::take(&mut self.permissions.session_allowed_tools)
+        } else {
+            Default::default()
+        };
         let was_freehand = self.freehand.enabled;
         *self = next;
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
@@ -12363,6 +12368,7 @@ mod replacement_permission_tests {
         assert!(agent.permissions.session_allowed_tools.contains("bash"));
         agent.replace_session(load(&locked), "resume", &sink).unwrap();
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
+        assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

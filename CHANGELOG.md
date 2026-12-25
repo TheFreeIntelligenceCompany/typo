@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
+- "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent`.
+
 ## 0.1.41
 
 - `/provider` can remove just a provider's key. A server on this computer then works without one.

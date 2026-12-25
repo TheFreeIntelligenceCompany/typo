@@ -2559,6 +2559,13 @@ impl Agent {
         // fresh session silently falling back to unrestricted would run tools the
         // user asked to approve. Rules still come from the new session's folder.
         let mode = self.permissions.mode;
+        // Another folder's project may ask for more than the mode carried into it.
+        let mode = match (&self.permissions.cwd, &next.permissions.cwd, next.permissions.project_mode) {
+            (old, new, Some(project)) if old != new => mode.stricter(project),
+            _ => mode,
+        };
+        // "Allow all" was promised until Typo exits, not until the next conversation.
+        let allowed = std::mem::take(&mut self.permissions.session_allowed_tools);
         let was_freehand = self.freehand.enabled;
         *self = next;
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
@@ -2569,10 +2576,12 @@ impl Agent {
         );
         self.publish_freepi_history();
         self.permissions.mode = mode;
+        self.permissions.session_allowed_tools.extend(allowed);
         self.interactive_prompt_available = interactive;
         self.permission_prompter = prompter;
         self.binary_fingerprint = fingerprint;
         self.settings.fullscreen = fullscreen;
+        self.sync_delegation_policy();
         if was_freehand && !self.freehand.enabled {
             let _ = self.set_freehand(true);
         }
@@ -12311,5 +12320,41 @@ sys.stdout.buffer.write(out)
         );
         assert!(seen.contains("ANSWER denied"), "{seen}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod replacement_permission_tests {
+    use super::*;
+
+    fn load(cwd: &std::path::Path) -> Agent {
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            project_trust_override: Some(true),
+            ..Args::default()
+        };
+        let session = session::Session::fresh(None, cwd, None, None).unwrap();
+        Agent::load(&args, Some(session)).unwrap()
+    }
+
+    #[test]
+    fn another_folders_restriction_and_the_approvals_survive_a_replaced_session() {
+        let root = std::env::temp_dir().join(format!("typo-replace-mode-{}", std::process::id()));
+        let (open, locked) = (root.join("open"), root.join("locked"));
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::create_dir_all(locked.join(".pi")).unwrap();
+        std::fs::write(locked.join(".pi/permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        let sink = crate::events::Events::new(false);
+        let mut agent = load(&open);
+        agent.permissions.mode = crate::permissions::PermissionMode::Unrestricted;
+        agent.permissions.allow_for_session("bash");
+        agent.replace_session(load(&open), "new", &sink).unwrap();
+        assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::Unrestricted);
+        assert!(agent.permissions.session_allowed_tools.contains("bash"));
+        agent.replace_session(load(&locked), "resume", &sink).unwrap();
+        assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

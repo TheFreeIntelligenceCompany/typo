@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A refused message to a finished agent no longer uses up an agent slot.
+- An agent can no longer be given a handle such as `sa-2` that is another agent's id.
 
 ## 0.1.39
 

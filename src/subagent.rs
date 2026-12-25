@@ -3004,7 +3004,9 @@ impl SubagentManager {
                 .take(28)
                 .collect()
         };
-        let base = if base.is_empty() || base == "coordinator" {
+        // `sa-N` names an agent by number, so it cannot be another agent's handle.
+        let numbered = base.strip_prefix("sa-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let base = if base.is_empty() || base == "coordinator" || numbered {
             id.to_owned()
         } else {
             base
@@ -5576,6 +5578,15 @@ mod tests {
         assert_eq!(mgr.total_spawned.load(Ordering::Relaxed), spawned);
         mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handle_cannot_take_another_agents_number() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::temp_dir(), "sess-handle".into(), None).unwrap();
+        assert_eq!(mgr.allocate_handle(Some("sa-2"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("SA-07"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("sa-docs"), "sa-1"), "sa-docs");
     }
 
     #[cfg(unix)]

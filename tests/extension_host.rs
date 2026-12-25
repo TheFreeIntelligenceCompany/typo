@@ -386,3 +386,37 @@ fn an_ended_host_tells_an_rpc_client_what_it_can_do() {
     let again = c.command("ping");
     assert!(again["error"].as_str().is_some_and(|error| error.contains("over RPC or ACP, restart Typo")), "{}", again.dump());
 }
+
+#[test]
+fn a_program_started_with_pi_exec_ends_with_typo() {
+    let mut c = Client::new(
+        "exec",
+        r#"pi.registerCommand("run", {handler: async () => { await pi.exec("sh", ["-c", "echo $$ > pid; exec sleep 30"]); }});"#,
+    );
+    c.send(object! {type:"prompt",id:"run",message:"/run"});
+    let file = c.dir.join("pid");
+    let deadline = Instant::now() + WAIT;
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&file).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the program did not start");
+        thread::sleep(Duration::from_millis(20));
+    };
+    drop(c.child.stdin.take());
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Typo did not exit");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Gone, or ended and not yet collected by its new parent.
+    let running = || fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
+    while cfg!(target_os = "linux") && running() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let left = cfg!(target_os = "linux") && running();
+    if left {
+        // It is the `sleep` this test started.
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    assert!(!left, "{pid} is still running");
+}

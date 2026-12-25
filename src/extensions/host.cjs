@@ -1825,11 +1825,16 @@ export default exports_value;
     });
 }
 
+// Programs that `pi.exec` started and that are still running: they end with the host.
+const execChildren = new Set();
+
 function execCommand(workspace, command, args, {cwd = workspace, signal, timeout} = {}) {
     return new Promise(resolve => {
         const child = require("node:child_process").spawn(command, args, {
             cwd, shell:false, stdio:["ignore", "pipe", "pipe"]
         });
+        execChildren.add(child);
+        child.once("error", () => execChildren.delete(child)).once("exit", () => execChildren.delete(child));
         let stdout = "", stderr = "", killed = false, settled = false, exited = false;
         let deadline, forceKill, idle;
         const finish = code => {
@@ -5070,5 +5075,18 @@ process.stdin.on("data", chunk => {
     }
     if (start < chunk.length) partialLine.push(chunk.slice(start));
 });
-// Typo closed the pipe or died; a live timer would otherwise keep Node running.
-process.stdin.on("end", () => process.exit(0)).on("close", () => process.exit(0));
+// Typo is done with the host: it closed the pipe, died or sent SIGTERM. A live timer would
+// otherwise keep Node running.
+let stopping = false;
+function stopHost() {
+    if (stopping) return;
+    stopping = true;
+    if (execChildren.size === 0) process.exit(0);
+    for (const child of execChildren) child.kill("SIGTERM");
+    setTimeout(() => {
+        for (const child of execChildren) child.kill("SIGKILL");
+        process.exit(0);
+    }, 500);
+}
+process.on("SIGTERM", stopHost);
+process.stdin.on("end", stopHost).on("close", stopHost);

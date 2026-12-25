@@ -19,6 +19,7 @@
 - `ctx.ui.setToolsExpanded()` without a boolean no longer stops every extension with "Extension host exited".
 - An extension whose `session_start` or `session_shutdown` handler never returns no longer leaves Typo unusable or unable to quit: after 30 or 10 seconds the extension is named and Typo goes on.
 - When the extension host ends, the message no longer sends an RPC or ACP client to `/reload`, which only the terminal has.
+- A program an extension started with `pi.exec` no longer keeps running after Typo quits.
 
 ## 0.1.41
 

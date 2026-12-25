@@ -174,7 +174,7 @@ A tool whose `description` is not a string, or whose `parameters` cannot be turn
 | `pi.appendEntry(customType, data)` | save data in the session; the model does not see it. Throws if the data cannot be turned into JSON. |
 | `pi.setSessionName(name)`, `pi.getSessionName()` | the session's title |
 | `pi.setLabel(entryId, label)` | label an entry, as shown in `/tree` |
-| `pi.exec(command, args, {cwd, signal, timeout})` | run a program without a shell; returns `{stdout, stderr, code, killed}`. `timeout` is in milliseconds; there is none by default. |
+| `pi.exec(command, args, {cwd, signal, timeout})` | run a program without a shell; returns `{stdout, stderr, code, killed}`. `timeout` is in milliseconds; there is none by default. A program still running when Typo quits is ended. |
 | `pi.getActiveTools()`, `pi.setActiveTools(names)`, `pi.getAllTools()` | tool selection |
 | `pi.getCommands()` | extension commands, prompt templates and skills |
 | `pi.setModel(model)` | returns `false` when the model cannot be used |

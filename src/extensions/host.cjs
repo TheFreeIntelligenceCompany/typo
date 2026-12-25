@@ -4881,7 +4881,7 @@ async function handle(request) {
                 let replacement;
                 for (const {path,handler} of [...(hooks.get(event.type) ?? [])]) {
                     try {
-                        const result = await handler({...event},ctx);
+                        const result = await finishedInTime(event.type, handler({...event},ctx));
                         if ((event.type === "session_before_switch" || event.type === "session_before_fork" || event.type === "session_before_tree" || event.type === "session_before_compact") && result) {
                             replacement = result;
                             if (result.cancel) break;
@@ -5030,6 +5030,23 @@ async function handle(request) {
             if (stream.operationId !== undefined && !modelOperations.has(stream.operationId)) stream.controller.abort();
         }
     }
+}
+
+// Nothing else runs until a `session_start` handler returns, and Typo cannot quit until a
+// `session_shutdown` one does, so both have a time limit. A question to the user stops the clock.
+const HANDLER_SECONDS = {session_start:30, session_shutdown:10};
+function finishedInTime(event, pending) {
+    const seconds = HANDLER_SECONDS[event];
+    if (!seconds || typeof pending?.then !== "function") return pending;
+    return new Promise((resolve, reject) => {
+        let left = seconds * 4;
+        const timer = setInterval(() => {
+            if (uiPromptDepth > 0 || --left > 0) return;
+            clearInterval(timer);
+            reject(Error(`the ${event} handler did not finish in ${seconds} seconds, so Typo went on without it`));
+        }, 250);
+        pending.then(value => { clearInterval(timer); resolve(value); }, error => { clearInterval(timer); reject(error); });
+    });
 }
 
 // A timer or watcher that throws must not take every other extension with it.

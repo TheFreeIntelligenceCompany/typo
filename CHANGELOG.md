@@ -17,6 +17,7 @@
 - A skill or prompt saved by `save_capability` with `: ` in its description now loads.
 - `save_capability` no longer puts a second frontmatter in front of one written with CRLF or a byte order mark, which dropped an agent's `mode: read_only`.
 - `ctx.ui.setToolsExpanded()` without a boolean no longer stops every extension with "Extension host exited".
+- An extension whose `session_start` or `session_shutdown` handler never returns no longer leaves Typo unusable or unable to quit: after 30 or 10 seconds the extension is named and Typo goes on.
 
 ## 0.1.41
 

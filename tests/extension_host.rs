@@ -358,3 +358,23 @@ with tempfile.TemporaryDirectory() as temp:
     let output = Command::new("python3").args(["-I", "-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
+
+#[test]
+fn a_session_shutdown_handler_that_never_returns_does_not_keep_typo_running() {
+    let mut c = Client::new(
+        "shutdown-hang",
+        r#"pi.on("session_shutdown", () => new Promise(() => {}));"#,
+    );
+    c.ping();
+    drop(c.child.stdin.take());
+    c.until("the error naming the extension", |f| {
+        f["type"] == "extension_error"
+            && f["extensionPath"].as_str().is_some_and(|path| path.ends_with("ext.js"))
+            && f["error"].as_str().is_some_and(|error| error.contains("did not finish"))
+    });
+    let deadline = Instant::now() + WAIT;
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Typo did not exit");
+        thread::sleep(Duration::from_millis(50));
+    }
+}

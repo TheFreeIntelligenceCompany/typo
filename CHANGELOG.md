@@ -13,6 +13,8 @@
 - A tool call whose arguments break off at an unescaped quote followed by `}` is no longer run with half its content.
 - Code Mode says which tool calls were cancelled because the script did not await them, and which `edit` or `write` calls failed; a cancelled `write` no longer leaves a new file empty.
 - Code Mode scripts that look up the model catalog many times at once no longer use gigabytes of memory.
+- Math after a URL is rendered again in Chinese and Japanese text and before `\)`.
+- A formula with one very wide matrix cell and thousands of rows is shown as source instead of padding to megabytes; many URLs written without spaces no longer slow the screen; quotes nested with lists no longer run one column past the window.
 
 ## 0.1.41
 

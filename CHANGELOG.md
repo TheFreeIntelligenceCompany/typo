@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+## 0.1.34
+
 - The resume command shown when you quit now holds the full session id. The short one could open another session started within the same minute.
+- The "agents finished" line counts the agents that background agents started, as `/panel` does.
+- `/panel` offers "M message" on a finished agent only while its conversation can still continue.
+- Stopping an agent, or quitting, also removes the temporary conversations of the agents it started.
+- `/agents` says which external coding agents are installed and where to set them up.
+- Provider screens: renaming a provider goes back to that provider, "Did you mean http://…?" says what to do, and the list is always called "Your providers".
 
 ## 0.1.33
 

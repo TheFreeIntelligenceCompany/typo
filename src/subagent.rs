@@ -83,6 +83,7 @@ pub const ENV_SUBAGENT_ROOT: &str = "TYPO_SUBAGENT_ROOT";
 pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
+const ENV_SUBAGENT_CONVERSATIONS: &str = "TYPO_SUBAGENT_CONVERSATIONS";
 const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
 /// See [`SubagentManager::rule_anchor`].
 const ENV_SUBAGENT_RULE_ANCHOR: &str = "TYPO_SUBAGENT_RULE_ANCHOR";
@@ -754,6 +755,8 @@ pub struct SubagentSnapshot {
     /// The session that was opened again had agents; those that finished are not listed.
     pub earlier: bool,
     pub records: Vec<SubagentRecord>,
+    /// Agents whose conversation this session still holds, so a message can continue them.
+    pub resumable: std::collections::HashSet<String>,
     pub messages: Vec<BusMessageRecord>,
     pub peers: Vec<PeerInfo>,
     pub peer_bus_enabled: bool,
@@ -1574,6 +1577,7 @@ impl SubagentManager {
         SubagentSnapshot {
             earlier: self.earlier.load(Ordering::Relaxed),
             records,
+            resumable: self.resumable.lock().unwrap().keys().cloned().collect(),
             messages,
             peers,
             peer_bus_enabled: self.peer_bus_enabled(),
@@ -1782,7 +1786,14 @@ impl SubagentManager {
     /// Once, after the last background agent finishes.
     pub(crate) fn take_finished_notice(&self) -> Option<String> {
         let records = self.records.lock().unwrap();
-        let background = || records.iter().filter(|r| r.background);
+        // What a background agent started belongs to its work, as `/panel` counts it.
+        let mut ids = std::collections::HashSet::new();
+        for record in records.iter() {
+            if record.background || ids.contains(record.parent_id.as_str()) {
+                ids.insert(record.id.as_str());
+            }
+        }
+        let background = || records.iter().filter(|r| ids.contains(r.id.as_str()));
         if background().any(|r| !r.status.is_terminal()) {
             return None;
         }
@@ -3636,6 +3647,12 @@ impl SubagentManager {
                 let base = crate::bus::runtime_root().ok()?;
                 #[cfg(not(unix))]
                 let base = std::env::temp_dir();
+                // Inside its parent's folder, so that it goes with it if this agent is killed.
+                let base = std::env::var_os(ENV_SUBAGENT_CONVERSATIONS)
+                    .filter(|_| self.config.is_child())
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_dir())
+                    .unwrap_or(base);
                 let dir = base.join(format!("sa-conv-{}", crate::bus::random_hex(8).ok()?));
                 let mut builder = std::fs::DirBuilder::new();
                 #[cfg(unix)]
@@ -4441,6 +4458,10 @@ impl SubagentManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        match self.conversations_dir() {
+            Some(dir) => cmd.env(ENV_SUBAGENT_CONVERSATIONS, dir),
+            None => cmd.env_remove(ENV_SUBAGENT_CONVERSATIONS),
+        };
         // Never let a foreground grandchild write its parent's recovery file.
         cmd.env_remove("TYPO_SUBAGENT_DETACHED")
             .env_remove("TYPO_SUBAGENT_RESULT_FILE");

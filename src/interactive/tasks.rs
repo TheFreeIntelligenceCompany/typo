@@ -100,8 +100,9 @@ fn first_line(text: &str) -> String {
 }
 
 /// A finished Typo agent continues its conversation when it gets a message.
-fn takes_messages(r: &SubagentRecord) -> bool {
-    is_working(r.status) || (r.status == SubagentStatus::Completed && r.harness == "typo")
+fn takes_messages(r: &SubagentRecord, snap: &SubagentSnapshot) -> bool {
+    is_working(r.status)
+        || (r.status == SubagentStatus::Completed && r.harness == "typo" && snap.resumable.contains(&r.id))
 }
 
 fn is_working(status: SubagentStatus) -> bool {
@@ -746,7 +747,7 @@ fn handle_key(
             }
         }
         Key::Text('m' | 'M') => match selected {
-            Some(BrowserEntry::Subagent(r)) if !takes_messages(r) => {
+            Some(BrowserEntry::Subagent(r)) if !takes_messages(r, snap) => {
                 state.notice = Some(format!("This agent is {}, so it can't receive messages.", state_word(r.status)));
             }
             Some(entry) => {
@@ -820,7 +821,7 @@ fn dialog_box(state: &BrowserState, snap: &SubagentSnapshot, width: usize) -> Op
             let typed = format!("> {text}\u{2588}");
             let mut rows = modal::text(&typed, width, str::to_owned);
             rows.drain(..rows.len().saturating_sub(4));
-            if let Some(r) = snap.records.iter().find(|r| &r.id == key && !takes_messages(r)) {
+            if let Some(r) = snap.records.iter().find(|r| &r.id == key && !takes_messages(r, snap)) {
                 rows.push(crate::canvas::warning(&format!("It is now {}; a message can't reach it.", state_word(r.status))));
             }
             Modal {
@@ -1287,7 +1288,7 @@ fn render(
         }
     }
     if matches!(selected, Some(BrowserEntry::Peer(_)))
-        || matches!(selected, Some(BrowserEntry::Subagent(r)) if takes_messages(r))
+        || matches!(selected, Some(BrowserEntry::Subagent(r)) if takes_messages(r, snap))
     {
         keys.push(("M message", 2));
     }
@@ -1418,9 +1419,21 @@ mod tests {
         assert_eq!(failure(&record), "Aborted");
     }
 
+    #[test]
+    fn a_finished_agent_takes_messages_only_while_its_conversation_is_held() {
+        let mut snap = sample_snapshot();
+        let mut done = snap.records[0].clone();
+        done.status = SubagentStatus::Completed;
+        done.harness = "typo".into();
+        assert!(!takes_messages(&done, &snap));
+        snap.resumable.insert(done.id.clone());
+        assert!(takes_messages(&done, &snap));
+    }
+
     fn sample_snapshot() -> SubagentSnapshot {
         SubagentSnapshot {
             earlier: false,
+            resumable: Default::default(),
             records: vec![
                 SubagentRecord {
                     sent: None,

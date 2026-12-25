@@ -75,7 +75,7 @@ pub(super) fn parse(raw: &str) -> Result<Endpoint, String> {
     }
 
     if let Some(meant) = broken_scheme(text) {
-        return Err(format!("Did you mean {meant}?"));
+        return Err(format!("Did you mean {meant}? Type it out."));
     }
     let has_scheme = text.contains("://");
     let address_like = has_scheme
@@ -616,11 +616,11 @@ mod tests {
     #[test]
     fn a_mistyped_scheme_is_asked_about_not_turned_into_an_address() {
         for typed in ["http//api.acmecorp.com/v1", "http:/api.acmecorp.com/v1", "http:api.acmecorp.com/v1"] {
-            assert_eq!(parse(typed).unwrap_err(), "Did you mean http://api.acmecorp.com/v1?", "{typed}");
+            assert_eq!(parse(typed).unwrap_err(), "Did you mean http://api.acmecorp.com/v1? Type it out.", "{typed}");
         }
-        assert_eq!(parse("https;//acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
-        assert_eq!(parse("htp//acme.dev/v1").unwrap_err(), "Did you mean http://acme.dev/v1?");
-        assert_eq!(parse("htps://acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1?");
+        assert_eq!(parse("https;//acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1? Type it out.");
+        assert_eq!(parse("htp//acme.dev/v1").unwrap_err(), "Did you mean http://acme.dev/v1? Type it out.");
+        assert_eq!(parse("htps://acme.dev/v1").unwrap_err(), "Did you mean https://acme.dev/v1? Type it out.");
         assert!(parse("https://acme.dev/v1").is_ok());
         assert_eq!(parse("httpbin.org/v1").unwrap().base, "https://httpbin.org/v1");
         assert!(super::looks_like_key("sk-x") && !super::looks_like_key("localhost:11434"));

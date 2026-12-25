@@ -167,7 +167,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "Duplicate the current session at the current position",
     ),
     ("trust", "Save project trust decision for future sessions"),
-    ("login", "<provider|guest> — Sign in with Codex, ChatGPT or a key"),
+    ("login", "<provider|guest> — Connect a provider: account, key, address or local server"),
     ("logout", "Sign out: remove a provider's key or sign-in"),
     ("new", "Start a new session"),
     ("clear", "Clear conversation and start a new session"),

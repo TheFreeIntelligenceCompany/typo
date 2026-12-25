@@ -7,6 +7,7 @@
 - A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.
 - An agent whose harness crashes or exits with an error before finishing is reported as failed, with the exit status and the text so far, not as a success with part of the answer.
 - An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
+- An ACP agent that asks for something Typo does not offer is told so, instead of waiting until the run times out.
 
 ## 0.1.41
 

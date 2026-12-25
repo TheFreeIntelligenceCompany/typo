@@ -431,8 +431,17 @@ fn read_until_id(
         }
 
         // Match response by JSON-RPC `id`
+        // Any other request is answered too, or an agent that waits for the reply would hang.
+        if !msg["method"].is_null() {
+            if !msg["id"].is_null() {
+                let error = object! { code: -32601, message: "Method not found" };
+                let _ = send_acp(stdin, &object! { jsonrpc: "2.0", id: msg["id"].clone(), error: error });
+            }
+            continue;
+        }
+
         // The agent numbers its own requests, so one may carry the same id: it has a `method`.
-        if msg["method"].is_null() && msg["id"].as_u64() == Some(target_id) {
+        if msg["id"].as_u64() == Some(target_id) {
             if !msg["error"].is_null() {
                 let err_msg = msg["error"]["message"]
                     .as_str()

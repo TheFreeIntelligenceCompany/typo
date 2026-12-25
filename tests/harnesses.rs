@@ -801,3 +801,12 @@ fn an_agent_request_with_the_prompt_id_does_not_end_the_prompt() {
     let (failed, text) = run_program("acp-id", "gemini", "acp", &script, 20);
     assert!(!failed && text.contains("REAL"), "{text}");
 }
+
+#[test]
+fn an_unsupported_agent_request_is_answered_with_an_error() {
+    let script = acp_agent(
+        "        send(dict(id=100, method='fs/read_text_file', params={}))\n        say('code %s' % json.loads(sys.stdin.readline())['error']['code'])",
+    );
+    let (failed, text) = run_program("acp-unsupported", "gemini", "acp", &script, 6);
+    assert!(!failed && text.contains("code -32601"), "{text}");
+}

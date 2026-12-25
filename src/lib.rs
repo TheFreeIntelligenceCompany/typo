@@ -1034,7 +1034,8 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         // Ctrl+C at a first-start question: leave without a message.
         Err(_) if modal::quit_requested() => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            // An error can quote a provider's answer, which must not drive the terminal.
+            eprintln!("{}", interactive::strip_ansi_and_controls(&e.to_string(), true));
             if e.is::<spend_limit::Stopped>() {
                 ExitCode::from(spend_limit::EXIT_CODE)
             } else {

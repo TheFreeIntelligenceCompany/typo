@@ -59,10 +59,27 @@ pub(crate) fn responses_error_message(model: &Value, mut message: String) -> Str
 
 fn sdk_http_message(status: u16, body: &str, payload: Option<&Value>) -> String {
     let text = payload.map_or_else(|| body.into(), sdk_error_payload);
+    // A proxy's error page can run to megabytes.
+    let text = truncate_error_body(&text);
     if text.is_empty() {
         format!("{status} status code (no body)")
     } else {
         format!("{status} {text}")
+    }
+}
+
+#[cfg(test)]
+mod error_body_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_error_page_is_cut_for_every_api() {
+        let body = format!("<html>{}</html>", "a line of the proxy's error page\n".repeat(40_000));
+        for api in ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] {
+            let error = native_http_error(&object! {api:api}, 502, "Bad Gateway", &body).to_string();
+            assert!(error.len() < 8500 && error.contains("502"), "{api}: {}", error.len());
+        }
+        assert!(crate::codex_responses::http_error(502, "Bad Gateway", &body).to_string().len() < 4100);
     }
 }
 
@@ -106,8 +123,9 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
     let response = json::parse(body).ok();
     if crate::google::uses_api(model) {
         return response
+            .filter(|value| value.dump().len() <= 8000)
             .map_or_else(
-                || object! {error:{message:body,code:status,status:reason}}.dump(),
+                || object! {error:{message:truncate_error_body(body).as_ref(),code:status,status:reason}}.dump(),
                 |value| value.dump(),
             )
             .into();
@@ -147,7 +165,7 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
                 && !message.contains(raw)
             {
                 message.push('\n');
-                message.push_str(raw);
+                message.push_str(&truncate_error_body(raw));
             }
             if status == 401
                 && model["provider"]

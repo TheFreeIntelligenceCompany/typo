@@ -121,8 +121,8 @@ pub(super) fn http_error(status: u16, reason: &str, raw: &str) -> Error {
         .filter(|s| !s.is_empty())
         .or((!raw.is_empty()).then_some(raw))
         .or((!reason.is_empty()).then_some(reason))
-        .unwrap_or("Request failed")
-        .to_owned()
+        .map(|text| crate::provider::truncate_error_body(text).into_owned())
+        .unwrap_or_else(|| "Request failed".into())
         .into()
 }
 

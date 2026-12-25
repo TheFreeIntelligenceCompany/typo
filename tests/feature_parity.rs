@@ -644,7 +644,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"paste an address")
         buf.clear()
         os.write(m, b"url")
-        wait_for(b"Add it by address")
+        wait_for(b"Add a provider by address")
         os.write(m, b"\x1b")  # Esc cancel
         drain(0.3)
 

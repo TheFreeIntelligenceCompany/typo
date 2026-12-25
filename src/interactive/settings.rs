@@ -359,7 +359,7 @@ const SETTINGS: &[Setting] = &[
         id: "permission-mode",
         path: &["permissionMode"],
         label: "Permission mode",
-        description: "Run freely: no questions. Ask when risky: after a safety check. Ask me first. Look only: no writes.",
+        description: "Run freely: no questions. Ask when risky: after a safety check. Ask me first. Look only: no writes. Kept for new sessions.",
         choices: Choices::Static(PERMISSION_MODES),
         kind: Kind::Text,
     },

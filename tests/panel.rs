@@ -89,6 +89,9 @@ with tempfile.TemporaryDirectory() as temp:
         send("x", "Stop this command?", "Enter stop   Esc cancel")
         send("\r", "Stopped sleep 60.", "Ended")
         send("q", "ask me first")
+        # Esc on a dialog gives the conversation back, not an empty screen.
+        send("/permissions\r", "What may Typo do without asking?")
+        send(b"\x1b", "Started background command")
         os.write(m, b"/exit \r")
         end = time.monotonic() + 8
         while p.poll() is None and time.monotonic() < end:

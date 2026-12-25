@@ -1064,7 +1064,7 @@ fn attempt(
                 if action == Action::Add {
                     message = format!("Added {name}.");
                 }
-                message.push_str(&format!(" To load its models, type /provider and choose {name}."));
+                message.push_str(&format!(" To load its models, type /provider, choose {name}, then Load its models."));
                 if let Some(conn) = &agent.connection {
                     message.push_str(&format!(" You are still on {}.", conn.model));
                 }

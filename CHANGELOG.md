@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.1.36
+
+- One name for one thing: the bottom line now says `run freely`, the name `/permissions` uses, and both provider lists call the last row "+ Add a provider by address".
+- `/permissions` says that a choice lasts until you exit and that `/permissions save` keeps it.
+- Removing a provider you just renamed names it correctly.
+- In the agent list, "Finished" also counts stopped and failed agents, so the tabs add up.
+- `/help` ends with Quick Start, the part a full screen shows first.
+- Closing `/permissions` with Esc no longer leaves a blank screen; every command that opens a dialog now repaints.
+- `--use-theme` also colours the first-start and folder trust questions.
+- An agent's card is as wide as the other boxes, and marks a shortened answer with "…".
+- The first-start questions say `Esc skip`, which is what Esc does there.
+
 ## 0.1.35
 
 - Pasting a key while Typo still asks how to connect no longer shows it as a search with no matches. The key stays hidden, and Typo says where to paste it.

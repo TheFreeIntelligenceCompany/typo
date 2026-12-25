@@ -1569,7 +1569,7 @@ impl Resources {
                         Some("always") => true,
                         Some("never") => false,
                         _ if interactive => {
-                            crate::session_picker::select_trust(&resources.cwd, None)?
+                            crate::session_picker::select_trust(&resources.cwd, None, args.and_then(|a| a.use_theme.as_deref()))?
                                 .unwrap_or(false)
                         }
                         _ => false,

@@ -7,9 +7,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 # The suite needs an ordinary user (root passes every permission test), fd, ripgrep, tmux and Node 24.
 id typo >/dev/null 2>&1 || useradd --create-home --shell /bin/bash typo
-if ! command -v rg >/dev/null || ! command -v tmux >/dev/null || ! command -v fdfind >/dev/null; then
+if ! command -v rg >/dev/null || ! command -v tmux >/dev/null || ! command -v fdfind >/dev/null || ! command -v ip >/dev/null; then
   apt-get update -qq || true
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fd-find ripgrep tmux >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fd-find iproute2 ripgrep tmux >/dev/null
 fi
 ln -sf "$(command -v fdfind)" /usr/local/bin/fd
 
@@ -42,6 +42,7 @@ sudo -u typo git config --global --replace-all safe.directory '*'
 bash scripts/cloud/run.sh bash -c '
   [ "$(id -un)" = typo ] && [ "$(node -p "process.versions.node.split(\".\")[0]")" = 24 ] || exit 1
   ! env | grep -qE "^(AWS_|ANTHROPIC_|OPENAI_|GH_|GITHUB_|HTTPS?_PROXY|https?_proxy)" || { echo "keys leaked into run.sh" >&2; exit 1; }
+  if tail -n +3 /proc/net/dev | grep -qv "^ *lo:"; then echo "run.sh can reach the network" >&2; exit 1; fi
   fd --version; rg --version | head -1; tmux -V; rustc --version; [ -r Cargo.toml ]'
 bash scripts/cloud/run.sh cargo build --locked
 echo "Typo cloud machine ready"

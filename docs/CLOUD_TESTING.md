@@ -28,7 +28,7 @@ bash /opt/typo-setup/scripts/cloud/setup.sh
 
 The setup script runs before a session starts, and its result is kept for about two days. `scripts/cloud/setup.sh` installs what the tests need, fetches the crates and builds Typo once.
 
-`scripts/cloud/run.sh <command>` runs a command as an ordinary user with an empty environment: no keys from the machine, no outside network, Node 24, `fd` and the warm build folder. Run every build, test and copy of Typo through it. Run directly, the tests are root, find Node 22, and can send test prompts to a real provider with keys that happen to be on the machine.
+`scripts/cloud/run.sh <command>` runs a command as an ordinary user with an empty environment: no keys from the machine, a network that has only 127.0.0.1, Node 24, `fd` and the warm build folder. Programs that talk to each other over TCP must run in one call. Run every build, test and copy of Typo through it. Run directly, the tests are root, find Node 22, and can send test prompts to a real provider with keys that happen to be on the machine.
 
 ```bash
 bash scripts/cloud/run.sh cargo test --locked --lib

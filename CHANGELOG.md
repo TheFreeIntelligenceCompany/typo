@@ -26,6 +26,7 @@
 - `typo cron logs 2024` finds the job named 2024.
 - `typo cron show` no longer sends control codes from a job's prompt to the terminal.
 - A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
+- A job the agent schedules with a relative folder uses the folder under the session's, not the process's.
 
 ## 0.1.39
 

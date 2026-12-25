@@ -1111,7 +1111,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
                 schedule: arguments["schedule"].as_str().ok_or("`create` needs a `schedule`")?.to_owned(),
                 prompt: arguments["prompt"].as_str().ok_or("`create` needs a `prompt`")?.to_owned(),
                 name: arguments["name"].as_str().map(str::to_owned),
-                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), PathBuf::from)),
+                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), |folder| cwd.join(folder.trim()))),
                 model: arguments["model"].as_str().map(str::to_owned),
                 permission_mode: mode.clone(),
                 tools: arguments["tools"].as_str().map(str::to_owned),
@@ -1462,6 +1462,18 @@ mod tests {
         fs::create_dir_all(&runs).unwrap();
         fs::write(runs.join("1.log"), b"hi \xff\n# ok\n").unwrap();
         assert!(latest_logs("u", 1).unwrap().contains("# ok"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_jobs_relative_folder_is_under_the_sessions() {
+        if !in_own_agent_dir("a_new_jobs_relative_folder_is_under_the_sessions") {
+            return;
+        }
+        let session = dir().unwrap().join("session");
+        fs::create_dir_all(session.join("only-here")).unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", cwd: "only-here" }, &session, "auto").unwrap();
+        assert_eq!(jobs().unwrap()[0].cwd, session.join("only-here"));
     }
 
     #[test]

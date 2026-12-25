@@ -16,6 +16,7 @@
 - A very long line of background output no longer starts with a broken character.
 - A command that deletes Typo's output log no longer fails with "No such file" and lose its output.
 - Background output no longer keeps pieces of escape sequences such as the `(B` that `tput sgr0` prints.
+- A background command killed by a signal shows its exit code, such as 137, not -1.
 
 ## 0.1.39
 

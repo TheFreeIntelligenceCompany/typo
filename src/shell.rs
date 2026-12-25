@@ -598,7 +598,7 @@ pub(crate) fn wants_terminal(child: &std::process::Child) -> bool {
     }
 }
 
-fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
+pub(crate) fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
     if let Some(code) = status.code() {
         #[cfg(windows)]
         let code = code as u32;

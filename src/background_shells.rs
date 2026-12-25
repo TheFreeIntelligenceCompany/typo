@@ -490,7 +490,7 @@ impl BackgroundShellManager {
                             exited => {
                                 let status = exited.and_then(|_| child.wait());
                                 *guard = None;
-                                Some(status.map(|s| s.code().unwrap_or(-1)).map_err(|e| e.to_string()))
+                                Some(status.map(|s| crate::shell::shell_exit_code(s) as i32).map_err(|e| e.to_string()))
                             }
                         }
                     };
@@ -917,6 +917,19 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_killed_by_a_signal_reports_it() {
+        let manager = BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) };
+        let shell = crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let id = manager.spawn(false, &shell, "kill -9 $$", None).unwrap().id;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while manager.get(&id).unwrap().status.is_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(manager.get(&id).unwrap().status, ShellStatus::Exited(137)));
+    }
 
     #[test]
     fn strip_control_removes_short_and_string_sequences() {

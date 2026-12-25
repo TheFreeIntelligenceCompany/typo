@@ -226,6 +226,17 @@ impl WorkflowSpec {
                     depends_on.push(d.to_owned());
                 }
             }
+            // A limit of the wrong type would be dropped, and the step would run without it.
+            for key in ["readOnly", "read_only"] {
+                if !item[key].is_null() && item[key].as_bool().is_none() {
+                    return Err(format!("Step \"{id}\" needs `{key}` to be true or false, without quotes").into());
+                }
+            }
+            if !item["tools"].is_null()
+                && !(item["tools"].is_array() && item["tools"].members().all(|t| t.as_str().is_some()))
+            {
+                return Err(format!("Step \"{id}\" needs `tools` to be a list of tool names").into());
+            }
             let tools = if item["tools"].is_array() {
                 Some(
                     item["tools"]
@@ -614,6 +625,33 @@ fn referenced_step_ids(template: &str) -> Vec<String> {
     out
 }
 
+/// The names inside each `{{…}}` of a template.
+fn placeholders(template: &str) -> impl Iterator<Item = &str> {
+    template.split("{{").skip(1).filter_map(|part| part.split_once("}}")).map(|(key, _)| key.trim())
+}
+
+/// The `key=value` words after `/workflow run`; `None` when one has no `=`.
+pub(crate) fn parse_inputs(words: &[String]) -> Option<BTreeMap<String, String>> {
+    words.iter().map(|w| w.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect()
+}
+
+/// A mistyped input name would leave the default in place without a word.
+fn reject_unknown_inputs(spec: &WorkflowSpec, provided: &BTreeMap<String, String>) -> Result<(), Error> {
+    if spec.inputs.is_empty() {
+        return Ok(());
+    }
+    let used = |key: &str| {
+        spec.steps.iter().flat_map(|s| placeholders(&s.prompt)).any(|p| p.strip_prefix("inputs.").unwrap_or(p) == key)
+    };
+    match provided.keys().find(|k| !spec.inputs.iter().any(|i| i.name == **k) && !used(k)) {
+        Some(key) => {
+            let names: Vec<&str> = spec.inputs.iter().map(|i| i.name.as_str()).collect();
+            Err(format!("unknown input \"{key}\"; this workflow takes {}", names.join(", ")).into())
+        }
+        None => Ok(()),
+    }
+}
+
 fn cap_step_output(text: &str) -> String {
     if text.chars().count() <= MAX_INTERPOLATED_STEP_CHARS {
         return text.to_owned();
@@ -879,9 +917,21 @@ pub fn delete_workflow(
     } else {
         global_workflows_dir(agent_dir)
     };
-    let path = dir.join(format!("{name}.json"));
+    // The file `list` and `show` use, which need not be named after the workflow. `<name>.json`
+    // is the fallback, so that a broken file can still be deleted.
+    let found = scan_workflows(agent_dir, cwd, true).0.remove(name);
+    let listed = match scope {
+        "project" => found.as_ref().filter(|w| w.scope == "project").map(|w| w.path.clone()),
+        _ => scan_workflows(agent_dir, cwd, false).0.remove(name).map(|w| w.path),
+    };
+    let path = listed.unwrap_or_else(|| dir.join(format!("{name}.json")));
     if !path.is_file() {
-        return Err(format!("Workflow \"{name}\" not found at {}", path.display()).into());
+        let hint = if scope != "project" && found.is_some_and(|w| w.scope == "project") {
+            ". It is a project workflow; add --project."
+        } else {
+            ""
+        };
+        return Err(format!("Workflow \"{name}\" not found at {}{hint}", path.display()).into());
     }
     fs::remove_file(&path)?;
     Ok(path)
@@ -958,6 +1008,7 @@ pub fn prepare_run(
     agent_dir: &Path,
 ) -> Result<WorkflowRun, Error> {
     spec.validate()?;
+    reject_unknown_inputs(spec, provided_inputs)?;
     let now = crate::session::millis();
     if let Some(rid) = resume_run_id {
         let prev = load_run(agent_dir, rid)?;
@@ -996,12 +1047,27 @@ pub fn prepare_run(
             .into_iter()
             .map(|s| (s.id.clone(), s))
             .collect();
+        // A result is kept only when every step it was built on is kept too: one that runs
+        // again (a failed `onError: continue` step) takes its dependants with it.
+        let mut kept: BTreeSet<&str> = spec
+            .steps
+            .iter()
+            .filter(|s| prev_by_id.get(&s.id).is_some_and(|old| old.status == "completed"))
+            .map(|s| s.id.as_str())
+            .collect();
+        while let Some(stale) = spec
+            .steps
+            .iter()
+            .find(|s| kept.contains(s.id.as_str()) && !s.depends_on.iter().all(|d| kept.contains(d.as_str())))
+        {
+            kept.remove(stale.id.as_str());
+        }
         let steps = spec
             .steps
             .iter()
             .map(|s| {
                 if let Some(old) = prev_by_id.get(&s.id)
-                    && old.status == "completed"
+                    && kept.contains(s.id.as_str())
                 {
                     old.clone()
                 } else {
@@ -1246,11 +1312,17 @@ pub fn execute_workflow(
             break;
         }
 
-        // Bound concurrency to available subagent slots (max 4 per wave, respecting the 6-active cap)
-        // so wide waves queue cleanly instead of hitting the concurrency cap or exhausting OS threads.
-        let free_slots = 6usize
-            .saturating_sub(subagents.running_count())
-            .clamp(1, 4);
+        // A step is launched as a single agent, which is refused when every slot is taken, so wait
+        // for one. With no slots at all none would ever free, and the launch says so.
+        let max = subagents.config.max_concurrent;
+        while max > 0 && subagents.running_count() >= max && !cancel.aborted() {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if cancel.aborted() {
+            continue;
+        }
+        // At most 4 per wave, so that wide waves do not exhaust OS threads.
+        let free_slots = max.saturating_sub(subagents.running_count()).clamp(1, 4);
         ready.truncate(free_slots);
 
         let outputs_snapshot: BTreeMap<String, (String, String)> = run
@@ -1264,7 +1336,15 @@ pub fn execute_workflow(
         let mut wave_jobs: Vec<(usize, Value)> = Vec::with_capacity(ready.len());
         for &idx in &ready {
             let def = step_map[run.steps[idx].id.as_str()];
-            let prompt = match interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot) {
+            // `{{name}}` of an input with no value is as unfilled as `{{inputs.name}}`. Other
+            // braces are left alone, for prompts that are about templates.
+            let unset = placeholders(&def.prompt)
+                .find(|p| !run.inputs.contains_key(*p) && spec.inputs.iter().any(|i| i.name == *p));
+            let filled = match unset {
+                Some(name) => Err(format!("Unresolved workflow input placeholder `{{{{{name}}}}}`").into()),
+                None => interpolate_template_checked(&def.prompt, &run.inputs, &outputs_snapshot),
+            };
+            let prompt = match filled {
                 Ok(prompt) => prompt,
                 Err(error) => {
                     let step = &mut run.steps[idx];
@@ -1618,7 +1698,7 @@ mod tests {
         let spec = WorkflowSpec::from_json(&object! {
             name: "unfilled",
             inputs: { note: { required: false } },
-            steps: [{ id: "a", prompt: "Say {{inputs.note}}" }]
+            steps: [{ id: "a", prompt: "Say {{inputs.note}}" }, { id: "bare", prompt: "Say {{note}} {{ vue }}" }]
         })
         .unwrap();
         let subagents = SubagentManager::new(Default::default(), agent_dir.clone(), "wf".into(), None).unwrap();
@@ -1647,8 +1727,76 @@ mod tests {
         .unwrap();
         assert_eq!(run.status, "failed");
         assert!(run.steps[0].error.as_deref().unwrap().contains("inputs.note"));
+        assert!(run.steps[1].error.as_deref().unwrap().contains("{{note}}"));
         assert_eq!(load_run(&agent_dir, &run.run_id).unwrap().status, "failed");
         let _ = fs::remove_dir_all(&agent_dir);
+    }
+
+    #[test]
+    fn a_step_limit_of_the_wrong_type_is_an_error_naming_the_step_and_field() {
+        for (field, value) in [("readOnly", json::JsonValue::from("true")), ("read_only", 1.into()), ("tools", "read".into()), ("tools", json::array![1])] {
+            let mut step = object! { id: "look", prompt: "x" };
+            step[field] = value;
+            let error = WorkflowSpec::from_json(&object! { name: "d", steps: [step] }).unwrap_err().to_string();
+            assert!(error.contains("\"look\"") && error.contains(field), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_mistyped_input_is_refused() {
+        let dir = temp("inputs");
+        let spec = WorkflowSpec::from_json(&object! {
+            name: "d",
+            inputs: { word: { default: "w" } },
+            steps: [{ id: "a", prompt: "{{inputs.word}} {{ extra }}" }]
+        })
+        .unwrap();
+        let given = |key: &str| BTreeMap::from([(key.to_owned(), "v".to_owned())]);
+        let error = prepare_run(&spec, &given("wrod"), None, &dir).err().expect("refused").to_string();
+        assert_eq!(error, "unknown input \"wrod\"; this workflow takes word");
+        for known in ["word", "extra"] {
+            assert!(prepare_run(&spec, &given(known), None, &dir).is_ok());
+        }
+        assert_eq!(parse_inputs(&["hello".to_owned()]), None);
+        assert_eq!(parse_inputs(&["a=b=c".to_owned()]), Some(BTreeMap::from([("a".to_owned(), "b=c".to_owned())])));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_runs_again_what_was_built_on_a_step_that_runs_again() {
+        let dir = temp("rebuilt");
+        // Listed out of dependency order on purpose.
+        let spec = WorkflowSpec::from_json(&object! { name: "d", steps: [
+            { id: "c", prompt: "z", dependsOn: ["b"] },
+            { id: "b", prompt: "y", dependsOn: ["a"] },
+            { id: "a", prompt: "x", onError: "continue" },
+            { id: "other", prompt: "w" }
+        ] })
+        .unwrap();
+        let mut run = prepare_run(&spec, &BTreeMap::new(), None, &dir).unwrap();
+        for step in &mut run.steps {
+            step.status = if step.id == "a" { "failed" } else { "completed" }.to_owned();
+        }
+        run.status = "failed".to_owned();
+        save_run(&dir, &run).unwrap();
+        let resumed = prepare_run(&spec, &BTreeMap::new(), Some(&run.run_id), &dir).unwrap();
+        let states: Vec<&str> = resumed.steps.iter().map(|s| s.status.as_str()).collect();
+        assert_eq!(states, ["pending", "pending", "pending", "completed"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_workflow_is_deleted_from_the_file_it_is_listed_from() {
+        let dir = temp("renamed");
+        let (agent_dir, cwd) = (dir.join("agent"), dir.join("proj"));
+        let file = project_workflows_dir(&cwd).join("other-file.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, r#"{"name":"named","steps":[{"id":"a","prompt":"x"}]}"#).unwrap();
+        let error = delete_workflow("named", "global", &agent_dir, &cwd).unwrap_err().to_string();
+        assert!(error.ends_with("add --project."), "{error}");
+        assert_eq!(delete_workflow("named", "project", &agent_dir, &cwd).unwrap(), file);
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

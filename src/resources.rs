@@ -367,14 +367,29 @@ pub(crate) fn update_auth_json(
     dir: &Path,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let (path, lock) = lock_auth_json(dir, || false)?;
-    update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), |doc| {
-        // Adding a key to anything else would replace the whole file.
-        if !doc.is_object() {
-            return Err("Expected auth.json to contain an object".into());
-        }
-        update(doc)
-    })
+    let save = || -> Result<Value, Error> {
+        let (path, lock) = lock_auth_json(dir, || false)?;
+        update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), |doc| {
+            // Adding a key to anything else would replace the whole file.
+            if !doc.is_object() {
+                return Err("Expected auth.json to contain an object".into());
+            }
+            update(doc)
+        })
+    };
+    save().map_err(|error| name_unwritable(error, &dir.join("auth.json")))
+}
+
+/// A refused write names the file, not only "permission denied".
+fn name_unwritable(error: Error, file: &Path) -> Error {
+    match error.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::PermissionDenied => format!(
+            "Could not save {}: permission denied. Check that you can write to that file and its folder.",
+            file.display()
+        )
+        .into(),
+        _ => error,
+    }
 }
 
 /// Read under the writer lock and replace the file only when the callback requests a write.
@@ -916,14 +931,7 @@ pub fn update_json_with_indent(
         let path = json_write_path(dir, name)?;
         update_json_with_indent_locked(&lock, &path, name, read, update)
     };
-    save().map_err(|error| match error.downcast_ref::<std::io::Error>() {
-        Some(io) if io.kind() == std::io::ErrorKind::PermissionDenied => format!(
-            "Could not save {}: permission denied. Check that you can write to that file and its folder.",
-            dir.join(name).display()
-        )
-        .into(),
-        _ => error,
-    })
+    save().map_err(|error| name_unwritable(error, &dir.join(name)))
 }
 
 /// Write a document while the caller already holds the matching `lock_json`

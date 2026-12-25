@@ -80,6 +80,7 @@ pub const ENV_SUBAGENT_ID: &str = "TYPO_SUBAGENT_ID";
 pub const ENV_SUBAGENT_HANDLE: &str = "TYPO_SUBAGENT_HANDLE";
 pub const ENV_SUBAGENT_PARENT: &str = "TYPO_SUBAGENT_PARENT";
 pub const ENV_SUBAGENT_ROOT: &str = "TYPO_SUBAGENT_ROOT";
+const ENV_SUBAGENT_FIRST_CHILD: &str = "TYPO_SUBAGENT_FIRST_CHILD";
 pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
@@ -1045,6 +1046,12 @@ impl SubagentManager {
             conversations: Default::default(),
         });
 
+        if mgr.config.is_child()
+            && let Some(first) = std::env::var(ENV_SUBAGENT_FIRST_CHILD).ok().and_then(|v| v.parse().ok())
+        {
+            mgr.next_id.fetch_max(first, Ordering::Relaxed);
+        }
+
         #[cfg(unix)]
         if mgr.config.is_child() && std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1") {
             stop_when_parent_exits();
@@ -1166,6 +1173,10 @@ impl SubagentManager {
 
     fn record_bus_message(self: &Arc<Self>, env: &MessageEnvelope) {
         let rec = BusMessageRecord::from_envelope(env);
+        self.add_message(rec);
+    }
+
+    fn add_message(&self, rec: BusMessageRecord) {
         {
             let mut msgs = self.bus_messages.lock().unwrap();
             msgs.push(rec.clone());
@@ -1766,6 +1777,18 @@ impl SubagentManager {
 
     pub(crate) fn hold_with(&self, working: &Arc<crate::session::Working>) {
         *self.working.lock().unwrap() = Arc::downgrade(working);
+    }
+
+    /// The number the next agent started by `id` gets. An agent that is continued is a new
+    /// process or session, which would otherwise start at 1 again and reuse its earlier ids.
+    fn next_child_number(&self, id: &str) -> u64 {
+        let prefix = format!("{id}.");
+        let records = self.records.lock().unwrap();
+        records
+            .iter()
+            .filter_map(|r| r.id.strip_prefix(&prefix)?.split('.').next()?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1)
     }
 
     pub fn running_count(&self) -> usize {
@@ -2648,7 +2671,7 @@ impl SubagentManager {
         }
         if kind != MessageKind::Abort
             && let Recipient::Agent(target) = &recipient
-            && let Some(id) = self.resume_finished(target, text)?
+            && let Some(id) = self.resume_finished(target, text, topic.as_deref())?
         {
             return Ok(format!("{RESUMED}{id}"));
         }
@@ -3538,12 +3561,18 @@ impl SubagentManager {
                 "status": "running",
                 "background": true,
             };
+            // An agent's own agents end with it; the session's keep running after it answers.
+            let stops = if self.config.depth > 0 {
+                " It is stopped if you answer before it finishes: call wait_subagent first."
+            } else {
+                ""
+            };
             return Ok(object! {
                 "isError": false,
                 "content": [{
                     "type": "text",
                     "text": format!(
-                        "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.",
+                        "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.{stops}",
                         handle, id, child_depth, self.max_depth()
                     )
                 }],
@@ -3665,7 +3694,7 @@ impl SubagentManager {
 
     /// Continue a finished child with `message` as its next prompt, in the scope it started with.
     /// `Ok(None)` means `target` is not a finished child, so the message goes over the bus.
-    fn resume_finished(self: &Arc<Self>, target: &str, message: &str) -> Result<Option<String>, Error> {
+    fn resume_finished(self: &Arc<Self>, target: &str, message: &str, topic: Option<&str>) -> Result<Option<String>, Error> {
         let (id, handle, status, harness) = {
             let records = self.records.lock().unwrap();
             let Some(rec) = records
@@ -3786,6 +3815,20 @@ impl SubagentManager {
         self.reported_finished.lock().unwrap().remove(&id);
         self.told.lock().unwrap().remove(&id);
         self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        // The message is the continued run's task, not bus mail, so record it for `/panel` here.
+        let now_ms = crate::session::millis();
+        self.add_message(BusMessageRecord {
+            id: format!("resume-{id}-{now_ms}"),
+            timestamp_ms: now_ms,
+            from_id: self.self_address.agent_id.clone(),
+            from_handle: self.self_address.handle.clone(),
+            from_depth: self.self_address.depth,
+            trust_tier: self.self_address.trust_tier.as_str().to_owned(),
+            to_label: id.clone(),
+            topic: topic.map(str::to_owned),
+            text: message.to_owned(),
+            read: true,
+        });
         self.run_in_background(spec, running_child, |_| {})?;
         Ok(Some(id))
     }
@@ -4408,6 +4451,7 @@ impl SubagentManager {
             .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
             .env(ENV_SUBAGENT_ROOT, &self.config.root_id)
             .env(ENV_SUBAGENT_DEPTH, spec.depth.to_string())
+            .env(ENV_SUBAGENT_FIRST_CHILD, self.next_child_number(&spec.id).to_string())
             .env(ENV_SUBAGENT_MAX_DEPTH, spec.max_depth.to_string())
             .env(
                 ENV_SUBAGENT_READ_ONLY,
@@ -4954,6 +4998,7 @@ impl SubagentManager {
             Some(format!("{}/{}", spec.provider, spec.model)),
         );
         let _ = child_mgr.rule_anchor.set(self.rule_anchor().to_path_buf());
+        child_mgr.next_id.fetch_max(self.next_child_number(&spec.id), Ordering::Relaxed);
 
         let mut builder = crate::sdk::AgentBuilder::new()
             .working_dir(&spec.cwd)
@@ -5425,6 +5470,108 @@ mod tests {
         assert_eq!(result["isError"], true);
         let card = crate::interactive::transcript::render_subagent_card(&result["details"], true, said, false, 100);
         assert!(card.contains("Docs was not started:"), "{card}");
+    }
+
+    #[cfg(unix)]
+    fn test_provider() -> InheritedProvider {
+        InheritedProvider {
+            provider: "local".into(), model: "none".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        }
+    }
+
+    /// An agent that is continued is listed with the message, and numbers its own agents after
+    /// those it has already started.
+    #[cfg(unix)]
+    #[test]
+    fn a_continued_agent_lists_the_message_and_does_not_reuse_ids() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-continue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Stands in for no provider: it only writes down the environment a child is given.
+        let exe = dir.join("env.sh");
+        std::fs::write(&exe, "#!/bin/sh\nenv > env.tmp && mv env.tmp env.txt\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-continue".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(exe);
+        let cancel = Cancellation::default();
+        let _ = mgr.execute_subagent(&object! { task: "hi", timeout_secs: 30 }, &[], &test_provider(), &cancel, |_| {});
+        assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=1\n"));
+        std::fs::remove_file(dir.join("env.txt")).unwrap();
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        mgr.upsert_descendant_from_details(&object! { subagentId: "sa-1.2", status: "completed" });
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+
+        mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, Some("user".into()), "and green").unwrap();
+        let snap = mgr.snapshot();
+        let message = snap.messages.last().expect("listed");
+        assert_eq!((message.to_label.as_str(), message.text.as_str(), message.topic.as_deref(), message.read), ("sa-1", "and green", Some("user"), true));
+        assert_eq!(snap.records.iter().find(|r| r.id == "sa-1").unwrap().messages_count, 1);
+        let started = Instant::now();
+        while !dir.join("env.txt").exists() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=3\n"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_is_told_to_wait_for_its_own_background_agents() {
+        for (depth, told) in [(0, false), (1, true)] {
+            let config = SubagentConfig { depth, ..Default::default() };
+            let mgr = SubagentManager::new(config, std::env::temp_dir(), format!("sess-nested-{depth}"), None).unwrap();
+            *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+            for args in [
+                object! { task: "hi", background: true },
+                object! { background: true, tasks: [{ agent: "scout", task: "read" }] },
+            ] {
+                let result = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {}).unwrap();
+                let said = result["content"][0]["text"].as_str().unwrap();
+                assert_eq!(said.contains("call wait_subagent first"), told, "{said}");
+            }
+            mgr.shutdown();
+        }
+    }
+
+    /// A workflow step waits for a slot that others hold, and stops waiting on cancel.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflow_step_waits_for_a_free_slot() {
+        let dir = std::env::temp_dir().join(format!("typo-wf-slot-{}", std::process::id()));
+        let config = SubagentConfig { max_concurrent: 1, ..Default::default() };
+        let mgr = SubagentManager::new(config, std::env::temp_dir(), "sess-slot".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let spec = crate::workflows::WorkflowSpec::from_json(&object! { name: "slot", steps: [{ id: "a", prompt: "x" }] }).unwrap();
+        for cancelled in [false, true] {
+            mgr.active_count.store(1, Ordering::SeqCst);
+            let (manager, cancel) = (mgr.clone(), Cancellation::default());
+            let stop = cancel.clone();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                if cancelled {
+                    stop.abort();
+                } else {
+                    manager.active_count.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+            let run = crate::workflows::execute_workflow(
+                &spec, &Default::default(), None, &dir, &mgr, &Default::default(), &[], &test_provider(), &cancel,
+            )
+            .unwrap();
+            other.join().unwrap();
+            if cancelled {
+                assert_eq!((run.status.as_str(), run.steps[0].status.as_str()), ("aborted", "pending"));
+            } else {
+                let error = run.steps[0].error.clone().unwrap_or_default();
+                assert!(!error.contains("Maximum concurrent"), "{error}");
+            }
+        }
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

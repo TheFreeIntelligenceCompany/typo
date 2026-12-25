@@ -187,6 +187,10 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         })
     };
     let free = |typed: &str| {
+        // A name is shown on every screen and saved in plain text.
+        if crate::provider_names::has_key_prefix(typed) {
+            return Err("That looks like an API key. Type a name for the provider.".to_owned());
+        }
         if taken(typed) {
             return Err("You already have a provider with that name. Pick another name.".to_owned());
         }

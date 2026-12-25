@@ -1,6 +1,28 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.37
+
+- An agent that starts its own background agent is now told to wait for it, since it stops when that agent answers.
+- Agents started by a continued agent are listed in `/panel` and counted, instead of reusing earlier ids.
+- A message to a finished agent is listed under Messages in `/panel`.
+- A workflow step with `readOnly` or `tools` of the wrong type is refused, instead of running without that limit.
+- A workflow step waits for a free agent slot instead of failing when `maxSubagents` is reached.
+- `/workflow run` refuses a mistyped input name and a value without `=`, instead of dropping it.
+- Resuming a workflow runs a step again when a step it depends on runs again.
+- A workflow step with `{{name}}` of an input that has no value fails, like `{{inputs.name}}`.
+- `/workflow delete` removes the file that `list` and `show` use, and says when to add `--project`.
+- A provider change that cannot be saved now says so and names the file, instead of blaming the session.
+- The provider Name field refuses an API key.
+- A refused address or name that looks like a key is cleared from the field.
+- Removing a provider also takes its models out of your favourites in `/model`.
+- A provider whose key is in `models.json` no longer reads "added, no key saved".
+- `/d`, `/connect` and `/disconnect` answer where they do not apply, instead of being sent to the model.
+- A mistyped command typed during a reply gets the same "Unknown command" answer as when idle.
+- `/help` says that `/update` installs the latest version.
+- The "Free Mode at startup" setting names the command that signs in.
+- A question that opens just after you send a message no longer says your text will come back.
+- Enter on an empty message box no longer adds a line to the chat.
+- The first-start folder trust question says `Esc skip`.
 
 ## 0.1.36
 

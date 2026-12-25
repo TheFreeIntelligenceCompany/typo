@@ -137,7 +137,7 @@ module.exports = pi => {
     try:
         trust_screen = bytearray()
         deadline = time.monotonic() + 30
-        while b"Esc cancel" not in trust_screen:
+        while b"Esc skip" not in trust_screen:
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], trust_screen
             trust_screen.extend(os.read(master, 8192))
         assert b"Trust this folder?" in trust_screen and b"Trust this session only" in trust_screen and b"This folder contains:" in trust_screen

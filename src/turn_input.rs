@@ -407,6 +407,34 @@ struct LiveTurn {
     trusted: bool,
     cache_mode: &'static str,
     command_threads: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    /// Templates, skills and extension commands by name.
+    known: Vec<String>,
+    /// `/skill:name` can also name a guide that is looked up when sent.
+    guides: bool,
+}
+
+/// What to say instead of sending a `/word` that is no command, by the idle prompt's
+/// rule, and whether more than the name was typed, so a second Enter may send it.
+fn mistyped(text: &str, known: &[String], guides: bool) -> Option<(String, bool)> {
+    let word = text.split_whitespace().next()?;
+    let bare = word.strip_prefix('/')?;
+    if bare.is_empty() || bare.contains('/') || text.contains('\n')
+        || crate::interactive::is_builtin_name(bare)
+        || matches!(bare, "debug" | "?")
+        || crate::editor_completion::builtin_names().any(|name| name == bare)
+        || known.iter().any(|name| name == bare)
+        || guides && crate::freepi::skill_lookup::command(text).is_some()
+    {
+        return None;
+    }
+    let others: Vec<&str> = known.iter().map(String::as_str).collect();
+    let suggestion = crate::interactive::unknown_command(bare, &others);
+    let more = text != word;
+    if more && suggestion.is_none() {
+        return None;
+    }
+    let message = suggestion.unwrap_or_else(|| format!("Unknown command \"{word}\". Type /help to see commands."));
+    Some((message, more))
 }
 
 impl LiveTurn {
@@ -901,6 +929,8 @@ pub(crate) fn run(
         trusted: agent.prompt_resources.trusted,
         cache_mode: agent.settings.cache_warming_mode,
         command_threads: Arc::new(Mutex::new(Vec::new())),
+        known: agent.commands().iter().filter_map(|c| c["name"].as_str().map(str::to_owned)).collect(),
+        guides: agent.accepts_guide_command("/skill:guide"),
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
@@ -1010,6 +1040,7 @@ fn open_panel(
 fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
     let mut commands = Vec::new();
     let mut asked_to_leave = false;
+    let mut held: Option<String> = None;
     // It was open when this turn started, for example because a scheduled prompt was due.
     let mut changes = if crate::interactive::panel::kept() {
         open_panel(editor, hooks, live, None, ("", ""), &mut commands)
@@ -1174,7 +1205,13 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     break;
                 }
                 // Not a prompt: as a steering message /plan would expand and plan again.
-                if crate::builtin_files::plan_off(&text) || text.trim() == "/plan" {
+                // /connect and /disconnect are not in every `/` list: they wait like
+                // other commands and are answered there.
+                let word = text.split_whitespace().next().unwrap_or_default();
+                if crate::builtin_files::plan_off(&text) || text.trim() == "/plan"
+                    || matches!(word, "/connect" | "/disconnect")
+                        && !live.known.iter().any(|name| *name == word[1..])
+                {
                     live.write(&format!("Queued: {text}. It runs when this reply ends."));
                     commands.push(text.clone());
                     editor.add_history(&text);
@@ -1225,6 +1262,20 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         continue;
                     }
                 }
+                if held.take().as_deref() != Some(text.as_str())
+                    && let Some((mut message, more)) = mistyped(&text, &live.known, live.guides)
+                {
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    if more {
+                        message.push_str(" Press Enter again to send it as a message.");
+                        // What was typed after it stays in the box to be corrected.
+                        hooks.draft.lock().unwrap().changes.push(EditorChange::Set(text.clone()));
+                        held = Some(text);
+                    }
+                    editor.show_turn_error(&crate::canvas::warning(&message));
+                    continue;
+                }
                 if hooks.cancel.aborted() || hooks.finished() {
                     // Input submitted while the canceled stream unwinds belongs
                     // to the next prompt, with a fresh cancellation token.
@@ -1253,6 +1304,28 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
         }
     }
     commands
+}
+
+#[cfg(test)]
+mod mistyped_tests {
+    use super::mistyped;
+
+    #[test]
+    fn only_what_is_no_command_is_held_back_during_a_reply() {
+        let known = ["mine", "review", "skill:pdf"].map(str::to_owned);
+        let held = |text: &str| mistyped(text, &known, false);
+        assert_eq!(held("/modle"), Some(("Unknown command \"/modle\". Did you mean /model?".to_owned(), false)));
+        assert!(held("/seetings now").is_some_and(|(_, more)| more));
+        assert!(held("/wallet").is_some() || crate::timp::enabled());
+        for sent in [
+            "/mine", "/review this", "/skill:pdf", "/connect", "/q", "/d 1", "/model x", "/usr/bin",
+            "//modle", "/modle\nmore", "/", "plain words", "/zzzzzz is a folder",
+        ] {
+            assert_eq!(held(sent), None, "{sent}");
+        }
+        assert!(mistyped("/skill:remote", &known, false).is_some());
+        assert_eq!(mistyped("/skill:remote", &known, true), None);
+    }
 }
 
 #[cfg(test)]

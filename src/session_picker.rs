@@ -340,6 +340,8 @@ pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// Keys typed while an approval was open. The editor takes them back before it reads more.
 static KEPT_KEYS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 const TYPING_NOTE: &str = "You were typing. Use ↑↓ to choose; your text comes back after you answer.";
+/// The same when the message box is empty, for example just after sending.
+const EMPTY_BOX_NOTE: &str = "Enter does nothing yet. Use ↑↓ to choose.";
 const EARLY_NOTE: &str = "This question just opened. Press Enter again to choose.";
 const TOO_SHORT: &str = "Make the window taller to see the command";
 
@@ -571,8 +573,12 @@ impl ExtensionSelector {
         let need = if self.approval && self.request["preview"].as_str().is_some_and(|text| !text.is_empty()) { 2 } else { 0 };
         // Keep room for up to three options: on a short terminal the message is cut,
         // not the choices. An approval's preview comes before both.
-        let mut note = if self.typing {
+        let drafted = DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst)
+            || !KEPT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        let mut note = if self.typing && drafted {
             modal::text(TYPING_NOTE, w, crate::canvas::warning)
+        } else if self.typing && self.unpicked {
+            modal::text(EMPTY_BOX_NOTE, w, crate::canvas::warning)
         } else if self.early {
             modal::text(EARLY_NOTE, w, crate::canvas::warning)
         } else {
@@ -1151,6 +1157,8 @@ pub fn select_trust(cwd: &Path, current: Option<bool>, use_theme: Option<&str>) 
         .iter()
         .position(|(path, value, _)| path.is_some_and(|p| Some((p, *value)) == saved));
     let mut selected = initial.unwrap_or(0);
+    // At first start Esc carries on without trusting; from /trust it cancels.
+    let _esc = current.is_none().then(|| crate::modal::esc_says("skip"));
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
     let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
@@ -3494,6 +3502,14 @@ mod approval_typing_tests {
         (selector, write)
     }
 
+    /// These tests share the kept keys, so they run one at a time.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        take_kept_keys();
+        guard
+    }
+
     fn press(selector: &mut ExtensionSelector, write: &mut std::io::PipeWriter, bytes: &[u8]) -> Option<String> {
         write.write_all(bytes).unwrap();
         while let Some(key) = selector.approval_key(std::time::Duration::from_millis(100)).unwrap() {
@@ -3506,7 +3522,7 @@ mod approval_typing_tests {
 
     #[test]
     fn a_short_window_steps_up_from_deny_to_allow_once() {
-        take_kept_keys();
+        let _alone = alone();
         for (rows, above_deny) in [(24, "Allow for this session"), (6, "Allow once")] {
             let (mut selector, _) = selector(false);
             let (read, mut write) = std::io::pipe().unwrap();
@@ -3524,7 +3540,7 @@ mod approval_typing_tests {
 
     #[test]
     fn a_command_that_cannot_be_shown_cannot_be_allowed() {
-        take_kept_keys();
+        let _alone = alone();
         for (height, hidden) in [(4, true), (6, false), (7, false)] {
             let (mut dialog, mut keys) = selector(false);
             dialog.term = Terminal::for_suite(
@@ -3553,7 +3569,7 @@ mod approval_typing_tests {
 
     #[test]
     fn typing_is_never_an_answer_and_is_kept() {
-        take_kept_keys();
+        let _alone = alone();
         let (mut dialog, mut keys) = selector(true);
         assert_eq!(press(&mut dialog, &mut keys, b" do that yet\r"), None);
         assert_eq!(press(&mut dialog, &mut keys, b"\r"), None);
@@ -3569,6 +3585,24 @@ mod approval_typing_tests {
         assert!(dialog.unpicked && dialog.typing);
         let (mut dialog, mut keys) = selector(false);
         assert_eq!(press(&mut dialog, &mut keys, b"\r").as_deref(), Some("Allow once"));
+    }
+
+    #[test]
+    fn a_question_over_an_empty_box_does_not_speak_of_text_coming_back() {
+        let _alone = alone();
+        let (mut dialog, _keys) = selector(true);
+        let path = std::env::temp_dir().join(format!("typo-note-{}", crate::freepi::new_uuid()));
+        dialog.term = Terminal::for_suite(
+            std::fs::File::open("/dev/null").unwrap(),
+            std::fs::File::create(&path).unwrap(),
+            100,
+            24,
+        );
+        DRAFT_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+        dialog.render().unwrap();
+        let screen = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(screen.contains("Enter does nothing yet.") && !screen.contains("comes back"), "{screen}");
     }
 
     #[test]

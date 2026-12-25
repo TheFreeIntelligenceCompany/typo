@@ -1840,14 +1840,95 @@ pub(crate) fn closest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> O
         .map(|(_, name)| name)
 }
 
+/// Names that are commands even when the `/` list leaves them out.
+pub(crate) fn is_builtin_name(bare: &str) -> bool {
+    matches!(
+        bare,
+        "mcp"
+            | "preview" | "jobs" | "drive"
+            | "hive" | "remote" | "undo" | "secret-shield" | "spend-bonus-credits"
+            | "connect" | "disconnect" | "d"
+            | "llama"
+            | "help"
+            | "panel"
+            | "provider"
+            | "setup"
+            | "login"
+            | "logout"
+            | "model"
+            | "scoped-models"
+            | "favorites"
+            | "favourites"
+            | "settings"
+            | "theme"
+            | "thinking"
+            | "new"
+            | "clear"
+            | "resume"
+            | "session"
+            | "status"
+            | "free"
+            | "usage"
+            | "buy-credits"
+            | "dashboard"
+            | "tos"
+            | "privacy-policy"
+            | "close-other-session"
+            | "invite"
+            | "referrals"
+            | "redeem"
+            | "feedback"
+            | "gift"
+            | "whats-new"
+            | "update"
+            | "copy-code"
+            | "rename"
+            | "tools"
+            | "todos"
+            | "tasks"
+            | "subagents"
+            | "shells"
+            | "peers"
+            | "fast"
+            | "freehand"
+            | "workflow"
+            | "wf"
+            | "codemode"
+            | "agent"
+            | "mode"
+            | "tutorial"
+            | "journal"
+            | "name"
+            | "tree"
+            | "fork"
+            | "clone"
+            | "compact"
+            | "export"
+            | "import"
+            | "copy"
+            | "changelog"
+            | "hotkeys"
+            | "reload"
+            | "hooks"
+            | "extensions"
+            | "reload-app"
+            | "hot-reload"
+            | "reexec"
+            | "share"
+            | "trust"
+            | "bug"
+            | "exit"
+            | "quit"
+            | "q"
+    )
+}
+
 /// The suggestion for `/word` when nothing has that name.
-fn unknown_command(word: &str, agent: &Agent) -> Option<String> {
+pub(crate) fn unknown_command(word: &str, others: &[&str]) -> Option<String> {
     // Words a letter count cannot connect.
     if ["colour", "color", "colours", "colors"].contains(&word.to_ascii_lowercase().as_str()) {
         return Some(format!("Unknown command \"/{word}\". Did you mean /theme?"));
     }
-    let commands = agent.commands();
-    let others: Vec<&str> = commands.iter().filter_map(|c| c["name"].as_str()).collect();
     let skill = format!("skill:{word}");
     let found = others
         .iter()
@@ -2121,6 +2202,20 @@ fn command(
                 auth::byo_disconnect(agent, arg.trim())?;
             }
             agent.update_footer_providers()?;
+        }
+        // Where they do not apply they are still not messages for the model, unless a
+        // template or extension took the name.
+        #[cfg(any(unix, windows))]
+        "/d" | "/connect" | "/disconnect"
+            if agent.extension_commands().resolve(line).is_none()
+                && !agent.commands().iter().any(|c| c["name"] == name[1..]) =>
+        {
+            let said = match name {
+                "/d" if freepi::active(agent) => "Use /d on its own.",
+                "/d" => "This needs FreePi. Run /free on.",
+                _ => "Add or remove keys with /provider.",
+            };
+            emit_notice(fullscreen, said);
         }
         "/jobs" => emit_notice(fullscreen, crate::freepi::jobs::command(arg)?),
         "/agents" if arg.is_empty() => {
@@ -3628,12 +3723,13 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 Ok(wf) => wf,
                 Err(e) => return format!("Error: {e}"),
             };
-            let mut inputs = std::collections::BTreeMap::new();
-            for token in kv_slice {
-                if let Some((k, v)) = token.split_once('=') {
-                    inputs.insert(k.to_owned(), v.to_owned());
-                }
-            }
+            let Some(inputs) = crate::workflows::parse_inputs(kv_slice) else {
+                return if is_resume {
+                    "Usage: /workflow resume <run-id> [key=value ...]".to_owned()
+                } else {
+                    "Usage: /workflow run <name> [key=value ...]".to_owned()
+                };
+            };
             let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
             let run = run_extension("Running workflow · Esc to stop", cancel, || {
                 agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
@@ -4464,7 +4560,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/referrals", "Referral counts and bonuses");
     row(&mut out, "/gift", "Gift codes");
     row(&mut out, "/whats-new", "Release notes");
-    row(&mut out, "/update", "Check for CLI updates");
+    row(&mut out, "/update", "Install the latest version (--check only looks)");
     row(&mut out, "/feedback", "Send feedback");
     row(&mut out, "/close-other-session", "Release another active FreePi session");
     row(&mut out, "/tos", "Terms of Service");
@@ -6137,85 +6233,7 @@ pub fn run(
                         let trimmed = line.trim();
                         let cmd_word = trimmed.split_whitespace().next().unwrap_or(trimmed);
                         let bare = cmd_word.strip_prefix('/').unwrap_or("");
-                        let is_builtin_name = matches!(
-                            bare,
-                            "mcp"
-                                | "preview" | "jobs" | "drive"
-                                | "hive" | "remote" | "undo" | "secret-shield" | "spend-bonus-credits"
-                                | "connect" | "disconnect" | "d"
-                                | "llama"
-                                | "help"
-                                | "panel"
-                                | "provider"
-                                | "setup"
-                                | "login"
-                                | "logout"
-                                | "model"
-                                | "scoped-models"
-                                | "favorites"
-                                | "favourites"
-                                | "settings"
-                                | "theme"
-                                | "thinking"
-                                | "new"
-                                | "clear"
-                                | "resume"
-                                | "session"
-                                | "status"
-                                | "free"
-                                | "usage"
-                                | "buy-credits"
-                                | "dashboard"
-                                | "tos"
-                                | "privacy-policy"
-                                | "close-other-session"
-                                | "invite"
-                                | "referrals"
-                                | "redeem"
-                                | "feedback"
-                                | "gift"
-                                | "whats-new"
-                                | "update"
-                                | "copy-code"
-                                | "rename"
-                                | "tools"
-                                | "todos"
-                                | "tasks"
-                                | "subagents"
-                                | "shells"
-                                | "peers"
-                                | "fast"
-                                | "freehand"
-                                | "workflow"
-                                | "wf"
-                                | "codemode"
-                                | "agent"
-                                | "mode"
-                                | "tutorial"
-                                | "journal"
-                                | "name"
-                                | "tree"
-                                | "fork"
-                                | "clone"
-                                | "compact"
-                                | "export"
-                                | "import"
-                                | "copy"
-                                | "changelog"
-                                | "hotkeys"
-                                | "reload"
-                                | "hooks"
-                                | "extensions"
-                                | "reload-app"
-                                | "hot-reload"
-                                | "reexec"
-                                | "share"
-                                | "trust"
-                                | "bug"
-                                | "exit"
-                                | "quit"
-                                | "q"
-                        );
+                        let is_builtin_name = is_builtin_name(bare);
                         if let Some(msg) = reject_invalid_typo_command_args(trimmed)
                             && agent.extension_commands().resolve(trimmed).is_none()
                         {
@@ -6242,7 +6260,7 @@ pub fn run(
                             && !bare.is_empty()
                             && !bare.contains('/');
                         let suggestion = (!known_command && !trimmed.contains('\n') && !bare.is_empty() && !bare.contains('/'))
-                            .then(|| unknown_command(bare, &agent))
+                            .then(|| unknown_command(bare, &agent.commands().iter().filter_map(|c| c["name"].as_str()).collect::<Vec<_>>()))
                             .flatten();
                         let confirmed = held_command.take().as_deref() == Some(line);
                         if (agent.connection.is_none() || bare_single_slash || suggestion.is_some())
@@ -6801,6 +6819,7 @@ mod help_layout_tests {
     #[test]
     fn help_descriptions_share_one_column() {
         let text = strip_ansi_and_controls(&slash_help_text(), true);
+        assert!(text.contains("Install the latest version (--check only looks)"), "{text}");
         assert!(text.contains("/skill:<name> [task]"), "guide command missing from /help");
         let starts: std::collections::BTreeSet<usize> = text
             .lines()

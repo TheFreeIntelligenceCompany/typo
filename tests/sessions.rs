@@ -575,6 +575,19 @@ fn migrates_v2_session_preserving_ids_and_renaming_hook_messages() {
 }
 
 #[test]
+fn upgrading_an_old_session_through_a_link_keeps_the_link() {
+    let p = Project::new("session-linked");
+    let file = p.0.join("real.jsonl");
+    fs::write(&file, "{\"type\":\"session\",\"version\":2,\"id\":\"linked\",\"cwd\":\"/tmp\"}\n").unwrap();
+    let link = p.0.join("link.jsonl");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let out = p.command().args(["--mode", "rpc", "--offline", "--session", "link.jsonl"]).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(transcript(&file)[0]["version"], 3);
+}
+
+#[test]
 fn invalid_explicit_session_file_reports_upstream_error_and_preserves_bytes() {
     // Upstream: session-manager/file-operations.test.ts
     // "throws and preserves non-empty file without valid header" and

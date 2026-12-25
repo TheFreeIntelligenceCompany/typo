@@ -1523,7 +1523,9 @@ impl Session {
         if current != raw {
             return Err("Session changed during migration".into());
         }
-        let temporary = path.with_extension(format!("{}.tmp", uuid()?));
+        // Through a link, the file it leads to is replaced, so that the link stays.
+        let target = path.canonicalize()?;
+        let temporary = target.with_extension(format!("{}.tmp", uuid()?));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -1536,7 +1538,7 @@ impl Session {
             file.set_permissions(original.metadata()?.permissions())?;
             file.write_all(upgraded.as_bytes())?;
             file.sync_all()?;
-            fs::rename(&temporary, &path)
+            fs::rename(&temporary, &target)
         })();
         if let Err(e) = result {
             let _ = fs::remove_file(temporary);

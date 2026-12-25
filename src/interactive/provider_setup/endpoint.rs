@@ -456,7 +456,8 @@ fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
     if host == "lmstudio" {
         return ("lmstudio".into(), OPENAI);
     }
-    if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+    // `::` and `0.0.0.0` are what a server bound to every interface prints.
+    if matches!(host, "localhost" | "127.0.0.1" | "::1" | "::" | "0.0.0.0") {
         return match port {
             Some(11434) => ("ollama".into(), OPENAI),
             Some(1234) => ("lmstudio".into(), OPENAI),
@@ -464,7 +465,8 @@ fn identify_host(host: &str, port: Option<u16>) -> (String, &'static str) {
             None => ("local".into(), OPENAI),
         };
     }
-    (host_name(host), OPENAI)
+    let name = host_name(host);
+    (if name.is_empty() { "server".into() } else { name }, OPENAI)
 }
 
 /// A provider name people recognize: `api.example.com` is `example`.
@@ -861,6 +863,13 @@ mod tests {
             assert!(!super::looks_like_key(address), "{address}");
             assert!(parse(address).is_ok() || address.starts_with("meta"), "{address}");
         }
+    }
+
+    #[test]
+    fn every_address_gets_a_provider_name() {
+        assert_eq!(parse("http://[::]:8000/v1").unwrap().id, "local-8000");
+        assert_eq!(parse("http://0.0.0.0:11434/v1").unwrap().id, "ollama");
+        assert!(!parse("http://[::ffff:0:0]/v1").unwrap().id.is_empty());
     }
 
     #[test]

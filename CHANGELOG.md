@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.
 - `--list-models` strips control characters from model and provider IDs.
 - A `models.json` that is a named pipe or a device is refused instead of hanging the start.
 - Saving a `models.json` or `settings.json` that is not UTF-8 first keeps a `.bak` copy of the original bytes.

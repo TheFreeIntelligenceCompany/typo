@@ -122,7 +122,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("rename", "<name> — Rename the current session (alias for /name)"),
     ("tools", "[compact|full|hidden] — Set tool output display mode"),
     ("todos", "[add <title>|clear] — Alias for /todo"),
-    ("panel", "[section] — See and control agents, changes, schedule, MCP, skills, permissions (Ctrl+R)"),
+    ("panel", "[section] — See and control agents, changes, schedule, MCP, skills, permissions, usage (Ctrl+R)"),
     ("tasks", "Watch, message and stop agents"),
     ("subagents", "Alias for /tasks"),
     ("workflow", "[list|show|run|runs|status|resume|delete] — Manage & run savable multi-agent workflows"),

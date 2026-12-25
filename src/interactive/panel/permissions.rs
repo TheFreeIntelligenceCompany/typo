@@ -44,7 +44,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     if policy.broken.is_some() {
         items.push(Item {
             id: "broken".into(),
-            group: "Needs you",
+            group: "Needs you".into(),
             mark: (Tone::Bad, "!"),
             title: "permissions.json is broken".into(),
             note: (Tone::Bad, "tools blocked".into()),
@@ -62,7 +62,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         }
         Item {
             id: mode.as_str().into(),
-            group: "What may Typo do without asking?",
+            group: "What may Typo do without asking?".into(),
             mark: if on { (Tone::Good, "✓") } else { (Tone::Dim, " ") },
             title: mode.named(),
             note: (if on { Tone::Good } else { Tone::Dim }, mode.about().into()),
@@ -73,7 +73,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     allowed.sort();
     items.extend(allowed.into_iter().map(|tool| Item {
         id: format!("tool:{tool}"),
-        group: "You allowed for this session",
+        group: "You allowed for this session".into(),
         mark: (Tone::Good, "✓"),
         title: tool.clone(),
         actions: vec![Action::new("X", "ask again", Act::Command(format!("/permissions forget {tool}")))],
@@ -82,7 +82,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     for (group, mark, rules) in rule_groups(policy) {
         items.extend(rules.iter().enumerate().map(|(i, rule)| Item {
             id: format!("{group}:{i}"),
-            group,
+            group: group.into(),
             mark,
             title: rule_text(rule),
             note: (Tone::Dim, rule.reason.clone().unwrap_or_default()),

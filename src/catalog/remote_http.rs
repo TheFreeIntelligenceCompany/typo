@@ -74,7 +74,7 @@ pub(super) fn refresh(
     Ok(())
 }
 
-fn transfer(
+pub(super) fn transfer(
     url: &str,
     validator: Option<&str>,
     cancel: &Cancellation,
@@ -113,7 +113,8 @@ fn request(
         "--proto-redir",
         "=https",
         "--max-time",
-        "4",
+        // The price list is 7 MB.
+        if url.ends_with("/api.json") { "30" } else { "4" },
         "--user-agent",
         concat!("pi/", env!("CARGO_PKG_VERSION")),
         "--header",

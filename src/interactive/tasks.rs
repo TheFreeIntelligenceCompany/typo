@@ -476,7 +476,7 @@ pub(crate) struct BrowserState {
 }
 
 impl BrowserState {
-    /// Whether the view shows [`EXAMPLE`], which `N` then puts in the prompt.
+    /// Whether the view shows [`EXAMPLE`], which Enter then puts in the prompt.
     pub(crate) fn offers_example(&self, snap: &SubagentSnapshot) -> bool {
         self.enabled && nothing_yet(snap, self)
     }
@@ -1152,7 +1152,7 @@ fn list_lines(
     lines
 }
 
-/// What `N` puts in the prompt when there are no agents.
+/// What Enter puts in the prompt when there are no agents.
 pub(crate) const EXAMPLE: &str = "Use 3 agents in parallel: each writes a haiku about a different color.";
 
 /// No agents at all, rather than none under the open filter.
@@ -1186,10 +1186,16 @@ fn empty_lines(enabled: bool, earlier: bool, width: usize, room: usize) -> Vec<S
         if lines.len() + 1 + example.len() > room {
             lines.truncate(1);
         }
-        lines.push(String::new());
+        if lines.len() + 1 + example.len() < room {
+            lines.push(String::new());
+        }
         lines.extend(example);
-        lines.push(String::new());
-        lines.extend(wrap("Press N to put this in your prompt.", "", column).iter().map(|l| crate::canvas::muted(l)));
+        // The keys are also at the bottom, so this goes when it does not fit whole.
+        let keys = wrap("Press Enter to put this in your prompt, or N to ask for something else.", "", column);
+        if lines.len() + 1 + keys.len() <= room {
+            lines.push(String::new());
+            lines.extend(keys.iter().map(|l| crate::canvas::muted(l)));
+        }
         let (w, h) = crate::crew::PORTRAIT;
         if crate::crew::enabled() && width >= w * 3 + 4 && room > lines.len() + h {
             let bots = [1, 2, 3].map(|n| crate::crew::portrait(n, crate::crew::Mood::Done, 0));
@@ -1296,7 +1302,7 @@ fn render(
         if nothing_yet(snap, state) {
             rows.extend(empty_lines(state.enabled, snap.earlier, inner, room).into_iter().take(room));
             if state.offers_example(snap) {
-                keys.push(("N try the example", 1));
+                keys.push(("Enter try the example", 1));
             }
         } else if selected.is_none() {
             rows.extend(list_lines(snap, &entries, state, inner, room, tick).into_iter().map(|(l, _)| l));
@@ -1363,7 +1369,7 @@ fn render(
         keys.push(("I details", 6));
     }
     if !state.full_output {
-        keys.push(("1-7 section", 7));
+        keys.push(("1-8 section", 7));
     }
     keys.push((if state.full_output { "Esc back" } else { "Esc close" }, 0));
 
@@ -1610,7 +1616,7 @@ mod tests {
     fn screen(snap: &SubagentSnapshot, state: &BrowserState, w: usize, h: usize) -> String {
         use crate::interactive::panel::{Section, view};
         let body = render(snap, state, w - 2, h - view::CHROME, 0);
-        plain(&view::frame(&view::screen(Section::Agents, 0, body, None, w, h).0, w))
+        plain(&view::frame(&view::screen(Section::Agents, 0, body, None, &view::Search { text: "", typing: false, found: 0 }, w, h).0, w))
     }
 
     #[test]
@@ -1765,9 +1771,9 @@ mod tests {
         snap.peer_bus_enabled = false;
         let text = screen(&snap, &BrowserState::new(TaskFilter::All), 80, 24);
         assert!(text.contains("No agents yet.") && text.contains("Use 3 agents in parallel"), "{text}");
-        assert!(text.contains("N try the example"), "{text}");
+        assert!(text.contains("Enter try the example"), "{text}");
         // The smallest panel still says what to ask for.
-        for (w, h) in [(60, 14), (80, 11), (34, 9)] {
+        for (w, h) in [(60, 14), (80, 11), crate::interactive::panel::view::MIN] {
             let small = screen(&snap, &BrowserState::new(TaskFilter::All), w, h);
             assert!(small.contains("Use 3 agents in"), "{small}");
         }
@@ -1775,7 +1781,7 @@ mod tests {
         let mut off = BrowserState::new(TaskFilter::All);
         off.enabled = false;
         let text = screen(&snap, &off, 80, 24);
-        assert!(text.contains("Agents are turned off.") && !text.contains("N try the example"), "{text}");
+        assert!(text.contains("Agents are turned off.") && !text.contains("Enter try the example"), "{text}");
     }
 
     #[test]

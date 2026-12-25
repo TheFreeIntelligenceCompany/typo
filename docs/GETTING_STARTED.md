@@ -147,7 +147,7 @@ typo
 - **Common slash commands:** `/model`, `/thinking`, `/settings`, `/session`, `/name`, `/tree`, `/fork`, `/clone`, `/compact`, `/export`, `/import`, `/resume`, `/mcp`, `/reload`, `/plan`, `/dream`, `/hotkeys`, `/copy`, `/quit`.
 - **One session, one window at a time:** while Typo works in a session (a reply, a `!command` or a background agent), a second Typo opened on it says so and starts nothing there. Wait until the first is done, use `/new`, or start with `--fork` to go on in a copy. `/resume` also refuses to delete it until that work is done.
 - **Stopped or cut-off replies:** when you stop a request, or a lost connection ends it after every retry, your next message tells the model so. A part reply you saw stays in the conversation when you resume it. If Typo was killed or crashed before the reply was saved, your next message in the terminal tells the model not to continue that request unless you ask.
-- **Words that also work:** `/skills` opens the panel's Skills section, `/cost` and `/price` show `/usage`, `/shortcuts` and `/keys` show `/hotkeys`, and `/context` says how full the conversation is.
+- **Words that also work:** `/skills` opens the panel's Skills section, `/cost` and `/price` open `/usage`, `/shortcuts` and `/keys` show `/hotkeys`, and `/context` says how full the conversation is.
 - **Spending limit:** none by default. **Spending limit per session** in `/settings` makes Typo pause and ask once a session has spent that much.
 - **Mistyped commands:** Enter runs a completion only when you typed the start of its name or moved onto it with the arrows. Otherwise Typo asks `Did you mean /theme?` and runs nothing. If there is more on the line than the name (a message that starts with a path such as `/home is full`), the line stays in the box and a second **Enter** sends it as it is.
 - **Exporting:** `/export` takes one file name, in quotes if it has spaces. It does not replace a file that is not an export of this session.
@@ -256,14 +256,19 @@ Press **Ctrl+R** or type `/panel`. It works while Typo is answering, and your un
 | Section | What it is for |
 |---|---|
 | **1 Now** | What needs you (a waiting question, an MCP server to sign in to), what is running (agents, background commands, a goal, the task list) and this session's changes, permission mode and cost |
-| **2 Agents** | Follow, message or stop each agent. With none yet, **N** puts an example request in your prompt |
+| **2 Agents** | Follow, message or stop each agent. With none yet, **Enter** puts an example request in your prompt |
 | **3 Changes** | The git branch, changed files with their diffs, and recent commits. **Space** stages a file and **C** commits what is staged, or everything if nothing is. If the commit fails, the message is still there next time |
 | **4 Schedule** | `/loop` prompts of this session and `typo cron` jobs of this computer: pause, resume, delete, read the last run |
 | **5 MCP** | Each server's state, tools and errors; sign in or out, reconnect, turn on or off |
-| **6 Skills** | Read a skill, put it in front of your message with **U**, and see why one was not loaded |
+| **6 Skills** | Read a skill (those named alike are grouped), put it in front of your message with **U**, and see why one was not loaded |
 | **7 Permissions** | Choose what Typo may do without asking, read the rules, and take back a tool you allowed |
+| **8 Usage** | Cost by model, tokens, messages, the session file, and FreePi credits when you use FreePi. `/usage` opens it |
 
-**1**–**7** or **←** **→** change the section, **↑** **↓** move, **Enter** opens, and **Esc** goes back to the chat. The keys that work on the selected row are at the bottom. The mouse works too: click a tab, a row or a key, and scroll with the wheel. When Typo or an agent asks for approval while the panel is open, the question waits and the top right says so; press **A** to answer it. Changes to MCP servers or permissions made during a turn apply when it ends. `/panel mcp` opens a section directly.
+**/** searches the section you are in: type words in any order, move with the arrows, and press **Esc** to see everything again.
+
+**N** asks Typo to do something new. In Schedule, for example, type `check the build every 30 minutes`; in MCP, say what to connect; in Skills or Agents, say what the new one should do. Typo does it in the chat, or as soon as the current reply ends.
+
+**1**–**8** or **←** **→** change the section, **↑** **↓** move, **Enter** opens, and **Esc** goes back to the chat. The keys that work on the selected row are at the bottom. The mouse works too: click a tab, a row or a key, and scroll with the wheel. When Typo or an agent asks for approval while the panel is open, the question waits and the top right says so; press **A** to answer it. Changes to MCP servers or permissions made during a turn apply when it ends. `/panel mcp` opens a section directly.
 
 ### Write an extension
 

@@ -66,10 +66,21 @@ with tempfile.TemporaryDirectory() as temp:
         send(" ", 'MCP server "tools" is off', "Space turn on")
         assert json.loads((agent / "mcp.json").read_text())["mcpServers"]["tools"]["enabled"] is False
         # Permissions, by mouse: open the tab, pick the third mode, click it again to use it.
-        tabs = " 1 Now  2 Agents  3 Changes  4 Schedule  5 MCP  6 Skills  7 Permissions "
+        tabs = " 1 Now  2 Agents  3 Changes  4 Schedule  5 MCP  6 Skills  7 Permissions  8 Usage "
         send(click(tabs.index("Permissions") + 4, 1), "What may Typo do without asking?", "S keep")
-        send(click(10, 6), "Enter choose")
-        send(click(10, 6), "Permission mode: Ask me first (ask)")
+        send(click(10, 8), "Enter choose")
+        send(click(10, 8), "Permission mode: Ask me first (ask)")
+        # The search is the same in every section: words in any order, arrows move, Esc shows all.
+        send("3", "Recent commits", "Search: press /")
+        send("/", "type to filter")
+        send("try second", "1 found")
+        send(b"\x1b", "press /")
+        # Usage has its own section; N asks Typo to do something, and Esc drops it.
+        send("8", "This session", "Nothing spent yet.")
+        send("4", "Nothing is scheduled.", "N new")
+        send("n", "What should run, and when?", "For example: check the build every 30 minutes")
+        send("q every hour", "q every hour")
+        send(b"\x1b", "Nothing is scheduled.")
         # A skill goes into the chat.
         send("6", "greet", "Be kind.")
         send("u", "/skill:greet")

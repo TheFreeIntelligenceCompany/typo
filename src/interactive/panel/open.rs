@@ -9,6 +9,18 @@ use crate::events::{EditorChange, Events};
 use crate::interactive::tasks::TaskFilter;
 use std::sync::Mutex;
 
+/// What was asked for in the panel, to send as the next message.
+static ASKED: Mutex<Option<String>> = Mutex::new(None);
+
+/// A request from the panel waits to be sent.
+pub(crate) fn asked() -> bool {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(crate) fn take_asked() -> Option<String> {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 static KEPT: Mutex<Option<Panel>> = Mutex::new(None);
 
 fn kept_slot() -> std::sync::MutexGuard<'static, Option<Panel>> {
@@ -43,6 +55,7 @@ pub(crate) fn parse(line: &str) -> Option<Result<(Section, TaskFilter), &'static
         "/tasks" | "/subagents" => {
             Some(TaskFilter::from_arg(arg).map(|f| (Section::Agents, f)).ok_or("Usage: /tasks [all|running|done|peers]"))
         }
+        "/usage" if arg.trim().is_empty() => Some(Ok((Section::Usage, TaskFilter::All))),
         "/shells" if matches!(arg.trim(), "" | "list") => Some(Ok((Section::Now, TaskFilter::All))),
         "/peers" if matches!(arg.trim().to_ascii_lowercase().as_str(), "ui" | "open") => Some(Ok((Section::Agents, TaskFilter::Peers))),
         _ => None,
@@ -80,7 +93,7 @@ pub(crate) fn idle(
             agent.settle_mcp(sink).ok()?;
             let mut src = Source { drafting, ..Source::from_agent(agent) };
             if let Some(session) = &agent.session {
-                src.cost = Cost::of(&session.transcript);
+                src.cost = Cost::of(session, |provider, model| agent.model_cache_read_price(provider, model));
             }
             Some(src)
         };
@@ -93,6 +106,10 @@ pub(crate) fn idle(
             }
             Outcome::Draft(text) => {
                 sink.edit_draft(in_front(&text, &part("before"), &part("after")));
+                return Ok(());
+            }
+            Outcome::Ask(text) => {
+                *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
                 return Ok(());
             }
             Outcome::Command(command) => {
@@ -123,9 +140,11 @@ pub(crate) fn live(
     let _ = crate::working_indicator::dialog(true);
     let outcome = panel.run(src, &mut || None);
     let _ = crate::working_indicator::dialog(false);
+    // A request made here is answered in the chat, so the panel does not come back over it.
+    let asked = panel.queued.iter().any(|c| !c.starts_with('/'));
     commands.append(&mut panel.queued);
     match outcome {
-        Ok(Outcome::Leave) => *kept_slot() = Some(panel),
+        Ok(Outcome::Leave) if !asked => *kept_slot() = Some(panel),
         Ok(Outcome::Draft(text)) => return vec![in_front(&text, draft.0, draft.1)],
         _ => {}
     }
@@ -144,6 +163,7 @@ mod tests {
         assert_eq!(open("/tasks done"), Some(Ok(("Agents", TaskFilter::Done))));
         assert_eq!(open("/peers ui"), Some(Ok(("Agents", TaskFilter::Peers))));
         assert_eq!(open("/shells"), Some(Ok(("Now", TaskFilter::All))));
+        assert_eq!(open("/usage"), Some(Ok(("Usage", TaskFilter::All))));
         assert!(open("/shells start ls").is_none() && open("/shells stop all").is_none());
         assert!(open("/panel nope").unwrap().is_err());
         assert!(open("/peers on").is_none() && open("/panels").is_none());

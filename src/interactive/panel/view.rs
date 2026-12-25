@@ -51,7 +51,7 @@ pub(crate) fn dim(text: impl Into<String>) -> Line {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Item {
     pub id: String,
-    pub group: &'static str,
+    pub group: std::borrow::Cow<'static, str>,
     pub mark: (Tone, &'static str),
     pub title: String,
     pub note: (Tone, String),
@@ -135,13 +135,11 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
 }
 
 fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> String {
-    let title = clean(&item.title);
-    // The title comes first; a note always keeps a third of the row.
-    let room = width.saturating_sub(6 + visible_width(&title)).max(width / 3);
-    let note = crate::session_picker::clipped_ellipsis(&clean(&item.note.1), room);
-    let note_w = visible_width(&note);
-    let room_for_title = width.saturating_sub(5 + note_w).max(4);
-    let title = crate::session_picker::column(&fit(&title, room_for_title), title_col.min(room_for_title));
+    let note = clean(&item.note.1);
+    // Without a note the title may use the whole row.
+    let title_w = if note.is_empty() { width.saturating_sub(5) } else { title_col };
+    let title = fit(&clean(&item.title), title_w);
+    let note = crate::session_picker::clipped_ellipsis(&note, width.saturating_sub(5 + title_w));
     let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
     if selected {
         crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
@@ -153,15 +151,20 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> Stri
 /// The list with its group headings, cut to `height` around the selection.
 fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<usize>)> {
     let mut rows: Vec<(String, Option<usize>)> = Vec::new();
-    let title_col = list.items.iter().map(|item| visible_width(&clean(&item.title))).max().unwrap_or(0).min(width / 2);
+    // Notes start in one column, and always keep up to a third of the row.
+    let widest = |of: fn(&Item) -> &str| list.items.iter().filter(|i| !i.note.1.is_empty()).map(|i| visible_width(&clean(of(i)))).max().unwrap_or(0);
+    let notes = widest(|i| &i.note.1).min(width / 3);
+    let title_col = widest(|i| &i.title).min(width.saturating_sub(5 + notes)).max(4);
     let mut group = "";
     for (i, item) in list.items.iter().enumerate() {
         if item.group != group {
-            group = item.group;
+            group = &item.group;
             if !rows.is_empty() {
                 rows.push((String::new(), None));
             }
-            rows.push((Tone::Head.paint(group), None));
+            let n = list.items[i..].iter().take_while(|next| next.group == item.group).count();
+            let size = if n > 1 { Tone::Dim.paint(&format!("  {n}")) } else { String::new() };
+            rows.push((format!("{}{size}", Tone::Head.paint(group)), None));
         }
         rows.push((item_row(item, i == list.selected, width, title_col), Some(i)));
     }
@@ -324,10 +327,33 @@ pub(crate) fn hint_hits(row: &str, y: usize, mut x: usize) -> Vec<Hit> {
     hits
 }
 
-/// Rows around a section's body: tabs, rule, notice, hints.
-pub(crate) const CHROME: usize = 4;
+/// Rows around a section's body: tabs, rule, search, blank, notice, hints.
+pub(crate) const CHROME: usize = 6;
+
+/// The search row under the tabs, the same in every section.
+pub(crate) struct Search<'a> {
+    pub text: &'a str,
+    /// Keys go into it.
+    pub typing: bool,
+    pub found: usize,
+}
+
+impl Search<'_> {
+    fn row(&self, width: usize) -> String {
+        let found = if self.text.is_empty() { String::new() } else { format!("  {} found", self.found) };
+        let room = width.saturating_sub(visible_width(&found));
+        let line = if self.typing || !self.text.is_empty() {
+            crate::modal::search_with(self.text, "type to filter", room)
+        } else {
+            format!("{} {}{}", crate::canvas::accent("›"), crate::canvas::muted("Search: "), crate::canvas::dim("press /"))
+        };
+        // The block shows where keys go, so only while they do.
+        let line = if self.typing { line } else { line.replace("\x1b[7m \x1b[27m", "") };
+        format!("{line}{}", Tone::Dim.paint(&found))
+    }
+}
 /// Smaller than this there is no room for a list.
-pub(crate) const MIN: (usize, usize) = (34, 9);
+pub(crate) const MIN: (usize, usize) = (34, 10);
 
 /// The whole screen as text rows, plus every click area in screen columns.
 pub(crate) fn screen(
@@ -335,6 +361,7 @@ pub(crate) fn screen(
     waiting: usize,
     body: Body,
     notice: Option<&Line>,
+    search: &Search,
     width: usize,
     height: usize,
 ) -> (Vec<String>, Vec<Hit>) {
@@ -347,7 +374,11 @@ pub(crate) fn screen(
     let inner = width - 2;
     let (tabs, mut hits) = header(open, waiting, inner);
     let mut rows = vec![tabs, Tone::Dim.paint(&"─".repeat(inner))];
-    hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 2, ..h }));
+    rows.extend([search.row(inner), String::new()]);
+    if !search.typing {
+        hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });
+    }
+    hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 4, ..h }));
     rows.extend(body.rows);
     rows.resize(height - 2, String::new());
     rows.push(notice.map(|(tone, text)| tone.paint(&crate::session_picker::clipped_ellipsis(&clean(text), inner))).unwrap_or_default());

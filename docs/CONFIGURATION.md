@@ -43,7 +43,7 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 ├── secrets.json           # Secrets vault for `typo secret` (mode 0600, lock-protected)
 ├── mcp.json               # Global MCP stdio & HTTP server definitions
 ├── keybindings.json       # Custom TUI editor and picker shortcuts
-├── models-store.json      # Cached remote model catalogs
+├── models-store.json      # Cached remote model catalogs and prices
 ├── bin/                   # Managed or user-supplied binaries (e.g., rg, fd) on tool PATH
 ├── sessions/              # Per-project Pi v3 JSONL session transcripts
 ├── checkpoints/           # Private /undo copies for folders that are not Git projects
@@ -513,6 +513,8 @@ See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-b
 ## Live Account Model Refresh (`/model refresh`)
 
 Run `/model refresh` (or `/model refresh chatgpt`, or `typo update --models`) to query official authenticated model endpoints (`chatgpt`, `openai`, `anthropic`, `openrouter`, `google`) using your active credentials via `curl --config -` stdin. Discovered account models are merged with rich catalog metadata in `models-store.json`, surfacing newly launched models and filtering out unentitled tiers.
+
+A model you add yourself and that no catalog lists gets its price from [models.dev](https://models.dev), when its provider is one Typo knows. Typo reads that list at most once a day and only when a price is missing. A `cost` you set in `models.json` always wins.
 
 ## First-Class Decision Models (`classify` Tool & `typo classify` CLI)
 

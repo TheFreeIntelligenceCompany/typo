@@ -711,7 +711,7 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         }
     ) };
     // Without this the model goes on believing its changes are still on disk.
-    let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed)};
+    let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed), details: object! {said: done.as_str()}};
     Ok(match agent.receive_custom_message(note, &object! {}, false) {
         Ok(_) => done,
         Err(error) => format!("{done} The model was not told: {error}"),

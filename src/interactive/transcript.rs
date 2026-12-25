@@ -248,10 +248,10 @@ pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, Stri
     if crate::freepi::is_freepi_provider(id) {
         return None;
     }
-    let name = crate::provider_names::display_name(id);
-    match endpoint.filter(|(current, _)| current == name) {
+    let name = crate::provider_names::shown_name(id);
+    match endpoint.filter(|(current, _)| *current == name) {
         Some(current) => plain_error(raw, Some(current)),
-        None => plain_error(raw, Some(&(name.to_owned(), String::new()))),
+        None => plain_error(raw, Some(&(name, String::new()))),
     }
 }
 
@@ -286,14 +286,14 @@ pub(crate) fn retried(message: &Value, next: Option<&Value>) -> bool {
 /// A failed reply for a one-line list: the sentence the chat shows, never raw JSON.
 pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
     let name = match provider {
-        "" => "The provider",
-        id => crate::provider_names::display_name(id),
+        "" => "The provider".to_owned(),
+        id => crate::provider_names::shown_name(id),
     };
     // A list has no address at hand, so an unreachable server is only named.
     if status_of(raw).is_none() && is_transport(&raw.to_ascii_lowercase()) {
         return format!("Could not reach {name}.");
     }
-    plain_error(raw, Some(&(name.to_owned(), String::new())))
+    plain_error(raw, Some(&(name, String::new())))
         .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
 }
 

@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Save this address anyway?")
         time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send("\r")
-        expect(b"Type a model ID")
+        expect(b"Add a model by its ID")
         moved = json.loads(models.read_text())["providers"]["relay"]
         assert moved["baseUrl"] == f"http://localhost:{port}", moved
         assert moved["api"] == "anthropic-messages", ("correcting the address changed the API format", moved)

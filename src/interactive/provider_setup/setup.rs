@@ -105,14 +105,20 @@ fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Res
         secret: false,
         options: false,
     };
+    let offered = std::cell::RefCell::new(String::new());
     let valid = |s: &str| {
         if s.is_empty() && current.is_some() || known_provider(s).is_some() {
             return Ok(());
         }
-        endpoint::parse(s).map(|_| ()).map_err(|error| {
-            if let Some(name) = near_name(s) {
-                return format!("Did you mean {name}? Type it out, or paste an address.");
+        if endpoint::parse(s).is_err() && let Some(meant) = suggestion(s) {
+            // Enter on the same text again takes the suggestion.
+            if offered.replace(s.to_owned()) == s {
+                return Ok(());
             }
+            return Err(format!("Did you mean {meant}? Press Enter to use it, or type another."));
+        }
+        offered.take();
+        endpoint::parse(s).map(|_| ()).map_err(|error| {
             endpoint::address_problem(s).map_or(error, str::to_owned)
         })
     };
@@ -130,7 +136,18 @@ fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Res
     if value.is_empty() {
         return Ok(None);
     }
+    if known_provider(value).is_none() && endpoint::parse(value).is_err() && let Some(meant) = suggestion(value) {
+        *value = meant;
+    }
     resolve(value).map(Some)
+}
+
+/// What a misspelled name or address most likely means, when Typo can use it as it stands.
+fn suggestion(text: &str) -> Option<String> {
+    near_name(text)
+        .map(str::to_owned)
+        .or_else(|| endpoint::broken_scheme(text.trim()))
+        .filter(|meant| known_provider(meant).is_some() || endpoint::parse(meant).is_ok())
 }
 
 /// A provider name with a letter or two left out, or one wrong, such as `antropic`.
@@ -662,24 +679,24 @@ fn choose(
     }
     let unlisted = not_here(listing);
     if unlisted {
-        add("Type a model ID", Manual(String::new()));
+        add("Add a model by its ID", Manual(String::new()));
     }
     if listing.is_err() && !offline {
         add("Try again", Retry);
         if page {
             // No key was sent to a web page, so there is none to change.
         } else if !matches!(listing, Err(DiscoveryError::Unreachable)) {
-            add("Change the key", Key);
+            add("Replace the key", Key);
         } else if action == Action::Add {
             // A server on this computer can want a key too.
-            add(if has_key { "Change the key" } else { "Add a key" }, Key);
+            add(if has_key { "Replace the key" } else { "Add a key" }, Key);
         }
         if !page {
             add("Provider options: name, address, format", Edit);
         }
     }
     if !unlisted {
-        add("Type a model ID", Manual(String::new()));
+        add("Add a model by its ID", Manual(String::new()));
     }
     if listing.is_ok() {
         let them = if listing.as_ref().is_ok_and(|models| models.len() == 1) { "it" } else { "them all" };
@@ -703,8 +720,8 @@ fn choose(
         if matches!(actions[index], Manual(_)) {
             if let Some(id) = super::prompt_field_validated(
                 "save",
-                &format!("Model ID · {name}"),
-                "Use the ID the provider expects.",
+                &format!("Add a model · {name}"),
+                "Type the model ID from the provider's documentation.",
                 "such as qwen3:32b",
                 false,
                 false,
@@ -786,7 +803,7 @@ fn attempt(
     } else {
         // An address already typed in the provider list is not asked for again.
         let ready = !*from_field && (known_provider(typed).is_some() || endpoint::parse(typed).is_ok());
-        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider", typed, None)? };
+        let entered = if ready { resolve(typed).map(Some)? } else { endpoint_field("Add a provider by address", typed, None)? };
         *from_field = !ready && entered.is_some();
         let Some(ep) = entered else {
             return Ok(false);

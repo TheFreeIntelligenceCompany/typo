@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert p.wait(timeout=3) == 0
         os.close(m)
         start("--continue")
-        wait("This conversation used Ask me first (ask), so it still does.", "ask me first")
+        wait("This conversation used Ask me first (ask), so it still does.", "ask me first", "Restored checkpoint #1. Removed 1 added file.")
     finally:
         stop()
 "##;

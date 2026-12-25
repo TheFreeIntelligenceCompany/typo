@@ -161,7 +161,11 @@ impl Prompt {
                     }
                     Err(error) => {
                         self.input.clear();
-                        self.status = retry_message(&error.to_string());
+                        self.status = if input.trim().trim_matches(['"', '\'']).starts_with("sk-") {
+                            "That is an API key. Esc, then Use an API key.".into()
+                        } else {
+                            retry_message(&error.to_string())
+                        };
                     }
                 }
             }

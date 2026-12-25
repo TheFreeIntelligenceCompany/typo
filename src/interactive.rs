@@ -6696,7 +6696,7 @@ pub fn run(
         && let Some(session) = &agent.session
         && session.path.is_file()
     {
-        let short_id = session.header["id"]
+        let id = session.header["id"]
             .as_str()
             .filter(|id| !id.is_empty() && args.session_dir.is_none())
             .and_then(|id| {
@@ -6706,9 +6706,11 @@ pub fn run(
                 )
                 .ok()?;
                 let in_default = session.path.parent().is_some_and(|p| p == default_dir);
-                in_default.then(|| id.chars().take(8).collect::<String>())
+                // In full: ids start with the time, so a short one also fits a session
+                // started within the same minute.
+                in_default.then(|| id.to_owned())
             });
-        if let Some(id) = short_id {
+        if let Some(id) = id {
             let _ = writeln!(
                 io::stdout(),
                 "To resume this session: typo --session {}",

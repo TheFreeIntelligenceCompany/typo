@@ -2576,7 +2576,8 @@ pub(crate) fn line_input(
             Key::Erase => {
                 before.pop();
             }
-            Key::Delete => {
+            // Ctrl+D, or the Delete key.
+            Key::Delete | Key::Edit(EditKey::DeleteForward) => {
                 after.pop();
             }
             Key::Clear => before.clear(),
@@ -3534,6 +3535,16 @@ mod approval_typing_tests {
             rows_at: Vec::new(),
         };
         (selector, write)
+    }
+
+    #[test]
+    fn the_delete_key_removes_the_character_after_the_cursor() {
+        let _guard = alone();
+        let (mut selector, mut keys) = selector(false);
+        // Home, Delete twice, Enter.
+        keys.write_all(b"\x1b[H\x1b[3~\x1b[3~\r").unwrap();
+        let name = line_input(&mut selector.term, &[], "> ", "", "abcdef", false).unwrap();
+        assert_eq!(name.as_deref(), Some("cdef"));
     }
 
     /// These tests share the kept keys, so they run one at a time.

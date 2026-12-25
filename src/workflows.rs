@@ -1318,7 +1318,7 @@ pub fn execute_workflow(
             match outcome {
                 Ok(val) => {
                     let is_err = val["isError"] == true;
-                    let text = extract_tool_text(&val);
+                    let text = step_text(&val);
                     sr.handle = val["details"]["handle"].as_str().map(str::to_owned);
                     if is_err {
                         sr.status = "failed".to_owned();
@@ -1351,7 +1351,14 @@ pub fn execute_workflow(
     Ok(run)
 }
 
-fn extract_tool_text(val: &Value) -> String {
+/// A step's answer alone. The tool text puts Typo's own agent header above it, which belongs
+/// neither in the report nor in the next step's prompt.
+fn step_text(val: &Value) -> String {
+    if val["isError"] != true
+        && let Some(answer) = val["details"]["finalOutput"].as_str()
+    {
+        return answer.to_owned();
+    }
     let mut parts = Vec::new();
     for item in val["content"].members() {
         if let Some(t) = item["text"].as_str() {
@@ -1547,6 +1554,18 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steps_output_is_the_answer_without_the_agent_header() {
+        let mut val = object! {
+            isError: false,
+            content: [{ "type": "text", text: "[Subagent sa-1 (w1, depth 1/3, completed)]\ndone 1" }],
+            details: { finalOutput: "done 1" },
+        };
+        assert_eq!(step_text(&val), "done 1");
+        val["details"] = object! {};
+        assert!(step_text(&val).ends_with("done 1"));
+    }
 
     #[test]
     fn scalar_input_defaults_are_kept_as_text() {

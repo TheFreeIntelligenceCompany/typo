@@ -268,6 +268,11 @@ fn run_extension<T>(label: &str, cancel: &crate::provider::Cancellation, work: i
     })
 }
 
+#[cfg(not(any(unix, windows)))]
+fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnce() -> T) -> T {
+    work()
+}
+
 /// Read the keyboard until `done`. Other keys are handed back to the editor.
 #[cfg(any(unix, windows))]
 fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::atomic::AtomicBool) {
@@ -2243,11 +2248,15 @@ fn command(
                 return Ok(true);
             }
             let directory = Session::directory(args, &cwd.to_string_lossy())?;
-            let session = import::import(&histories[index], &cwd, &directory)?;
+            let (session, left_out) = import::import(&histories[index], &cwd, &directory)?;
             if let Some((imported, _)) = reopen(startup_args, session, decisions)? {
                 agent.replace_session(imported, "resume", sink)?;
                 if !fullscreen { show_document(agent); }
-                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.", source.label()));
+                let older = match left_out {
+                    0 => String::new(),
+                    n => format!(" The {n} oldest did not fit and were left out."),
+                };
+                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.{older}", source.label()));
             }
         }
         "/import" => {
@@ -3224,7 +3233,7 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             && !renderers.renders_tool(name)
             && results.get(id).is_none_or(|result| !transcript::has_card(name, result, id, images, fullscreen))
     };
-    // A replayed header says `· denied` as the live one does, or `· not run`.
+    // A replayed header says `· denied` as the live one does, or `· no result`.
     for (id, result) in &results {
         let said = transcript::raw_tool_text(result);
         if transcript::denial(&said).is_some() {
@@ -3625,7 +3634,7 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 }
             }
             let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
-            let run = cancellable(cancel, || {
+            let run = run_extension("Running workflow · Esc to stop", cancel, || {
                 agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
             });
             match run {

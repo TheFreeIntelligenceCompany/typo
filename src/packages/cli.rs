@@ -218,6 +218,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                             .and_then(|src| existing(&src, &agent, &cwd, scope, &npm))
                         {
                             println!("    {}", path.display());
+                        } else if let Some(path) = missing_local(&agent, &cwd, scope, s) {
+                            println!("    {} (missing)", path.display());
                         }
                     }
                 }

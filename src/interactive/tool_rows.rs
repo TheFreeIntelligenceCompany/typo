@@ -137,7 +137,7 @@ impl ToolRows {
             row.ended = if denial(&raw).is_some() {
                 "denied"
             } else if text == super::transcript::NOT_RUN {
-                "not run"
+                "no result"
             } else if matches!(text.trim_end().lines().last(), Some("Command aborted" | "Operation aborted")) {
                 "stopped"
             } else {

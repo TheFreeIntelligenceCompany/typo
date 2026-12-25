@@ -51,6 +51,12 @@ const EOF_GRACE: Duration = Duration::from_secs(2);
 /// Requests accepted and not yet answered, keyed by their JSON-RPC id.
 type InFlight = Arc<Mutex<HashMap<String, Cancellation>>>;
 
+/// Every tool this server can offer, for `--tools`.
+const TOOL_NAMES: &[&str] = &[
+    "typo_prompt", "typo_classify", "typo_todo", "typo_sessions", "typo_models",
+    "read", "grep", "find", "ls", "write", "edit", "bash",
+];
+
 const SERVE_HELP: &str = r#"Usage:
   typo mcp serve [options]
 
@@ -139,6 +145,12 @@ impl ServeConfig {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .collect();
+                    let mut unknown: Vec<&str> =
+                        set.iter().map(String::as_str).filter(|name| !TOOL_NAMES.contains(name)).collect();
+                    if !unknown.is_empty() {
+                        unknown.sort_unstable();
+                        eprintln!("Warning: --tools names no tool: {}", unknown.join(", "));
+                    }
                     exposed_allowlist = Some(set);
                 }
                 "--no-extensions" => base_args.no_extensions = true,
@@ -235,22 +247,17 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
 #[cfg(unix)]
 fn stop_on_signals(in_flight: InFlight, queue: mpsc::Sender<Queued>) -> Result<(), Error> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
-    std::thread::Builder::new()
-        .name("typo-mcp-signals".into())
-        .spawn(move || {
-            for signal in signals.forever() {
-                if !crate::terminal::set_process_signal(signal) {
-                    crate::proc::kill_running();
-                    crate::background_shells::manager().stop_all_reporting();
-                    std::process::exit(128 + signal);
-                }
-                for cancel in in_flight.lock().unwrap().values() {
-                    cancel.abort();
-                }
-                let _ = queue.send(None);
+    crate::stop_on_signals("typo-mcp-signals", &[SIGINT, SIGTERM, SIGHUP], move |signal| {
+        let first = crate::terminal::set_process_signal(signal);
+        if first {
+            for cancel in in_flight.lock().unwrap().values() {
+                cancel.abort();
             }
-        })?;
+            let _ = queue.send(None);
+            crate::acp_server::exit_if_client_stalls(signal);
+        }
+        first
+    })?;
     Ok(())
 }
 
@@ -365,6 +372,9 @@ impl McpServerState {
             policy.mode = m;
         } else if let Some(said) = policy.ask_if_settings_unreadable(&agent_dir, &cfg.cwd, resources.trusted) {
             eprintln!("{said}");
+        }
+        for problem in policy.broken.iter().chain(&policy.warnings) {
+            eprintln!("Warning: {problem}");
         }
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();

@@ -249,13 +249,13 @@ with tempfile.TemporaryDirectory() as temp:
     session.write_text("".join(json.dumps(line) + "\n" for line in lines))
     start("--session", str(session), "--provider", "local", "--model", "m")
     try:
-        wait("Write a.txt · not run", "Not run: Typo closed before this call finished.", "planning")
+        wait("Write a.txt · no result", "No result: Typo closed before this call finished. It may have run.", "planning")
     finally:
         stop()
 "##;
 
 #[test]
-fn a_call_without_a_result_is_shown_as_not_run_and_planning_goes_on() {
+fn a_call_without_a_result_is_shown_as_such_and_planning_goes_on() {
     drive(UNRUN);
 }
 

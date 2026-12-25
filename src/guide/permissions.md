@@ -2,7 +2,7 @@
 
 A new install asks once in the terminal: `Ask me first` (`ask`) or `Run freely` (`unrestricted`). Esc asks before changes for that run and asks the question again next start.
 
-Modes (`permissionMode` in `settings.json`, or `~/.typo/agent/permissions.json`):
+Modes (`permissionMode` in `settings.json`, or `mode` in `~/.typo/agent/permissions.json`):
 - `unrestricted` (Run freely): run everything
 - `ask` (Ask me first): ask before writes, shell commands and other changes
 - `auto` (Ask when risky): allow what a built-in classifier calls safe, ask otherwise

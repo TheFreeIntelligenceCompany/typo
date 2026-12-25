@@ -619,19 +619,14 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
 #[cfg(unix)]
 fn stop_on_signals(queue: mpsc::Sender<Option<io::Result<String>>>) -> Result<(), Error> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
-    thread::Builder::new()
-        .name("typo-acp-signals".into())
-        .spawn(move || {
-            for signal in signals.forever() {
-                if !crate::terminal::set_process_signal(signal) {
-                    crate::proc::kill_running();
-                    crate::background_shells::manager().stop_all_reporting();
-                    std::process::exit(128 + signal);
-                }
-                let _ = queue.send(None);
-            }
-        })?;
+    crate::stop_on_signals("typo-acp-signals", &[SIGINT, SIGTERM, SIGHUP], move |signal| {
+        let first = crate::terminal::set_process_signal(signal);
+        if first {
+            let _ = queue.send(None);
+            exit_if_client_stalls(signal);
+        }
+        first
+    })?;
     Ok(())
 }
 
@@ -713,11 +708,19 @@ fn create_session(
     let home = crate::resources::agent_dir()?;
     let user_chose = args.permission_mode.is_some()
         || crate::resources::runtime_settings(&home).has_key("permissionMode")
-        || crate::resources::config(&home, "permissions.json").is_ok_and(|c| c["mode"].is_string());
+        || crate::resources::config(&home, "permissions.json")
+            .is_ok_and(|c| c["mode"].is_string() || c["permissionMode"].is_string());
     agent.permissions.mode_configured &= user_chose;
     agent
         .permissions
         .default_unconfigured_mode(PermissionMode::Ask);
+    // Once per process: every session loads the same files.
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        for problem in crate::start_problems(&agent) {
+            eprintln!("Warning: {problem}");
+        }
+    });
     // Connecting goes on in the background; the first prompt waits for it.
     let problems = agent.attach_inline_mcp_servers(&params["mcpServers"]);
 
@@ -1411,8 +1414,30 @@ pub(crate) struct ClientOutput(
     pub(crate) Box<dyn FnMut() + Send>,
 );
 
+/// When the write to the client that is under way began; `None` between writes.
+static WRITING_SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// A signalled server may be stuck writing to a client that stopped reading, and then
+/// never reaches its end. A shutdown that is making progress is left alone.
+#[cfg(unix)]
+pub(crate) fn exit_if_client_stalls(signal: i32) {
+    let signalled = std::time::Instant::now();
+    thread::spawn(move || loop {
+        let since = *WRITING_SINCE.lock().unwrap();
+        if since.is_some_and(|since| since.max(signalled).elapsed() >= crate::CLIENT_STALL) {
+            crate::proc::kill_running();
+            crate::background_shells::manager().stop_all_reporting();
+            std::process::exit(128 + signal);
+        }
+        thread::sleep(std::time::Duration::from_millis(100));
+    });
+}
+
 impl ClientOutput {
-    fn watch<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+    fn watch<T>(&mut self, call: impl FnOnce(&mut dyn Write) -> io::Result<T>) -> io::Result<T> {
+        *WRITING_SINCE.lock().unwrap() = Some(std::time::Instant::now());
+        let result = call(&mut *self.0);
+        *WRITING_SINCE.lock().unwrap() = None;
         if matches!(&result, Err(error) if error.kind() == io::ErrorKind::BrokenPipe) {
             (self.1)();
         }
@@ -1422,12 +1447,11 @@ impl ClientOutput {
 
 impl Write for ClientOutput {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        let result = self.0.write(data);
-        self.watch(result)
+        // In pieces, so that a slow reader of a long frame counts as progress.
+        self.watch(|out| out.write(&data[..data.len().min(4096)]))
     }
     fn flush(&mut self) -> io::Result<()> {
-        let result = self.0.flush();
-        self.watch(result)
+        self.watch(|out| out.flush())
     }
 }
 

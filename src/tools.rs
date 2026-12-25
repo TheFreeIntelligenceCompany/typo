@@ -118,7 +118,15 @@ pub(crate) fn check_file_access(path: &Path, write: bool) -> io::Result<()> {
 }
 
 pub fn resolve_path(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
-    let name = name.strip_prefix('@').unwrap_or(name).replace(
+    // A name that is there exactly as given is that file: a file may really start with `@` or
+    // hold a no-break space. Only a name that is not there is read as a mention or a paste.
+    let literal = crate::path_input::normalize(name).and_then(|path| crate::path_input::resolve(cwd, &path));
+    if let Ok(path) = &literal
+        && path.symlink_metadata().is_ok()
+    {
+        return literal;
+    }
+    let plain = name.strip_prefix('@').unwrap_or(name).replace(
         |c| {
             matches!(
                 c,
@@ -127,7 +135,16 @@ pub fn resolve_path(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
         },
         " ",
     );
-    crate::path_input::resolve(cwd, &crate::path_input::normalize(&name)?)
+    let resolved = crate::path_input::resolve(cwd, &crate::path_input::normalize(&plain)?)?;
+    // A new file in a folder with such a name stays in that folder.
+    if !name.starts_with('@')
+        && let Ok(path) = literal
+        && path.parent() != resolved.parent()
+        && path.parent().is_some_and(Path::is_dir)
+    {
+        return Ok(path);
+    }
+    Ok(resolved)
 }
 
 pub fn read_path(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
@@ -417,6 +434,21 @@ pub(crate) fn execute_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_exists_as_given_is_the_file_used() {
+        let dir = std::env::temp_dir().join(format!("typo-literal-path-{}", std::process::id()));
+        fs::create_dir_all(dir.join("My\u{a0}Folder")).unwrap();
+        for name in ["Prix\u{a0}2025.txt", "Prix 2025.txt", "@notes", "notes", "Only plain.txt"] {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        for name in ["Prix\u{a0}2025.txt", "Prix 2025.txt", "@notes", "My\u{a0}Folder/new.txt"] {
+            assert_eq!(resolve_path(&dir, name).unwrap(), dir.join(name), "{name}");
+        }
+        // Not there as given: the mention mark and the pasted space are still read as before.
+        assert_eq!(resolve_path(&dir, "@Only\u{202f}plain.txt").unwrap(), dir.join("Only plain.txt"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[cfg(unix)]
     #[test]

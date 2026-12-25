@@ -1527,6 +1527,7 @@ fn select_model(
     let candidates = models
         .iter()
         .filter(|m| scope.is_empty() || scope.contains(&key(m)));
+    let mut picked_level = None;
     let model = if let Some(exact) = crate::catalog::exact_reference(candidates, query) {
         Some((exact, false))
     } else {
@@ -1546,6 +1547,15 @@ fn select_model(
             let tier = crate::freepi::credits::model_tier(model);
             (!is_free, tier, !is_default(model))
         });
+        // The level `switch_connection` would give each model, so the picker shows what will apply.
+        let saved_levels = resources.setting("modelThinkingLevels");
+        let other_level = agent.connection.as_ref().and_then(|c| c.kept_thinking)
+            .or(resources.setting("defaultThinkingLevel").as_str())
+            .unwrap_or(agent.connection.as_ref().map_or("medium", |c| c.thinking));
+        let level_of = |m: &Value| match &agent.connection {
+            Some(c) if m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str() => c.thinking,
+            _ => crate::thinking::clamp(m, saved_levels[format!("{}/{}", key(m).0, key(m).1).as_str()].as_str().unwrap_or(other_level)),
+        };
         let picker_items: Vec<crate::session_picker::ModelPickerItem> = models
             .iter()
             .map(|m| {
@@ -1589,6 +1599,9 @@ fn select_model(
                         format!("{prefix}{defense_prefix}{picker_id}"),
                         if default_tag.is_empty() { format!("{name}{cost_tag}") } else { format!("default · {name}{cost_tag}") },
                     )
+                } else if provider == crate::claude_code::PROVIDER && !id.starts_with("claude-") && !name.eq_ignore_ascii_case(id) {
+                    // `opus` alone does not say which Opus.
+                    (format!("{id} · {name}{default_tag}"), String::new())
                 } else if name.is_empty() || name == id {
                     (format!("{id}{default_tag}"), String::new())
                 } else {
@@ -1608,6 +1621,8 @@ fn select_model(
                         "your subscription".to_owned()
                     } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
+                    thinking: level_of(m),
+                    thinking_levels: crate::thinking::available(m),
                 }
             })
             .collect();
@@ -1620,7 +1635,8 @@ fn select_model(
             emit_notice(fullscreen, "Using the cached FreePi model list. Prices may have changed.");
         }
         match crate::session_picker::select_model(&picker_items, query, current)? {
-            Some(crate::session_picker::ModelPick::Selected { index, persist }) => {
+            Some(crate::session_picker::ModelPick::Selected { index, persist, thinking }) => {
+                picked_level = thinking;
                 Some((&models[index], persist))
             }
             Some(crate::session_picker::ModelPick::AddProvider) => {
@@ -1660,6 +1676,10 @@ fn select_model(
                 agent.session_event(event, sink)?;
             }
             crate::freepi::bump_ui_revision();
+        }
+        if let Some(level) = picked_level {
+            select_thinking_level(agent, level, sink)?;
+            remember_thinking(agent)?;
         }
         if first {
             persist_model_default(agent, model, false)?;

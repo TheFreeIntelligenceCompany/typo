@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Zero-width characters are removed from a pasted key, and other non-ASCII characters, such as the … of a shortened copy, are refused.
 - Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.
 - `--list-models` strips control characters from model and provider IDs.
 - A `models.json` that is a named pipe or a device is refused instead of hanging the start.

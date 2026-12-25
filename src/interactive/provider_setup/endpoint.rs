@@ -14,6 +14,7 @@ const ANTHROPIC: &str = "anthropic-messages";
 const GOOGLE: &str = "google-generative-ai";
 const BAD_ENDPOINT: &str = "That is not an address or a provider Typo knows. Try https://api.example.com/v1.";
 const BAD_KEY: &str = "Enter a valid API key value.";
+const COPY_AGAIN: &str = "That key has a character no key has, such as … from a shortened copy. Copy it again.";
 const NAMED_KEY: &str = "Paste the key itself, not the name of a variable.";
 const BUILTINS: &[(&str, &str, &str)] = &[
     ("anthropic", "https://api.anthropic.com", ANTHROPIC),
@@ -336,6 +337,8 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(BAD_KEY.into());
     }
+    // Web pages leave zero-width characters in copied text. They are never part of a key.
+    let raw: String = raw.chars().filter(|ch| !matches!(ch, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')).collect();
     let original = raw.trim();
     if original.is_empty() {
         return Ok(String::new());
@@ -403,6 +406,9 @@ pub(super) fn api_key(raw: &str) -> Result<String, String> {
         || value.contains("://")
     {
         return Err(BAD_KEY.into());
+    }
+    if !value.is_ascii() {
+        return Err(COPY_AGAIN.into());
     }
     Ok(value.to_owned())
 }
@@ -870,6 +876,14 @@ mod tests {
         assert_eq!(parse("http://[::]:8000/v1").unwrap().id, "local-8000");
         assert_eq!(parse("http://0.0.0.0:11434/v1").unwrap().id, "ollama");
         assert!(!parse("http://[::ffff:0:0]/v1").unwrap().id.is_empty());
+    }
+
+    #[test]
+    fn invisible_and_non_ascii_characters_do_not_end_up_in_a_saved_key() {
+        assert_eq!(api_key("\u{feff}sk-or-v1-abc\u{200b}def").as_deref(), Ok("sk-or-v1-abcdef"));
+        for key in ["sk-or-v1-abc\u{2026}def", "sk-abc\u{202e}def", "sk-ключ"] {
+            assert!(api_key(key).is_err(), "{key}");
+        }
     }
 
     #[test]

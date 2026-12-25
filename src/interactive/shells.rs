@@ -62,16 +62,29 @@ pub(super) fn run(agent: &Agent, arg: &str, fullscreen: bool) -> Result<(), Erro
         .iter()
         .map(|s| {
             format!(
-                "{}  [{}]  {}  {}  ({} lines)",
+                "{}  [{}]  {}  {}  ({})",
                 background_shells::number(&s.id),
                 s.status.label(),
                 background_shells::format_runtime(s.elapsed()),
                 super::strip_ansi_and_controls(&s.label, false),
-                s.total_lines
+                line_count(s.total_lines)
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
     super::emit_notice(fullscreen, summary);
     Ok(())
+}
+
+fn line_count(lines: usize) -> String {
+    format!("{lines} line{}", if lines == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod line_count_tests {
+    #[test]
+    fn one_line_is_singular() {
+        assert_eq!(super::line_count(1), "1 line");
+        assert_eq!(super::line_count(0), "0 lines");
+    }
 }

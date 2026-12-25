@@ -8,7 +8,7 @@ They come from watching first-time users (December 2026). Check a new or changed
 2. **Esc tells the truth.** `Esc back` when the previous screen returns, `Esc cancel` when it drops a
    question or an edit, `Esc close` when it leaves a screen that only shows things (or whose changes
    are already saved), `Esc deny` on approvals, `Esc skip` on the first-start questions, which go on to
-   the next one. No other word.
+   the next one. No other word. On those questions `Ctrl+C` leaves Typo and saves no answer.
    An approval also names `Ctrl+C stop the reply`, for a user who has changed their mind about all of it.
    **Enter** is `choose` in a list, `open` when it leads to another screen, `next` in a form with more
    steps, `save` on the last step, and otherwise the exact verb (`delete`, `exit`, `allow`, `undo`).
@@ -38,6 +38,7 @@ They come from watching first-time users (December 2026). Check a new or changed
     and `(n/m)` appears only when the list does not fit. Steps are written `Step 1 of 2`.
 12. **Results name the thing and end with a period.** `Removed Groq.` Titles use sentence case, with the
     subject after ` · `: `API key · Groq`. Switches read `on` and `off`.
+    A command answers in the conversation: text printed past the full screen is painted over.
 13. **An approval shows all of what it allows,** with its indentation, wrapped for the terminal's
     size at every draw. What does not fit is read with PgUp and PgDn, and while a line of a
     command or edit is out of sight the dialog starts on *Deny*. A command that keeps running after

@@ -508,6 +508,7 @@ mod tests {
                 ("warning", 4.5, false),
                 ("error", 4.5, false),
                 ("dim", 4.5, false),
+                ("thinkingText", 4.5, false),
                 ("bashMode", 4.5, false),
             ] {
                 for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {

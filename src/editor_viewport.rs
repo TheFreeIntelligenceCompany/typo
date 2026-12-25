@@ -466,6 +466,8 @@ pub struct Viewport {
     selection: Option<Selection>,
     selection_press_active: bool,
     media_drag: Option<crate::media::Drag>,
+    /// While the scrollbar is held: the row of the thumb under the pointer.
+    scrollbar_drag: Option<usize>,
     last_click: Option<(Instant, usize, usize, u8)>,
     click_selection_count: u8,
     flashes: Vec<Flash>,
@@ -506,6 +508,7 @@ impl Viewport {
             selection: None,
             selection_press_active: false,
             media_drag: None,
+            scrollbar_drag: None,
             last_click: None,
             click_selection_count: 0,
             flashes: Vec::new(),
@@ -2005,15 +2008,21 @@ impl Viewport {
         )
     }
 
-    fn paint_scrollbar(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+    /// Images are not painted over, so the scrollbar has no cell on their rows.
+    fn image_at(&self, screen_row: usize) -> bool {
+        self.rows
+            .get(self.top + screen_row)
+            .is_some_and(|row| is_image_line(row.content.text(&self.messages[row.message].1)))
+    }
+
+    /// The first row and the height of the thumb on a track of `track_height` rows.
+    fn thumb(&self, track_height: usize) -> (usize, usize) {
         let content_height = self.rows.len();
-        let track_height = height;
-        let min_thumb_height = track_height.min(2);
         let thumb_height = if content_height == 0 {
             track_height
         } else {
             let proportional = (track_height * track_height + content_height / 2) / content_height;
-            min_thumb_height.max(track_height.min(proportional))
+            track_height.min(2).max(track_height.min(proportional))
         };
         let max_scroll_top = content_height.saturating_sub(track_height);
         let max_thumb_top = track_height.saturating_sub(thumb_height);
@@ -2022,12 +2031,47 @@ impl Viewport {
         } else {
             (self.top * max_thumb_top + max_scroll_top / 2) / max_scroll_top
         };
-        for row in 0..track_height {
-            if self
-                .rows
-                .get(self.top + row)
-                .is_some_and(|row| is_image_line(row.content.text(&self.messages[row.message].1)))
-            {
+        (thumb_offset, thumb_height)
+    }
+
+    /// A press on the drawn scrollbar, and the drag that follows it, scroll the
+    /// transcript instead of selecting text. True when the report was used.
+    pub(crate) fn scrollbar_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
+        if mouse.left_press() {
+            let row = mouse.y;
+            let on_bar = self.scrollbar_visible()
+                && row < self.height
+                && mouse.x + 1 == self.width
+                && !self.image_at(row);
+            self.scrollbar_drag = on_bar.then(|| {
+                let (start, size) = self.thumb(self.height);
+                // A press beside the thumb brings its middle there.
+                if (start..start + size).contains(&row) { row - start } else { size / 2 }
+            });
+        }
+        let Some(grab) = self.scrollbar_drag else {
+            return false;
+        };
+        if mouse.release || mouse.button & 3 != 0 {
+            self.scrollbar_drag = None;
+            return true;
+        }
+        let (_, size) = self.thumb(self.height);
+        let max_thumb_top = self.height.saturating_sub(size);
+        if max_thumb_top > 0 {
+            let max_scroll_top = self.rows.len().saturating_sub(self.height);
+            let thumb_top = mouse.y.saturating_sub(grab).min(max_thumb_top);
+            let top = (thumb_top * max_scroll_top + max_thumb_top / 2) / max_thumb_top;
+            self.scroll_lines(top as i64 - self.top as i64);
+            self.mark_scrollbar_activity();
+        }
+        true
+    }
+
+    fn paint_scrollbar(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+        let (thumb_offset, thumb_height) = self.thumb(height);
+        for row in 0..height {
+            if self.image_at(row) {
                 continue;
             }
             let column = width.saturating_sub(1);
@@ -2489,6 +2533,28 @@ mod tests {
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
         Viewport::new(messages, scrollbar, styles(), true)
+    }
+
+    #[test]
+    fn the_scrollbar_is_dragged_not_selected() {
+        let mouse = |x, y, button, release| crate::terminal::Mouse { x, y, button, release };
+        let mut out = Vec::new();
+        let mut view = viewport(messages(60), Scrollbar::Auto).show_initial(40, 10, &mut out).unwrap();
+        let bottom = view.top;
+        // Hidden, so the last column is text like any other.
+        assert!(!view.scrollbar_pointer(mouse(39, 5, 0, false)));
+        view.scroll_lines(-10);
+        // Another column is left to selection, and so is a drag that starts there.
+        assert!(!view.scrollbar_pointer(mouse(38, 5, 0, false)));
+        assert!(!view.scrollbar_pointer(mouse(39, 2, 32, false)));
+        assert!(view.scrollbar_pointer(mouse(39, 9, 0, false)));
+        assert!(view.scrollbar_pointer(mouse(10, 0, 32, false)));
+        assert_eq!(view.top, 0);
+        assert!(view.scrollbar_pointer(mouse(39, 9, 32, false)));
+        assert_eq!((view.top, view.follow), (bottom, true));
+        assert!(view.scrollbar_pointer(mouse(39, 9, 0, true)));
+        assert!(view.selection.is_none());
+        assert!(!view.scrollbar_pointer(mouse(39, 3, 32, false)), "released");
     }
 
     #[test]

@@ -163,7 +163,7 @@ fn a_cron_job_cannot_be_named_all_or_hold_control_characters() {
     assert!(home.run(&["cron", "add", "1h", "All"]).status.success());
     assert!(home.run(&["cron", "add", "1h", "keep me"]).status.success());
     let removed = home.run(&["cron", "rm", "All job"]);
-    assert!(text(&removed.stdout).contains("Removed 1 job."), "{}{}", text(&removed.stdout), text(&removed.stderr));
+    assert!(text(&removed.stdout).contains("Removed 1 job: "), "{}{}", text(&removed.stdout), text(&removed.stderr));
     let many = home.run(&["cron", "next", "100000000"]);
     assert!(!many.status.success() && text(&many.stderr).contains("at most 1000"), "{}", text(&many.stderr));
 }

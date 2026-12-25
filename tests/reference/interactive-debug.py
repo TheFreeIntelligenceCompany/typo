@@ -69,9 +69,12 @@ def run(exe, mode, server, check_error):
             until(term, lambda: ("─" * 20).encode() in term.raw, "editor ready")
 
             def trigger(keys):
+                # Full screen repaints an earlier confirmation, so the file must be new as well.
+                log.write_text("stale log")
                 offset = len(term.raw)
                 os.write(term.master, keys)
-                until(term, lambda: b"Debug log written" in term.raw[offset:], "debug confirmation")
+                until(term, lambda: b"Debug log written" in term.raw[offset:]
+                      and log.read_text() != "stale log", "debug confirmation")
                 return snapshot(log)
 
             _, history = trigger(b"/debug\r")

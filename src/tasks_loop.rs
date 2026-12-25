@@ -503,9 +503,20 @@ pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
     (!objective.trim().is_empty()).then_some(objective.trim())
 }
 
+/// What Typo sends so that a new agent mode greets the user.
+pub(crate) const MODE_KICKOFF: &str = "You have just been activated via /mode. Briefly greet the user according to your instructions and ask how to get started.";
+pub(crate) const MODE_KICKOFF_CARRIED: &str = "You have just been activated via /mode with carried-over context. Briefly confirm you are ready and ask how to proceed.";
+
+/// The user typed none of that, so it is never shown as their words. `text` may be flattened;
+/// sessions saved before 0.1.38 said `/agent`.
+pub(crate) fn mode_label(text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replacen("via /agent", "via /mode", 1);
+    (text == MODE_KICKOFF || text == MODE_KICKOFF_CARRIED).then(|| "◆ Agent mode started".to_owned())
+}
+
 /// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
 pub(crate) fn goal_label(prompt: &str) -> Option<String> {
-    if let Some(label) = crate::skills::skill_label(prompt) {
+    if let Some(label) = crate::skills::skill_label(prompt).or_else(|| mode_label(prompt)) {
         return Some(label);
     }
     goal_objective(prompt)
@@ -515,7 +526,7 @@ pub(crate) fn goal_label(prompt: &str) -> Option<String> {
 
 /// `goal_label` for text already flattened to one line (session lists).
 pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
-    if let Some(label) = crate::skills::skill_label(flat) {
+    if let Some(label) = crate::skills::skill_label(flat).or_else(|| mode_label(flat)) {
         return Some(label);
     }
     if let Some(plan) = crate::builtin_files::typed_plan(flat) {
@@ -1751,5 +1762,22 @@ mod cancelled_goal_tests {
         let mut list = TodoList::default();
         list.restore_from_entries([&entry].into_iter());
         assert!(list.take_cancel_notice().is_some_and(|notice| notice.contains("ship it")));
+    }
+}
+
+#[cfg(test)]
+mod mode_kickoff_tests {
+    use super::*;
+
+    #[test]
+    fn the_greeting_request_is_never_shown_as_the_users_words() {
+        for text in [MODE_KICKOFF, MODE_KICKOFF_CARRIED] {
+            let older = text.replace("via /mode", "via /agent");
+            for prompt in [text, older.as_str()] {
+                assert_eq!(goal_label(prompt).as_deref(), Some("◆ Agent mode started"));
+                assert_eq!(goal_label_flat(prompt).as_deref(), Some("◆ Agent mode started"));
+            }
+        }
+        assert_eq!(goal_label("You have just been activated via /mode."), None);
     }
 }

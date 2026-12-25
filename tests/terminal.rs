@@ -832,6 +832,30 @@ fn first_start_remembers_free_mode_or_own_account() {
 }
 
 #[test]
+fn ctrl_c_on_a_first_start_question_leaves_and_saves_nothing() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/first_start_interrupt.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn lists_and_forms_keep_what_they_promise() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/picker_screens.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn pasted_line_breaks_never_confirm_in_a_selector() {
     let status = Command::new("python3")
         .args([
@@ -848,6 +872,18 @@ fn escape_and_ctrl_c_cancel_a_running_compaction_and_keep_typed_keys() {
     let status = Command::new("python3")
         .args([
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/command_cancel.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn slash_commands_and_print_mode_answer_in_words_that_stay() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/command_answers.py"),
             env!("CARGO_BIN_EXE_typo"),
         ])
         .status()

@@ -149,17 +149,18 @@ fn load_with_progress(client: &Client, id: &str) -> Result<bool, Error> {
         Ok(true)
     })
 }
-fn toggle(client: &Client, catalog: &[Value], model: &Value) -> Result<(), Error> {
+/// What happened goes into the transcript: printed, full screen would paint over it.
+fn toggle(client: &Client, catalog: &[Value], model: &Value, fullscreen: bool) -> Result<(), Error> {
     let id = model["id"].as_str().ok_or("Missing model ID")?;
     if loaded(model) {
         if choose("Unload model?", id, &["Yes".into(), "No".into()])? == Some(0) {
             unload(client, id)?;
-            println!("Unloaded {}", super::printable(id));
+            super::emit_notice(fullscreen, format!("Unloaded {}", super::printable(id)));
         }
         return Ok(());
     }
     if model["status"]["value"] != "unloaded" {
-        println!("{} is {}", super::printable(id), model["status"]["value"]);
+        super::emit_notice(fullscreen, format!("{} is {}", super::printable(id), model["status"]["value"]));
         return Ok(());
     }
     let active: Vec<_> = catalog
@@ -204,7 +205,7 @@ fn toggle(client: &Client, catalog: &[Value], model: &Value) -> Result<(), Error
         load_with_progress(client, id)
     })();
     if !matches!(result, Ok(true)) && !removed.is_empty() {
-        println!("Restoring previously loaded models");
+        super::emit_notice(fullscreen, "Restoring previously loaded models");
         for id in removed {
             let restored = load(client, id, &Cancellation::default(), |_| {});
             if result.is_ok() {
@@ -213,15 +214,15 @@ fn toggle(client: &Client, catalog: &[Value], model: &Value) -> Result<(), Error
         }
     }
     if result? {
-        println!("Loaded {}", super::printable(id));
+        super::emit_notice(fullscreen, format!("Loaded {}", super::printable(id)));
     }
     Ok(())
 }
-pub(super) fn run() -> Result<(), Error> {
+pub(super) fn run(fullscreen: bool) -> Result<(), Error> {
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
     let Some(client) = Client::with_stored_key(&auth[llama::ID])? else {
-        println!("Configure llama.cpp with /login llama.cpp");
+        super::emit_notice(fullscreen, "Configure llama.cpp with /login llama.cpp");
         return Ok(());
     };
     let mut search_cache = download::SearchCache::default();
@@ -281,11 +282,11 @@ pub(super) fn run() -> Result<(), Error> {
             return Ok(());
         };
         if let Some(model) = catalog.get(index) {
-            if let Err(e) = toggle(&client, &catalog, model) {
-                eprintln!("{}", super::printable(&e.to_string()));
+            if let Err(e) = toggle(&client, &catalog, model, fullscreen) {
+                super::emit_notice(fullscreen, super::printable(&e.to_string()));
             }
         } else if let Err(e) = download::run(&client, &mut search_cache) {
-            eprintln!("{}", super::printable(&e.to_string()));
+            super::emit_notice(fullscreen, super::printable(&e.to_string()));
         }
     }
 }

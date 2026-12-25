@@ -295,6 +295,15 @@ pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
         .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
 }
 
+/// What `-p` prints for a failed reply: the chat's sentence when it has one, never raw JSON.
+pub(crate) fn print_failure(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    let provider = message["provider"].as_str().unwrap_or("");
+    Some(plain_saved_error(message, sent_to(message, endpoint).as_ref()).unwrap_or_else(|| {
+        if raw.contains("{\"") { error_summary(raw, provider) } else { raw.to_owned() }
+    }))
+}
+
 /// An agent's failure in the words the chat uses, never raw JSON.
 pub(crate) fn agent_failure(raw: &str, model: &str, provider: &str) -> String {
     if let Some(text) = no_tools(raw, model) {

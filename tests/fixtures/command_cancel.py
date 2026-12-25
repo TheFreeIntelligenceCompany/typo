@@ -1,15 +1,21 @@
 """Escape and Ctrl+C cancel a command that runs outside a model turn, in both terminal modes."""
 from pty_helpers import drain_wait
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
+
+sys.path.append(str(Path(__file__).resolve().parent.parent / "reference"))
+from pty_cells import Screen
 
 for mode in ("regular", "fullscreen"):
     with tempfile.TemporaryDirectory() as folder:
@@ -55,10 +61,14 @@ module.exports = pi => pi.on("session_before_compact", async (event, ctx) => {
                                 stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         pending = bytearray()
+        screen = Screen(80, 24)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 
         def pump(until):
             if select.select([master], [], [], max(0, min(0.05, until - time.monotonic())))[0]:
-                pending.extend(os.read(master, 32768))
+                data = os.read(master, 32768)
+                screen.feed(data)
+                pending.extend(data)
 
         def expect(marker, timeout=30):
             limit = time.monotonic() + timeout
@@ -82,7 +92,11 @@ module.exports = pi => pi.on("session_before_compact", async (event, ctx) => {
             expect(b"\x1b[7m \x1b[0m", 60)
             os.write(master, b"/compact\r")
             hooks(1)
+            expect("Compacting context · Esc to stop".encode(), 10)
             settle(0.3)
+            if mode == "fullscreen":  # the command has left the message box
+                shown = [row["text"] for row in screen.snapshot()]
+                assert not any("/compact" in row for row in shown), shown
             os.write(master, b"typed-meanwhile")
             settle(0.3)
             pending.clear()

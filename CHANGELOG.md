@@ -1,5 +1,11 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.
+- URLs containing `$` or ending in a bracket are shown and linked whole.
+- A very long line without spaces next to a URL no longer stalls the screen.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

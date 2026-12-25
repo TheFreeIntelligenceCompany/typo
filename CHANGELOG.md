@@ -22,6 +22,7 @@
 - `typo journal` no longer leaves out a whole session because of one broken byte.
 - Journal runs at the same time no longer leave `latest.json` unreadable.
 - A journal summary that is cut off or empty is reported, not saved with raw text as its headline.
+- Resuming a scheduled job that has used all its `--max-runs` says so instead of running it again.
 
 ## 0.1.39
 

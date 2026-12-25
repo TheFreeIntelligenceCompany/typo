@@ -838,6 +838,13 @@ pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
     let name = with_store(|store| {
         let index = store.find(key)?;
         let job = &mut store.jobs[index];
+        if enabled && let Some(max) = job.max_runs.filter(|max| job.runs >= *max) {
+            return Err(format!(
+                "{} has used all {max} of its runs. Remove it and add it again, or ask the agent to raise its max_runs.",
+                job.name
+            )
+            .into());
+        }
         job.enabled = enabled;
         if enabled {
             job.next_fire_ms = next_fire(&job.schedule, now)?;
@@ -1364,6 +1371,44 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The agent directory comes from the environment, so these tests run again in a child process
+    /// that gets a private one. `true` in the child, which then does the work.
+    #[cfg(unix)]
+    fn in_own_agent_dir(test: &str) -> bool {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_OWN_DIR";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-{test}-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("automation::tests::{test}")])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+        false
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_used_up_its_runs_is_not_resumed() {
+        if !in_own_agent_dir("a_job_that_used_up_its_runs_is_not_resumed") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "once", max_runs: 1 }, &cwd, "auto").unwrap();
+        with_store(|store| {
+            (store.jobs[0].runs, store.jobs[0].enabled) = (1, false);
+            Ok(())
+        })
+        .unwrap();
+        assert!(set_enabled("once", true).unwrap_err().to_string().contains("max_runs"));
+        assert!(!jobs().unwrap()[0].enabled);
+    }
 
     #[test]
     fn jobs_survive_a_round_trip_through_json() {

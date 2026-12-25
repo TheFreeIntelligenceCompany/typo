@@ -27,6 +27,11 @@ pub(crate) fn build(
     let mut document = String::from("# Work so far\n\n");
 
     if let Some(previous) = previous.filter(|text| !text.trim().is_empty()) {
+        // A checkpoint is Markdown already: escaped again it would double each time and push
+        // the history out. Its own headings go, so that they do not pile up either.
+        let previous = previous.trim_start();
+        let previous = previous.strip_prefix("Carry-forward summary of earlier work:").unwrap_or(previous).trim_start();
+        let previous = previous.strip_prefix("## Previous checkpoint").unwrap_or(previous).trim();
         let previous = clean_text(previous, MESSAGE_LIMIT);
         push_section(&mut summary, "Previous checkpoint", &previous);
         push_section(&mut document, "Previous checkpoint", &previous);
@@ -221,7 +226,7 @@ fn push_section(out: &mut String, heading: &str, text: &str) {
     out.push_str("\n## ");
     out.push_str(heading);
     out.push_str("\n");
-    out.push_str(&markdown_safe(text));
+    out.push_str(text);
     out.push('\n');
 }
 
@@ -415,5 +420,17 @@ mod tests {
         let (summary, document) = build(Some("Completed setup; next inspect tests."), &[], &[]);
         assert!(summary.contains("Completed setup; next inspect tests."));
         assert!(document.contains("Completed setup; next inspect tests."));
+    }
+
+    #[test]
+    fn a_checkpoint_carried_forward_is_not_escaped_again() {
+        let source = object! {type:"message",id:"u1",message:{role:"user",content:"edit src/my_file_name.rs"}};
+        let rows = [(&source, source["message"].clone())];
+        let mut summary = build(None, &rows, &[]).0;
+        for _ in 0..12 {
+            summary = build(Some(&summary), &[], &rows).0;
+        }
+        assert!(summary.contains("my\\_file\\_name.rs") && !summary.contains("\\\\"), "{summary}");
+        assert_eq!(summary.matches("## Previous checkpoint").count(), 1, "{summary}");
     }
 }

@@ -5136,6 +5136,9 @@ pub fn run(
         handoff_notice = Some(crate::canvas::success(&format!(
             "↻ Harness hot-reloaded{reason_part}{sub_part}"
         )));
+        if let Some(saved) = &handoff.scheduled {
+            *agent.crons.lock().unwrap() = crate::tasks_loop::CronScheduler::from_handoff(saved);
+        }
         if !handoff.composer_draft.is_empty() {
             handoff_draft = Some(handoff.composer_draft);
         }
@@ -6215,6 +6218,7 @@ pub fn run(
                                 reload_count_window: agent.reload_window.count,
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
+                                scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                             };
                             // The new process reads the session file: write waiting entries first.
                             agent.flush_extension_entries(&sink)?;
@@ -6706,6 +6710,7 @@ pub fn run(
                         reload_count_window: agent.reload_window.count,
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
+                        scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                     };
                     // The new process reads the session file: write waiting entries first.
                     agent.flush_extension_entries(&sink)?;

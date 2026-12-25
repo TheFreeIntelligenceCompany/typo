@@ -176,6 +176,45 @@ fn a_compact_still_waiting_when_input_ends_is_answered() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The peer bus and the agent tools follow the session that is open, not the first one.
+#[cfg(unix)]
+#[test]
+fn after_new_session_the_peer_bus_speaks_for_the_new_one() {
+    use std::io::BufRead as _;
+    use std::io::Write as _;
+    let dir = std::path::PathBuf::from(format!("/tmp/typo-rpc-peer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--mode", "rpc", "--offline", "--no-extensions", "--peer-bus"])
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env("XDG_RUNTIME_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = |command: &str| {
+        writeln!(input, "{{\"id\":\"{command}\",\"type\":\"{command}\"}}").unwrap();
+        loop {
+            let line = lines.next().unwrap().unwrap();
+            let reply = json::parse(&line).unwrap();
+            if reply["type"] == "response" && reply["id"] == command {
+                return reply;
+            }
+        }
+    };
+    ask("new_session");
+    let peers = ask("list_peers");
+    // The replaced session's bus would still be up, and would list this one as another.
+    assert!(peers["data"]["peers"].is_empty(), "{}", peers.dump());
+    drop(input);
+    child.wait().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn custom_model_definition_resets_builtin_metadata_and_merges_request_routing() {
     let id = "moonshotai/kimi-k2.6";

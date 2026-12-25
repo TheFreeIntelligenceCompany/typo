@@ -66,6 +66,8 @@ pub struct HandoffState {
     pub reload_count_window: u32,
     pub reload_window_start_ms: u64,
     pub last_error_diagnostic: Option<String>,
+    /// `/loop` and `cron_*` jobs, which live only in this process.
+    pub scheduled: Option<Value>,
 }
 
 impl HandoffState {
@@ -89,6 +91,7 @@ impl HandoffState {
             reloadWindowStartMs: self.reload_window_start_ms,
             lastErrorDiagnostic: self.last_error_diagnostic.clone(),
             mcpHttpSessions: json::array![],
+            scheduled: self.scheduled.clone(),
         }
     }
 
@@ -119,6 +122,7 @@ impl HandoffState {
             reload_count_window: v["reloadCountWindow"].as_u32().unwrap_or(0),
             reload_window_start_ms: v["reloadWindowStartMs"].as_u64().unwrap_or(0),
             last_error_diagnostic: v["lastErrorDiagnostic"].as_str().map(str::to_owned),
+            scheduled: Some(v["scheduled"].clone()).filter(|saved| !saved.is_null()),
         })
     }
 
@@ -880,6 +884,7 @@ mod tests {
             reload_count_window: 2,
             reload_window_start_ms: 123456,
             last_error_diagnostic: None,
+            scheduled: None,
         };
         let parsed = HandoffState::from_json(&state.to_json()).expect("round trip");
         assert_eq!(parsed.active_agent.as_deref(), Some("reviewer"));
@@ -978,4 +983,17 @@ mod tests {
         }
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn scheduled_jobs_cross_a_hot_restart() {
+        let mut before = crate::tasks_loop::CronScheduler::default();
+        before.create("30m", "check the build", Some("build".into()), Some(3), 1_000).unwrap();
+        before.create("0 9 * * 1-5", "report", None, None, 1_000).unwrap();
+        let handoff = HandoffState { scheduled: Some(before.to_handoff()), version: HANDOFF_VERSION, ..Default::default() };
+        let read = HandoffState::from_json(&json::parse(&handoff.to_json().dump()).unwrap()).unwrap();
+        let mut after = crate::tasks_loop::CronScheduler::from_handoff(&read.scheduled.unwrap());
+        assert_eq!(after.to_handoff(), before.to_handoff());
+        assert_eq!(after.create("1h", "next", None, None, 2_000).unwrap().id, "cron-3");
+    }
 }
+

@@ -1609,7 +1609,8 @@ mod unix_uds {
                     deliver_coord = Some(st.local_mailbox.clone());
                 } else if let Some(w) = st.writers.get(&id).cloned() {
                     writers.push(w);
-                } else if st.peers.contains_key(&id) {
+                } else if st.peers.get(&id).is_some_and(|peer| peer.status == "running") {
+                    // Only a peer still starting is waited for: one that has left reads nothing.
                     // Pre-registered peer (e.g. external harness booting its MCP bus-bridge)
                     // receives queued messages immediately once its bridge authenticates.
                     let q = st.pending_mailboxes.entry(id).or_default();
@@ -2286,6 +2287,9 @@ mod unix_uds {
         observer: Arc<Mutex<Option<BusObserver>>>,
         shutdown: Arc<AtomicBool>,
         seq: AtomicU64,
+        /// Sets this instance apart from another one of the same session, which numbers
+        /// its messages on its own.
+        node_id: String,
         accept_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     }
 
@@ -2359,6 +2363,7 @@ mod unix_uds {
                 // Peers remember the last seq per session id, which outlives this
                 // process, so start above anything an earlier run can have sent.
                 seq: AtomicU64::new(now_ms()),
+                node_id: format!("local-{}", random_hex(8)?),
                 accept_thread: Mutex::new(None),
             });
 
@@ -2558,6 +2563,7 @@ mod unix_uds {
             // Re-sign under workspace key with workspace_peer trust tier so
             // peer session verifies authenticity cleanly.
             let mut outbound = envelope.clone();
+            outbound.from.node_id = self.node_id.clone();
             outbound.from.session_id = self.session_id.clone();
             outbound.from.trust_tier = TrustTier::WorkspacePeer;
             outbound.seq = self.seq.fetch_add(1, Ordering::Relaxed);
@@ -2579,7 +2585,8 @@ mod unix_uds {
                     let msg = err.to_string();
                     // Preserve explicit server rejections (e.g. rate limiting, replay, auth)
                     // instead of collapsing them into "peer not found".
-                    if msg.contains("rate limit")
+                    if msg.contains("not confirmed")
+                        || msg.contains("rate limit")
                         || msg.contains("replay")
                         || msg.contains("unauthorized")
                         || msg.contains("payload")
@@ -2747,8 +2754,14 @@ mod unix_uds {
         };
         write_json_line(&mut stream, &frame)?;
         let mut reader = BufReader::new(stream);
-        let reply_line = read_bounded_line(&mut reader, 16 * 1024)?
-            .ok_or("peer closed connection without ack")?;
+        // The message is on its way by now: a busy or suspended peer may still read it.
+        let Ok(Some(reply_line)) = read_bounded_line(&mut reader, 16 * 1024) else {
+            return Err(BusError::Io(
+                "message sent but not confirmed: the peer has not answered, and may still receive it"
+                    .to_owned(),
+            )
+            .into());
+        };
         let reply = json::parse(&reply_line)?;
         if reply["type"] == "ack" {
             Ok(())

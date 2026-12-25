@@ -12,6 +12,26 @@
 - Vertex sign-in errors say whether Google refused or could not be reached, name a damaged credentials file, and say what to run.
 - `AZURE_OPENAI_RESOURCE_NAME` given an address says so instead of building a wrong one.
 - A very large spending limit no longer stops Typo from starting.
+- `/reload-app` and other hot restarts keep `/loop` and `cron_*` jobs.
+- RPC: after `new_session`, `switch_session`, `fork` or `clone`, the peer bus, `abort` and the agent commands act on the new session.
+- The HTML export of a long session no longer opens empty.
+- Idle compaction no longer doubles the escapes of the previous checkpoint until they push out the history.
+- Agent files may have comments after their values, and `/agent` says why a file was not loaded.
+- `/undo` and checkpoints:
+  - A lock left by a killed Git no longer stops every later checkpoint, and a session whose saved checkpoints are all damaged saves new ones again.
+  - Undo no longer refuses with `core.filemode=false`, or when an ignored file sits under a path Git tracks as a file.
+  - Files ignored through your own `core.excludesFile` are not saved or removed.
+  - `/undo back` removes what the undo created, also where a tracked link had been or when the file is ignored.
+  - New files that the undone `.gitignore` rules no longer cover are named.
+  - "Restore only" works where a folder took a file's place.
+  - A restore that fails on a full disk puts files back in an order that frees room first, and goes on past a file it cannot put back.
+- A message to an agent that has left is reported as not delivered.
+- Two terminals on one session can both send to other sessions.
+- A workspace message that was sent but not acknowledged is reported as unconfirmed, not as "peer not found".
+- Reopening the current session through a link no longer leaves it refusing every later save.
+- A session missing its last newline opens from a file that cannot be written.
+- `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
+- "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent`.
 
 ## 0.1.41
 

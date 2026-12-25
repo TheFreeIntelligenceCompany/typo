@@ -236,7 +236,7 @@ pub fn parse_agent_markdown(
                 if key == "tools"
                     && let Some(item) = trimmed.strip_prefix("- ")
                 {
-                    let clean = unquote(item.trim());
+                    let clean = unquote(without_comment(item.trim()));
                     if !clean.is_empty() {
                         tools.get_or_insert_with(Vec::new).push(clean);
                     }
@@ -263,7 +263,8 @@ pub fn parse_agent_markdown(
                 open_key = Some(k.trim().to_ascii_lowercase());
             }
             let key = k.trim().to_ascii_lowercase();
-            let val = unquote(v.trim());
+            // As in YAML, ` #` after a value starts a comment. A description is prose.
+            let val = unquote(if key == "description" { v.trim() } else { without_comment(v.trim()) });
             match key.as_str() {
                 "name" if !val.is_empty() => name = val,
                 "description" => description = val,
@@ -396,6 +397,23 @@ pub fn parse_agent_markdown(
     })
 }
 
+fn without_comment(value: &str) -> &str {
+    if value.starts_with('#') {
+        return "";
+    }
+    // A quoted value or a list may hold ` #` itself: look only after it closes.
+    let closes = match value.chars().next() {
+        Some('[') => Some(']'),
+        Some(quote @ ('"' | '\'')) => Some(quote),
+        _ => None,
+    };
+    let from = closes.and_then(|end| value[1..].find(end)).map_or(0, |at| at + 2);
+    match value[from..].find(" #").into_iter().chain(value[from..].find("\t#")).min() {
+        Some(at) => value[..from + at].trim_end(),
+        None => value,
+    }
+}
+
 fn unquote(s: &str) -> String {
     if s.len() >= 2
         && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
@@ -499,5 +517,14 @@ mod tests {
             mode.tools.as_deref(),
             Some(&["subagent".to_owned(), "send_message".to_owned()][..])
         );
+    }
+
+    #[test]
+    fn a_comment_after_a_value_is_not_part_of_it() {
+        let raw = "---\nname: r # short\ndescription: Fixes issue #12\nmode: read_only # never edits\nmodel: \"acme/m-1\" # pinned\ntools: [read, grep] # look only\n---\nReview.";
+        let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+        assert_eq!((mode.name.as_str(), mode.model.as_deref()), ("r", Some("m-1")));
+        assert_eq!(mode.description, "Fixes issue #12");
+        assert_eq!(mode.tools, Some(vec!["read".to_owned(), "grep".to_owned()]));
     }
 }

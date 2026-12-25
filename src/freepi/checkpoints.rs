@@ -110,8 +110,9 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
     let session = safe_session(session_id);
     // A damaged one keeps its number: it is not listed, and not written over.
     let (existing, highest) = readable(&root, session_id)?;
-    let seq = seq.unwrap_or_else(|| highest.saturating_add(1));
-    let reference = format!("{PREFIX}/{session}/{seq:04}");
+    let chosen = seq.is_some();
+    let mut seq = seq.unwrap_or_else(|| highest.saturating_add(1));
+    let mut reference = format!("{PREFIX}/{session}/{seq:04}");
     if existing.iter().any(|item| item.seq == seq) {
         return Err("Checkpoint sequence already exists.".into());
     }
@@ -150,11 +151,23 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
         // Nothing changed since: move its time to now, so /undo list names the request
         // about to run and not an earlier one that changed nothing.
         let commit = make_commit(&root, &snapshot, "Typo turn checkpoint", at)?;
-        update_ref(&root, &last.reference, &commit)?;
-        return Ok(None);
+        // Only its time would change, so a lock left on it does not matter.
+        match update_ref(&root, &last.reference, &commit) {
+            Err(error) if !is_locked(&error) => return Err(error),
+            _ => return Ok(None),
+        }
     }
     let commit = make_commit(&root, &snapshot, "Typo turn checkpoint", at)?;
-    update_ref(&root, &reference, &commit)?;
+    let mut passed = 0;
+    while let Err(error) = update_ref(&root, &reference, &commit) {
+        // A Git that was killed leaves its lock behind for good: take the next number.
+        if chosen || passed == 100 || !is_locked(&error) {
+            return Err(error);
+        }
+        passed += 1;
+        seq = seq.saturating_add(1);
+        reference = format!("{PREFIX}/{session}/{seq:04}");
+    }
     let excess = (existing.len() + 1).saturating_sub(MAX_PER_SESSION);
     for old in &existing[..excess] {
         delete_ref(&root, &old.reference, &old.commit_sha);
@@ -328,7 +341,8 @@ fn readable(cwd: &Path, session_id: &str) -> Result<(Vec<Checkpoint>, u32), Erro
     // One damaged commit fails them all: then ask for each and leave that one out.
     let commits = log(&refs.iter().collect::<Vec<_>>()).or_else(|error| {
         let each: Vec<u8> = refs.iter().filter_map(|one| log(&[one]).ok()).flatten().collect();
-        if each.is_empty() && refs.len() > 1 { Err(error) } else { Ok(each) }
+        // All of them damaged is no reason to stop saving new ones; a Git too slow to say is.
+        if each.is_empty() && error.to_string().contains("timed out") { Err(error) } else { Ok(each) }
     })?;
     let mut metadata = BTreeMap::new();
     for line in String::from_utf8_lossy(&commits).lines() {
@@ -409,7 +423,7 @@ pub(crate) fn preview(
     let root = repo_root(cwd)?;
     let checkpoint = find(&root, session_id, seq)?;
     // The user asked and is waiting: a large turn must not time out here.
-    let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
+    let current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint)?;
     let plan = plan(&root, &checkpoint, &current)?;
     if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() {
         return Ok(None);
@@ -500,7 +514,13 @@ pub(crate) fn change_counts(cwd: &Path, checkpoints: &[Checkpoint]) -> Vec<Optio
         if Instant::now() >= deadline {
             break;
         }
-        *count = plan(&root, checkpoint, &current).ok().map(|plan| plan.writes.len() + plan.removals.len());
+        // Taking back an undo that created files has to read them, ignored or not.
+        let created = checkpoint.seq >= BEFORE_LAST_UNDO
+            && read_record(&root, &checkpoint.commit_sha).ok().flatten().is_some_and(|r| !r.created.is_empty());
+        let own = created.then(|| snapshot_against(&root, COUNT_BUDGET, checkpoint).ok()).flatten();
+        *count = plan(&root, checkpoint, own.as_ref().unwrap_or(&current))
+            .ok()
+            .map(|plan| plan.writes.len() + plan.removals.len());
     }
     counts
 }
@@ -537,10 +557,13 @@ fn plan(root: &Path, checkpoint: &Checkpoint, current: &Snapshot) -> Result<Plan
         {
             continue;
         }
-        // Ignored now, so the recovery commit would not have the current content.
+        // There now but not saved, such as one ignored now: the recovery commit would not
+        // have its content. Git does not always list it, as under a path it tracks as a file.
         if previous.is_none()
-            && covers(&current.record.kept, path)
             && fs::symlink_metadata(root.join(path)).is_ok_and(|meta| !meta.is_dir())
+            && (covers(&current.record.kept, path)
+                // A rename that only changes case looks the same on some disks.
+                || !expected.keys().any(|old| old.to_lowercase() == path.to_lowercase()))
         {
             not_covered.insert(path.clone());
             continue;
@@ -574,6 +597,13 @@ fn plan(root: &Path, checkpoint: &Checkpoint, current: &Snapshot) -> Result<Plan
         writes.retain(|path, _| !path.starts_with(&inside));
         not_covered.retain(|path| *path != folder && !path.starts_with(&inside));
         not_covered.insert(inside);
+    }
+    // A new file that only a rule being undone ignores is left behind: say which.
+    let rules = |path: &String| Path::new(path).file_name().is_some_and(|name| name == ".gitignore");
+    if writes.keys().chain(&removals).any(rules)
+        && let Some(record) = &record
+    {
+        not_covered.extend(current.record.kept.difference(&record.kept).cloned());
     }
     let gone: BTreeSet<&str> = removals.iter().map(String::as_str).collect();
     let blocked: BTreeSet<String> = writes.keys().filter(|path| in_the_way(root, path, &gone)).cloned().collect();
@@ -648,7 +678,7 @@ pub(crate) fn restore(
 ) -> Result<RestoreResult, Error> {
     let root = repo_root(cwd)?;
     let checkpoint = find(&root, session_id, seq)?;
-    let current = snapshot_tree(&root, RESTORE_SNAPSHOT_TIMEOUT)?;
+    let mut current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint)?;
     if current.tree_sha != expected_current_tree {
         return Err(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
@@ -657,7 +687,13 @@ pub(crate) fn restore(
     let mut plan = plan(&root, &checkpoint, &current)?;
     if let Some(only) = only {
         plan.writes.retain(|path, _| path == only);
-        plan.removals.retain(|path| path == only);
+        // Along with what has to go for it to be put back.
+        let related = |path: &str| {
+            path == only
+                || Path::new(path).starts_with(only)
+                || Path::new(only).starts_with(path)
+        };
+        plan.removals.retain(|path| related(path));
     }
     // Check everything up front so an unsafe path stops the undo untouched.
     for path in plan.removals.iter().chain(plan.writes.keys()) {
@@ -668,6 +704,7 @@ pub(crate) fn restore(
     }
     // Saved only once nothing stands in the way: the newest such ref is what
     // `/undo back` restores, and a refused undo must not take that over.
+    current.record.created = plan.writes.keys().filter(|path| !plan.expected.contains_key(*path)).cloned().collect();
     let pre_commit = make_commit(&root, &current, "Typo recovery checkpoint before undo", now())?;
     let pre_ref = format!(
         "{PREFIX}/{}/pre-undo-{}-{:08x}",
@@ -741,16 +778,21 @@ fn roll_back(
     modes: &BTreeMap<String, u32>,
     touched: &[String],
 ) -> Result<(), Error> {
+    // Newest change first, so that what was written makes room for what was removed, and
+    // on past a failure, so that one file does not keep the others from coming back.
+    let mut failed = Ok(());
     for path in touched.iter().filter(|path| !expected.contains_key(*path)) {
-        remove_regular_file(root, Path::new(path))?;
-        remove_empty_parents(root, path);
-    }
-    for path in touched {
-        if let Some(entry) = expected.get(path) {
-            restore_blob(root, path, entry, modes.get(path).copied())?;
+        match remove_regular_file(root, Path::new(path)) {
+            Ok(_) => remove_empty_parents(root, path),
+            Err(error) => failed = failed.and(Err(error)),
         }
     }
-    Ok(())
+    for path in touched.iter().rev() {
+        if let Some(entry) = expected.get(path) {
+            failed = failed.and(restore_blob(root, path, entry, modes.get(path).copied()));
+        }
+    }
+    failed
 }
 
 /// `remove_dir` refuses a directory that still holds anything.
@@ -792,6 +834,9 @@ struct Record {
     kept: BTreeSet<String>,
     /// Permissions of saved files that not everyone may read. Git keeps only the executable bit.
     modes: BTreeMap<String, u32>,
+    /// In a recovery commit: files that undo put where none was. Taking it back has to
+    /// see them even when they are ignored.
+    created: BTreeSet<String>,
 }
 #[derive(Clone)]
 struct TreeFile {
@@ -978,11 +1023,25 @@ fn expire_private(root: &Path) {
 }
 
 fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
-    snapshot_reading(root, budget, budget / 3)
+    snapshot_reading(root, budget, budget / 3, &BTreeSet::new())
+}
+
+/// The files as they are, for going back to `target`: what an undo created is read too.
+fn snapshot_against(root: &Path, budget: Duration, target: &Checkpoint) -> Result<Snapshot, Error> {
+    let also = match target.seq >= BEFORE_LAST_UNDO {
+        true => read_record(root, &target.commit_sha)?.map(|record| record.created),
+        false => None,
+    };
+    snapshot_reading(root, budget, budget / 3, &also.unwrap_or_default())
 }
 
 /// `converted_time` is how much of `budget` may pass while clean converted files are still read.
-fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> Result<Snapshot, Error> {
+fn snapshot_reading(
+    root: &Path,
+    budget: Duration,
+    converted_time: Duration,
+    also: &BTreeSet<String>,
+) -> Result<Snapshot, Error> {
     let index = temp_index()?;
     let start = Instant::now();
     let deadline = start + budget;
@@ -1048,6 +1107,7 @@ fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> 
             deadline,
         )?;
         dirty.extend(parse_flagged_paths(&flags)?);
+        dirty.extend(also.iter().cloned());
         // Git calls a converted file clean, but its HEAD blob is not the bytes on disk.
         // Read after the real changes, and only while there is time for it.
         let mut converted = converted_paths(root, &index_entries, deadline)?;
@@ -1088,8 +1148,21 @@ fn snapshot_reading(root: &Path, budget: Duration, converted_time: Duration) -> 
             {
                 append_index_remove(&mut updates, path, &entry.oid);
             }
+            // A link or submodule that is there now; a plain file or nothing in its place
+            // is undone like any other.
+            let meta = fs::symlink_metadata(root.join(path));
             if !matches!(entry.mode.as_str(), "100644" | "100755") {
-                record.kept.insert(path.clone());
+                if meta.is_ok_and(|meta| meta.is_symlink() || meta.is_dir()) {
+                    record.kept.insert(path.clone());
+                }
+            } else if cfg!(unix) && !dirty.contains(path) && !protected_path(path) && safe_relative(path)
+                && let Ok(meta) = meta
+                && meta.is_file()
+                && is_executable(&meta) != (entry.mode == "100755")
+            {
+                // Git can be told to ignore this bit and call the file clean.
+                let mode = if is_executable(&meta) { "100755" } else { "100644" };
+                append_index_update(&mut updates, mode, &entry.oid, path);
             }
         }
         let clean = converted.iter().map(|path| (path, true));
@@ -1508,6 +1581,7 @@ fn read_record(root: &Path, commit: &str) -> Result<Option<Record>, Error> {
     Ok(Some(Record {
         skipped: set("skipped"),
         kept: set("kept"),
+        created: set("created"),
         modes: value["modes"]
             .entries()
             .filter_map(|(path, mode)| Some((path.to_owned(), mode.as_u32()?)))
@@ -1550,6 +1624,7 @@ fn make_commit(root: &Path, snapshot: &Snapshot, title: &str, at: i64) -> Result
         skipped: paths(&snapshot.record.skipped),
         kept: paths(&snapshot.record.kept),
         modes: modes,
+        created: paths(&snapshot.record.created),
     };
     let message = format!("{title}\n\n{RECORD}{}\n", record.dump()).into_bytes();
     let output = run_git(root, &args, &env, Some(message), Duration::from_secs(5))?;
@@ -1558,6 +1633,10 @@ fn make_commit(root: &Path, snapshot: &Snapshot, title: &str, at: i64) -> Result
         return Err("Could not create checkpoint commit.".into());
     }
     Ok(sha)
+}
+
+fn is_locked(error: &Error) -> bool {
+    error.to_string().contains("cannot lock ref")
 }
 
 fn update_ref(root: &Path, reference: &str, oid: &str) -> Result<(), Error> {
@@ -2048,6 +2127,29 @@ fn run_git_before(
     )
 }
 
+/// The ignore file the user's own settings name. The checkpoint commands do not read those
+/// settings, so without this a file ignored that way would be saved and removed like any other.
+fn user_excludes(root: &Path) -> Option<String> {
+    static FOUND: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Default::default);
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    found
+        .entry(root.to_owned())
+        .or_insert_with(|| {
+            let output = Command::new("git")
+                .args(["config", "--path", "--get", "core.excludesFile"])
+                .current_dir(root)
+                .env_remove("GIT_DIR")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|output| output.status.success())?;
+            let path = String::from_utf8(output.stdout).ok()?;
+            Some(path.trim_end_matches(['\r', '\n']).to_owned()).filter(|path| !path.is_empty())
+        })
+        .clone()
+}
+
 fn run_git_limited(
     root: &Path,
     args: &[String],
@@ -2076,6 +2178,8 @@ fn run_git_limited(
         for key in ["core.excludesFile", "core.attributesFile"] {
             command.arg("-c").arg(format!("{key}={none}"));
         }
+    } else if let Some(excludes) = user_excludes(root) {
+        command.arg("-c").arg(format!("core.excludesFile={excludes}"));
     }
     command
         .args(args)
@@ -3040,10 +3144,190 @@ mod tests {
         fs::write(root.join("win.txt"), "a\r\n").unwrap();
         commit_all(&root);
         let minute = Duration::from_secs(60);
-        let skipped = |time| snapshot_reading(&root, minute, time).unwrap().record.skipped;
+        let skipped = |time| snapshot_reading(&root, minute, time, &BTreeSet::new()).unwrap().record.skipped;
         assert!(skipped(Duration::ZERO).contains("win.txt"));
         assert!(skipped(minute).is_empty());
         // Saved once, it is not read again, so no time is needed.
         assert!(skipped(Duration::ZERO).is_empty());
+    }
+
+    fn git_ok(root: &Path, args: &[&str]) {
+        let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"];
+        let status = Command::new("git").args(identity).args(args).current_dir(root).status().unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+
+    #[test]
+    fn a_stale_ref_lock_does_not_stop_later_checkpoints() {
+        let root = temp_repo();
+        capture(&root, "locked", 1).unwrap().unwrap();
+        fs::write(root.join(".git").join(PREFIX).join("locked/0002.lock"), "").unwrap();
+        fs::write(root.join("tracked.txt"), "second\n").unwrap();
+        assert_eq!(save(&root, "locked", None, now()).unwrap().unwrap().seq, 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn checkpoints_go_on_when_every_saved_one_is_damaged() {
+        let root = temp_repo();
+        let first = capture(&root, "ruined", 1).unwrap().unwrap();
+        fs::write(root.join("tracked.txt"), "second\n").unwrap();
+        let second = capture(&root, "ruined", 2).unwrap().unwrap();
+        for sha in [first.commit_sha, second.commit_sha] {
+            let object = root.join(".git/objects").join(&sha[..2]).join(&sha[2..]);
+            fs::remove_file(&object).unwrap();
+            fs::write(&object, "").unwrap();
+        }
+        assert!(list(&root, "ruined").unwrap().is_empty());
+        // The same files in the same second would be the damaged commit itself.
+        fs::write(root.join("tracked.txt"), "third\n").unwrap();
+        assert_eq!(save(&root, "ruined", None, now()).unwrap().unwrap().seq, 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_bit_git_ignores_does_not_stop_undo() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        git_ok(&root, &["config", "core.filemode", "false"]);
+        fs::set_permissions(root.join("tracked.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("tracked.txt"), "edited\n").unwrap();
+        capture(&root, "mode", 1).unwrap().unwrap();
+        fs::write(root.join("tracked.txt"), "base\n").unwrap();
+        undo_to(&root, "mode", 1).unwrap();
+        assert_eq!(read(&root, "tracked.txt"), "edited\n");
+        assert_eq!(fs::metadata(root.join("tracked.txt")).unwrap().permissions().mode() & 0o111, 0o111);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn putting_files_back_goes_on_past_one_that_fails() {
+        let root = temp_repo();
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        fs::write(root.join("b.txt"), "b\n").unwrap();
+        fs::write(root.join("c.txt"), "c\n").unwrap();
+        let checkpoint = capture(&root, "back", 1).unwrap().unwrap();
+        let expected = read_tree_files(&root, &checkpoint.reference).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        // Something now stands where one of them goes.
+        fs::create_dir_all(root.join("b.txt/full")).unwrap();
+        let touched = ["a.txt", "b.txt", "c.txt"].map(str::to_owned);
+        assert!(roll_back(&root, &expected, &BTreeMap::new(), &touched).is_err());
+        assert_eq!((read(&root, "a.txt"), read(&root, "c.txt")), ("a\n".into(), "c\n".into()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The global ignore file is found through `HOME`, so the body runs in a child test process.
+    #[cfg(unix)]
+    #[test]
+    fn a_globally_ignored_file_is_left_alone() {
+        const CHILD: &str = "TYPO_TEST_EXCLUDES_DIR";
+        let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let root = temp_repo();
+            let home = root.with_extension("home");
+            fs::create_dir_all(&home).unwrap();
+            fs::write(home.join("ignore"), "*.local\n").unwrap();
+            fs::write(home.join(".gitconfig"), "[core]\n\texcludesFile = ~/ignore\n").unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "freepi::checkpoints::tests::a_globally_ignored_file_is_left_alone"])
+                .env(CHILD, &root)
+                .env("HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("GIT_CONFIG_GLOBAL")
+                .status()
+                .unwrap();
+            fs::remove_dir_all(root).unwrap();
+            fs::remove_dir_all(home).unwrap();
+            assert!(status.success());
+            return;
+        };
+        capture(&root, "ignore", 1).unwrap().unwrap();
+        fs::write(root.join("notes.local"), "mine\n").unwrap();
+        fs::write(root.join("tracked.txt"), "later\n").unwrap();
+        undo_to(&root, "ignore", 1).unwrap();
+        assert_eq!(read(&root, "notes.local"), "mine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_back_removes_a_file_restored_where_a_tracked_link_was() {
+        let root = temp_repo();
+        std::os::unix::fs::symlink("tracked.txt", root.join("link")).unwrap();
+        commit_all(&root);
+        fs::remove_file(root.join("link")).unwrap();
+        fs::write(root.join("link"), "a file now\n").unwrap();
+        capture(&root, "link", 1).unwrap().unwrap();
+        fs::remove_file(root.join("link")).unwrap();
+        undo_to(&root, "link", 1).unwrap();
+        assert!(root.join("link").is_file());
+        undo_to(&root, "link", BEFORE_LAST_UNDO).unwrap();
+        assert!(fs::symlink_metadata(root.join("link")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_back_removes_a_restored_file_that_is_ignored() {
+        let root = temp_repo();
+        fs::write(root.join(".gitignore"), "*.cfg\n").unwrap();
+        fs::write(root.join("app.cfg"), "settings\n").unwrap();
+        git_ok(&root, &["add", "-f", ".gitignore", "app.cfg"]);
+        git_ok(&root, &["commit", "-qm", "cfg"]);
+        capture(&root, "ignored", 1).unwrap().unwrap();
+        git_ok(&root, &["rm", "-q", "app.cfg"]);
+        git_ok(&root, &["commit", "-qm", "gone"]);
+        undo_to(&root, "ignored", 1).unwrap();
+        assert!(root.join("app.cfg").exists());
+        undo_to(&root, "ignored", BEFORE_LAST_UNDO).unwrap();
+        assert!(!root.join("app.cfg").exists());
+        undo_to(&root, "ignored", BEFORE_LAST_UNDO).unwrap();
+        assert_eq!(read(&root, "app.cfg"), "settings\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_undone_ignore_rule_uncovers_is_named() {
+        let root = temp_repo();
+        capture(&root, "uncover", 1).unwrap().unwrap();
+        fs::write(root.join("local.cfg"), "new\n").unwrap();
+        fs::write(root.join(".gitignore"), "ignored.txt\nlocal.cfg\n").unwrap();
+        let listed = preview(&root, "uncover", 1).unwrap().unwrap().summary;
+        assert!(listed.contains("local.cfg"), "{listed}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restoring_one_file_clears_the_folder_that_took_its_place() {
+        let root = temp_repo();
+        fs::write(root.join("d"), "file\n").unwrap();
+        capture(&root, "one", 1).unwrap().unwrap();
+        fs::remove_file(root.join("d")).unwrap();
+        fs::create_dir(root.join("d")).unwrap();
+        fs::write(root.join("d/x"), "inside\n").unwrap();
+        fs::write(root.join("tracked.txt"), "later\n").unwrap();
+        let listed = preview(&root, "one", 1).unwrap().unwrap();
+        restore(&root, "one", 1, &listed.current_tree_sha, Some("d")).unwrap();
+        assert_eq!(read(&root, "d"), "file\n");
+        assert_eq!(read(&root, "tracked.txt"), "later\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_ignored_file_under_a_tracked_file_path_is_left_alone() {
+        let root = temp_repo();
+        fs::write(root.join("sub"), "a file\n").unwrap();
+        commit_all(&root);
+        fs::remove_file(root.join("sub")).unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        fs::write(root.join("sub/h"), "old\n").unwrap();
+        capture(&root, "under", 1).unwrap().unwrap();
+        fs::write(root.join(".gitignore"), "sub/\n").unwrap();
+        fs::write(root.join("sub/h"), "new\n").unwrap();
+        undo_to(&root, "under", 1).unwrap();
+        assert_eq!(read(&root, "sub/h"), "new\n");
+        assert_eq!(read(&root, ".gitignore"), "ignored.txt\n");
+        fs::remove_dir_all(root).unwrap();
     }
 }

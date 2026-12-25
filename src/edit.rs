@@ -460,7 +460,7 @@ pub fn execute(
     if file.metadata()?.len() > MAX_BYTES {
         return Err(format!("Could not edit file: {path}. It is larger than 100 MiB. Use bash (sed or a short script) to change it.").into());
     }
-    file.lock()?;
+    crate::file_mutation::lock(&file, path, cancel)?;
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -506,6 +506,29 @@ mod tests {
             })
             .collect::<Vec<_>>();
         apply(input, &edits, "file")
+    }
+    #[test]
+    fn a_file_another_program_has_locked_can_be_cancelled() {
+        let path = std::env::temp_dir().join(format!("typo-edit-locked-{}", std::process::id()));
+        std::fs::write(&path, "a").unwrap();
+        let holder = std::fs::File::open(&path).unwrap();
+        holder.lock().unwrap();
+        for tool in ["edit", "write"] {
+            let args = json::object! {path: path.to_str().unwrap(), content: "b", edits: json::array![json::object!{oldText: "a", newText: "b"}]};
+            let cancel = Cancellation::default();
+            let (send, receive) = std::sync::mpsc::channel();
+            let token = cancel.clone();
+            std::thread::spawn(move || {
+                let result = crate::tools::execute(tool, args, &token, &Value::Null, false, &Default::default());
+                let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            cancel.abort();
+            let result = receive.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(result.expect("still waiting for the lock"), Err("Operation aborted".into()), "{tool}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn a_file_too_large_to_edit_is_refused_before_it_is_read() {

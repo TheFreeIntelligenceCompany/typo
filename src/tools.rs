@@ -414,7 +414,7 @@ pub(crate) fn execute_prepared(
                 return Err("Blocked by hard safety floor: direct access to a credential file".into());
             }
             if regular {
-                file.lock()?;
+                crate::file_mutation::lock(&file, name, cancel)?;
             }
             if cancel.aborted() {
                 return Err("Operation aborted".into());

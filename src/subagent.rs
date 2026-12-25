@@ -3754,6 +3754,16 @@ impl SubagentManager {
             return refuse(&format!("another agent is using its session \"{sid}\". Wait for that one to finish."));
         }
 
+        // The project may have gained rules since a child was started in another folder.
+        if spec.cwd != self.cwd
+            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
+        {
+            return refuse(&error.to_string());
+        }
+
+        // Read before reserving a slot: nothing after the reservation may return early.
+        spec.policy.spend_left = self.spend_left()?;
+
         if !self.try_reserve_tree_spawn(Some(format!("{}/{}", spec.provider, spec.model))) {
             return refuse(&format!(
                 "the subagent tree limit ({}) is reached, and a follow-up counts as one run.",
@@ -3766,13 +3776,6 @@ impl SubagentManager {
             return refuse("too many subagents are running. Wait for one to finish first.");
         }
 
-        // The project may have gained rules since a child was started in another folder.
-        if spec.cwd != self.cwd
-            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
-        {
-            return refuse(&error.to_string());
-        }
-
         // Budgets may only have shrunk since the child started; its own restrictions stay.
         spec.remaining_tree_budget = spec.remaining_tree_budget.min(
             self.config
@@ -3782,7 +3785,6 @@ impl SubagentManager {
         if let Some(remaining) = self.config.remaining_timeout_secs {
             spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
         }
-        spec.policy.spend_left = self.spend_left()?;
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
@@ -5541,6 +5543,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=3\n"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A follow-up that is refused takes no slot, so later agents can still start.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_follow_up_keeps_no_slot() {
+        let dir = std::env::temp_dir().join(format!("typo-refused-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let config = SubagentConfig { max_concurrent: 1, ..Default::default() };
+        let mgr = SubagentManager::new(config, dir.clone(), "sess-refused".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let args = object! { task: "hi", cwd: "sub" };
+        let _ = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {});
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+        let spawned = mgr.total_spawned.load(Ordering::Relaxed);
+        let send = || mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, None, "again");
+
+        mgr.parent_policy.lock().unwrap().spend_left = Some(0.0);
+        assert!(send().unwrap_err().to_string().contains("spending limit"));
+        mgr.parent_policy.lock().unwrap().spend_left = None;
+        std::fs::remove_dir(dir.join("sub")).unwrap();
+        for _ in 0..2 {
+            let refused = send().unwrap_err().to_string();
+            assert!(!refused.contains("too many subagents"), "{refused}");
+        }
+        assert_eq!(mgr.active_count.load(Ordering::SeqCst), 0);
+        assert_eq!(mgr.total_spawned.load(Ordering::Relaxed), spawned);
         mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

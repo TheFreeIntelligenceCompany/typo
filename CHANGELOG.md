@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A refused message to a finished agent no longer uses up an agent slot.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

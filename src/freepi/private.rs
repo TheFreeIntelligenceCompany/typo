@@ -43,6 +43,18 @@ fn measurement(value: &Value, bytes: usize) -> Option<&str> {
     (hex.len() == bytes * 2 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
 }
 
+const OPTIONAL_PINS: [(&str, &str); 3] = [
+    ("expectedRtmr0", "timp_expected_rtmr0"),
+    ("expectedRtmr1", "timp_expected_rtmr1"),
+    ("expectedRtmr2", "timp_expected_rtmr2"),
+];
+
+fn valid_pins(pins: &Value) -> bool {
+    pins.is_array()
+        && (1..=128).contains(&pins.len())
+        && pins.members().all(|pin| measurement(pin, 48).is_some())
+}
+
 pub(crate) fn valid_target(target: &Value, id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 256
@@ -50,13 +62,12 @@ pub(crate) fn valid_target(target: &Value, id: &str) -> bool {
         && target["modelId"] == id
         && target["enclaveUrl"].as_str().and_then(endpoint).is_some()
         && target["streamSupported"].is_boolean()
-        && ["expectedMrtd", "expectedRtmr3"].iter().all(|&key| {
-            target[key].is_array()
-                && (1..=128).contains(&target[key].len())
-                && target[key]
-                    .members()
-                    .all(|pin| measurement(pin, 48).is_some())
-        })
+        && ["expectedMrtd", "expectedRtmr3"]
+            .iter()
+            .all(|&key| valid_pins(&target[key]))
+        && OPTIONAL_PINS
+            .iter()
+            .all(|&(key, _)| target[key].is_null() || valid_pins(&target[key]))
 }
 
 pub(crate) fn catalog_models(base: &str, info: &api::ClientVersionResponse) -> Vec<Value> {
@@ -69,13 +80,19 @@ pub(crate) fn catalog_models(base: &str, info: &api::ClientVersionResponse) -> V
                     && raw["section"] == "private"
                     && raw["unavailable"] != true
             })?;
-            let target = object! {
+            let mut target = object! {
                 modelId: m.id.as_str(),
                 enclaveUrl: endpoint(raw["timp_enclave_url"].as_str()?)?,
                 expectedMrtd: raw["timp_expected_mrtd"].clone(),
                 expectedRtmr3: raw["timp_expected_rtmr3"].clone(),
                 streamSupported: raw["timp_stream_supported"] == true,
             };
+            for (key, field) in OPTIONAL_PINS {
+                let pins = &raw[field];
+                if !(pins.is_null() || pins.is_array() && pins.is_empty()) {
+                    target[key] = pins.clone();
+                }
+            }
             if !valid_target(&target, &m.id) {
                 return None;
             }
@@ -109,6 +126,9 @@ pub(crate) fn configured_model(base: &str) -> Option<Value> {
             section: "private",
             timp_enclave_url: setting("FREEPI_TIMP_ENCLAVE_URL")?,
             timp_expected_mrtd: list("FREEPI_TIMP_EXPECTED_MRTD"),
+            timp_expected_rtmr0: list("FREEPI_TIMP_EXPECTED_RTMR0"),
+            timp_expected_rtmr1: list("FREEPI_TIMP_EXPECTED_RTMR1"),
+            timp_expected_rtmr2: list("FREEPI_TIMP_EXPECTED_RTMR2"),
             timp_expected_rtmr3: list("FREEPI_TIMP_EXPECTED_RTMR3"),
             timp_stream_supported: setting("FREEPI_TIMP_STREAM").as_deref() == Some("1"),
         }],

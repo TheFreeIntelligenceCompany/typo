@@ -15,7 +15,13 @@ and `timp.attest.v2`; v1 is refused. The changes are:
 - An opened answer must have the expected sealed `type` and `rid`, and a chunk
   also the expected `seq`.
 - A stream must end with a sealed final chunk (`final`, `finish_reason`,
-  `chunks`) before `[DONE]`. Chunks after it are refused.
+  `chunks`) before `[DONE]`. Chunks after it are refused. A stream may instead
+  carry one whole sealed `response`, as `timp up` sends it.
+- A tool call without an `index` gets its position in the list.
+- The quote must come from a TD that is not in debug mode, with a QE report
+  from Intel's TD quoting enclave that is not in debug mode.
+- `expectedRtmr0`, `expectedRtmr1` and `expectedRtmr2` are optional pins,
+  enforced when present. MRTD and RTMR3 pins are required.
 - `finish_reason` is read only from inside the seal. Only `id`, `object`,
   `created`, `model` and `usage` are forwarded from outside it.
 - The quote's `report_data` is the v2 hash, which includes the E2EE public key,
@@ -25,7 +31,9 @@ and `timp.attest.v2`; v1 is refused. The changes are:
   so new enclave keys after a restart are picked up.
 
 `v2.test.cjs` checks these against `v2-vectors.json`, which was sealed with
-throwaway keys by the TIMP protocol's Python `e2ee.py`. `cargo test` runs it;
+throwaway keys by the TIMP protocol's Python `e2ee.py`. It also runs the
+attestation verifier on quotes that it signs with the throwaway certificate
+chain in `v2-test-chain.json`, which is trusted only by the test. `cargo test` runs it;
 `node --test src/freepi/timp/v2.test.cjs` runs it alone.
 
 `bridge.cjs` is concatenated after `UPSTREAM.js` and invoked with Node 24. It

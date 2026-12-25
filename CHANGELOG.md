@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Private FreePi models use TIMP-E2EE-v2 and `timp.attest.v2`. v1 is refused. A cut or altered sealed answer is an error, and the enclave is verified again for every request.
+- Private FreePi models use TIMP-E2EE-v2 and `timp.attest.v2`. v1 is refused. A cut or altered sealed answer is an error, and the enclave is verified again for every request. The quote must come from a TD and Intel TD quoting enclave that are not in debug mode. RTMR0, RTMR1 and RTMR2 can be pinned too. Sealed streaming works with `timp up`.
 
 ## 0.1.36
 

@@ -3,13 +3,14 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash, createPrivateKey, generateKeyPairSync, sign: signData, X509Certificate } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vectors = require("./v2-vectors.json");
 
 // The same concatenation private.rs builds, without the one-request wrapper.
 const source = `const nacl = (() => { const module = { exports: {} };\n${readFileSync(join(__dirname, "../../../vendor/tweetnacl/nacl-fast.js"), "utf8")}\nreturn module.exports; })();\n${readFileSync(join(__dirname, "UPSTREAM.js"), "utf8")}`;
-const timp = new Function("require", `${source}\nreturn { nacl, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
+const timp = new Function("require", `${source}\nreturn { nacl, verifyEnclaveAttestation, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
 
 const bytes = (hex) => new Uint8Array(Buffer.from(hex.replace(/^0x/, ""), "hex"));
 const clientSecretKey = bytes(vectors.clientSecretKey);
@@ -109,4 +110,116 @@ test("binds the meter, TLS key, E2EE key and nonce into report_data", () => {
   const upper = Buffer.from(good.reportData);
   upper[63] = 1;
   assert.throws(() => timp.assertReportDataBinding({ ...good, reportData: upper }), /does not match/);
+});
+
+test("takes a whole sealed response sent as a one-piece stream", () => {
+  const frames = [
+    event(vectors.response, { finish_reason: "length" }),
+    JSON.stringify({ usage: { total_tokens: 3 }, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+    "[DONE]",
+  ];
+  const { chunks, done } = relayAll(frames);
+  assert.equal(done, true);
+  const answer = chunks.at(-1).choices[0];
+  assert.equal(answer.finish_reason, "tool_calls");
+  assert.equal(answer.delta.content, "hello é \u{1F600}");
+  assert.equal(answer.delta.reasoning_content, "thought");
+  assert.equal(answer.delta.tool_calls[0].index, 0);
+  assert.equal(chunks[0].choices.length, 0);
+  assert.equal(relayAll([event(vectors.response)]).done, false);
+  assert.throws(() => relayAll([event(vectors.responseNoFinish), "[DONE]"]), /finish_reason/);
+  assert.throws(() => relayAll([event(vectors.chunkAsResponse.replace("-CHUNK", "")), "[DONE]"]), /not a response/);
+  assert.throws(() => relayAll([event(vectors.stream[0]), event(vectors.response), "[DONE]"]), /incomplete/);
+});
+
+test("gives a tool call from a sealed chunk its position as index", () => {
+  const enclave = timp.nacl.box.keyPair.fromSecretKey(bytes(vectors.enclaveSecretKey));
+  const client = timp.nacl.box.keyPair.fromSecretKey(clientSecretKey);
+  const nonce = timp.nacl.randomBytes(24);
+  const plain = Buffer.from(JSON.stringify({ type: "chunk", rid: vectors.requestId, seq: 0, tool_calls: [{ id: "a" }, { id: "b" }] }));
+  const ct = Buffer.concat([nonce, timp.nacl.box(plain, nonce, client.publicKey, enclave.secretKey)]).toString("base64url");
+  const wire = "TIMP-E2EE-CHUNK-v2:" + Buffer.from(JSON.stringify({ v: 2, epk: vectors.enclavePubkey, ct })).toString("base64url") + "\n";
+  const [chunk] = relayAll([event(wire)]).chunks;
+  assert.deepEqual(chunk.choices[0].delta.tool_calls.map((c) => [c.index, c.id]), [[0, "a"], [1, "b"]]);
+});
+
+// A TDX v4 quote signed now, because the verifier picks the nonce. Only the certificates are fixed.
+const chain = require("./v2-test-chain.json");
+const sha256 = (...parts) => createHash("sha256").update(Buffer.concat(parts)).digest();
+const sign = (key, data) => signData("sha256", data, { key, dsaEncoding: "ieee-p1363" });
+const uint = (size, value) => {
+  const out = Buffer.alloc(size);
+  out.writeUIntLE(value, 0, size);
+  return out;
+};
+
+function makeQuote(reportData, { tdDebug, qeDebug, mrsigner = "dc9e2a7c6f948f17474e34a7fc43ed030f7c1563f1babddf6340c82e0e54a8c5", isvProdId = 2 } = {}) {
+  const header = Buffer.alloc(48);
+  header.writeUInt16LE(4, 0);
+  header.writeUInt16LE(2, 2);
+  header.writeUInt32LE(0x81, 4);
+  const body = Buffer.alloc(584);
+  if (tdDebug) body[120] = 1;
+  body.fill(0xaa, 136, 184);
+  for (const [n, offset] of [328, 376, 424, 472].entries()) body.fill(0xb0 + n, offset, offset + 48);
+  reportData.copy(body, 520);
+  const signed = Buffer.concat([header, body]);
+
+  const att = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = att.publicKey.export({ format: "jwk" });
+  const attPublic = Buffer.concat([Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
+  const authData = Buffer.alloc(32, 7);
+  const qeReport = Buffer.alloc(384);
+  if (qeDebug) qeReport[48] = 2;
+  Buffer.from(mrsigner, "hex").copy(qeReport, 128);
+  qeReport.writeUInt16LE(isvProdId, 256);
+  sha256(attPublic, authData).copy(qeReport, 320);
+  const pem = Buffer.from(chain.leafCert + chain.rootCert);
+  const certData = Buffer.concat([qeReport, sign(createPrivateKey(chain.leafKey), qeReport), uint(2, authData.length), authData, uint(2, 5), uint(4, pem.length), pem]);
+  const signature = Buffer.concat([sign(att.privateKey, signed), attPublic, uint(2, 6), uint(4, certData.length), certData]);
+  return Buffer.concat([signed, uint(4, signature.length), signature]);
+}
+
+const pin = (byte) => byte.repeat(48);
+
+function attest({ quote, report = {}, policy = {} } = {}) {
+  const tls = Buffer.alloc(32, 0x22);
+  const meter = "0x" + "11".repeat(20);
+  const e2ee = Buffer.alloc(32, 0x44);
+  return timp.verifyEnclaveAttestation(
+    {
+      enclaveUrl: "https://enclave.example",
+      expectedMrtd: [pin("aa")],
+      expectedRtmr0: [pin("b0")],
+      expectedRtmr1: [pin("b1")],
+      expectedRtmr2: [pin("b2")],
+      expectedRtmr3: [pin("b3")],
+      trustedRootFingerprints: [new X509Certificate(chain.rootCert).fingerprint256],
+      ...policy,
+    },
+    async (_url, nonceHex) => {
+      const hash = sha256(Buffer.from("timp.attest.v2\0"), Buffer.from(meter.slice(2), "hex"), tls, e2ee, Buffer.from(nonceHex, "hex"));
+      return {
+        peerTlsSpkiSha256: tls,
+        report: {
+          meter_address: meter,
+          tls_pubkey_sha256: "0x" + tls.toString("hex"),
+          e2ee_x25519_pubkey: "0x" + e2ee.toString("hex"),
+          report_data_scheme: "timp.attest.v2",
+          tdx_quote: makeQuote(Buffer.concat([hash, Buffer.alloc(32)]), quote).toString("hex"),
+          ...report,
+        },
+      };
+    },
+  );
+}
+
+test("accepts a good quote and refuses a bad one", async () => {
+  assert.equal((await attest()).e2eePubkeyHex, "0x" + "44".repeat(32));
+  await assert.rejects(attest({ quote: { tdDebug: true } }), /TD in debug mode/);
+  await assert.rejects(attest({ quote: { mrsigner: "00".repeat(32) } }), /quoting enclave/);
+  await assert.rejects(attest({ quote: { isvProdId: 1 } }), /quoting enclave/);
+  await assert.rejects(attest({ quote: { qeDebug: true } }), /quoting enclave is in debug/);
+  await assert.rejects(attest({ policy: { expectedRtmr0: [pin("00")] } }), /RTMR0 mismatch/);
+  await assert.rejects(attest({ report: { e2ee_x25519_pubkey: "0x" + "55".repeat(32) } }), /report_data does not match/);
 });

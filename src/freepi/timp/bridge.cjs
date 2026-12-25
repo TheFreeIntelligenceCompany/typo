@@ -89,17 +89,15 @@ function validate(input) {
   const upstream = safeUrl(input.url, "url", true);
   const enclave = safeUrl(input.target?.enclaveUrl, "enclaveUrl", false);
   const target = input.target;
+  const isPins = (pins) => Array.isArray(pins) && pins.length > 0 &&
+    pins.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, "")));
+  const optionalPins = ["expectedRtmr0", "expectedRtmr1", "expectedRtmr2"].filter((key) => target?.[key] !== undefined);
   if (
     !target ||
     typeof target.modelId !== "string" ||
     !target.modelId ||
     target.modelId.length > 256 ||
-    !Array.isArray(target.expectedMrtd) ||
-    target.expectedMrtd.length === 0 ||
-    !target.expectedMrtd.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, ""))) ||
-    !Array.isArray(target.expectedRtmr3) ||
-    target.expectedRtmr3.length === 0 ||
-    !target.expectedRtmr3.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, ""))) ||
+    !["expectedMrtd", "expectedRtmr3", ...optionalPins].every((key) => isPins(target[key])) ||
     typeof target.streamSupported !== "boolean"
   ) {
     throw new Error("INPUT_POLICY");
@@ -132,6 +130,7 @@ function validate(input) {
       enclaveUrl: enclave.href.replace(/\/$/, ""),
       expectedMrtd: target.expectedMrtd,
       expectedRtmr3: target.expectedRtmr3,
+      ...Object.fromEntries(optionalPins.map((key) => [key, target[key]])),
       streamSupported: target.streamSupported,
     },
     token: input.token,

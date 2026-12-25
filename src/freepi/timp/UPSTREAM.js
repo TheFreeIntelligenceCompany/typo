@@ -11,6 +11,9 @@ var E2EE_CHUNK_PREFIX = "TIMP-E2EE-CHUNK-v2:";
 var E2EE_VERSION = 2;
 var TDX_TEE_TYPE = 129;
 var TDX_ATT_KEY_ECDSA_P256 = 2;
+// Intel's TD quoting enclave: https://api.trustedservices.intel.com/tdx/certification/v4/qe/identity
+var TD_QE_MRSIGNER = "dc9e2a7c6f948f17474e34a7fc43ed030f7c1563f1babddf6340c82e0e54a8c5";
+var TD_QE_ISVPRODID = 2;
 var INTEL_SGX_ROOT_CA_SHA256 = "44a0196b2b99f889b8e149e95b807a350e7424964399e885a7cbb8ccfab674d3";
 var P256_SPKI_PREFIX = Buffer.from("3059301306072a8648ce3d020106082a8648ce3d03010703420004", "hex");
 var MAX_LOCAL_BODY_BYTES = 8 * 1024 * 1024;
@@ -184,14 +187,39 @@ function outerMetadata(source) {
   }
   return meta;
 }
+function indexToolCalls(toolCalls) {
+  return toolCalls.map((call, index) => ({ index, ...typeof call === "object" && call !== null ? call : {} }));
+}
+function plainDelta(opened) {
+  const delta = {};
+  if (typeof opened.content === "string") delta.content = opened.content;
+  if (typeof opened.reasoning_content === "string") delta.reasoning_content = opened.reasoning_content;
+  if (Array.isArray(opened.tool_calls)) delta.tool_calls = indexToolCalls(opened.tool_calls);
+  return delta;
+}
 // Turns upstream SSE data into plaintext chunks. push() returns what may be forwarded and
 // throws rather than let a cut or altered answer end normally.
 function createSealedStreamRelay(decryptor) {
   let pendingEnvelope = "";
+  let pendingMeta = {};
   return {
     hasPartialEnvelope: () => pendingEnvelope.length > 0,
     push(dataStr) {
       if (dataStr === "[DONE]") {
+        // `timp up` answers a sealed streaming request in one piece: a whole sealed response.
+        if (decryptor.nextSeq === 0 && pendingEnvelope.startsWith(E2EE_PREFIX)) {
+          const opened = openSealedResponse({
+            clientSecretKey: decryptor.clientSecretKey,
+            expectedEnclavePubkey: decryptor.expectedPub,
+            expectedRequestId: decryptor.expectedRequestId,
+            wireText: pendingEnvelope
+          });
+          pendingEnvelope = "";
+          return {
+            done: true,
+            chunks: [{ ...pendingMeta, choices: [{ index: 0, delta: plainDelta(opened), finish_reason: opened.finish_reason }] }]
+          };
+        }
         if (pendingEnvelope) throw new Error("TIMP encrypted stream ended incomplete");
         decryptor.finish();
         return { done: true, chunks: [] };
@@ -209,6 +237,7 @@ function createSealedStreamRelay(decryptor) {
         return { done: false, chunks: [{ ...outerMetadata(parsed), choices: [] }] };
       }
       pendingEnvelope += wireDelta;
+      pendingMeta = outerMetadata(parsed);
       if (Buffer.byteLength(pendingEnvelope, "utf8") > MAX_SSE_LINE_BYTES) {
         throw new Error("TIMP encrypted chunk exceeded limit");
       }
@@ -218,13 +247,9 @@ function createSealedStreamRelay(decryptor) {
       for (const envelope of envelopes) {
         if (!envelope.trim()) continue;
         const opened = decryptor.openChunk(envelope);
-        const delta = {};
-        if (typeof opened.content === "string") delta.content = opened.content;
-        if (typeof opened.reasoning_content === "string") delta.reasoning_content = opened.reasoning_content;
-        if (Array.isArray(opened.tool_calls)) delta.tool_calls = opened.tool_calls;
         chunks.push({
           ...outerMetadata(parsed),
-          choices: [{ index: 0, delta, finish_reason: opened.final === true ? opened.finish_reason : null }]
+          choices: [{ index: 0, delta: plainDelta(opened), finish_reason: opened.final === true ? opened.finish_reason : null }]
         });
       }
       return { done: false, chunks };
@@ -301,6 +326,9 @@ function verifyTdxQuoteSignature(quoteBytes, opts = {}) {
   if (sigLen < 134) {
     throw new Error(`TDX quote signature data too short (${sigLen} bytes)`);
   }
+  if (quoteBytes[bodyOffset + 120] & 1) {
+    throw new Error("TDX quote is from a TD in debug mode");
+  }
   const sigData = quoteBytes.subarray(sigLenOffset + 4, sigLenOffset + 4 + sigLen);
   const quoteSig = sigData.subarray(0, 64);
   const attPubKey = sigData.subarray(64, 128);
@@ -327,6 +355,12 @@ function verifyTdxQuoteSignature(quoteBytes, opts = {}) {
   }
   const qeReport = certData.subarray(0, 384);
   const qeReportSig = certData.subarray(384, 448);
+  if (qeReport.subarray(128, 160).toString("hex") !== TD_QE_MRSIGNER || qeReport.readUInt16LE(256) !== TD_QE_ISVPRODID) {
+    throw new Error("TDX QE report is not from Intel's TD quoting enclave");
+  }
+  if (qeReport[48] & 2) {
+    throw new Error("TDX quoting enclave is in debug mode");
+  }
   const qeAuthSize = certData.readUInt16LE(448);
   const innerOff = 450 + qeAuthSize;
   if (innerOff + 6 > certData.length) {
@@ -545,6 +579,12 @@ async function verifyEnclaveAttestation(policy, fetcher = fetchEnclaveAttestatio
       throw new Error(`TIMP TDX MRTD mismatch: got ${parsed.mrtd}`);
     }
   }
+  for (const n of [0, 1, 2]) {
+    const pins = policy[`expectedRtmr${n}`];
+    if (pins && !pins.map(normalizeHex).includes(parsed[`rtmr${n}`])) {
+      throw new Error(`TIMP TDX RTMR${n} mismatch: got ${parsed[`rtmr${n}`]}`);
+    }
+  }
   if (policy.expectedRtmr3 && policy.expectedRtmr3.length > 0) {
     const allowed = new Set(policy.expectedRtmr3.map(normalizeHex));
     if (!allowed.has(parsed.rtmr3)) {
@@ -600,10 +640,7 @@ function emitSynthesizedSse(res, opts) {
     });
   }
   if (opts.toolCalls && opts.toolCalls.length > 0) {
-    const indexed = opts.toolCalls.map((tc, index) => ({
-      index,
-      ...typeof tc === "object" && tc !== null ? tc : {}
-    }));
+    const indexed = indexToolCalls(opts.toolCalls);
     writeSseChunk(res, {
       id: opts.id,
       object: "chat.completion.chunk",
@@ -681,6 +718,9 @@ async function startTimpE2eeProxy(opts) {
         enclaveUrl: key,
         expectedModelId: target.modelId,
         expectedMrtd: target.expectedMrtd,
+        expectedRtmr0: target.expectedRtmr0,
+        expectedRtmr1: target.expectedRtmr1,
+        expectedRtmr2: target.expectedRtmr2,
         expectedRtmr3: target.expectedRtmr3
       }).then((proof) => {
         proofByEnclave.set(key, proof);

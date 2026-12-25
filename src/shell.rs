@@ -89,6 +89,8 @@ impl AnsiState {
                 (Self::Osc | Self::OscEscape, '\x07' | '\u{009c}') | (Self::OscEscape, '\\') => {
                     Self::Text
                 }
+                // A title or link never spans lines. An unfinished one must not take the rest.
+                (Self::Osc | Self::OscEscape, '\n') => Self::text_char(&mut out, '\n'),
                 (Self::Osc | Self::OscEscape, '\x1b') => Self::OscEscape,
                 (Self::Osc | Self::OscEscape, _) => Self::Osc,
             }
@@ -1121,6 +1123,16 @@ fn run_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unfinished_osc_sequence_takes_only_its_line() {
+        let text = "one\n\x1b]broken\ntwo\n\x1b]0;t\x07three\n";
+        let whole = AnsiState::default().strip(text);
+        let mut state = AnsiState::default();
+        let split: String = text.chars().map(|c| state.strip(&c.to_string())).collect();
+        assert_eq!(whole, "one\n\ntwo\nthree\n");
+        assert_eq!(split, whole);
+    }
 
     #[test]
     fn tool_shells_do_not_inherit_the_timp_wallet_secrets() {

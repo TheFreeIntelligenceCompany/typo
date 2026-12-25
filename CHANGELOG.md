@@ -4,6 +4,9 @@
 
 - `edit` no longer doubles a line's indentation when `oldText` ends in spaces or tabs the file does not have; it says the text was not found. An `oldText` of only whitespace that is not in the file is no longer inserted at the start of a tiny file.
 - `edit` and `write` on a file another program has locked can now be cancelled with Esc, and give up after 30 seconds with a message, instead of waiting for ever.
+- An image of more than 128 megapixels is left out with a message, instead of taking gigabytes of memory and sometimes ending the program.
+- A very thin image (such as 5000x1) is scaled down instead of being refused.
+- With `images.autoResize` off, a damaged image is no longer sent to the model.
 
 ## 0.1.41
 

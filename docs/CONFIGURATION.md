@@ -326,7 +326,7 @@ The interactive transcript uses [terminal image settings](terminal-image.md#sett
 
 `SSH_TTY`, `SSH_CONNECTION` or `SSH_CLIENT` disables open, play and desktop capture on the remote machine. Typo strips inherited credentials from the environment of external media helpers.
 
-The upload settings are separate. `images.autoResize` defaults to `true` and resizes image attachments for model input. `images.blockImages` defaults to `false` and controls image blocks sent to the model. A local preview needs no upload.
+The upload settings are separate. `images.autoResize` defaults to `true` and resizes image attachments for model input. `images.blockImages` defaults to `false` and controls image blocks sent to the model. A local preview needs no upload. An image of more than 128 megapixels, or a damaged one, is left out with a message saying why, whether or not resizing is on.
 
 For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PATH` to its absolute executable path. URL capture uses a temporary profile. The desktop viewport is 1440 × 900 and mobile is 390 × 844.
 

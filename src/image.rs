@@ -181,11 +181,11 @@ fn resize_pixels(
     let qualities = [quality, 85, 70, 55, 40];
     let (mut w, mut h) = image.dimensions();
     if w > max_w {
-        h = (f64::from(h) * f64::from(max_w) / f64::from(w)).round() as u32;
+        h = ((f64::from(h) * f64::from(max_w) / f64::from(w)).round() as u32).max(1);
         w = max_w;
     }
     if h > max_h {
-        w = (f64::from(w) * f64::from(max_h) / f64::from(h)).round() as u32;
+        w = ((f64::from(w) * f64::from(max_h) / f64::from(h)).round() as u32).max(1);
         h = max_h;
     }
     if w == 0 || h == 0 {
@@ -215,8 +215,17 @@ fn resize_pixels(
 pub(crate) const UNREADABLE: &str =
     "[Image omitted: the image could not be read; the file may be damaged or incomplete.]";
 
-pub(crate) fn readable(bytes: &[u8]) -> bool {
-    image_codec::load_from_memory(bytes).is_ok()
+/// The most pixels decoded. A file of a few kilobytes can claim hundreds of millions, which take
+/// gigabytes as RGBA and end the whole program when they are not there.
+const MAX_PIXELS: u64 = 128_000_000;
+
+/// Why an image is not decoded, from its header alone.
+fn too_large(bytes: &[u8]) -> Option<String> {
+    let reader = image_codec::io::Reader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    (u64::from(width) * u64::from(height) > MAX_PIXELS).then(|| {
+        format!("[Image omitted: it is {width}x{height}, more than {} megapixels. Scale it down first, then read it again.]", MAX_PIXELS / 1_000_000)
+    })
 }
 
 pub struct ProcessedImage<'a> {
@@ -244,7 +253,19 @@ pub fn process<'a>(
     };
     let convert = normalized_mime.is_none();
     let mime = normalized_mime.unwrap_or(mime);
+    let left_out = |why: String| ProcessedImage {
+        mime,
+        encoded: None,
+        hints: vec![why],
+    };
+    if let Some(why) = too_large(bytes) {
+        return left_out(why);
+    }
     if !resize && !convert {
+        // A damaged image is refused by the provider on every later request too.
+        if image_codec::load_from_memory(bytes).is_err() {
+            return left_out(UNREADABLE.into());
+        }
         return ProcessedImage {
             mime,
             encoded: Some(STANDARD.encode(bytes)),
@@ -261,14 +282,11 @@ pub fn process<'a>(
         }],
     };
     let Ok(decoded) = image_codec::load_from_memory(bytes) else {
-        return if convert {
+        // Bytes that start like an image are a damaged one, converted or not.
+        return if convert && self::mime(bytes).is_none() {
             omitted(true)
         } else {
-            ProcessedImage {
-                mime,
-                encoded: None,
-                hints: vec![UNREADABLE.into()],
-            }
+            left_out(UNREADABLE.into())
         };
     };
     let pixels = orient(decoded.into_rgba8(), exif_orientation(bytes).unwrap_or(1));
@@ -377,7 +395,11 @@ pub(crate) fn normalize_tool_result_images(
         let bytes = decode_image_data(data);
         let processed = process(&bytes, mime, limits, resize);
         let Some(encoded) = processed.encoded else {
-            normalized.push(block);
+            // One too large to decode is too large to send; anything else is passed on as it is.
+            match too_large(&bytes) {
+                Some(why) => normalized.push(object! {"type":"text",text:why}),
+                None => normalized.push(block),
+            }
             continue;
         };
         if encoded == data && processed.mime == mime && processed.hints.is_empty() {
@@ -444,6 +466,52 @@ mod tests {
         ] {
             assert_eq!(decode_image_data(input), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn a_small_file_claiming_a_huge_image_is_not_decoded() {
+        // A PNG header for 22000x22000 and no pixels: the size alone refuses it.
+        let mut png = super::PNG.to_vec();
+        let header = [b"IHDR".as_slice(), &22_000_u32.to_be_bytes(), &22_000_u32.to_be_bytes(), &[1, 0, 0, 0, 0]].concat();
+        png.extend(13_u32.to_be_bytes());
+        png.extend(&header);
+        png.extend(crc32(&header).to_be_bytes());
+        png.extend([0, 0, 0, 0, b'I', b'D', b'A', b'T', 0x35, 0xaf, 0x06, 0x1e]);
+        let model = json::object! {input: ["text", "image"]};
+        for resize in [true, false] {
+            let blocks = read_blocks(&png, "image/png", &model, resize);
+            assert_eq!(blocks.len(), 1, "{blocks}");
+            assert!(blocks[0]["text"].as_str().unwrap().contains("22000x22000"), "{blocks}");
+        }
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let mut content = json::array![json::object! {"type":"image",mimeType:"image/png",data:STANDARD.encode(&png)}];
+        normalize_tool_result_images(&mut content, &json::JsonValue::Null, true);
+        assert_eq!(content[0]["type"], "text", "{content}");
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0_u32, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg()))
+        })
+    }
+
+    #[test]
+    fn a_very_thin_image_is_scaled_to_one_pixel_high() {
+        let pixels = image_codec::RgbaImage::from_pixel(5000, 1, image_codec::Rgba([0, 0, 0, 255]));
+        let blocks = read_blocks(&encode_png(&pixels).unwrap(), "image/png", &json::object! {input: ["image"]}, true);
+        assert_eq!(blocks.len(), 2, "{blocks}");
+        assert!(blocks[0]["text"].as_str().unwrap().contains("displayed at 2000x1"), "{blocks}");
+    }
+
+    #[test]
+    fn a_damaged_image_is_not_sent_when_resizing_is_off() {
+        let pixels = image_codec::RgbaImage::from_pixel(4, 4, image_codec::Rgba([0, 0, 0, 255]));
+        let png = encode_png(&pixels).unwrap();
+        let model = json::object! {input: ["image"]};
+        assert_eq!(read_blocks(&png, "image/png", &model, false).len(), 2);
+        let blocks = read_blocks(&png[..50], "image/png", &model, false);
+        assert_eq!(blocks.len(), 1, "{blocks}");
+        assert!(blocks[0]["text"].as_str().unwrap().contains("damaged"), "{blocks}");
     }
 
     #[test]

@@ -48,6 +48,9 @@ impl Drop for StdoutFlags {
 pub(super) struct Output {
     #[cfg(unix)]
     hangup_output: Option<Vec<u8>>,
+    /// Set once a signalled server's client took nothing for too long.
+    #[cfg(unix)]
+    abandoned: bool,
 }
 
 impl Write for Output {
@@ -56,11 +59,12 @@ impl Write for Output {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
         use rustix::io::Errno;
         let stdout = io::stdout();
+        let mut stalled = None;
         loop {
             // Pi skips flushing stdout on SIGTERM so an abandoned reader cannot
             // hold open the runtime or its detached child processes.
             let signal = EXIT_SIGNAL.load(std::sync::atomic::Ordering::Relaxed);
-            if signal == signal_hook::consts::SIGTERM {
+            if signal == signal_hook::consts::SIGTERM || self.abandoned {
                 return Ok(data.len());
             }
             if let Some(pending) = &mut self.hangup_output
@@ -76,6 +80,14 @@ impl Write for Output {
                         && let Some(pending) = &mut self.hangup_output
                     {
                         pending.extend_from_slice(data);
+                        return Ok(data.len());
+                    }
+                    // After another signal, a client that reads nothing must not keep
+                    // the server from shutting down.
+                    if signal != 0
+                        && stalled.get_or_insert_with(std::time::Instant::now).elapsed() >= crate::CLIENT_STALL
+                    {
+                        self.abandoned = true;
                         return Ok(data.len());
                     }
                     let timeout = Timespec {
@@ -108,6 +120,8 @@ pub(super) fn frame() -> MutexGuard<'static, io::BufWriter<Output>> {
         Mutex::new(io::BufWriter::new(Output {
             #[cfg(unix)]
             hangup_output: Some(Vec::new()),
+            #[cfg(unix)]
+            abandoned: false,
         }))
     });
     FRAMES.lock().unwrap()

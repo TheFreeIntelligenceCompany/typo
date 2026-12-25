@@ -1961,7 +1961,7 @@ pub(super) fn raw_tool_text(result: &Value) -> String {
 }
 
 /// Shown under a saved call that has no result: Typo closed while it waited for approval, or crashed.
-pub(super) const NOT_RUN: &str = "Not run: Typo closed before this call finished.";
+pub(super) const NOT_RUN: &str = "No result: Typo closed before this call finished. It may have run.";
 
 /// A stand-in result for each saved call that never got one anywhere in the session file, so the
 /// transcript does not show it as done. The model is told when the next request is built.
@@ -2368,9 +2368,8 @@ fn saved_with_tool_mode(
                             denied_header(name, &block["arguments"], super::terminal_width())
                         }
                         Some(name) if call["unrun"] == true && !call["renderCall"].is_string() && name != "subagent" => {
-                            // A command may have started before Typo closed.
-                            let mark = if matches!(name, "bash" | "powershell") { " · not finished" } else { " · not run" };
-                            marked_header(mark, name, &block["arguments"], super::terminal_width())
+                            // The call may have run before Typo closed, so do not say it did not.
+                            marked_header(" · no result", name, &block["arguments"], super::terminal_width())
                         }
                         _ => header,
                     };

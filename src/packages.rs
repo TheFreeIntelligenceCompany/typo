@@ -45,6 +45,14 @@ pub(crate) fn identity(agent: &Path, cwd: &Path, scope: &str, source: &str) -> O
         .identity(&scope_dir(agent, cwd, scope).ok()?)
         .ok()
 }
+/// The folder of a configured local package that is no longer there.
+pub(crate) fn missing_local(agent: &Path, cwd: &Path, scope: &str, source: &str) -> Option<PathBuf> {
+    let parsed = Source::parse(source).ok()?;
+    if !matches!(parsed, Source::Local(_)) {
+        return None;
+    }
+    parsed.path(agent, cwd, scope).ok().filter(|path| !path.exists())
+}
 fn existing(parsed: &Source, agent: &Path, cwd: &Path, scope: &str, npm: &Npm) -> Option<PathBuf> {
     let path = parsed.path(agent, cwd, scope).ok()?;
     if path.exists() {

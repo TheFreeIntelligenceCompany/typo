@@ -349,7 +349,7 @@ pub(crate) fn unrun_note<'a>(newest_first: impl Iterator<Item = &'a Value>) -> O
                     .collect();
                 return (!unrun.is_empty()).then(|| {
                     let content = format!(
-                        "Note from Typo, not written by the user: Typo closed before these tool calls finished, so they did not run (a command may have run part way): {}. Check before relying on them.",
+                        "Note from Typo, not written by the user: Typo closed before these tool calls finished, so there is no result for them. Each may have run, fully or part way: {}. Check what happened before running any of them again.",
                         unrun.join("; ")
                     );
                     object! {customType:"unrun-calls",display:false,content:content}

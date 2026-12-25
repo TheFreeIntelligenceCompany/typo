@@ -308,6 +308,7 @@ pub fn parse_harness_shorthand(
 #[derive(Clone, Debug)]
 pub struct HarnessRegistry {
     specs: BTreeMap<String, HarnessSpec>,
+    problems: Vec<String>,
 }
 
 impl HarnessRegistry {
@@ -407,8 +408,8 @@ impl HarnessRegistry {
     /// project-scoped `.pi/harnesses.json`.
     pub fn load(cwd: &Path, agent_dir: &Path, trusted: bool) -> Self {
         let mut specs = Self::builtin_presets();
-        let global_file = agent_dir.join("harnesses.json");
-        Self::merge_file(&mut specs, &global_file, "user", true);
+        let mut problems = Vec::new();
+        problems.extend(Self::merge_file(&mut specs, agent_dir, "user", true));
 
         let settings_file = agent_dir.join("settings.json");
         if let Ok(raw) = std::fs::read_to_string(&settings_file)
@@ -419,33 +420,38 @@ impl HarnessRegistry {
         }
 
         if trusted {
-            let project_file = cwd.join(".pi").join("harnesses.json");
-            Self::merge_file(&mut specs, &project_file, "project", false);
+            problems.extend(Self::merge_file(&mut specs, &cwd.join(".pi"), "project", false));
         }
 
-        Self { specs }
+        // A file that cannot be read may have turned an agent off or limited it.
+        if !problems.is_empty() {
+            specs.values_mut().for_each(|spec| spec.enabled = false);
+        }
+
+        Self { specs, problems }
+    }
+
+    /// What kept a `harnesses.json` from being read, as sentences to show.
+    pub fn problems(&self) -> &[String] {
+        &self.problems
     }
 
     fn merge_file(
         specs: &mut BTreeMap<String, HarnessSpec>,
-        path: &Path,
+        dir: &Path,
         scope: &str,
         allow_unsafe_bypass: bool,
-    ) {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            return;
+    ) -> Option<String> {
+        let off = "External agents are off until you fix or delete the file.";
+        // A missing file reads as an empty object.
+        let doc = match crate::resources::config(dir, "harnesses.json") {
+            Ok(doc) if doc.is_object() => doc,
+            Ok(_) => return Some(format!("{}: expected a JSON object. {off}", dir.join("harnesses.json").display())),
+            Err(error) => return Some(format!("{error}. {off}")),
         };
-        let Ok(doc) = json::parse(&raw) else {
-            return;
-        };
-        let obj = if doc["harnesses"].is_object() {
-            &doc["harnesses"]
-        } else if doc.is_object() {
-            &doc
-        } else {
-            return;
-        };
+        let obj = if doc["harnesses"].is_object() { &doc["harnesses"] } else { &doc };
         Self::merge_object(specs, obj, scope, allow_unsafe_bypass);
+        None
     }
 
     fn merge_object(
@@ -693,6 +699,9 @@ pub fn run_cli(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
     let cwd = std::env::current_dir()?;
     let agent_dir = crate::resources::agent_dir()?;
     let registry = HarnessRegistry::load(&cwd, &agent_dir, false);
+    for problem in registry.problems() {
+        eprintln!("Warning: {problem}");
+    }
     let probes = registry.probe_all();
 
     if json_mode {
@@ -777,6 +786,22 @@ mod tests {
         assert_eq!(both["claude"].permission_mode, "plan");
         assert_eq!(both["codex"].permission_mode, "plan");
         assert_eq!(specs["codex"].permission_mode, "workspace-write");
+    }
+
+    #[test]
+    fn an_unreadable_harnesses_json_is_named_and_turns_external_agents_off() {
+        let dir = std::env::temp_dir().join(format!("typo-harness-broken-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".pi")).unwrap();
+        for (file, trusted) in [("harnesses.json", false), (".pi/harnesses.json", true)] {
+            std::fs::write(dir.join(file), r#"{"harnesses":{"claude":{"enabled":false}},}"#).unwrap();
+            let registry = HarnessRegistry::load(&dir, &dir, trusted);
+            assert!(registry.all().iter().all(|spec| !spec.enabled), "{file}");
+            assert!(registry.problems()[0].contains("harnesses.json"), "{:?}", registry.problems());
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        let registry = HarnessRegistry::load(&dir, &dir, true);
+        assert!(registry.problems().is_empty() && registry.get("claude").unwrap().enabled);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

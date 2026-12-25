@@ -2429,26 +2429,20 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
     }
     #[cfg(unix)]
     let signals = {
-        use signal_hook::{
-            consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM},
-            iterator::Signals,
-        };
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
         use std::sync::atomic::Ordering;
-        let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
-        let handle = signals.handle();
         let sender = s.sender.clone();
-        thread::spawn(move || {
-            for signal in signals.forever() {
-                if output::EXIT_SIGNAL.swap(signal, Ordering::SeqCst) != 0 {
-                    crate::background_shells::manager().stop_all_reporting();
-                    std::process::exit(128 + signal);
-                }
-                if sender.send(Input::Eof).is_err() {
-                    break;
-                }
+        crate::stop_on_signals("typo-rpc-signals", &[SIGTERM, SIGHUP, SIGINT, SIGQUIT], move |signal| {
+            let first = output::EXIT_SIGNAL.swap(signal, Ordering::SeqCst) == 0;
+            if first {
+                // The queue may be full, and this thread has to see a second signal.
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let _ = sender.send(Input::Eof);
+                });
             }
-        });
-        handle
+            first
+        })?
     };
     let detached_subagent =
         std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1");

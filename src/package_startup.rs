@@ -55,6 +55,11 @@ impl Preparation {
                 result => result?,
             };
             if installed.is_none() {
+                if scope != "temporary"
+                    && let Some(path) = crate::packages::missing_local(&resources.agent, &resources.cwd, scope, &source)
+                {
+                    warn_missing(&path, &source);
+                }
                 resources
                     .unavailable_packages
                     .entry(scope)
@@ -63,5 +68,18 @@ impl Preparation {
             }
         }
         Ok(())
+    }
+}
+
+/// Say once that a configured package folder is gone: its tools and commands are too.
+fn warn_missing(path: &std::path::Path, source: &str) {
+    static SAID: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap();
+    if !said.iter().any(|told| told == path) {
+        said.push(path.to_owned());
+        eprintln!(
+            "Warning: Package folder not found: {}. Restore it, or run: typo remove {source}",
+            path.display()
+        );
     }
 }

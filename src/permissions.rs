@@ -363,11 +363,13 @@ pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project:
         }
     };
     if project.has_key("permissionMode") {
-        let chosen = user["permissionMode"]
-            .as_str()
-            .or_else(|| global["mode"].as_str())
-            .and_then(PermissionMode::parse)
-            .unwrap_or(PermissionMode::Unrestricted);
+        let parsed = |value: &Value| value.as_str().and_then(PermissionMode::parse).unwrap_or(PermissionMode::Unrestricted);
+        let chosen = if user["permissionMode"].is_string() {
+            parsed(&user["permissionMode"])
+        } else {
+            // The second is the wrong key, obeyed when it restricts: see `wrong_mode_key`.
+            parsed(&global["mode"]).stricter(parsed(&global["permissionMode"]))
+        };
         // Text that is no mode stays, and refuses every tool like any other typo. Anything but
         // text would read as "not set", so it must not replace the user's choice.
         let loosens = project["permissionMode"].as_str().is_none_or(|text| {
@@ -648,6 +650,8 @@ pub struct PermissionPolicy {
     pub broken: Option<String>,
     /// Why a settings.json could not be read, when that made the session ask.
     pub settings_problem: Option<String>,
+    /// What to say about a rules file that was understood but not written as documented.
+    pub warnings: Vec<String>,
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,
@@ -671,6 +675,7 @@ impl Default for PermissionPolicy {
         Self {
             broken: None,
             settings_problem: None,
+            warnings: Vec::new(),
             mode: PermissionMode::Unrestricted,
             mode_configured: false,
             skipped_allow: 0,
@@ -1823,6 +1828,12 @@ impl PermissionPolicy {
                 policy.mode = m;
                 policy.mode_configured = true;
             }
+            if let Some(m) = policy.wrong_mode_key(&agent_dir.join("permissions.json"), &global, settings_mode.is_some())
+                && settings_mode.is_none()
+            {
+                policy.mode = policy.mode.stricter(m);
+                policy.mode_configured = true;
+            }
             if policy.classifier_model.is_none()
                 && let Some(m) = global["classifierModel"]
                     .as_str()
@@ -1874,6 +1885,9 @@ impl PermissionPolicy {
                 if let Some(m) = project["mode"].as_str().and_then(PermissionMode::parse) {
                     policy.require_project_mode(m);
                 }
+                if let Some(m) = policy.wrong_mode_key(&project_path, &project, false) {
+                    policy.require_project_mode(m);
+                }
                 for rule in project["deny"].members().filter_map(PermissionRule::from_json) {
                     policy.deny.push(rule);
                 }
@@ -1899,6 +1913,23 @@ impl PermissionPolicy {
         self.mode_configured = true;
     }
 
+    /// `permissionMode` is the key in `settings.json`; a rules file calls it `mode`. A
+    /// mode that restricts is still obeyed, so that the slip never loosens anything.
+    fn wrong_mode_key(&mut self, path: &Path, value: &Value, settings_win: bool) -> Option<PermissionMode> {
+        let mode = PermissionMode::parse(value["permissionMode"].as_str()?)?;
+        let strict = (mode != PermissionMode::Unrestricted).then_some(mode);
+        let effect = match strict {
+            _ if settings_win => "It has no effect, because the mode in settings.json comes first.".to_owned(),
+            Some(mode) => format!("It is read as {} until you rename the key.", mode.as_str()),
+            None => "It is ignored until you rename the key.".to_owned(),
+        };
+        self.warnings.push(format!(
+            "{} uses \"permissionMode\"; in this file the key is \"mode\". {effect}",
+            path.display()
+        ));
+        strict
+    }
+
     /// A rules file that cannot be understood may hold deny rules, so every
     /// tool is refused until it is fixed.
     fn check_file(&mut self, path: &Path, parsed: &Result<Value, Error>) {
@@ -1912,6 +1943,10 @@ impl PermissionPolicy {
                     && value["mode"].as_str().and_then(PermissionMode::parse).is_none()
                 {
                     Some("unknown \"mode\"".to_owned())
+                } else if !value["permissionMode"].is_null()
+                    && value["permissionMode"].as_str().and_then(PermissionMode::parse).is_none()
+                {
+                    Some("unknown \"permissionMode\"; the key here is \"mode\"".to_owned())
                 } else {
                     ["deny", "ask", "allow"]
                         .into_iter()
@@ -2128,7 +2163,7 @@ impl PermissionPolicy {
         loaded.session_allowed_tools = std::mem::take(&mut self.session_allowed_tools);
         let still = if loaded.mode == mode { "still" } else { "now" };
         *self = loaded;
-        let broken = self.broken.as_ref().map(|why| format!("\n{why}")).unwrap_or_default();
+        let broken: String = self.broken.iter().chain(&self.warnings).map(|why| format!("\n{why}")).collect();
         format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.named(), self.approvals_text())
     }
 
@@ -3333,6 +3368,35 @@ mod tests {
             assert!(credential_violation_in("bash", &object! { command: command }, &work, Some(&agent)).is_none(), "{command}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_settings_key_in_a_rules_file_is_obeyed_when_strict_and_named() {
+        let dir = std::env::temp_dir().join(format!("typo-perm-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (text, mode) in [
+            (r#"{"permissionMode":"read-only"}"#, PermissionMode::ReadOnly),
+            (r#"{"mode":"unrestricted","permissionMode":"ask"}"#, PermissionMode::Ask),
+            (r#"{"permissionMode":"unrestricted"}"#, PermissionMode::Unrestricted),
+        ] {
+            std::fs::write(dir.join("permissions.json"), text).unwrap();
+            let policy = PermissionPolicy::load(&dir, &dir, false, None, None, None);
+            assert_eq!(policy.mode, mode, "{text}");
+            assert!(policy.broken.is_none(), "{text}");
+            assert!(policy.warnings[0].contains("the key is \"mode\""), "{:?}", policy.warnings);
+        }
+        // A project cannot loosen it, and the warning is true when settings.json comes first.
+        std::fs::write(dir.join("permissions.json"), r#"{"permissionMode":"read-only"}"#).unwrap();
+        let project = object! { permissionMode: "unrestricted" };
+        let mut merged = project.clone();
+        restrict_project_settings(&dir, &object! {}, &project, &mut merged);
+        assert_eq!(merged, object! {});
+        let policy = PermissionPolicy::load(&dir, &dir, false, Some("ask"), None, None);
+        assert_eq!(policy.mode, PermissionMode::Ask);
+        assert!(policy.warnings[0].contains("no effect"), "{:?}", policy.warnings);
+        std::fs::write(dir.join("permissions.json"), r#"{"permissionMode":"readonly!"}"#).unwrap();
+        assert!(PermissionPolicy::load(&dir, &dir, false, None, None, None).broken.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

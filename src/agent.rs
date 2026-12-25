@@ -1168,7 +1168,12 @@ impl Agent {
         let scope = Self::model_scope(args, &resources)?;
         let existing = session.as_ref().is_some_and(|s| !s.history.is_empty());
         let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
-        let default_provider = resources.setting("defaultProvider").as_str();
+        // A project's settings do not choose Claude Code for the user.
+        let default_provider = resources.setting("defaultProvider").as_str()
+            .filter(|p| !crate::claude_code::is(p))
+            .or_else(|| resources.user_settings["defaultProvider"].as_str())
+            .map(str::to_owned);
+        let default_provider = default_provider.as_deref();
         let private_default = default_provider == Some(crate::freepi::PRIVATE_PROVIDER_ID);
         // The provider Typo started with was removed: the next one is the user's choice.
         let removed_default = (args.model.is_none() && args.provider.is_none() && args.models.is_empty() && !existing && default_provider.is_none())
@@ -1292,9 +1297,7 @@ impl Agent {
                 // History without a provider must not be silently shared with FreePi.
                 crate::catalog::automatic_model(
                     models,
-                    // A project's settings do not choose Claude Code for the user.
-                    resources.setting("defaultProvider").as_str()
-                        .filter(|p| !crate::claude_code::is(p) || resources.user_settings["defaultProvider"] == *p),
+                    default_provider,
                     resources.setting("defaultModel").as_str(),
                     if existing { Some(false) } else { startup_preference },
                 )

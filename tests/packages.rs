@@ -95,6 +95,20 @@ fn git(dir: &Path, args: &[&str]) {
     successful(Command::new("git").current_dir(dir).args(args));
 }
 #[test]
+fn a_local_package_whose_folder_is_gone_is_named() {
+    let f = Fixture::new("missing");
+    let folder = f.work.join("pkg");
+    fs::create_dir_all(folder.join("prompts")).unwrap();
+    f.success(&["install", "./pkg"]);
+    fs::rename(&folder, f.work.join("moved")).unwrap();
+    let listed = f.success(&["list"]);
+    assert!(listed.contains(&format!("{} (missing)", folder.display())), "{listed}");
+    let out = successful(f.command().args(["extension", "list"]));
+    let said = String::from_utf8_lossy(&out.stderr);
+    let warning = format!("Package folder not found: {}", folder.display());
+    assert!(said.contains(&warning) && said.contains("typo remove"), "{said}");
+}
+#[test]
 fn local_lifecycle_preserves_paths_filters_and_trust_scopes() {
     let f = Fixture::new("local");
     let file = f.work.join("plugin.ts");
@@ -405,10 +419,8 @@ fn package_commands_keep_reading_the_valid_scope_when_other_settings_are_invalid
     fs::write(&project, r#"{"packages":["../project-extension"]}"#).unwrap();
 
     let output = successful(f.command().args(["list", "--approve"]));
-    assert_eq!(
-        output.stdout,
-        b"Project packages:\n  ../project-extension\n",
-    );
+    let listed = String::from_utf8(output.stdout).unwrap();
+    assert!(listed.starts_with("Project packages:\n  ../project-extension\n") && listed.ends_with("project-extension (missing)\n"), "{listed}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Warning: Invalid settings file"));
     let output = successful(
         f.command()

@@ -609,6 +609,17 @@ impl BusMessageRecord {
 /// An agent that met the shared spending limit: stopped, not failed.
 pub(crate) const STOPPED_AT_LIMIT: &str = "Agent stopped at the spending limit.";
 
+/// What to report for a child that `max_turns` cut off. One that still answered before the
+/// abort reached it (`unfinished` is false) keeps its answer.
+fn stopped_at_turns(cut_off: Option<usize>, unfinished: bool) -> Option<String> {
+    cut_off.filter(|_| unfinished).map(turn_limit_message)
+}
+
+fn turn_limit_message(max: usize) -> String {
+    let turns = if max == 1 { "turn" } else { "turns" };
+    format!("Subagent stopped at its limit of {max} {turns} before finishing (max_turns). Raise max_turns to let it finish.")
+}
+
 #[derive(Clone, Debug)]
 pub struct SubagentRecord {
     pub id: String,
@@ -4563,6 +4574,9 @@ impl SubagentManager {
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut over_limit = false;
+        // Whether the last reply asked for a tool, and the turn limit that stopped it there.
+        let mut wanted_tool = false;
+        let mut cut_off: Option<usize> = None;
         let mut settled = false;
         let mut shells_ended: Vec<String> = Vec::new();
 
@@ -4754,6 +4768,7 @@ impl SubagentManager {
                 }
                 Some("message_end") if event["message"]["role"] == "assistant" => {
                     let msg = &event["message"];
+                    wanted_tool = msg["stopReason"] == "toolUse";
                     if let Some(err) = msg["errorMessage"].as_str().filter(|s| !s.is_empty()) {
                         turn_error = Some(err.to_owned());
                     }
@@ -4783,6 +4798,8 @@ impl SubagentManager {
                     if let Some(max) = spec.max_turns
                         && turns_seen >= max
                     {
+                        // The last reply still wanted a tool, so the limit is what stops it.
+                        cut_off = cut_off.or(wanted_tool.then_some(max));
                         if let Ok(mut guard) = child_stdin.lock()
                             && let Some(stdin) = guard.as_mut()
                         {
@@ -4850,6 +4867,9 @@ impl SubagentManager {
         }
         if over_limit {
             return Err(STOPPED_AT_LIMIT.into());
+        }
+        if let Some(error) = stopped_at_turns(cut_off, turn_error.is_some()) {
+            return Err(error.into());
         }
         if let Some(err) = turn_error {
             return Err(err.into());
@@ -5269,6 +5289,16 @@ fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> s
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_child_cut_off_by_max_turns_says_so() {
+        use super::stopped_at_turns;
+        let said = stopped_at_turns(Some(1), true).unwrap();
+        assert!(said.contains("limit of 1 turn before") && said.contains("max_turns"), "{said}");
+        assert!(stopped_at_turns(Some(3), true).unwrap().contains("3 turns"));
+        assert_eq!(stopped_at_turns(Some(1), false), None);
+        assert_eq!(stopped_at_turns(None, true), None);
+    }
+
     /// An agent still working when Typo closes is saved as stopped, and a resumed session
     /// lists it as such, under a number no new agent takes.
     #[test]

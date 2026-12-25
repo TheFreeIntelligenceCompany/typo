@@ -1132,6 +1132,62 @@ fn a_non_utf8_line_does_not_end_the_acp_or_mcp_server() {
     }
 }
 
+#[test]
+fn one_sigterm_ends_acp_or_mcp_serve_when_the_client_has_stopped_reading() {
+    let env = TempEnv::new("unread");
+    env.write_mock_models();
+    for (args, method) in [
+        (&["acp", "--offline", "--no-extensions"][..], "initialize"),
+        (&["mcp", "serve", "--offline"], "tools/list"),
+    ] {
+        let mut child = env
+            .typo_cmd()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        send_json(&mut stdin, &object! { jsonrpc: "2.0", id: 1, method: method });
+        read_until_id(&mut reader, 1, &mut Vec::new());
+        for id in 2..402 {
+            send_json(&mut stdin, &object! { jsonrpc: "2.0", id: id, method: method });
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while rustix::io::ioctl_fionread(reader.get_ref()).unwrap() < 16_000 {
+            assert!(std::time::Instant::now() < deadline, "{args:?}: the pipe never filled");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(Command::new("/bin/kill").args(["-TERM", &child.id().to_string()]).status().unwrap().success());
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("{args:?} ignored SIGTERM");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(143), "{args:?}");
+    }
+}
+
+#[test]
+fn mcp_serve_names_a_tool_that_does_not_exist() {
+    let env = TempEnv::new("mcp-tools-typo");
+    let output = env
+        .typo_cmd()
+        .args(["mcp", "serve", "--offline", "--tools", "read,Bash"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Warning: --tools names no tool: Bash\n"), "{stderr}");
+}
+
 /// `typo acp` driven over its pipes: send requests, keep every other frame.
 struct Acp {
     child: std::process::Child,

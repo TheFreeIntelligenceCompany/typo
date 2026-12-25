@@ -9354,6 +9354,34 @@ fn closed_port_rpc(label: &str) -> (Child, BufReader<std::process::ChildStdout>,
 }
 
 #[test]
+fn sigint_ends_rpc_when_the_client_has_stopped_reading() {
+    let (mut child, mut stdout, dir) = closed_port_rpc("unread");
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, r#"{{"type":"get_state"}}"#).unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    stdin.write_all("{\"type\":\"get_state\"}\n".repeat(400).as_bytes()).unwrap();
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while rustix::io::ioctl_fionread(stdout.get_ref()).unwrap() < 16_000 {
+        assert!(Instant::now() < deadline, "the pipe never filled");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(Command::new("/bin/kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("SIGINT did not end RPC mode");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(130));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn prompts_sent_back_to_back_are_never_dropped() {
     let (mut child, stdout, dir) = closed_port_rpc("burst");
     let burst = concat!(

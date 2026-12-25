@@ -1,6 +1,7 @@
 //! Explicit, read-only import of selected local coding-agent histories.
 use json::{JsonValue as V, object};
 use std::{
+    collections::VecDeque,
     fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -9,6 +10,7 @@ use std::{
 };
 
 const MAX_FILES: usize = 100_000;
+// The most an OpenCode export may hold. History files are read line by line and have no limit.
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_LINE: usize = 1_000_000;
 const MAX_EVENTS: usize = 5_000;
@@ -50,6 +52,12 @@ struct Event {
     role: &'static str,
     text: String,
 }
+/// The newest `MAX_EVENTS` messages of a history, and how many older ones did not fit.
+#[derive(Default)]
+struct Events {
+    kept: VecDeque<Event>,
+    left_out: usize,
+}
 fn err(s: impl Into<String>) -> crate::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, s.into()).into()
 }
@@ -77,7 +85,7 @@ fn canonical(p: &Path) -> Option<PathBuf> {
 }
 fn safe_file(p: &Path) -> bool {
     fs::symlink_metadata(p)
-        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= MAX_FILE)
+        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
 }
 fn home_dir(home: &Path, n: &str) -> PathBuf {
     home.join(n)
@@ -89,56 +97,9 @@ fn session_cwd(v: &V) -> Option<&str> {
         .or_else(|| v["directory"].as_str())
         .or_else(|| v["path"]["cwd"].as_str())
 }
-fn read_lines(path: &Path, limit: usize) -> Result<Vec<V>, crate::Error> {
-    if !safe_file(path) {
-        return Err(err("Selected history file is unsafe or exceeds 8 MB."));
-    }
-    let f = fs::File::open(path)?;
-    let mut out = Vec::new();
-    for line in BufReader::new(f).lines().take(limit) {
-        let line = line?;
-        if line.len() > MAX_LINE {
-            continue;
-        }
-        if let Ok(v) = json::parse(&line) {
-            out.push(v);
-        }
-    }
-    Ok(out)
-}
-fn records(source: Source, path: &Path) -> Result<(String, PathBuf, usize), crate::Error> {
-    let vals = read_lines(path, MAX_EVENTS * 4)?;
-    let mut id = String::new();
-    let mut cwd = PathBuf::new();
-    let mut count = 0;
-    for v in vals {
-        if id.is_empty() {
-            id = v["sessionId"]
-                .as_str()
-                .or(v["id"].as_str())
-                .or(v["payload"]["id"].as_str())
-                .unwrap_or("")
-                .to_owned();
-        }
-        if cwd.as_os_str().is_empty() {
-            if let Some(s) = session_cwd(&v) {
-                cwd = PathBuf::from(s);
-            }
-        }
-        let role = if source == Source::Claude {
-            v["type"].as_str()
-        } else {
-            v["payload"]["role"].as_str().or(v["role"].as_str())
-        };
-        if matches!(role, Some("user" | "assistant")) {
-            count += 1;
-        }
-    }
-    Ok((id, cwd, count))
-}
 fn metadata(source: Source, path: &Path) -> Result<(String, PathBuf), crate::Error> {
     if !safe_file(path) {
-        return Err(err("History file is unsafe or exceeds 8 MB."));
+        return Err(err("History file is unsafe."));
     }
     // Claude Code transcripts can open with records that have no cwd.
     let mut lines = BufReader::new(fs::File::open(path)?.take(256 * 1024)).lines();
@@ -325,21 +286,32 @@ fn content_text(v: &V) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn add_event(events: &mut Vec<Event>, role: &'static str, text: String) {
-    if !text.trim().is_empty() && events.len() < MAX_EVENTS {
-        events.push(Event {
+fn add_event(events: &mut Events, role: &'static str, text: String) {
+    if !text.trim().is_empty() {
+        if events.kept.len() == MAX_EVENTS {
+            events.kept.pop_front();
+            events.left_out += 1;
+        }
+        events.kept.push_back(Event {
             role,
             text: redact(&text).chars().take(MAX_TEXT).collect(),
         });
     }
 }
-fn json_events(source: Source, raw: &str) -> Vec<Event> {
-    let mut out = Vec::new();
-    for line in raw.lines().take(MAX_EVENTS * 4) {
-        if line.len() > MAX_LINE {
+fn json_events(source: Source, mut history: impl BufRead) -> std::io::Result<Events> {
+    let mut out = Events::default();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut history).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        // A line longer than that is skipped without being held.
+        if line.len() > MAX_LINE && !line.ends_with(b"\n") {
+            history.skip_until(b'\n')?;
             continue;
         }
-        let Ok(v) = json::parse(line) else {
+        let Some(v) = std::str::from_utf8(&line).ok().and_then(|line| json::parse(line).ok()) else {
             continue;
         };
         match source {
@@ -399,18 +371,18 @@ fn json_events(source: Source, raw: &str) -> Vec<Event> {
             Source::OpenCode => (),
         }
     }
-    out
+    Ok(out)
 }
-fn opencode_events(raw: &str) -> Vec<Event> {
+fn opencode_events(raw: &str) -> Events {
     let Ok(v) = json::parse(raw) else {
-        return vec![];
+        return Events::default();
     };
     let msgs = if v["messages"].is_array() {
         &v["messages"]
     } else {
         &v["data"]["messages"]
     };
-    let mut out = Vec::new();
+    let mut out = Events::default();
     for m in msgs.members() {
         let r = m["info"]["role"].as_str().or(m["role"].as_str());
         let role = match r {
@@ -433,12 +405,13 @@ fn opencode_events(raw: &str) -> Vec<Event> {
     out
 }
 
-/// Import one exact picker selection into a brand new native Typo session.
+/// Import one exact picker selection into a brand new native Typo session. Also returns how many
+/// of its oldest messages were left out.
 pub(crate) fn import(
     reference: &SessionRef,
     cwd: &Path,
     directory: &Path,
-) -> Result<crate::session::Session, crate::Error> {
+) -> Result<(crate::session::Session, usize), crate::Error> {
     let root = canonical(cwd).ok_or_else(|| err("Project folder is unavailable."))?;
     if root != reference.cwd {
         return Err(err("Selected history belongs to a different project."));
@@ -461,27 +434,25 @@ pub(crate) fn import(
         }
         opencode_events(std::str::from_utf8(&raw)?)
     } else {
-        let (id, recorded, _) = records(reference.source, &reference.path)?;
+        let (id, recorded) = metadata(reference.source, &reference.path)?;
         if id != reference.id || canonical(&recorded).as_ref() != Some(&root) {
             return Err(err(
                 "Selected history changed or belongs to a different project.",
             ));
         }
-        let raw = fs::read(&reference.path)?;
-        let text = std::str::from_utf8(&raw)?;
-        json_events(reference.source, text)
+        json_events(reference.source, BufReader::new(fs::File::open(&reference.path)?))?
     };
-    if events.is_empty() {
+    if events.kept.is_empty() {
         return Err(err(
             "Selected history contains no readable user or assistant messages.",
         ));
     }
     let mut session = crate::session::Session::fresh(None, &root, Some(directory), None)?;
     session.append_entry(object!{"type":"session_info","name":format!("Imported {} session {}",reference.source.label(),reference.id)})?;
-    for e in events {
+    for e in events.kept {
         session.record(&object! {role:e.role,content:e.text})?;
     }
-    Ok(session)
+    Ok((session, events.left_out))
 }
 
 #[cfg(test)]
@@ -498,14 +469,14 @@ mod tests {
     #[test]
     fn parses_real_claude_jsonl_message_shape() {
         let raw = r#"{"type":"user","sessionId":"abc","cwd":"/project","message":{"content":[{"type":"text","text":"你好 — keep Unicode"}]}}"#;
-        let events = json_events(Source::Claude, raw);
+        let events = json_events(Source::Claude, raw.as_bytes()).unwrap().kept;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].text, "你好 — keep Unicode");
     }
     #[test]
     fn parses_real_codex_response_item_shape() {
         let raw = r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#;
-        let events = json_events(Source::Codex, raw);
+        let events = json_events(Source::Codex, raw.as_bytes()).unwrap().kept;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].role, "assistant");
     }
@@ -538,7 +509,8 @@ mod tests {
             cwd: root.clone(),
             modified: SystemTime::now(),
         };
-        let session = import(&reference, &root, &sessions).unwrap();
+        let (session, left_out) = import(&reference, &root, &sessions).unwrap();
+        assert_eq!(left_out, 0);
         assert!(session.path.exists());
         let loaded = crate::session::Session::read_export(session.path.clone()).unwrap();
         let messages: Vec<_> = loaded
@@ -548,6 +520,47 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["message"]["content"], "世界");
         assert_eq!(messages[1]["message"]["content"], "你好");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_long_history_keeps_its_newest_messages_and_counts_the_rest() {
+        let raw: String = (0..MAX_EVENTS + 3)
+            .map(|n| format!("{}\n", object! {type:"user",message:{content:format!("question {n}")}}.dump()))
+            .collect();
+        let events = json_events(Source::Claude, raw.as_bytes()).unwrap();
+        assert_eq!((events.kept.len(), events.left_out), (MAX_EVENTS, 3));
+        assert_eq!(events.kept[0].text, "question 3");
+        assert_eq!(events.kept[MAX_EVENTS - 1].text, format!("question {}", MAX_EVENTS + 2));
+    }
+
+    #[test]
+    fn a_history_over_8_mb_is_listed_and_imported_to_its_end() {
+        let (base, home, project) = history_home("large");
+        let dir = home.join(".claude/projects").join(
+            project
+                .to_string_lossy()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
+        );
+        fs::create_dir_all(&dir).unwrap();
+        let entry = |kind: &str, text: &str| {
+            format!("{}\n", object! {type:kind,sessionId:"big",cwd:project.to_string_lossy().as_ref(),message:{content:text}}.dump())
+        };
+        let mut raw = entry("user", "first");
+        // Nine lines under the line limit, then one over it.
+        for _ in 0..9 {
+            raw.push_str(&entry("progress", &"x".repeat(MAX_LINE - 1_000)));
+        }
+        raw.push_str(&entry("user", &"y".repeat(MAX_LINE)));
+        raw.push_str(&entry("assistant", "last"));
+        fs::write(dir.join("big.jsonl"), raw).unwrap();
+        let found = list(Source::Claude, &project, &home).unwrap();
+        assert_eq!(found.len(), 1);
+        let (session, _) = import(&found[0], &project, &base.join("sessions")).unwrap();
+        let loaded = crate::session::Session::read_export(session.path.clone()).unwrap();
+        let messages: Vec<_> = loaded.branch_entries().filter(|e| e["type"] == "message").collect();
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0]["message"].dump().contains("last"));
         fs::remove_dir_all(base).unwrap();
     }
 

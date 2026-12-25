@@ -436,7 +436,42 @@ pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
     let mcp = agent.mcp_view().1.into_iter();
     // The others come from extensions, which have already been reported.
     let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
-    agent.permissions.broken.iter().cloned().chain(mcp).collect()
+    // The project's file was only read if it is trusted.
+    let harnesses = resources::agent_dir().map(|dir| {
+        let trusted = agent.prompt_resources.project_files_trusted;
+        harness::HarnessRegistry::load(&agent.settings.shell.cwd, &dir, trusted).problems().to_vec()
+    });
+    agent.permissions.broken.iter().chain(&agent.permissions.warnings).cloned()
+        .chain(mcp)
+        .chain(harnesses.unwrap_or_default())
+        .collect()
+}
+
+/// How long a signalled server waits for a client that takes none of its output.
+#[cfg(unix)]
+pub(crate) const CLIENT_STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The signal thread of `--mode rpc`, `typo acp` and `typo mcp serve`. `first` starts the
+/// shutdown and returns false once one is already under way: then the process ends at once.
+/// `first` must not block, or that second signal is never seen.
+#[cfg(unix)]
+pub(crate) fn stop_on_signals(
+    name: &str,
+    kinds: &[i32],
+    mut first: impl FnMut(i32) -> bool + Send + 'static,
+) -> io::Result<signal_hook::iterator::Handle> {
+    let mut signals = signal_hook::iterator::Signals::new(kinds)?;
+    let handle = signals.handle();
+    std::thread::Builder::new().name(name.into()).spawn(move || {
+        for signal in signals.forever() {
+            if !first(signal) {
+                proc::kill_running();
+                background_shells::manager().stop_all_reporting();
+                std::process::exit(128 + signal);
+            }
+        }
+    })?;
+    Ok(handle)
 }
 
 /// Run a read that may block on a thread: a signal does not interrupt a blocked read.
@@ -1837,6 +1872,7 @@ pub fn describe_cli() -> JsonValue {
         "exitCodes": {
             "0": "Success",
             "1": "Error or aborted request",
+            "3": "Spending limit reached (-p and --mode json)",
             "129": "Terminated by SIGHUP",
             "130": "Terminated by SIGINT",
             "143": "Terminated by SIGTERM"
@@ -1910,6 +1946,11 @@ mod documentation_tests {
             assert!(help.contains(&name), "--help lacks typo {name}");
             assert!(usage.contains(&name), "--describe usage lacks typo {name}");
         }
+    }
+
+    #[test]
+    fn describe_lists_the_spend_limit_exit_code() {
+        assert!(describe_cli()["exitCodes"]["3"].is_string());
     }
 
     #[test]

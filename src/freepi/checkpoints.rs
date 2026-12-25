@@ -698,7 +698,7 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<Vec<Stri
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
         verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
-        if remove_regular_file(root, Path::new(path))? {
+        if remove_regular_file(root, Path::new(path)).map_err(|error| format!("{path}: {error}"))? {
             touched.push(path.clone());
             removed.push(path.clone());
             remove_empty_parents(root, path);
@@ -713,7 +713,7 @@ fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<Vec<Stri
         remove_empty_folders(&target);
         // A file that is there keeps its own permissions; one that is gone gets the saved ones.
         let mode = file_mode(&target).map_or_else(|| plan.modes.get(path).copied(), |_| None);
-        restore_blob(root, path, entry, mode)?;
+        restore_blob(root, path, entry, mode).map_err(|error| format!("{path}: {error}"))?;
         touched.push(path.clone());
         verify_unchanged_since_preview(root, path, Some(entry))?;
     }
@@ -2609,7 +2609,8 @@ mod tests {
         fs::write(root.join("new.txt"), "turn\n").unwrap();
         fs::write(root.join("z/locked.txt"), "after\n").unwrap();
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o555)).unwrap();
-        assert!(undo_to(&root, "s", 1).is_err());
+        let error = undo_to(&root, "s", 1).err().unwrap().to_string();
+        assert!(error.starts_with("Undo changed nothing. z/locked.txt: "), "{error}");
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
         // Nothing was undone, so there is nothing for `/undo back` to bring back.
         assert!(recoveries(&root, "s").unwrap().is_empty());

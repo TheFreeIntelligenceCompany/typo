@@ -1044,7 +1044,8 @@ fn detail_lines(
                 "error" => "✗",
                 _ => "…",
             };
-            let line = format!("  {mark} {} {}", t.name, first_line(&t.summary));
+            // The name is whatever the child's model or harness sent.
+            let line = format!("  {mark} {} {}", first_line(&t.name), first_line(&t.summary));
             crate::footer::truncate(line.trim_end(), width, "…")
         })
         .collect();
@@ -1405,6 +1406,21 @@ mod tests {
     fn agents_turned_off_names_every_cause_and_the_way_out() {
         let text = empty_lines(false, false, 200).join("\n");
         assert!(text.contains("--tools,") && text.contains("with --subagents"), "{text}");
+    }
+
+    #[test]
+    fn a_childs_tool_name_cannot_control_the_terminal() {
+        let snap = sample_snapshot();
+        let mut record = snap.records[0].clone();
+        record.tool_calls = vec![crate::subagent::SubagentToolTrace {
+            name: "bash\x1b]0;PWNED\x07\x1b[2J\r\nX".into(),
+            summary: String::new(),
+            status: "ok".into(),
+            duration_ms: None,
+        }];
+        let text = detail_lines(&BrowserEntry::Subagent(record), &snap, false, true, 80).join("\n");
+        assert!(!text.contains("PWNED") && !text.contains("\x1b[2J") && !text.contains('\r'), "{text:?}");
+        assert!(text.contains("bash"));
     }
 
     #[test]

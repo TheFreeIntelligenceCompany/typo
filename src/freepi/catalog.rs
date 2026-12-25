@@ -302,9 +302,9 @@ pub fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Err
                         m["id"].as_str().unwrap_or_default(),
                     )
             });
-            if let Some(model) = freepi::private::configured_model(&base)
-                && !cached.iter().any(|m| m["id"] == model["id"])
-            {
+            // The FREEPI_TIMP_* pins replace a cached entry with the same ID.
+            if let Some(model) = freepi::private::configured_model(&base) {
+                cached.retain(|m| m["id"] != model["id"]);
                 cached.push(model);
             }
         }

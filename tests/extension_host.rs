@@ -254,10 +254,12 @@ fn a_context_handler_cannot_empty_the_conversation_by_mistake() {
         });
     }
     let deadline = Instant::now() + WAIT;
-    while !c.dir.join("seen").exists() && Instant::now() < deadline {
+    // The file exists, empty, for a moment before Node writes it.
+    let seen = || fs::read_to_string(c.dir.join("seen")).unwrap_or_default();
+    while seen().is_empty() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(fs::read_to_string(c.dir.join("seen")).unwrap(), "system,user");
+    assert_eq!(seen(), "system,user");
 }
 
 #[test]

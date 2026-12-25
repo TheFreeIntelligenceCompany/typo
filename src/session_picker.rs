@@ -1,6 +1,6 @@
 //! Terminal session selection shared by startup and /resume.
 use crate::modal::{self, Layout, Modal, Tone};
-use crate::terminal::{Key, Terminal};
+use crate::terminal::{EditKey, Key, Terminal};
 use crate::{
     Error,
     session::Session,
@@ -361,7 +361,6 @@ fn is_draft_key(key: Key) -> bool {
 /// Whether a key writes or erases text. Other keys kept for the message box, such as
 /// a shortcut or a cursor key, are not someone writing.
 fn writes_text(key: Key) -> bool {
-    use crate::terminal::EditKey;
     matches!(
         key,
         Key::Text(_) | Key::Paste | Key::Erase | Key::Delete | Key::WordErase | Key::Edit(EditKey::Newline | EditKey::Yank)
@@ -2576,7 +2575,8 @@ pub(crate) fn line_input(
             Key::Erase => {
                 before.pop();
             }
-            Key::Delete => {
+            // Ctrl+D, or the Delete key.
+            Key::Delete | Key::Edit(EditKey::DeleteForward) => {
                 after.pop();
             }
             Key::Clear => before.clear(),
@@ -2619,6 +2619,12 @@ fn delete_session(
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
         return Err("This session is open. Type /new, then delete it.".into());
     }
+    // Asked again after the confirmation: the other run may have started while it was open.
+    let in_use = || match crate::session::busy_elsewhere(path) {
+        true => Err(Error::from("Another Typo is working in this session. Wait or close it.")),
+        false => Ok(()),
+    };
+    in_use()?;
     loop {
         let layout = Layout::of(term);
         let mut rows = modal::text(target, layout.width, crate::canvas::accent);
@@ -2642,6 +2648,7 @@ fn delete_session(
     if identity(path)? != original {
         return Err("Session file changed during confirmation".into());
     }
+    in_use()?;
     if Command::new("trash")
         .arg(path)
         .stdin(Stdio::null())
@@ -3534,6 +3541,16 @@ mod approval_typing_tests {
             rows_at: Vec::new(),
         };
         (selector, write)
+    }
+
+    #[test]
+    fn the_delete_key_removes_the_character_after_the_cursor() {
+        let _guard = alone();
+        let (mut selector, mut keys) = selector(false);
+        // Home, Delete twice, Enter.
+        keys.write_all(b"\x1b[H\x1b[3~\x1b[3~\r").unwrap();
+        let name = line_input(&mut selector.term, &[], "> ", "", "abcdef", false).unwrap();
+        assert_eq!(name.as_deref(), Some("cdef"));
     }
 
     /// These tests share the kept keys, so they run one at a time.

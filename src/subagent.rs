@@ -2031,6 +2031,11 @@ impl SubagentManager {
         true
     }
 
+    /// Changes every time all agents are stopped, so work that launches them in turn can end.
+    pub(crate) fn stop_generation(&self) -> u64 {
+        self.abort_generation.load(Ordering::Acquire)
+    }
+
     /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
     /// `abort`, `/new`, `/clear`, or coordinator drop).
     pub fn abort_all(&self) {
@@ -3004,7 +3009,9 @@ impl SubagentManager {
                 .take(28)
                 .collect()
         };
-        let base = if base.is_empty() || base == "coordinator" {
+        // `sa-N` names an agent by number, so it cannot be another agent's handle.
+        let numbered = base.strip_prefix("sa-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let base = if base.is_empty() || base == "coordinator" || numbered {
             id.to_owned()
         } else {
             base
@@ -3754,6 +3761,16 @@ impl SubagentManager {
             return refuse(&format!("another agent is using its session \"{sid}\". Wait for that one to finish."));
         }
 
+        // The project may have gained rules since a child was started in another folder.
+        if spec.cwd != self.cwd
+            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
+        {
+            return refuse(&error.to_string());
+        }
+
+        // Read before reserving a slot: nothing after the reservation may return early.
+        spec.policy.spend_left = self.spend_left()?;
+
         if !self.try_reserve_tree_spawn(Some(format!("{}/{}", spec.provider, spec.model))) {
             return refuse(&format!(
                 "the subagent tree limit ({}) is reached, and a follow-up counts as one run.",
@@ -3766,13 +3783,6 @@ impl SubagentManager {
             return refuse("too many subagents are running. Wait for one to finish first.");
         }
 
-        // The project may have gained rules since a child was started in another folder.
-        if spec.cwd != self.cwd
-            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
-        {
-            return refuse(&error.to_string());
-        }
-
         // Budgets may only have shrunk since the child started; its own restrictions stay.
         spec.remaining_tree_budget = spec.remaining_tree_budget.min(
             self.config
@@ -3782,7 +3792,6 @@ impl SubagentManager {
         if let Some(remaining) = self.config.remaining_timeout_secs {
             spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
         }
-        spec.policy.spend_left = self.spend_left()?;
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
@@ -5541,6 +5550,83 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=3\n"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A follow-up that is refused takes no slot, so later agents can still start.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_follow_up_keeps_no_slot() {
+        let dir = std::env::temp_dir().join(format!("typo-refused-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let config = SubagentConfig { max_concurrent: 1, ..Default::default() };
+        let mgr = SubagentManager::new(config, dir.clone(), "sess-refused".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let args = object! { task: "hi", cwd: "sub" };
+        let _ = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {});
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+        let spawned = mgr.total_spawned.load(Ordering::Relaxed);
+        let send = || mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, None, "again");
+
+        mgr.parent_policy.lock().unwrap().spend_left = Some(0.0);
+        assert!(send().unwrap_err().to_string().contains("spending limit"));
+        mgr.parent_policy.lock().unwrap().spend_left = None;
+        std::fs::remove_dir(dir.join("sub")).unwrap();
+        for _ in 0..2 {
+            let refused = send().unwrap_err().to_string();
+            assert!(!refused.contains("too many subagents"), "{refused}");
+        }
+        assert_eq!(mgr.active_count.load(Ordering::SeqCst), 0);
+        assert_eq!(mgr.total_spawned.load(Ordering::Relaxed), spawned);
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handle_cannot_take_another_agents_number() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::temp_dir(), "sess-handle".into(), None).unwrap();
+        assert_eq!(mgr.allocate_handle(Some("sa-2"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("SA-07"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("sa-docs"), "sa-1"), "sa-docs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_all_agents_ends_a_running_workflow() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-wf-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("wait.sh");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-wfstop".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(exe);
+        let mut steps = Value::new_array();
+        for i in 0..8 {
+            steps.push(object! { id: format!("s{i}"), prompt: "x" }).unwrap();
+        }
+        let spec = crate::workflows::WorkflowSpec::from_json(&object! { name: "stop", steps: steps }).unwrap();
+        let manager = mgr.clone();
+        let stopper = std::thread::spawn(move || {
+            let started = Instant::now();
+            while manager.running_count() == 0 && started.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            manager.user_stop_all();
+        });
+        let run = crate::workflows::execute_workflow(
+            &spec, &Default::default(), None, &dir, &mgr, &Default::default(), &[], &test_provider(), &Cancellation::default(),
+        )
+        .unwrap();
+        stopper.join().unwrap();
+        assert_eq!(run.status, "aborted");
+        assert!(mgr.records.lock().unwrap().len() <= 4, "steps were launched after the stop");
+        assert!(run.steps.iter().any(|s| s.status == "pending"));
         mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

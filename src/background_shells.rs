@@ -174,7 +174,17 @@ fn strip_control(input: &str) -> String {
     while let Some(ch) = chars.next() {
         // A sequence starts with ESC and a byte, or with the single C1 form of the pair.
         let introducer = match ch {
-            '\x1b' => chars.next_if(|c| matches!(c, '[' | ']')),
+            // DCS, SOS, PM and APC carry a string, as OSC does.
+            '\x1b' => match chars.next_if(|c| matches!(c, '[' | ']' | 'P' | 'X' | '^' | '_')) {
+                Some('[') => Some('['),
+                Some(_) => Some(']'),
+                None => {
+                    // A short sequence such as `ESC =` or `ESC ( B`.
+                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
+                    chars.next_if(|c| ('0'..='~').contains(c));
+                    None
+                }
+            },
             '\u{9b}' => Some('['),
             '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => Some(']'),
             _ => None,
@@ -241,7 +251,7 @@ fn take_line(line: &mut Vec<u8>, cut: &mut usize) -> String {
     let mut start = line.len().saturating_sub(MAX_LINE_BYTES);
     // Do not begin inside a UTF-8 character.
     let limit = (start + 3).min(line.len());
-    while start > 0 && start < limit && line[start] & 0xc0 == 0x80 {
+    while (start > 0 || *cut > 0) && start < limit && line[start] & 0xc0 == 0x80 {
         start += 1;
     }
     let text = String::from_utf8_lossy(&line[start..]);
@@ -376,6 +386,14 @@ impl BackgroundShellManager {
         };
 
         if !shell.cwd.as_os_str().is_empty() {
+            if !shell.cwd.exists() {
+                return Err(format!(
+                    "Working directory does not exist: {}\nCannot execute {} commands.",
+                    shell.cwd.display(),
+                    if powershell { "PowerShell" } else { "bash" }
+                )
+                .into());
+            }
             cmd.current_dir(&shell.cwd);
         }
         cmd.stdin(Stdio::null())
@@ -480,7 +498,7 @@ impl BackgroundShellManager {
                             exited => {
                                 let status = exited.and_then(|_| child.wait());
                                 *guard = None;
-                                Some(status.map(|s| s.code().unwrap_or(-1)).map_err(|e| e.to_string()))
+                                Some(status.map(|s| crate::shell::shell_exit_code(s) as i32).map_err(|e| e.to_string()))
                             }
                         }
                     };
@@ -907,6 +925,44 @@ pub(crate) fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_working_directory_is_named() {
+        let manager = BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) };
+        let gone = std::env::temp_dir().join("typo-no-such-folder");
+        let shell = crate::shell::test_settings(gone.clone(), None, None, Vec::new());
+        let error = manager.spawn(false, &shell, "true", None).err().unwrap().to_string();
+        assert!(error.contains(&*gone.to_string_lossy()), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_killed_by_a_signal_reports_it() {
+        let manager = BackgroundShellManager { next_id: AtomicU64::new(1), entries: Mutex::new(Vec::new()) };
+        let shell = crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let id = manager.spawn(false, &shell, "kill -9 $$", None).unwrap().id;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while manager.get(&id).unwrap().status.is_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(manager.get(&id).unwrap().status, ShellStatus::Exited(137)));
+    }
+
+    #[test]
+    fn strip_control_removes_short_and_string_sequences() {
+        assert_eq!(strip_control("a\x1b(Bb\x1b[mc \x1b=d \x1b7e \x1bPq#data\x1b\\f"), "abc d e f");
+    }
+
+    #[test]
+    fn a_long_line_is_cut_between_characters() {
+        // Lengths around the cut, so the front of the line is dropped at every offset.
+        for count in [13333, 10923, 16000, 20000] {
+            let text = "€".repeat(count) + "\n";
+            let mut lines = Vec::new();
+            read_lines(text.as_bytes(), |line| lines.push(line));
+            assert!(lines.len() == 1 && !lines[0].contains('\u{fffd}'), "{count}: {:.60}", lines[0]);
+        }
+    }
 
     #[cfg(unix)]
     #[test]

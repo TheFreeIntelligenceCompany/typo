@@ -147,10 +147,12 @@ fn humanize_error_detail(raw: &str) -> String {
         first_line.to_owned()
     };
 
-    match rest {
+    // JSON decodes `\u001b` into a real escape, which must not reach the screen.
+    let message = match rest {
         Some(tail) => format!("{cleaned_head}\n{tail}"),
         None => cleaned_head,
-    }
+    };
+    super::strip_ansi_and_controls(&message, true)
 }
 
 /// The HTTP status an error starts with.
@@ -462,14 +464,26 @@ pub(crate) fn renderer_text(text: &str) -> String {
                 // Styles, links, prompt marks and images. Not the clipboard, the title or
                 // cursor moves, which text an extension passes on could contain.
                 let code = &text[pos + 1..pos + length];
-                let shown = code.starts_with('_')
-                    || code.starts_with('[') && code.ends_with(['m', 'K'])
-                    || ["]8;", "]133;", "]1337;File="].iter().any(|start| code.starts_with(start));
-                if shown {
+                let styled = code.starts_with('[') && code.ends_with(['m', 'K']);
+                let linked = ["_", "]8;", "]133;", "]1337;File="]
+                    .iter()
+                    .any(|start| code.starts_with(start));
+                // Nothing may hide inside: a terminal acts on a sequence that
+                // starts within another one.
+                let clean = if styled {
+                    code[1..code.len() - 1].bytes().all(|b| (0x20..=0x3f).contains(&b))
+                } else {
+                    let body = code.strip_suffix('\x07').or_else(|| code.strip_suffix("\x1b\\"));
+                    body.is_some_and(|body| body.chars().all(|c| c == '\t' || !c.is_control()))
+                };
+                if (styled || linked) && clean {
                     result.push_str(&text[pos..pos + length]);
                 }
-                pos += length;
-                continue;
+                if clean || !(styled || linked) {
+                    pos += length;
+                    continue;
+                }
+                // Drop only the ESC and filter what follows like any other text.
             }
         }
         let character = text[pos..].chars().next().unwrap();
@@ -828,7 +842,9 @@ pub(crate) fn render_subagent_card(
     if status == "failed" && clean_result.contains("{\"") {
         let raw = details["error"].as_str().unwrap_or(&clean_result);
         let model = details["model"].as_str().unwrap_or("");
-        clean_result = agent_failure(raw, model, details["provider"].as_str().unwrap_or(""));
+        // The provider's own words, which may carry escapes of their own.
+        let said = agent_failure(raw, model, details["provider"].as_str().unwrap_or(""));
+        clean_result = super::strip_ansi_and_controls(&said, true);
     }
     let tool_count = details["toolCalls"].len();
 
@@ -3151,7 +3167,7 @@ impl Live {
                         if self.stream.source.is_empty() {
                             self.stream.continuation = continuation;
                         }
-                        self.stream.source.push_str(delta);
+                        crate::unicode::push_joined(&mut self.stream.source, delta);
                         self.flush_held(&mut out)?;
                     } else if first && !continuation {
                         write!(
@@ -4154,6 +4170,28 @@ mod renderer_text_tests {
         assert_eq!(renderer_text("a\x1b]52;c;QQ==\x07b\x1b]0;title\x07c\x1b[2Jd\x1b[1;1He"), "abcde");
         // An incomplete ESC introducer is dropped like any other control.
         assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
+    }
+
+    #[test]
+    fn a_sequence_hidden_inside_another_is_not_passed_on() {
+        for hidden in ["\x1b]0;pwned\x07", "\x1b]52;c;QQ==\x07", "\x1b[2J"] {
+            for text in [format!("\x1b[{hidden}m"), format!("\x1b]8;;{hidden}\x1b\\")] {
+                let shown = renderer_text(&text);
+                assert!(!shown.contains(hidden), "{text:?} -> {shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_subagent_card_shows_no_escapes_from_the_provider() {
+        let details = json::object! {
+            status:"failed",
+            error:r#"500: {"error":{"message":"boom \u001b]0;PWNED\u0007\u001b[2J end"}}"#,
+        };
+        for expanded in [false, true] {
+            let card = super::render_subagent_card(&details, expanded, r#"{"x":1}"#, true, 100);
+            assert!(!card.contains("\x1b]0;") && !card.contains("\x1b[2J"), "{card:?}");
+        }
     }
 
     #[test]

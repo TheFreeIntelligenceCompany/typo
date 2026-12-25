@@ -327,21 +327,34 @@ fn credential(
     if provider.id == crate::llama::ID {
         let default =
             std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| crate::llama::DEFAULT_URL.into());
-        let Some(entered) = super::provider_setup::prompt_field_validated("next", &format!("llama.cpp server URL [{default}]"), "", "", false, true, |_| Ok(()))?
-        else {
-            return Ok(None);
+        let title = format!("llama.cpp server URL [{default}]");
+        let valid_url = |typed: &str| {
+            if super::provider_setup::is_key(typed) {
+                Err("That looks like an API key. Type the server's address; the key is asked for next.".to_owned())
+            } else if typed.is_empty() || crate::llama::typed_url(typed).is_ok() {
+                Ok(())
+            } else {
+                Err("Type the server's address, such as http://127.0.0.1:8080.".to_owned())
+            }
         };
-        let url = crate::llama::normalize(if entered.is_empty() {
-            &default
-        } else {
-            &entered
-        })?;
-        let Some(key) = super::provider_setup::read_key("API key (optional)", true)? else {
-            return Ok(None);
-        };
-        let client = crate::llama::Client::new(&url, (!key.is_empty()).then(|| key.clone()))?;
-        client.list(false)?;
-        return Ok(Some(llama_record(&url, &key)));
+        let (mut entered, mut key, mut note) = (String::new(), String::new(), String::new());
+        loop {
+            if !super::provider_setup::retry_field("next", &title, "", false, &mut entered, &note, valid_url)? {
+                return Ok(None);
+            }
+            note.clear();
+            let url = crate::llama::typed_url(if entered.is_empty() { &default } else { &entered })?;
+            let subtitle = "Paste your key, or leave this blank if the server needs none.";
+            if !super::provider_setup::retry_field("save", "API key (optional)", subtitle, true, &mut key, "", super::provider_setup::valid_key)? {
+                return Ok(None);
+            }
+            let typed = super::provider_setup::clean_key(&key)?;
+            let client = crate::llama::Client::new(&url, (!typed.is_empty()).then(|| typed.clone()))?;
+            match client.list(false) {
+                Ok(_) => return Ok(Some(llama_record(&url, &typed))),
+                Err(error) => note = format!("{error} Check that the server is running, and the address and key."),
+            }
+        }
     }
     if provider.id == "amazon-bedrock" {
         let options = [

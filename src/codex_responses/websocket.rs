@@ -234,7 +234,8 @@ impl<'a> Options<'a> {
             .ok_or("Invalid Codex Responses URL")?;
         let connect_timeout =
             Duration::from_millis(connection.websocket_connect_timeout_ms.unwrap_or(15_000));
-        let idle_timeout = connection.http_timeouts.provider.map(Duration::from_millis);
+        // The same limit on silence as over SSE: the provider timeout, else `httpIdleTimeoutMs`.
+        let idle_timeout = Some(Duration::from_millis(connection.http_timeouts.request_ms()));
         let cache_idle = cache_idle(connection);
         Ok(Self {
             cache: shared_cache(session),
@@ -889,5 +890,26 @@ mod tests {
         assert!(fallback_active_for_test("s"));
         clear_fallback_for_test("s");
         peer.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod idle_setting_tests {
+    use super::*;
+
+    #[test]
+    fn the_websocket_waits_as_long_as_the_idle_setting_says() {
+        for (settings, expected) in [
+            (object! {}, 300_000),
+            (object! {httpIdleTimeoutMs:600000}, 600_000),
+            (object! {httpIdleTimeoutMs:0}, 2_147_483_647),
+            (object! {httpIdleTimeoutMs:600000, retry:{provider:{timeoutMs:900000}}}, 900_000),
+        ] {
+            let model = object! {provider:"openai-codex",id:"m",api:"openai-codex-responses",baseUrl:"https://example.invalid"};
+            let mut connection = crate::connection::Connection::for_upstream_test(model, "off", None);
+            connection.http_timeouts = crate::provider::http_idle::Timeouts::load(&settings).unwrap();
+            let options = Options::new(&connection, None, &[], "a").unwrap();
+            assert_eq!(options.idle_timeout, Some(Duration::from_millis(expected)), "{}", settings.dump());
+        }
     }
 }

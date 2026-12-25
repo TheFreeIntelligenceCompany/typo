@@ -101,7 +101,7 @@ fn listed_section<'a>(
             path
         };
         let item = if title == "Prompts" {
-            label
+            printable(&label)
         } else {
             display_path(path)
         };

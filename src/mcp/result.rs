@@ -1,5 +1,5 @@
 use crate::Error;
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use json::{JsonValue as Value, object};
 use std::{fs::OpenOptions, io::Write, path::PathBuf};
 
@@ -38,6 +38,16 @@ fn text(s: impl Into<String>) -> Value {
     object! {"type":"text",text:s.into()}
 }
 
+/// Servers wrap lines, leave out padding or use the URL alphabet; all say the same bytes.
+fn decode_blob(blob: &str) -> Option<Vec<u8>> {
+    let text: String = blob
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && *c != '=')
+        .map(|c| match c { '-' => '+', '_' => '/', other => other })
+        .collect();
+    STANDARD_NO_PAD.decode(text).ok()
+}
+
 fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, Error> {
     let resource = &block["resource"];
     match block["type"].as_str() {
@@ -58,7 +68,11 @@ fn block_content(block: &Value, server: &str, readable: bool) -> Result<Value, E
             if mime.starts_with("image/") {
                 return Ok(object! {"type":"image",data:blob,mimeType:mime});
             }
-            let data = STANDARD.decode(blob)?;
+            let Some(data) = decode_blob(blob) else {
+                // One bad block must not take the rest of the result with it.
+                let uri = resource["uri"].as_str().unwrap_or("undefined");
+                return Ok(text(format!("[resource {uri} ({mime}) from MCP server {server} omitted: it is not valid base64]")));
+            };
             let ty = mime.split(';').next().unwrap_or("").trim().to_lowercase();
             if ty.starts_with("text/")
                 || ty == "application/json"
@@ -227,6 +241,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(structured["content"][0]["text"], "{\n  \"count\": 3\n}");
+    }
+    #[test]
+    fn a_wrapped_or_broken_blob_does_not_discard_the_result() {
+        for blob in ["aGVsbG8=\n", "aGVs\nbG8=", "aGVsbG8", "not base64!"] {
+            let blocks = vec![text("kept"), object! {type:"resource",resource:{uri:"file:///a.txt",mimeType:"text/plain",blob:blob}}];
+            let payload = convert("peer", "read", object! {content:blocks}, false).unwrap();
+            assert_eq!(payload["content"][0]["text"], "kept");
+            let second = payload["content"][1]["text"].as_str().unwrap();
+            assert!(second == "hello" || blob == "not base64!" && second.contains("not valid base64"), "{blob:?}: {second}");
+        }
+        assert_eq!(decode_blob("PDw_Pz4-"), Some(b"<<??>>".to_vec()));
     }
     #[test]
     fn truncation_keeps_images_and_saves_complete_multibyte_output() {

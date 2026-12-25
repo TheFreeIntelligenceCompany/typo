@@ -1,5 +1,86 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.40
+
+- A refused message to a finished agent no longer uses up an agent slot.
+- An agent can no longer be given a handle such as `sa-2` that is another agent's id.
+- Stopping all agents also stops a running workflow, which starts no more steps.
+- The agents view no longer lets a child's tool name send control codes to the terminal.
+- Of two workflow files with the same name, `<name>.json` is used, not whichever the folder listed first.
+- A workflow step runs when the step it waits for was skipped and says `onError: continue`.
+- Resuming a copied or edited run file saves to that file, whatever `runId` it holds.
+- A literal `{{` in a workflow prompt no longer leaves the next placeholder unfilled or changes other braces.
+- An apostrophe inside a word, as in `q=what's`, is kept and no longer swallows the arguments after it.
+- `typo workflow` no longer sends control codes from workflow files or step output to the terminal.
+- An unfinished title sequence in `!command` output no longer hides everything printed after it.
+- A very long line of background output no longer starts with a broken character.
+- A command that deletes Typo's output log no longer fails with "No such file" and lose its output.
+- Background output no longer keeps pieces of escape sequences such as the `(B` that `tput sgr0` prints.
+- A background command killed by a signal shows its exit code, such as 137, not -1.
+- A background command in a deleted folder says the folder does not exist.
+- The journal card, its saved files and its notice no longer print control codes from a session or a model.
+- `typo journal` no longer leaves out a whole session because of one broken byte.
+- Journal runs at the same time no longer leave `latest.json` unreadable.
+- A journal summary that is cut off or empty is reported, not saved with raw text as its headline.
+- Resuming a scheduled job that has used all its `--max-runs` says so instead of running it again.
+- `typo cron logs 2024` finds the job named 2024.
+- `typo cron show` no longer sends control codes from a job's prompt to the terminal.
+- A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
+- A job the agent schedules with a relative folder uses the folder under the session's, not the process's.
+- A message typed during a long FreePi run is no longer lost when the pause for input and compaction fall together.
+- `/resume` no longer deletes a session another Typo is working in.
+- A package that is a single file can be switched off in `typo config`, globally and for one project. Before, it showed as off and still loaded.
+- Deeply nested YAML frontmatter in a skill, prompt or agent file is refused with a message. It used to crash Typo with a stack overflow.
+- Control characters in an MCP server's messages, a package file's name, a prompt's file name or a theme setting are no longer written to the terminal by `typo mcp list`, `typo config` and startup.
+- `/import` lists a history that begins with a large record, such as a pasted screenshot, instead of leaving it out.
+- Opening an old session through a symbolic link upgrades the file it points to and keeps the link.
+- One damaged undo checkpoint no longer takes `/undo` away from the whole session or stops new ones.
+- A file name that is not UTF-8 is named in the message that says why there is no undo.
+- Session ids that differ only in dots or past 48 characters no longer share undo checkpoints. Checkpoints saved earlier under such a custom id are not listed any more.
+- In RPC, reopening the current session while a background agent runs no longer makes every later write fail.
+- In RPC, a `compact` still waiting when input ends gets an answer.
+- `typo mcp add` and `typo mcp remove` accept an `mcp.json` that starts with a byte order mark.
+- `typo mcp serve` answers each request of a JSON-RPC batch instead of rejecting the whole array.
+- An MCP result with line-wrapped, unpadded or URL-safe base64 is read. A blob that cannot be read is named in place, and the rest of the result is kept.
+- An MCP server that stops reading its input no longer holds Typo past timeouts and cancel.
+- A theme that cannot be used is named together with the colour that is wrong or missing, on `--export` too.
+- `/import` saves the copy of a damaged old session beside the imported one, not under a hidden temporary name.
+- A `keybindings.json` that cannot be read is named at start and by `/reload`, instead of being ignored silently.
+- A `package.json` that is not valid JSON is named, instead of its package loading nothing in silence.
+- One bad entry under `packages` in `settings.json` no longer stops `typo update --extensions`; `typo remove` can take it out.
+- `typo list` and `typo update` say when `packages` is not a list.
+- `typo install` refuses a file that cannot be an extension, after which Typo would not have started.
+- With `showHardwareCursor` on, typing `!` switches to the shell box border at once.
+- A file saved by the external editor with a byte that is not UTF-8 keeps your text instead of discarding it.
+- The Delete key works in one-line fields such as Rename session.
+- Text from extensions and provider errors can no longer slip title, clipboard or screen-clear sequences to the terminal.
+- Withdrawing the Esc hint while a reply that quotes it is streaming no longer crashes.
+- A commit from `/panel` no longer changes how git hooks read path patterns, so a `*.js` check in a pre-commit hook runs again.
+- A subscript or matrix inside the limits of a displayed `\sum` or `\lim` is drawn, not shown as unprintable characters.
+- A huge or very uneven LaTeX matrix is shown as source, and deeply nested lists and quotes stop indenting part way across the window.
+- Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.
+- URLs containing `$` or ending in a bracket are shown and linked whole.
+- A very long line without spaces next to a URL no longer stalls the screen.
+- An emoji split between two streamed pieces shows as the emoji, not as internal marker codes.
+- A refused sign-in refresh says to run `/login`.
+- A streamed reply that holds half a surrogate pair no longer gets quadratically slower as it grows.
+- The Codex WebSocket follows `httpIdleTimeoutMs`, as SSE does, instead of giving up after 180 seconds of silence.
+- A server that answers a chat request with a JSON error and a success status now has its message shown.
+- A byte that is not UTF-8 in a streamed reply becomes `\ufffd` instead of failing the whole reply.
+- Denying access in the browser ends a ChatGPT or Codex sign-in and says so.
+- Typed sign-in text with a stray quote or bracket stays, with a message, instead of vanishing on Enter.
+- A failed GitHub Copilot sign-in no longer prints the server's whole web page.
+- `/login llama.cpp` accepts `localhost:8080`, and a wrong or unreachable address stays in the field instead of closing the sign-in.
+- On a short terminal the key and address fields keep their error message and shorten the explanation instead.
+- Zero-width characters are removed from a pasted key, and other non-ASCII characters, such as the … of a shortened copy, are refused.
+- Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.
+- `--list-models` strips control characters from model and provider IDs.
+- A `models.json` that is a named pipe or a device is refused instead of hanging the start.
+- Saving a `models.json` or `settings.json` that is not UTF-8 first keeps a `.bak` copy of the original bytes.
+- `contextWindow` and `maxTokens` written as `1e6` or `200000.0`, in `models.json` or a model list, are no longer silently ignored.
+- A provider error page over 16,000 characters is cut to its first 4,000, and errors printed by `typo -p` can no longer send control sequences to the terminal.
+- A key with dots or slashes pasted where an address goes is masked and refused, not saved and contacted as a host name.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

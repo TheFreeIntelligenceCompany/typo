@@ -57,7 +57,7 @@ impl Response {
         let code = error["code"].as_str().filter(|c| !c.is_empty());
         let message = format!(
             "{status} {reason}: {}{}",
-            error["message"].as_str().unwrap_or(body),
+            crate::provider::cut_error_page(error["message"].as_str().unwrap_or(body)),
             code.map(|s| format!(" ({s})")).unwrap_or_default()
         );
         let now = crate::session::millis();

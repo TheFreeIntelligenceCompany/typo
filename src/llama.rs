@@ -13,6 +13,12 @@ pub(crate) fn handles_command(text: &str) -> bool {
 pub(crate) fn command() -> Value {
     object! {name:"llama",description:"Manage llama.cpp router models",source:"extension",sourceInfo:{path:"builtin:llama.cpp",source:"builtin",scope:"temporary",origin:"top-level"}}
 }
+/// `normalize` for an address a person typed, where the scheme may be left out.
+pub(crate) fn typed_url(value: &str) -> Result<String, Error> {
+    let value = value.trim();
+    // `localhost:8080` would otherwise parse with the scheme `localhost`.
+    normalize(&if value.starts_with("http:/") || value.starts_with("https:/") || value.contains("://") { value.to_owned() } else { format!("http://{value}") })
+}
 pub(crate) fn normalize(value: &str) -> Result<String, Error> {
     let mut url = url::Url::parse(value.trim())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -339,5 +345,16 @@ mod key_tests {
         let record = object! {type:"api_key", key:"$LLAMA_TOKEN", env:{LLAMA_BASE_URL:"http://127.0.0.1:8080", LLAMA_TOKEN:"abc"}};
         let client = Client::with_stored_key(&record).unwrap().unwrap();
         assert_eq!(client.inference_key(), "abc");
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    #[test]
+    fn a_typed_host_and_port_is_an_http_address() {
+        for typed in ["localhost:8080", "127.0.0.1:8080", " http://127.0.0.1:8080/v1 ", "http:/127.0.0.1:8080"] {
+            assert!(super::typed_url(typed).unwrap().ends_with(":8080"), "{typed}");
+        }
+        assert!(super::typed_url("ftp://host").is_err());
     }
 }

@@ -1,4 +1,5 @@
 use super::client::Client;
+use crate::interactive::printable;
 use crate::{Error, resources};
 use json::{JsonValue as Value, object};
 use std::{env, path::Path};
@@ -438,6 +439,11 @@ pub fn logout(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// What a server or its file says, without the characters that drive a terminal.
+fn shown(value: &Value) -> String {
+    printable(&value.to_string())
+}
+
 pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
     let parsed = super::Options::parse(args, &["json"], &[], usize::MAX)?;
     if !parsed.positional.is_empty() {
@@ -488,7 +494,7 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
             };
             println!(
                 "{}: {state} ({}, {})\n  {}",
-                r["name"], r["exposure"], r["scope"], r["transport"]
+                shown(&r["name"]), r["exposure"], r["scope"], shown(&r["transport"])
             );
             if n > 0 {
                 println!(
@@ -498,9 +504,9 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
                         .filter_map(Value::as_str)
                         .map(|name| {
                             if let Some(e) = r["toolExposure"][name].as_str() {
-                                format!("{name} [{e}]")
+                                format!("{} [{e}]", printable(name))
                             } else {
-                                name.into()
+                                printable(name)
                             }
                         })
                         .collect::<Vec<_>>()
@@ -514,17 +520,17 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
                 );
             }
             if r["state"] == "needs-auth" {
-                println!("  sign in with: typo mcp login {}", r["name"]);
+                println!("  sign in with: typo mcp login {}", shown(&r["name"]));
             }
             if let Some(err) = r["error"].as_str() {
-                println!("  {}", err.replace('\n', "\n  "));
+                println!("  {}", printable(err).replace('\n', "\n  "));
             }
             if let Some(warning) = r["warning"].as_str() {
-                println!("  {warning}");
+                println!("  {}", printable(warning));
             }
         }
         for e in errors {
-            println!("config error: {e}");
+            println!("config error: {}", printable(&e));
         }
         if let Some(n) = note {
             println!("{n}");

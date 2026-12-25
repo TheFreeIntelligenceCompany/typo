@@ -1353,6 +1353,9 @@ fn skill_frontmatter(content: &str) -> (Option<String>, String) {
         return (None, String::new());
     };
     let yaml = yaml.trim_start_matches('\n');
+    if crate::resources::yaml_too_deep(yaml) {
+        return (None, String::new());
+    }
     let Ok(mut docs) = YamlLoader::load_from_str(yaml) else {
         return (None, String::new());
     };

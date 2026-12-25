@@ -159,12 +159,16 @@ pub(super) fn load(
         } else {
             fallback(token)
         };
-        let value = resolve(&colors[key], vars)?;
+        let named = |error: Error| unreadable(format!("colour \"{key}\": {error}"));
+        if colors[key].is_null() {
+            return Err(unreadable(format!("colour \"{key}\" is missing")).into());
+        }
+        let value = resolve(&colors[key], vars).map_err(named)?;
         let background = token.ends_with("Bg");
         let concrete = if value.as_str() == Some("") {
             None
         } else {
-            Some(color(value)?)
+            Some(color(value).map_err(named)?)
         };
         if let Some(c) = concrete
             && value.as_u8().is_none_or(|n| n >= 16)
@@ -224,11 +228,12 @@ pub(super) fn load(
         let css = if v.is_null() {
             derived
         } else {
-            let v = resolve(v, vars)?;
+            let named = |error: Error| unreadable(format!("export colour \"{key}\": {error}"));
+            let v = resolve(v, vars).map_err(named)?;
             if v.as_str() == Some("") {
                 derived
             } else {
-                let c = color(v)?;
+                let c = color(v).map_err(named)?;
                 v.as_str()
                     .filter(|s| !s.to_ascii_lowercase().starts_with("okhsl("))
                     .map(str::to_owned)
@@ -243,6 +248,18 @@ pub(super) fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_colour_names_the_file_and_the_colour() {
+        let path = std::env::temp_dir().join(format!("typo-theme-bad-{}.json", std::process::id()));
+        let terminal = crate::terminal_palette::TerminalColors { foreground: None, background: None, palette: None };
+        for (theme, said) in [(r#"{"colors":{"accent":"a"}}"#, "Variable reference not found: a"), (r#"{"colors":{}}"#, "is missing")] {
+            fs::write(&path, theme).unwrap();
+            let error = load(&path, false, &terminal, true).unwrap_err().to_string();
+            assert!(error.contains("typo-theme-bad") && error.contains("colour \"") && error.contains(said), "{error}");
+        }
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn terminal_keeps_empty_tokens_but_export_resolves_them() {

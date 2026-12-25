@@ -1374,6 +1374,46 @@ fn mcp_add_takes_a_bare_address_and_refuses_a_clashing_name() {
 }
 
 #[test]
+fn mcp_list_strips_terminal_controls_from_what_a_server_prints() {
+    let env = TempEnv::new("mcp-escapes");
+    // A real process that writes to its stderr and leaves, as a broken server would.
+    fs::write(
+        env.agent_dir.join("mcp.json"),
+        r#"{"mcpServers":{"lab":{"command":"sh","args":["-c","printf '\\033]0;OWNED\\007\\033[2Jboom' >&2; exit 1","\u001b[31margument"]}}}"#,
+    )
+    .unwrap();
+    let out = env.typo_cmd().args(["mcp", "list"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("boom") && text.contains("argument"), "{text:?}");
+    assert!(!text.contains(['\x1b', '\x07']), "{text:?}");
+}
+
+#[test]
+fn mcp_serve_answers_every_request_in_a_batch() {
+    let env = TempEnv::new("batch");
+    let mut child = env.typo_cmd().args(["mcp", "serve", "--offline"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let lines = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+        "\n",
+        r#"[{"jsonrpc":"2.0","id":2,"method":"ping"},{"jsonrpc":"2.0","id":3,"method":"tools/list"}]"#,
+        "\n",
+    );
+    child.stdin.take().unwrap().write_all(lines.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let ids: Vec<_> = said.lines().filter_map(|line| json::parse(line).ok()?["id"].as_u64()).collect();
+    assert!([1, 2, 3].iter().all(|id| ids.contains(id)), "{said}");
+}
+
+#[test]
+fn mcp_remove_reads_a_file_with_a_byte_order_mark() {
+    let env = TempEnv::new("bom");
+    fs::write(env.agent_dir.join("mcp.json"), "\u{feff}{\"mcpServers\":{\"a\":{\"url\":\"http://127.0.0.1:1/x\"}}}").unwrap();
+    let out = env.typo_cmd().args(["mcp", "remove", "a"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
 fn mcp_list_says_a_codemode_server_needs_node() {
     let env = TempEnv::new("mcp-no-node");
     fs::write(

@@ -510,8 +510,7 @@ impl Stream {
                 i
             }
         };
-        self.text.push_str(text);
-        crate::unicode::combine_markers(&mut self.text);
+        crate::unicode::push_joined(&mut self.text, text);
         events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
         Ok(())
     }
@@ -523,8 +522,7 @@ impl Stream {
         events: &Events,
     ) -> Result<(), Error> {
         let index = self.start_thinking(signature, events)?;
-        self.thinking.push_str(thinking);
-        crate::unicode::combine_markers(&mut self.thinking);
+        crate::unicode::push_joined(&mut self.thinking, thinking);
         events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
         Ok(())
     }
@@ -584,14 +582,12 @@ impl Stream {
             .as_str()
             .filter(|args| !args.is_empty())
         {
-            tool.arguments.push_str(args);
-            crate::unicode::combine_markers(&mut tool.arguments);
+            crate::unicode::push_joined(&mut tool.arguments, args);
             args.to_owned()
         } else if let Some(args) = custom["input"].as_str().filter(|args| !args.is_empty())
             && tool.input_property.is_some()
         {
-            tool.arguments.push_str(args);
-            crate::unicode::combine_markers(&mut tool.arguments);
+            crate::unicode::push_joined(&mut tool.arguments, args);
             tool.argument_delta(args)
         } else {
             String::new()
@@ -1043,6 +1039,21 @@ pub(crate) fn consume_openai_nonstream_response(
     }
 }
 
+/// The message of a JSON error sent with a success status instead of a stream.
+fn error_instead_of_stream(body: &str) -> Option<String> {
+    let body = json::parse(body).ok()?;
+    let said = [&body["error"]["message"], &body["error"], &body["message"]]
+        .into_iter()
+        .find_map(|value| value.as_str().filter(|text| !text.is_empty()))?;
+    // A numeric code tells whether trying again can help.
+    let code = [&body["error"]["code"], &body["error"]["status"], &body["code"], &body["status"]].into_iter().find_map(Value::as_u32);
+    let said = crate::provider::truncate_error_body(said);
+    (!body["error"].is_null()).then(|| match code {
+        Some(code) if !said.contains(&code.to_string()) => format!("{code}: {said}"),
+        _ => said.into_owned(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn read(
     stream: &mut Stream,
@@ -1069,9 +1080,13 @@ pub fn read(
     let google = crate::google::uses_api(model);
     let sdk_openai = uses_openai_sdk(model);
     let mut event_name = String::new();
+    // What a server says in place of a stream, kept until the first data line.
+    let mut unframed = Some(String::new());
     loop {
         let eof = !event_line(&mut input, &mut line, &mut after_cr)?;
-        let value = std::str::from_utf8(&line)?;
+        // A stray byte costs one replacement character, not the whole reply.
+        let value = String::from_utf8_lossy(&line);
+        let value: &str = &value;
         let value = if std::mem::take(&mut first) {
             value.strip_prefix('\u{feff}').unwrap_or(value)
         } else {
@@ -1225,6 +1240,7 @@ pub fn read(
                 break;
             }
         } else if let Some(field) = value.strip_prefix("data:") {
+            unframed = None;
             if saw_data {
                 data.push('\n')
             }
@@ -1234,7 +1250,16 @@ pub fn read(
             && let Some(field) = value.strip_prefix("event:")
         {
             event_name = field.strip_prefix(' ').unwrap_or(field).into();
+        } else if let Some(text) = &mut unframed
+            && text.len() < 8192
+            && !value.starts_with(':')
+        {
+            text.push_str(value);
+            text.push('\n');
         }
+    }
+    if let Some(said) = unframed.as_deref().and_then(error_instead_of_stream) {
+        return Err(said.into());
     }
     if model["api"] == "pi-messages" {
         return Err(format!(
@@ -1267,6 +1292,32 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(api: &str, body: &[u8]) -> Result<(), String> {
+        let model = json::object! {provider:"p", id:"m", api:api};
+        let mut stream = Stream::default();
+        let input = std::io::BufReader::with_capacity(1, body);
+        read(&mut stream, input, &model, &Events::new(false), None, None, false, None)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_stray_byte_does_not_lose_the_reply() {
+        let body = b": ping \xc3\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\xffb\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        assert_eq!(run("openai-completions", body), Ok(()));
+    }
+
+    #[test]
+    fn a_json_error_sent_as_success_is_reported() {
+        let body = br#"{"error":{"message":"Invalid model: qwen9"}}"#;
+        for api in ["openai-completions", "openai-responses", "anthropic-messages"] {
+            assert_eq!(run(api, body), Err("Invalid model: qwen9".into()), "{api}");
+        }
+        let busy = run("openai-completions", br#"{"error":{"message":"Upstream busy","code":503}}"#).unwrap_err();
+        assert!(busy == "503: Upstream busy" && crate::retry::retryable(&busy), "{busy}");
+        assert_eq!(run("openai-completions", b": keep-alive\n\n"), Err("Stream ended without finish_reason".into()));
+    }
 
     #[test]
     fn a_freepi_cache_report_is_kept_with_the_message_and_ignored_elsewhere() {

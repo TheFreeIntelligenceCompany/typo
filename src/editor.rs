@@ -497,7 +497,8 @@ fn external_edit(command: &str, content: &str) -> Result<String, Error> {
         if !status.success() {
             return Err(status.to_string().into());
         }
-        let text = fs::read_to_string(path)?;
+        // A byte that is not UTF-8 costs that character, never the whole edit.
+        let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let text = text.strip_suffix('\n').unwrap_or(text);
         Ok(text
@@ -3723,6 +3724,8 @@ impl Editor {
                         && self.widgets.editor.is_none()
                         && !self.widget_data["completionTriggers"].is_array()
                         && !before.trim_start().starts_with('/')
+                        // `!` changes the border, so it takes a full redraw.
+                        && !before.starts_with('!')
                         && !menu.has_provider()
                     {
                         write!(self.term.output, "{c}")?;
@@ -4082,6 +4085,18 @@ fn wheel_now_millis() -> f64 {
 mod tests {
     use super::*;
     const ICON: &[u8] = include_bytes!("../docs/brand/icon-512.png");
+
+    #[cfg(unix)]
+    #[test]
+    fn an_external_edit_that_is_not_utf8_keeps_the_rest_of_the_text() {
+        let dir = std::env::temp_dir().join(format!("typo-latin1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("editor.sh");
+        std::fs::write(&script, "printf 'long prompt, caf\\351\\n' > \"$1\"\n").unwrap();
+        let edited = external_edit(&format!("sh {}", script.display()), "draft");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(edited.unwrap(), "long prompt, caf\u{fffd}");
+    }
 
     #[test]
     fn inline_turn_notices_share_the_draft_frame() {

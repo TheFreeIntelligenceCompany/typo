@@ -336,3 +336,29 @@ fn a_session_with_a_byte_order_mark_opens_and_a_looping_one_is_named() {
     let stderr = text(&looped.stderr);
     assert!(!looped.status.success() && stderr.contains("loop.jsonl") && stderr.contains("/new"), "{stderr}");
 }
+
+/// A workflow file's control codes are not sent to the terminal.
+#[test]
+fn workflow_listing_prints_no_control_codes() {
+    let home = std::env::temp_dir().join(format!("typo-wf-esc-{}", std::process::id()));
+    let folder = home.join(".pi/workflows");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("x.json"),
+        r#"{"name":"x","description":"a\u001b]0;T\u0007\u001b[2Jb","steps":[{"id":"a","prompt":"p\u001b[?1049h"}]}"#,
+    )
+    .unwrap();
+    for args in [vec!["workflow", "list"], vec!["workflow", "show", "x"]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(&args)
+            .current_dir(&home)
+            .env_clear()
+            .env("HOME", &home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("x"), "{out:?}");
+        assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text:?}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}

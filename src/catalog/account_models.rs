@@ -179,8 +179,8 @@ pub(crate) fn parse_provider_models(
                     out.push(DiscoveredModel {
                         id: id.to_owned(),
                         name: None,
-                        context_window: item["context_window"].as_u64(),
-                        max_tokens: item["max_output_tokens"].as_u64(),
+                        context_window: crate::model_config::whole(&item["context_window"]),
+                        max_tokens: crate::model_config::whole(&item["max_output_tokens"]),
                         cost: None,
                     });
                 }
@@ -198,8 +198,8 @@ pub(crate) fn parse_provider_models(
                     out.push(DiscoveredModel {
                         id: id.to_owned(),
                         name: item["display_name"].as_str().map(str::to_owned),
-                        context_window: item["context_window"].as_u64(),
-                        max_tokens: item["max_tokens"].as_u64(),
+                        context_window: crate::model_config::whole(&item["context_window"]),
+                        max_tokens: crate::model_config::whole(&item["max_tokens"]),
                         cost: None,
                     });
                 }
@@ -217,8 +217,8 @@ pub(crate) fn parse_provider_models(
                     out.push(DiscoveredModel {
                         id: id.to_owned(),
                         name: item["name"].as_str().map(str::to_owned),
-                        context_window: item["context_length"].as_u64(),
-                        max_tokens: item["top_provider"]["max_completion_tokens"].as_u64(),
+                        context_window: crate::model_config::whole(&item["context_length"]),
+                        max_tokens: crate::model_config::whole(&item["top_provider"]["max_completion_tokens"]),
                         cost: openrouter_cost(&item["pricing"]),
                     });
                 }
@@ -246,8 +246,8 @@ pub(crate) fn parse_provider_models(
                     out.push(DiscoveredModel {
                         id: id.to_owned(),
                         name: item["displayName"].as_str().map(str::to_owned),
-                        context_window: item["inputTokenLimit"].as_u64(),
-                        max_tokens: item["outputTokenLimit"].as_u64(),
+                        context_window: crate::model_config::whole(&item["inputTokenLimit"]),
+                        max_tokens: crate::model_config::whole(&item["outputTokenLimit"]),
                         cost: None,
                     });
                 }
@@ -285,14 +285,12 @@ pub(crate) fn parse_provider_models(
                         .or_else(|| item["name"].as_str())
                         .and_then(sanitize_model_id)
                         .map(str::to_owned),
-                    context_window: item["context_window"]
-                        .as_u64()
-                        .or_else(|| item["context_length"].as_u64())
-                        .or_else(|| item["max_model_len"].as_u64()),
-                    max_tokens: item["max_output_tokens"]
-                        .as_u64()
-                        .or_else(|| item["max_tokens"].as_u64())
-                        .or_else(|| item["top_provider"]["max_completion_tokens"].as_u64().filter(|&n| n > 0)),
+                    context_window: crate::model_config::whole(&item["context_window"])
+                        .or_else(|| crate::model_config::whole(&item["context_length"]))
+                        .or_else(|| crate::model_config::whole(&item["max_model_len"])),
+                    max_tokens: crate::model_config::whole(&item["max_output_tokens"])
+                        .or_else(|| crate::model_config::whole(&item["max_tokens"]))
+                        .or_else(|| crate::model_config::whole(&item["top_provider"]["max_completion_tokens"]).filter(|&n| n > 0)),
                     cost: None,
                 });
             }
@@ -812,6 +810,17 @@ pub(crate) fn refresh_if_supported(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_model_list_may_write_its_limits_as_floats() {
+        let listed = super::parse_provider_models(
+            "openrouter",
+            r#"{"data":[{"id":"x/y","context_length":1048576.0,"top_provider":{"max_completion_tokens":6.5e4}}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!((listed[0].context_window, listed[0].max_tokens), (Some(1_048_576), Some(65_000)));
+    }
+
     #[test]
     fn a_short_placeholder_key_does_not_hide_models_that_contain_it() {
         assert!(!super::echoes_key("llama-3-8b", "llama"));

@@ -46,6 +46,8 @@ pub(crate) struct SessionRef {
     pub(crate) id: String,
     pub(crate) cwd: PathBuf,
     pub(crate) modified: SystemTime,
+    /// The first thing the user said (OpenCode: the session's title). Empty when not found.
+    pub(crate) first: String,
 }
 #[derive(Clone, Debug)]
 struct Event {
@@ -171,6 +173,24 @@ fn run_opencode(args: &[&str], limit: u64) -> Result<Vec<u8>, crate::Error> {
     }
 }
 
+/// When an OpenCode session was last used: milliseconds since 1970 in its listing.
+fn opencode_time(v: &V) -> SystemTime {
+    v["updated"]
+        .as_u64()
+        .or_else(|| v["time"]["updated"].as_u64())
+        .map_or(SystemTime::UNIX_EPOCH, |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
+}
+
+fn first_message(source: Source, path: &Path) -> String {
+    // ponytail: only the start of the file, so a huge history does not slow the list.
+    let Ok(file) = fs::File::open(path) else { return String::new() };
+    let events = json_events(source, BufReader::new(file.take(256 * 1024))).unwrap_or_default();
+    // Text in angle brackets is what the other tool added, not the user.
+    events.kept.into_iter()
+        .find(|e| e.role == "user" && !e.text.trim_start().starts_with('<'))
+        .map_or_else(String::new, |e| e.text)
+}
+
 /// Enumerate sessions only from the explicitly selected source and current project.
 pub(crate) fn list(
     source: Source,
@@ -206,7 +226,8 @@ pub(crate) fn list(
                 path: PathBuf::from(format!("opencode:{id}")),
                 id: id.into(),
                 cwd: wanted.clone(),
-                modified: SystemTime::now(),
+                modified: opencode_time(v),
+                first: redact(v["title"].as_str().unwrap_or("")),
             });
         }
         return Ok(refs);
@@ -266,12 +287,14 @@ pub(crate) fn list(
         if id.is_empty() || canonical(&recorded).as_ref() != Some(&wanted) {
             continue;
         }
+        let first = first_message(source, &path);
         refs.push(SessionRef {
             source,
             path,
             id,
             cwd: wanted.clone(),
             modified,
+            first,
         });
     }
     Ok(refs)
@@ -508,6 +531,7 @@ mod tests {
             id: "source-id".into(),
             cwd: root.clone(),
             modified: SystemTime::now(),
+            first: String::new(),
         };
         let (session, left_out) = import(&reference, &root, &sessions).unwrap();
         assert_eq!(left_out, 0);
@@ -590,6 +614,7 @@ mod tests {
         let found = list(Source::Claude, &project, &home).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "source-id");
+        assert_eq!(found[0].first, "hi");
         fs::remove_dir_all(base).unwrap();
     }
 

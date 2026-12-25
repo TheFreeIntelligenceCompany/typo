@@ -833,8 +833,13 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             let history = session.projected_messages()?;
             if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
                 if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
-                    return Err(message["errorMessage"]
-                        .as_str()
+                    // Plain text output says what the chat says. JSON keeps the provider's words.
+                    let plain = (!json_mode && reason == "error")
+                        .then(|| interactive::transcript::print_failure(message, interactive::endpoint(&agent).as_ref()))
+                        .flatten()
+                        .filter(|s| !s.is_empty());
+                    return Err(plain.as_deref().or(message["errorMessage"]
+                        .as_str())
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
                         .unwrap_or_else(|| format!("Request {reason}"))
@@ -1026,6 +1031,8 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     timp_proxy::stop();
     match result {
         Ok(code) => code,
+        // Ctrl+C at a first-start question: leave without a message.
+        Err(_) if modal::quit_requested() => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
             if e.is::<spend_limit::Stopped>() {

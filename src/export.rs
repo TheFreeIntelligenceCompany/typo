@@ -90,8 +90,15 @@ fn publish(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let failed = |error: std::io::Error| {
-        format!("Could not save {}: {error}. Check that the folder exists and you can write to it.", path.display())
+    // For a missing or closed folder the advice says more than the OS error; a full disk needs naming.
+    let failed = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+            format!("Could not save {}. Check that the folder exists and you can write to it.", path.display())
+        }
+        _ => {
+            let error = error.to_string();
+            format!("Could not save {}: {}.", path.display(), error.split(" (os error").next().unwrap_or(&error))
+        }
     };
     let mut out = BufWriter::new(options.open(&tmp).map_err(failed)?);
     let result = (|| {

@@ -131,7 +131,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         // The status takes the intro's place, so the list never moves.
         if layout.rows >= 5 {
             modal.rows.push(status.unwrap_or_else(|| {
-                let intro = format!("{chosen} chosen. Ctrl+P switches between them; {save} saves.");
+                let intro = format!("{chosen} chosen. In the chat, Ctrl+P switches between them; {save} saves.");
                 crate::canvas::muted(&if crate::width::visible_width(&intro) <= w {
                     intro
                 } else {
@@ -145,7 +145,7 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
             let keys = [
                 format!("{} all", t.key_label(Key::ModelsEnable(true), "Ctrl+A")),
                 format!("{} none", t.key_label(Key::ModelsEnable(false), "Ctrl+X")),
-                format!("{} provider", t.key_label(Key::ModelProvider, "Ctrl+P")),
+                format!("{} whole provider", t.key_label(Key::ModelProvider, "Ctrl+P")),
                 format!(
                     "{}/{} reorder",
                     t.key_label(Key::ModelReorder(true), "Alt+↑"),

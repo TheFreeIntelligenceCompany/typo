@@ -2,7 +2,7 @@
 
 use super::view::{Item, Line, Tone, dim, plain};
 use super::{Act, Action, Ctx};
-use crate::permissions::{PermissionMode, PermissionRule};
+use crate::permissions::{PermissionMode, PermissionPolicy, PermissionRule};
 
 pub(crate) const MODES: [PermissionMode; 4] =
     [PermissionMode::Unrestricted, PermissionMode::Auto, PermissionMode::Ask, PermissionMode::ReadOnly];
@@ -14,6 +14,28 @@ fn rule_text(rule: &PermissionRule) -> String {
         (None, Some(path)) => format!("{tool}: {path}"),
         (None, None) => tool.to_owned(),
     }
+}
+
+/// The rule lists, in the order shown.
+fn rule_groups(policy: &PermissionPolicy) -> [(&'static str, (Tone, &'static str), &[PermissionRule]); 3] {
+    [
+        ("Never allowed", (Tone::Bad, "✗"), &policy.deny),
+        ("Always asks", (Tone::Warn, "?"), &policy.ask),
+        ("Always allowed", (Tone::Good, "✓"), &policy.allow),
+    ]
+}
+
+/// The row shows one clipped line, so the whole rule and its reason go here.
+fn rule_lines(policy: &PermissionPolicy, id: &str) -> Vec<Line> {
+    let rule = id.split_once(':').and_then(|(group, at)| {
+        let (_, _, rules) = rule_groups(policy).into_iter().find(|g| g.0 == group)?;
+        rules.get(at.parse::<usize>().ok()?)
+    });
+    let Some(rule) = rule else { return Vec::new() };
+    let mut lines = vec![plain(rule_text(rule))];
+    lines.extend(rule.reason.iter().map(|reason| plain(format!("Reason: {reason}"))));
+    lines.push(plain(""));
+    lines
 }
 
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
@@ -57,18 +79,14 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         actions: vec![Action::new("X", "ask again", Act::Command(format!("/permissions forget {tool}")))],
         ..Item::default()
     }));
-    for (group, mark, rules) in [
-        ("Never allowed", (Tone::Bad, "✗"), &policy.deny),
-        ("Always asks", (Tone::Warn, "?"), &policy.ask),
-        ("Always allowed", (Tone::Good, "✓"), &policy.allow),
-    ] {
+    for (group, mark, rules) in rule_groups(policy) {
         items.extend(rules.iter().enumerate().map(|(i, rule)| Item {
             id: format!("{group}:{i}"),
             group,
             mark,
             title: rule_text(rule),
             note: (Tone::Dim, rule.reason.clone().unwrap_or_default()),
-            actions: vec![Action::new("R", "read rules again", Act::Command("/permissions reload".into()))],
+            actions: vec![Action::open("open"), Action::new("R", "read rules again", Act::Command("/permissions reload".into()))],
         }));
     }
     items
@@ -77,7 +95,9 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
 pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
     let rules = || {
         let file = crate::resources::agent_dir().map(|d| crate::interactive::startup::display_path(&d.join("permissions.json"))).unwrap_or_default();
-        vec![plain(format!("A rule from {file} or this project. Edit the file to change it."))]
+        let mut lines = rule_lines(&ctx.src.policy, id);
+        lines.push(dim(format!("A rule from {file} or this project. Edit the file to change it.")));
+        lines
     };
     let more = match id {
         "unrestricted" => "Fastest. Only your deny rules and the block on credential files still apply.",
@@ -90,4 +110,26 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
     };
     let mut lines = vec![plain(more), plain(""), dim("A choice lasts until you exit. S on the one in use keeps it for every new session.")];
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_is_shown_whole_in_its_detail() {
+        let reason = "never wipe folders from here, it destroys work";
+        let policy = PermissionPolicy {
+            deny: vec![PermissionRule {
+                tool: "bash".into(),
+                command: Some("rm -rf *".into()),
+                path: None,
+                reason: Some(reason.into()),
+            }],
+            ..PermissionPolicy::default()
+        };
+        let text: Vec<String> = rule_lines(&policy, "Never allowed:0").into_iter().map(|l| l.1).collect();
+        assert_eq!(text[..2], ["bash: rm -rf *".to_owned(), format!("Reason: {reason}")]);
+        assert!(rule_lines(&policy, "Always asks:0").is_empty());
+    }
 }

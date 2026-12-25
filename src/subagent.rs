@@ -3692,6 +3692,16 @@ impl SubagentManager {
             .clone()
     }
 
+    /// Mark a message read, unless the child took it in only because it was stopping.
+    fn note_read(&self, event: &Value) {
+        let id = event["message"]["id"].as_str().unwrap_or("");
+        if event["unread"] != true
+            && let Some(m) = self.bus_messages.lock().unwrap().iter_mut().find(|m| m.id == id)
+        {
+            m.read = true;
+        }
+    }
+
     /// Continue a finished child with `message` as its next prompt, in the scope it started with.
     /// `Ok(None)` means `target` is not a finished child, so the message goes over the bus.
     fn resume_finished(self: &Arc<Self>, target: &str, message: &str, topic: Option<&str>) -> Result<Option<String>, Error> {
@@ -4725,12 +4735,7 @@ impl SubagentManager {
                     }
                 }
                 // The child took a message in: `/tasks` shows it as read.
-                Some("agent_message") => {
-                    let id = event["message"]["id"].as_str().unwrap_or("");
-                    if let Some(m) = self.bus_messages.lock().unwrap().iter_mut().find(|m| m.id == id) {
-                        m.read = true;
-                    }
-                }
+                Some("agent_message") => self.note_read(&event),
                 Some("message_start") if event["message"]["role"] == "assistant" => {
                     self.update_record_and_emit(
                         &spec.id,
@@ -5355,6 +5360,28 @@ fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> s
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_message_taken_in_while_stopping_is_not_read() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-read".into(), None).unwrap();
+        let message = BusMessageRecord {
+            id: "m1".into(),
+            timestamp_ms: 0,
+            from_id: "coordinator".into(),
+            from_handle: "coordinator".into(),
+            from_depth: 0,
+            trust_tier: "coordinator".into(),
+            to_label: "sa-1".into(),
+            topic: Some("user".into()),
+            text: "write kiwi".into(),
+            read: false,
+        };
+        mgr.bus_messages.lock().unwrap().push(message.clone());
+        mgr.note_read(&crate::agent::agent_message_event(&message, true));
+        assert!(!mgr.bus_messages.lock().unwrap()[0].read);
+        mgr.note_read(&crate::agent::agent_message_event(&message, false));
+        assert!(mgr.bus_messages.lock().unwrap()[0].read);
+    }
+
     #[test]
     fn a_child_cut_off_by_max_turns_says_so() {
         use super::stopped_at_turns;

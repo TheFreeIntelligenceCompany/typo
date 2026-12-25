@@ -62,6 +62,23 @@ pub(super) fn prompt_field_validated(
     validate: impl Fn(&str) -> Result<(), String>,
 ) -> Result<Option<String>, Error> {
     let mut value = String::new();
+    let entered = prompt_step(action, title, subtitle, placeholder, secret, allow_blank, &mut value, validate)?;
+    Ok(entered.then_some(value))
+}
+
+/// One field of a form with several: `value` keeps what was typed, so that going back a
+/// step and forward again loses nothing. `false` on Esc.
+#[allow(clippy::too_many_arguments)]
+fn prompt_step(
+    action: &str,
+    title: &str,
+    subtitle: &str,
+    placeholder: &str,
+    secret: bool,
+    allow_blank: bool,
+    value: &mut String,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<bool, Error> {
     let prompt = Field {
         title,
         subtitle,
@@ -71,7 +88,7 @@ pub(super) fn prompt_field_validated(
         action,
         options: false,
     };
-    Ok(matches!(prompt.read(&mut value, validate)?, Answer::Submit).then_some(value))
+    Ok(matches!(prompt.read(value, validate)?, Answer::Submit))
 }
 
 /// A model ID as typed or pasted, without the quotes and spaces around it.
@@ -245,9 +262,9 @@ impl Field<'_> {
                     let text = value.trim();
                     if text.is_empty() && !self.allow_blank {
                         problem = Some(if self.secret {
-                            "Paste an API key or press Esc to cancel.".into()
+                            "Paste an API key.".into()
                         } else {
-                            "Enter a value or press Esc to cancel.".into()
+                            "Enter a value.".into()
                         });
                     } else if let Err(msg) = validate(text) {
                         problem = Some(msg);
@@ -786,43 +803,52 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
             format!("{name}{tag}\t{id}")
         })
         .collect();
-    let Some(index) = select_provider("Add a model to which provider?", &labels, "")? else {
-        return Ok(false);
-    };
-    let (provider_id, provider_name) = &entries[index];
-    let Some(model_id) = prompt_field_validated(
-        "next",
-        &format!("Add a model · {provider_name}"),
-        "Type the model ID from the provider's documentation.",
-        "such as qwen3:32b",
-        false,
-        false,
-        |id| if bare_id(id).is_empty() { Err("Enter a model ID.".into()) } else { Ok(()) },
-    )?
-    else {
-        return Ok(false);
-    };
+    // Esc goes back one step, with what was chosen and typed still there.
+    let (mut step, mut picked, mut query) = (0, None, String::new());
+    let (mut model_id, mut ctx_str) = (String::new(), String::new());
+    while step < 3 {
+        let done = match step {
+            0 => {
+                let chosen = crate::session_picker::select_provider_or_new("Add a model to which provider?", &labels, &mut query, picked, false)?;
+                if chosen.is_none() {
+                    return Ok(false);
+                }
+                picked = chosen;
+                true
+            }
+            1 => prompt_step(
+                "next",
+                &format!("Add a model · {}", entries[picked.unwrap_or(0)].1),
+                "Type the model ID from the provider's documentation.",
+                "such as qwen3:32b",
+                false,
+                false,
+                &mut model_id,
+                |id| if bare_id(id).is_empty() { Err("Enter a model ID.".into()) } else { Ok(()) },
+            )?,
+            _ => prompt_step(
+                "save",
+                &format!("Context window · {}", bare_id(&model_id)),
+                "How many tokens the model can read at once. Press Enter for 200000.",
+                "200000",
+                false,
+                true,
+                &mut ctx_str,
+                |input| {
+                    if input.is_empty() {
+                        return Ok(());
+                    }
+                    match input.replace([',', '_'], "").parse::<u64>() {
+                        Ok(n) if n > 0 => Ok(()),
+                        _ => Err("Enter a number of tokens, such as 200000.".into()),
+                    }
+                },
+            )?,
+        };
+        step = if done { step + 1 } else { step - 1 };
+    }
+    let (provider_id, provider_name) = &entries[picked.unwrap_or(0)];
     let model_id = bare_id(&model_id).to_owned();
-    let Some(ctx_str) = prompt_field_validated(
-        "save",
-        &format!("Context window · {model_id}"),
-        "How many tokens the model can read at once. Press Enter for 200000.",
-        "200000",
-        false,
-        true,
-        |input| {
-            if input.is_empty() {
-                return Ok(());
-            }
-            match input.replace([',', '_'], "").parse::<u64>() {
-                Ok(n) if n > 0 => Ok(()),
-                _ => Err("Enter a number of tokens, such as 200000.".into()),
-            }
-        },
-    )?
-    else {
-        return Ok(false);
-    };
     let context_window: u64 = if ctx_str.is_empty() {
         200_000
     } else {
@@ -1035,59 +1061,46 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
 }
 
 fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Error> {
-    let Some(id) = prompt_field_validated(
-        "next",
-        "Add a coding agent",
-        "A short name, with letters, digits and dashes.",
-        "my-acp-agent",
-        false,
-        false,
-        |s| {
-            crate::hot_reload::validate_slug(s)
-                .map(|_| ())
-                .map_err(|_| "Use up to 64 letters, digits, - and _, starting with a letter or digit.".into())
-        },
-    )?
-    else {
-        return Ok(());
-    };
-    let Some(command) = prompt_field_validated(
-        "next",
-        &format!("Command · {id}"),
-        "The program to run, or its full path.",
-        "my-agent",
-        false,
-        false,
-        |_| Ok(()),
-    )?
-    else {
-        return Ok(());
-    };
-    let Some(args_raw) = prompt_field_validated(
-        "next",
-        &format!("Arguments · {id}"),
-        "Separate them with spaces, or leave this blank.",
-        "acp --stdio",
-        false,
-        true,
-        |_| Ok(()),
-    )?
-    else {
-        return Ok(());
-    };
     let proto_choices = [
         "acp",
         "claude-stream-json",
         "codex-exec-json",
         "opencode-jsonl",
     ];
-    let Some(protocol) = crate::session_picker::select_dialog(
-        &format!("Protocol · {id}"),
-        &proto_choices,
-    )?
-    else {
-        return Ok(());
-    };
+    // Esc goes back one step, with what was typed still there.
+    let (mut step, mut protocol) = (0, String::new());
+    let (mut id, mut command, mut args_raw) = (String::new(), String::new(), String::new());
+    while step < 4 {
+        let done = match step {
+            0 => prompt_step(
+                "next",
+                "Add a coding agent",
+                "A short name, with letters, digits and dashes.",
+                "my-acp-agent",
+                false,
+                false,
+                &mut id,
+                |s| {
+                    crate::hot_reload::validate_slug(s)
+                        .map(|_| ())
+                        .map_err(|_| "Use up to 64 letters, digits, - and _, starting with a letter or digit.".into())
+                },
+            )?,
+            1 => prompt_step("next", &format!("Command · {id}"), "The program to run, or its full path.", "my-agent", false, false, &mut command, |_| Ok(()))?,
+            2 => prompt_step("next", &format!("Arguments · {id}"), "Separate them with spaces, or leave this blank.", "acp --stdio", false, true, &mut args_raw, |_| Ok(()))?,
+            _ => match crate::session_picker::select_dialog(&format!("Protocol · {id}"), &proto_choices)? {
+                Some(chosen) => {
+                    protocol = chosen;
+                    true
+                }
+                None => false,
+            },
+        };
+        if !done && step == 0 {
+            return Ok(());
+        }
+        step = if done { step + 1 } else { step - 1 };
+    }
     let mut args_arr = Value::new_array();
     for part in args_raw.split_whitespace() {
         let _ = args_arr.push(part);
@@ -1112,6 +1125,18 @@ fn add_custom_harness(dir: &std::path::Path, fullscreen: bool) -> Result<(), Err
         )),
     );
     Ok(())
+}
+
+/// Every provider Typo knows by name, as search words for the row that connects one.
+fn known_provider_words() -> String {
+    PROVIDERS
+        .iter()
+        .map(|&(id, name, _)| (id, name))
+        .chain(crate::provider_names::STOCK.iter().map(|&(id, name, ..)| (id, name)))
+        .map(|(id, name)| format!("{id} {name} {}", crate::provider_names::also(id)))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Interactive `/provider` and `/setup` hub.
@@ -1189,7 +1214,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
                 format!("{mark} {name}{pad}  {}\t{}", p.status, p.id)
             })
             .collect();
-        options.push("+ Connect a provider\tadd new login sign in key url address local".into());
+        options.push(format!("+ Connect a provider\tadd new login sign in key url address local {}", known_provider_words()));
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         // As in `/login`: text that matches nothing goes to the last row, which can be an address.

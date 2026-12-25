@@ -835,30 +835,37 @@ pub(crate) fn jobs() -> Result<Vec<Job>, Error> {
 
 pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
     let now = crate::session::millis();
-    let id = with_store(|store| {
+    let name = with_store(|store| {
         let index = store.find(key)?;
         let job = &mut store.jobs[index];
         job.enabled = enabled;
         if enabled {
             job.next_fire_ms = next_fire(&job.schedule, now)?;
         }
-        Ok(job.id.clone())
+        Ok(job.name.clone())
     })?;
-    Ok(format!("{} {id}.", if enabled { "Resumed" } else { "Paused" }))
+    Ok(said_of(if enabled { "Resumed" } else { "Paused" }, &name))
+}
+
+/// What was done, naming the job or prompt, with one period at the end.
+pub(crate) fn said_of(done: &str, name: &str) -> String {
+    format!("{done} {}.", name.trim_end_matches('.'))
 }
 
 pub(crate) fn remove(key: &str) -> Result<String, Error> {
-    let removed = with_store(|store| {
+    let (removed, name) = with_store(|store| {
         if key.eq_ignore_ascii_case("all") {
             let count = store.jobs.len();
             store.jobs.clear();
-            return Ok(count);
+            return Ok((count, None));
         }
         let index = store.find(key)?;
-        store.jobs.remove(index);
-        Ok(1)
+        Ok((1, Some(store.jobs.remove(index).name)))
     })?;
-    Ok(format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }))
+    Ok(match name {
+        Some(name) => said_of("Removed 1 job:", &name),
+        None => format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }),
+    })
 }
 
 /// The `scheduled_job` update: every field given replaces the job's. `cwd` is relative to the

@@ -35,6 +35,27 @@ impl Drop for EscWord {
     }
 }
 
+/// True until the first message box: only then does Ctrl+C on a question that Esc skips
+/// mean "leave Typo".
+static FIRST_START: AtomicBool = AtomicBool::new(true);
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// Ctrl+C was pressed. Lists read it as Esc, so it is noted where keys are read.
+pub(crate) fn ctrl_c_pressed() {
+    if FIRST_START.load(Ordering::Relaxed) && ESC.get() == Some("skip") {
+        QUIT.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The user asked to leave during the first-start questions: save nothing and exit.
+pub(crate) fn quit_requested() -> bool {
+    QUIT.load(Ordering::Relaxed)
+}
+
+pub(crate) fn first_start_over() {
+    FIRST_START.store(false, Ordering::Relaxed);
+}
+
 fn footer(hint: &str) -> std::borrow::Cow<'_, str> {
     match (ESC.get(), hint.strip_suffix(" cancel")) {
         (Some(word), Some(head)) => format!("{head} {word}").into(),

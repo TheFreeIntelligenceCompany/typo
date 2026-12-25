@@ -13,6 +13,11 @@ fn add() -> Action {
     Action::new("N", "new", Act::Draft("/loop ".into()))
 }
 
+/// What a `/loop` job is called: its name, or the first line of its prompt.
+pub(crate) fn title(job: &crate::tasks_loop::CronJob) -> String {
+    job.name.clone().unwrap_or_else(|| super::now::first(&job.prompt))
+}
+
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let now = crate::session::millis();
     let note = |on: bool, next: u64, raw: &str| {
@@ -28,7 +33,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         .list()
         .into_iter()
         .map(|job| {
-            let title = job.name.clone().unwrap_or_else(|| super::now::first(&job.prompt));
+            let title = title(&job);
             Item {
                 id: format!("loop:{}", job.id),
                 group: "While this session is open",

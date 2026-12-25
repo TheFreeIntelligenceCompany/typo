@@ -188,14 +188,14 @@ fn write_sections(
     writeln!(out, "{border}")
 }
 
-pub(super) fn show() -> io::Result<()> {
-    let entries = installed_entries();
-    write_sections(
-        &mut io::stdout().lock(),
-        entries,
-        true,
-        super::terminal_width(),
-    )
+/// The `/changelog` text, for the transcript: written straight to the screen, full screen
+/// would paint over it at the next key.
+pub(super) fn show() -> String {
+    // Two cells narrower than the terminal: a notice is indented.
+    let width = super::terminal_width().saturating_sub(2);
+    let mut out = Vec::new();
+    let _ = write_sections(&mut out, installed_entries(), true, width);
+    String::from_utf8_lossy(&out).trim_matches('\n').to_owned()
 }
 
 fn normalize_tag(version: &str) -> String {

@@ -1173,7 +1173,8 @@ pub fn select_trust(cwd: &Path, current: Option<bool>, use_theme: Option<&str>) 
         if let Some(current) = current {
             modal.title = "Project trust".into();
             modal.rows.push(path);
-            modal.rows.push(crate::canvas::muted(&format!("Saved decision: {saved_text}")));
+            // Wrapped whole: the end of an inherited path says which folder decided.
+            modal.rows.extend(modal::text(&format!("Saved decision: {saved_text}"), w, crate::canvas::muted));
             modal.rows.push(crate::canvas::muted(&format!("Current session: {}", label(current))));
             if layout.rows > modal.rows.len() + options.len() {
                 modal.rows.push(String::new());
@@ -1864,6 +1865,10 @@ pub fn select_model(
             }
             Key::Resize => continue,
             Key::Text(c) => {
+                // The add tab has nothing to search, so typing searches the models.
+                if is_add_tab {
+                    active_tab = tabs.iter().position(|(k, _)| k == ALL_TAB_KEY).unwrap_or(0);
+                }
                 query.push(c);
                 filter = model_query(&query, items);
                 cursor = 0;
@@ -1879,6 +1884,9 @@ pub fn select_model(
                 cursor = 0;
             }
             Key::Paste => {
+                if is_add_tab {
+                    active_tab = tabs.iter().position(|(k, _)| k == ALL_TAB_KEY).unwrap_or(0);
+                }
                 query.push_str(&clean(&term.paste()?));
                 filter = model_query(&query, items);
                 cursor = 0;
@@ -2020,7 +2028,12 @@ pub fn settings_menu(
         let layout = Layout::of(&term);
         let w = layout.width;
         // The search row and the description of the selected setting stay in place.
-        let height = layout.rows.saturating_sub(3 + 2 * layout.gap).max(1);
+        let active = visible.get(selected).map(|(_, i)| *i);
+        let description = active.map_or("No settings match. Ctrl+U clears the search.", |i| rows[i].description);
+        let mut description = modal::text(description, w, crate::canvas::muted);
+        description.truncate(3);
+        // A third line of description takes one row from the list: it is never cut.
+        let height = layout.rows.saturating_sub(1 + description.len().max(2) + 2 * layout.gap).max(1);
         let start = selected
             .saturating_sub(height / 2)
             .min(visible.len().saturating_sub(height));
@@ -2068,9 +2081,7 @@ pub fn settings_menu(
         while modal.rows.len() < height + 1 + 2 * layout.gap {
             modal.rows.push(String::new());
         }
-        let active = visible.get(selected).map(|(_, i)| *i);
-        let description = active.map_or("No settings match. Ctrl+U clears the search.", |i| rows[i].description);
-        modal.rows.extend(modal::text(description, w, crate::canvas::muted).into_iter().take(2));
+        modal.rows.extend(description);
         modal.min_rows = layout.rows;
         {
             // Every change is saved as it is made.
@@ -2262,10 +2273,9 @@ fn select_preference(
         if guessed && !rows.iter().any(|r| r.0 + 1 == labels.len()) {
             rows.push((labels.len() - 1, 0));
         }
-        // Letters scattered over its search words must not put "Add a provider by address" first.
+        // "Add a provider by address" is the last row, under every provider that matches.
         if new
             && let Some(at) = rows.iter().position(|r| r.0 + 1 == labels.len())
-            && !filter.literal(&search[labels.len() - 1])
         {
             let add = rows.remove(at);
             rows.push(add);
@@ -2406,7 +2416,12 @@ fn select_preference(
                 }
                 let pasted = term.paste_line()?;
                 let key_row = labels.iter().position(|label| opens_key_field(label)).filter(|_| !new && is_key(&pasted));
-                if let Some(row) = key_row {
+                if new && is_key(pasted.trim()) {
+                    // No provider is chosen yet, so there is no field to put it in.
+                    key_note = "That looks like a key. Choose its provider, then paste it there.".to_owned();
+                    query.clear();
+                    cursor = 0;
+                } else if let Some(row) = key_row {
                     let label = labels[row].split('\t').next().unwrap_or_default();
                     key_note = format!("That looks like a key. Press Enter for \"{label}\", then paste it there.");
                     query.clear();

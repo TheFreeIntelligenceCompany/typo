@@ -4,6 +4,38 @@
 
 - Private FreePi models use TIMP-E2EE-v2 and `timp.attest.v2`. v1 is refused. A cut or altered sealed answer is an error, and the enclave is verified again for every request. The quote must come from a TD and Intel TD quoting enclave that are not in debug mode. RTMR0, RTMR1 and RTMR2 can be pinned too. Sealed streaming works with `timp up`. Every part of a streamed answer must name the same answer. A request whose connection breaks before any output is repeated up to twice with the same sealed bytes. A private answer may take up to 15 minutes to start, also with a shorter `httpIdleTimeoutMs`. Pins set with `FREEPI_TIMP_*` replace the cached model with the same ID.
 
+## 0.1.38
+
+- Ctrl+C on a first-start question (how to start, trust, theme, permissions) now leaves Typo and saves no answer; Esc still skips.
+- `/trust` shows the whole saved decision, including which parent folder it comes from.
+- In the provider lists, **+ Add a provider by address** is always the last row.
+- Searching Your providers for a provider such as Groq keeps **+ Connect a provider**, and a key pasted into a provider list is met with what to do.
+- Leaving a new key for a saved provider asks to discard the key, not to exit without saving the provider.
+- Esc in Add a model by its ID and Add a coding agent goes back one step, with what you typed still there.
+- Empty fields no longer mention Esc, and a key screen after a refused key no longer promises a choice.
+- `/favourites` says Ctrl+P switches in the chat, and that in this list it takes the whole provider.
+- `/settings` shows a setting's whole description on a small terminal.
+- Typing on the Connect a provider tab of `/model` now searches the models.
+- A message that reaches an agent as it is stopped now reads `not read: stopped first` in `/panel`, not `read`.
+- A permission rule in `/panel` shows the whole rule and its reason in its detail, and Enter opens it.
+- Pausing, resuming or removing a scheduled job or `/loop` prompt names it instead of an internal id.
+- The system theme on a light terminal draws grey, thinking and signal text with a contrast of at least 4.5.
+- The light theme's thinking text is darker, as are the yellows of the light export used when the terminal reports no colours.
+- In full screen, clicking or dragging the scrollbar scrolls the transcript instead of selecting and copying text.
+- Starting an agent mode shows `◆ Agent mode started` instead of the greeting request as your own message.
+- The `/mode` list shows each mode's whole description, marks the current one, and is titled Agent mode.
+- `/fast` says in one sentence when the provider does not offer the saved speed, and how to turn it off.
+- `/compact` leaves the message box at once, and the working line says `Compacting context · Esc to stop`.
+- `-p` text output explains a failed reply as the chat does, instead of printing raw `curl` or JSON errors.
+- A failed `/export` names the file once, without an operating system error code.
+- `/shells` says `1 line`, not `1 lines`.
+- `/changelog` is added to the conversation, where it stays and can be scrolled, instead of being painted over.
+- `/tools` outside FreePi says that it needs FreePi, instead of saying the mode was set.
+- The `/import` history list shows each conversation's date and first message instead of its id.
+- `/llama`, `/debug` and changing model with a key now answer in full screen.
+- The two borders of the journal card are the same width and fit the terminal.
+- `/import` refuses a folder or a file that is not a session before asking to replace yours.
+
 ## 0.1.37
 
 - An agent that starts its own background agent is now told to wait for it, since it stops when that agent answers.

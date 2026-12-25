@@ -16,7 +16,7 @@ mod mcp;
 mod now;
 pub(crate) mod open;
 pub(crate) mod permissions;
-mod schedule;
+pub(crate) mod schedule;
 mod skills;
 mod source;
 pub(crate) mod view;
@@ -683,11 +683,14 @@ impl Panel {
             }
             Act::Loop(id, on) => {
                 let result = src.crons.lock().unwrap().update(&id, None, None, Some(on), None, crate::session::millis());
-                self.notice = said(result.map(|_| if on { "Resumed.".to_owned() } else { "Paused.".to_owned() }));
+                self.notice = said(result.map(|job| crate::automation::said_of(if on { "Resumed" } else { "Paused" }, &schedule::title(&job))));
             }
             Act::DropLoop(id) => {
-                let result = src.crons.lock().unwrap().delete(&id);
-                self.notice = said(result.map(|_| "Deleted the scheduled prompt.".to_owned()));
+                let mut crons = src.crons.lock().unwrap();
+                let name = crons.list().iter().find(|j| j.id == id).map_or_else(|| id.clone(), schedule::title);
+                let result = crons.delete(&id);
+                drop(crons);
+                self.notice = said(result.map(|_| crate::automation::said_of("Deleted", &name)));
             }
             Act::Job(id, on) => self.notice = said(crate::automation::set_enabled(&id, on)),
             Act::DropJob(id) => self.notice = said(crate::automation::remove(&id)),

@@ -3,6 +3,7 @@
 const import_tweetnacl = { default: nacl };
 const { createHash: createHash5, createPublicKey, randomBytes, timingSafeEqual, verify: cryptoVerify, X509Certificate } = require("node:crypto");
 const { createServer } = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
 const { connect: tlsConnect } = require("node:tls");
 const AD_CONTEXT_HEADER = "x-ad-context";
 const AD_CONTEXT_OPT_OUT = "none";
@@ -144,6 +145,11 @@ function openE2eePayload(opts) {
   return opened;
 }
 
+// The answer broke off before it was complete. Only this kind of failure may be asked for again.
+class TimpIncompleteError extends Error {}
+function brokenRead(err) {
+  throw new TimpIncompleteError(`TIMP upstream connection broke: ${err instanceof Error ? err.message : String(err)}`);
+}
 class E2eeStreamDecryptor {
   nextSeq = 0;
   finishReason = null;
@@ -175,7 +181,7 @@ class E2eeStreamDecryptor {
     return opened;
   }
   finish() {
-    if (this.finishReason === null) throw new Error("TIMP-E2EE stream was cut: the final chunk is missing");
+    if (this.finishReason === null) throw new TimpIncompleteError("TIMP-E2EE stream was cut: the final chunk is missing");
     return this.finishReason;
   }
 }
@@ -220,7 +226,7 @@ function createSealedStreamRelay(decryptor) {
             chunks: [{ ...pendingMeta, choices: [{ index: 0, delta: plainDelta(opened), finish_reason: opened.finish_reason }] }]
           };
         }
-        if (pendingEnvelope) throw new Error("TIMP encrypted stream ended incomplete");
+        if (pendingEnvelope) throw new TimpIncompleteError("TIMP encrypted stream ended incomplete");
         decryptor.finish();
         return { done: true, chunks: [] };
       }
@@ -687,7 +693,7 @@ async function readResponseLimited(response, maxBytes) {
   let size = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(brokenRead);
       if (done) break;
       size += value.byteLength;
       if (size > maxBytes) {
@@ -700,6 +706,119 @@ async function readResponseLimited(response, maxBytes) {
     reader.releaseLock();
   }
   return Buffer.concat(chunks, size);
+}
+function writeSseHead(res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive"
+  });
+}
+// Reads one upstream response. Stream chunks go to emit(); metadata waits for the first of them,
+// so nothing is written while the request can still be repeated.
+async function readSealedAnswer(response, { clientSecretKey, enclavePubkey, requestId, upstreamStream, signal, emit }) {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!response.ok) {
+    const text = (await readResponseLimited(response, 1024 * 1024)).toString("utf8");
+    return { kind: "error", status: response.status, contentType: contentType || "application/json; charset=utf-8", text };
+  }
+  if (upstreamStream && contentType.includes("text/event-stream") && response.body) {
+    const relay = createSealedStreamRelay(new E2eeStreamDecryptor({
+      clientSecretKey,
+      expectedEnclavePubkey: enclavePubkey,
+      expectedRequestId: requestId
+    }));
+    const reader = response.body.getReader();
+    const onAbort = () => {
+      reader.cancel().catch(() => {});
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    const decoder = new TextDecoder;
+    let buffer = "";
+    let upstreamBytes = 0;
+    let finished = false;
+    let started = false;
+    const held = [];
+    try {
+      while (!signal.aborted && !finished) {
+        const { done, value } = await reader.read().catch(brokenRead);
+        if (done)
+          break;
+        upstreamBytes += value.byteLength;
+        if (upstreamBytes > MAX_UPSTREAM_RESPONSE_BYTES) throw new Error("TIMP upstream stream exceeded limit");
+        buffer += decoder.decode(value, { stream: true });
+        if (Buffer.byteLength(buffer, "utf8") > MAX_SSE_LINE_BYTES && !buffer.includes("\n")) {
+          throw new Error("TIMP SSE line exceeded limit");
+        }
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const rawLine of lines) {
+          if (Buffer.byteLength(rawLine, "utf8") > MAX_SSE_LINE_BYTES) {
+            throw new Error("TIMP SSE line exceeded limit");
+          }
+          const line = rawLine.trim();
+          if (!line.startsWith("data:"))
+            continue;
+          const relayed = relay.push(line.slice(5).trim());
+          for (const chunk of relayed.chunks) {
+            held.push(chunk);
+            started ||= chunk.choices.length > 0;
+          }
+          if (started || relayed.done) held.splice(0).forEach((chunk) => emit(chunk));
+          if (relayed.done) {
+            finished = true;
+            break;
+          }
+        }
+      }
+      if (!finished) throw new TimpIncompleteError("TIMP encrypted stream ended incomplete");
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      reader.cancel().catch(() => {});
+    }
+    return { kind: "stream" };
+  }
+  const raw = (await readResponseLimited(response, MAX_UPSTREAM_RESPONSE_BYTES)).toString("utf8");
+  let respJson;
+  try {
+    respJson = JSON.parse(raw);
+  } catch {
+    throw new TimpIncompleteError("TIMP upstream response ended incomplete");
+  }
+  const content = respJson?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.startsWith(E2EE_PREFIX)) return { kind: "unencrypted" };
+  try {
+    const opened = openSealedResponse({
+      clientSecretKey,
+      expectedEnclavePubkey: enclavePubkey,
+      wireText: content,
+      expectedRequestId: requestId
+    });
+    return { kind: "sealed", respJson, opened };
+  } catch (err) {
+    return { kind: "invalid", message: err instanceof Error ? err.message : String(err) };
+  }
+}
+// Sends at most three times, and only again after a network failure that left no output.
+// send() must post the same sealed bytes every time.
+async function repeatSealedSend({ send, read, pause, signal, hasOutput }) {
+  for (let attempt = 0;; attempt++) {
+    const last = attempt === 2;
+    let response;
+    try {
+      response = await send();
+      const gatewayDown = [502, 503, 504].includes(response.status) && response.headers.get("x-should-retry") !== "false";
+      if (!gatewayDown || last || signal.aborted) return await read(response);
+      await response.body?.cancel().catch(() => {});
+    } catch (err) {
+      const network = response
+        ? response.ok && err instanceof TimpIncompleteError
+        : err?.cause?.message !== "unexpected redirect";
+      if (!network || last || signal.aborted || hasOutput()) throw err;
+    }
+    await pause(attempt === 0 ? 1000 : 3000);
+    if (signal.aborted) throw new TimpIncompleteError("TIMP request was aborted");
+  }
 }
 async function startTimpE2eeProxy(opts) {
   const localToken = randomBytes(24).toString("hex");
@@ -814,104 +933,46 @@ async function startTimpE2eeProxy(opts) {
         [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT,
         ...upstreamToken ? { Authorization: `Bearer ${upstreamToken}` } : {}
       };
-      const upstreamRes = await fetch(upstreamUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(upstreamBody),
+      // Sealed once: a repeat must carry identical bytes, so the gateway can return the paid answer.
+      const payload = JSON.stringify(upstreamBody);
+      const answer = await repeatSealedSend({
+        send: () => fetch(upstreamUrl, { method: "POST", headers, body: payload, signal: ac.signal, redirect: "error" }),
+        read: (response) => readSealedAnswer(response, {
+          clientSecretKey: clientKeyPair.secretKey,
+          enclavePubkey: proof.e2eePubkeyHex,
+          requestId,
+          upstreamStream,
+          signal: ac.signal,
+          emit: (chunk) => {
+            if (!res.headersSent) writeSseHead(res);
+            writeSseChunk(res, chunk);
+          }
+        }),
+        pause: (ms) => delay(ms, undefined, { signal: ac.signal }).catch(() => {}),
         signal: ac.signal,
-        redirect: "error"
+        hasOutput: () => res.headersSent
       });
-      if (!upstreamRes.ok) {
-        const errText = (await readResponseLimited(upstreamRes, 1024 * 1024)).toString("utf8");
-        res.writeHead(upstreamRes.status, {
-          "Content-Type": upstreamRes.headers.get("content-type") ?? "application/json; charset=utf-8"
-        });
-        res.end(errText);
+      if (answer.kind === "error") {
+        res.writeHead(answer.status, { "Content-Type": answer.contentType });
+        res.end(answer.text);
         return;
       }
-      const contentType = upstreamRes.headers.get("content-type") ?? "";
-      if (upstreamStream && contentType.includes("text/event-stream") && upstreamRes.body) {
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive"
-        });
-        const decryptor = new E2eeStreamDecryptor({
-          clientSecretKey: clientKeyPair.secretKey,
-          expectedEnclavePubkey: proof.e2eePubkeyHex,
-          expectedRequestId: requestId
-        });
-        const reader = upstreamRes.body.getReader();
-        const onAbort = () => {
-          reader.cancel().catch(() => {});
-        };
-        ac.signal.addEventListener("abort", onAbort, { once: true });
-        const relay = createSealedStreamRelay(decryptor);
-        const decoder = new TextDecoder;
-        let buffer = "";
-        let upstreamBytes = 0;
-        let finished = false;
-        try {
-          while (!ac.signal.aborted && !finished) {
-            const { done, value } = await reader.read();
-            if (done)
-              break;
-            upstreamBytes += value.byteLength;
-            if (upstreamBytes > MAX_UPSTREAM_RESPONSE_BYTES) throw new Error("TIMP upstream stream exceeded limit");
-            buffer += decoder.decode(value, { stream: true });
-            if (Buffer.byteLength(buffer, "utf8") > MAX_SSE_LINE_BYTES && !buffer.includes("\n")) {
-              throw new Error("TIMP SSE line exceeded limit");
-            }
-            const lines = buffer.split(`
-`);
-            buffer = lines.pop() ?? "";
-            for (const rawLine of lines) {
-              if (Buffer.byteLength(rawLine, "utf8") > MAX_SSE_LINE_BYTES) {
-                throw new Error("TIMP SSE line exceeded limit");
-              }
-              const line = rawLine.trim();
-              if (!line.startsWith("data:"))
-                continue;
-              const relayed = relay.push(line.slice(5).trim());
-              for (const chunk of relayed.chunks) writeSseChunk(res, chunk);
-              if (relayed.done) {
-                res.write(`data: [DONE]
+      if (answer.kind === "stream") {
+        if (!res.headersSent) writeSseHead(res);
+        res.end(`data: [DONE]
 
 `);
-                finished = true;
-                break;
-              }
-            }
-          }
-          if (!finished && (buffer.length || relay.hasPartialEnvelope())) throw new Error("TIMP encrypted stream ended incomplete");
-        } finally {
-          ac.signal.removeEventListener("abort", onAbort);
-          if (finished) reader.cancel().catch(() => {});
-        }
-        if (!res.writableEnded)
-          res.end();
         return;
       }
-      const respJson = JSON.parse((await readResponseLimited(upstreamRes, MAX_UPSTREAM_RESPONSE_BYTES)).toString("utf8"));
-      const choices = respJson.choices;
-      const msg = choices?.[0]?.message;
-      const wireOut = typeof msg?.content === "string" ? msg.content : "";
-      if (!wireOut.startsWith(E2EE_PREFIX)) {
+      if (answer.kind === "unencrypted") {
         sendJsonError(res, 502, "timp_e2ee_unencrypted_response", "upstream did not return a TIMP-E2EE-v2 encrypted response");
         return;
       }
-      let opened;
-      try {
-        opened = openSealedResponse({
-          clientSecretKey: clientKeyPair.secretKey,
-          expectedEnclavePubkey: proof.e2eePubkeyHex,
-          wireText: wireOut,
-          expectedRequestId: requestId
-        });
-      } catch (err) {
-        sendJsonError(res, 502, "timp_e2ee_invalid_response", err instanceof Error ? err.message : String(err));
+      if (answer.kind === "invalid") {
+        sendJsonError(res, 502, "timp_e2ee_invalid_response", answer.message);
         return;
       }
+      const { respJson, opened } = answer;
       const plainContent = typeof opened.content === "string" ? opened.content : "";
       const plainReasoning = typeof opened.reasoning_content === "string" ? opened.reasoning_content : undefined;
       const plainToolCalls = Array.isArray(opened.tool_calls) ? opened.tool_calls : undefined;
@@ -949,7 +1010,8 @@ async function startTimpE2eeProxy(opts) {
     } catch (err) {
       if (!res.headersSent) {
         const msg = err instanceof Error ? err.message : String(err);
-        sendJsonError(res, 500, "timp_e2ee_proxy_error", msg);
+        const incomplete = err instanceof TimpIncompleteError;
+        sendJsonError(res, incomplete ? 502 : 500, incomplete ? "timp_e2ee_incomplete" : "timp_e2ee_proxy_error", msg);
       } else if (!res.writableEnded) {
         res.end();
       }

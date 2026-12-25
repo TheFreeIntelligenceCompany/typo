@@ -10,7 +10,7 @@ const vectors = require("./v2-vectors.json");
 
 // The same concatenation private.rs builds, without the one-request wrapper.
 const source = `const nacl = (() => { const module = { exports: {} };\n${readFileSync(join(__dirname, "../../../vendor/tweetnacl/nacl-fast.js"), "utf8")}\nreturn module.exports; })();\n${readFileSync(join(__dirname, "UPSTREAM.js"), "utf8")}`;
-const timp = new Function("require", `${source}\nreturn { nacl, verifyEnclaveAttestation, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
+const timp = new Function("require", `${source}\nreturn { nacl, repeatSealedSend, readSealedAnswer, verifyEnclaveAttestation, sealE2eeRequest, openSealedResponse, E2eeStreamDecryptor, createSealedStreamRelay, assertReportDataBinding };`)(require);
 
 const bytes = (hex) => new Uint8Array(Buffer.from(hex.replace(/^0x/, ""), "hex"));
 const clientSecretKey = bytes(vectors.clientSecretKey);
@@ -222,4 +222,78 @@ test("accepts a good quote and refuses a bad one", async () => {
   await assert.rejects(attest({ quote: { qeDebug: true } }), /quoting enclave is in debug/);
   await assert.rejects(attest({ policy: { expectedRtmr0: [pin("00")] } }), /RTMR0 mismatch/);
   await assert.rejects(attest({ report: { e2ee_x25519_pubkey: "0x" + "55".repeat(32) } }), /report_data does not match/);
+});
+
+const sse = (...events) => events.map((data) => `data: ${data}\n\n`).join("");
+const reply = (body, status = 200, headers = {}) => new Response(body, { status, headers: { "content-type": "text/event-stream", ...headers } });
+const whole = () => reply(sse(event(vectors.response), "[DONE]"));
+// Sends the replies in turn, the last one again and again.
+async function repeat(replies, { controller = new AbortController() } = {}) {
+  const sent = [];
+  const pauses = [];
+  const output = [];
+  const payload = JSON.stringify({ messages: "sealed once" });
+  const promise = timp.repeatSealedSend({
+    send: async () => {
+      sent.push(payload);
+      return replies[Math.min(sent.length, replies.length) - 1](controller);
+    },
+    read: (response) => timp.readSealedAnswer(response, {
+      clientSecretKey,
+      enclavePubkey: vectors.enclavePubkey,
+      requestId: vectors.requestId,
+      upstreamStream: true,
+      signal: controller.signal,
+      emit: (chunk) => output.push(chunk),
+    }),
+    pause: async (ms) => pauses.push(ms),
+    signal: controller.signal,
+    hasOutput: () => output.length > 0,
+  });
+  const [result] = await Promise.allSettled([promise]);
+  return { ...result, sent, pauses, output };
+}
+const drop = () => {
+  throw new TypeError("fetch failed");
+};
+
+test("sends the same bytes again after a network failure with no output", async () => {
+  const brokenBody = () => reply(new ReadableStream({ start: (c) => c.error(new Error("reset")) }));
+  const usageThenEnd = () => reply(sse(JSON.stringify({ usage: {}, choices: [] })));
+  for (const failure of [drop, brokenBody, usageThenEnd, () => reply(""), () => reply("bad gateway", 502)]) {
+    const run = await repeat([failure, whole]);
+    assert.equal(run.status, "fulfilled");
+    assert.equal(run.sent.length, 2);
+    assert.equal(run.sent[0], run.sent[1]);
+    assert.deepEqual(run.pauses, [1000]);
+    assert.equal(run.output.at(-1).choices[0].finish_reason, "tool_calls");
+  }
+});
+
+test("does not send again after output, a refusal, an unopenable answer or an abort", async () => {
+  const cutAfterOutput = () => reply(sse(event(vectors.stream[0])));
+  const cases = [
+    [cutAfterOutput],
+    [() => reply("no", 400)],
+    [() => reply("no", 500)],
+    [() => reply("no", 503, { "x-should-retry": "false" })],
+    [() => reply(sse(event(vectors.responseNoFinish), "[DONE]"))],
+    [() => reply(sse(event(vectors.chunkWrongRid)))],
+    [() => reply(JSON.stringify({ choices: [{ message: { content: vectors.responseWrongRid } }] }), 200, { "content-type": "application/json" })],
+    [(controller) => {
+      controller.abort();
+      return drop();
+    }],
+  ];
+  for (const replies of cases) assert.equal((await repeat(replies)).sent.length, 1);
+});
+
+test("gives up after three attempts with the last error", async () => {
+  const dropped = await repeat([drop]);
+  assert.equal(dropped.sent.length, 3);
+  assert.deepEqual(dropped.pauses, [1000, 3000]);
+  assert.match(dropped.reason.message, /fetch failed/);
+  const down = await repeat([() => reply("down", 503)]);
+  assert.equal(down.sent.length, 3);
+  assert.deepEqual([down.value.kind, down.value.status, down.value.text], ["error", 503, "down"]);
 });

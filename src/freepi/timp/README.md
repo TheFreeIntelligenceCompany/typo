@@ -27,6 +27,10 @@ and `timp.attest.v2`; v1 is refused. The changes are:
 - The quote's `report_data` is the v2 hash, which includes the E2EE public key,
   followed by 32 zero bytes. A `report_data_scheme` other than
   `timp.attest.v2` is refused.
+- After a network failure, or a 502, 503 or 504 without `x-should-retry: false`,
+  the same sealed bytes are sent again, at most twice (after 1 s and 3 s), so
+  the gateway can return the answer it already has. This happens only while
+  nothing has been written to the caller. Nothing is sealed or verified again.
 - An accepted proof is never reused. Each request verifies the enclave again,
   so new enclave keys after a restart are picked up.
 

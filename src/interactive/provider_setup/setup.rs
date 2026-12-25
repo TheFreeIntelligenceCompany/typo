@@ -117,6 +117,7 @@ fn endpoint_field(title: &str, value: &mut String, current: Option<&str>) -> Res
             }
             return Err(format!("Did you mean {meant}? Press Enter to use it, or type another."));
         }
+        offered.take();
         endpoint::parse(s).map(|_| ()).map_err(|error| {
             endpoint::address_problem(s).map_or(error, str::to_owned)
         })

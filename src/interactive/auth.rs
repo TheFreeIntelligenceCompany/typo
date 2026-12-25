@@ -909,7 +909,7 @@ fn login_with_method(
     // Stock providers not connected yet. A connected one is among the choices already.
     let stock: Vec<_> = crate::provider_names::STOCK
         .iter()
-        .filter(|(id, ..)| allow_custom && !LOCAL.contains(id) && *id != "llama-cpp" && !choices.iter().any(|p| p.id == *id))
+        .filter(|(id, ..)| allow_custom && !LOCAL.contains(id) && !(*id == "llama-cpp" && choices.iter().any(|p| p.id == crate::llama::ID)) && !choices.iter().any(|p| p.id == *id))
         .collect();
     let name_width = choices.iter().map(|p| crate::width::visible_width(&name_of(p))).max().unwrap_or(0).min(28);
     enum Row {

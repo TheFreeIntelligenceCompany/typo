@@ -3,6 +3,7 @@
 ## 0.1.41
 
 - `/provider` can remove just a provider's key. A server on this computer then works without one.
+- FreePi: after a limit, Typo can offer another model and resend, and summarizing with a free model works again.
 - Removing a key no longer drops the model in use when it can still be reached, for example with a key from your environment.
 - A renamed provider has its new name in the welcome box and in error messages too.
 - After a misspelled provider name or address, Enter takes the correction instead of asking you to type it out.

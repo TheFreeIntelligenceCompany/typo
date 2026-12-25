@@ -22,6 +22,10 @@
 - A theme that cannot be used is named together with the colour that is wrong or missing, on `--export` too.
 - `/import` saves the copy of a damaged old session beside the imported one, not under a hidden temporary name.
 - A `keybindings.json` that cannot be read is named at start and by `/reload`, instead of being ignored silently.
+- A `package.json` that is not valid JSON is named, instead of its package loading nothing in silence.
+- One bad entry under `packages` in `settings.json` no longer stops `typo update --extensions`; `typo remove` can take it out.
+- `typo list` and `typo update` say when `packages` is not a list.
+- `typo install` refuses a file that cannot be an extension, after which Typo would not have started.
 
 ## 0.1.39
 

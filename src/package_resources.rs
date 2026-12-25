@@ -427,6 +427,10 @@ pub(crate) fn extension_warnings(r: &Resources) -> Vec<Value> {
         else {
             continue;
         };
+        if let Some(warning) = packages::manifest_error(&path) {
+            warnings.push(json::object! {path: path.join("package.json").to_string_lossy().as_ref(), warning: warning});
+            continue;
+        }
         if collect(&path, &source, "extensions").is_empty() {
             continue;
         }

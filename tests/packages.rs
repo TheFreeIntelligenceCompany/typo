@@ -109,6 +109,38 @@ fn a_local_package_whose_folder_is_gone_is_named() {
     assert!(said.contains(&warning) && said.contains("typo remove"), "{said}");
 }
 #[test]
+fn entries_that_cannot_load_are_refused_or_named() {
+    let f = Fixture::new("unloadable");
+    let settings = f.agent.join("settings.json");
+    let said = |args: &[&str]| {
+        let out = f.command().args(args).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+
+    fs::write(f.work.join("README.md"), "# readme").unwrap();
+    let (ok, stderr) = said(&["install", "./README.md"]);
+    assert!(!ok && stderr.contains("is not an extension") && !settings.exists(), "{stderr}");
+
+    fs::create_dir_all(f.work.join("pkg")).unwrap();
+    fs::write(f.work.join("pkg/package.json"), r#"{"pi":{"extensions":["a.js"],}}"#).unwrap();
+    let (ok, stderr) = said(&["install", "./pkg"]);
+    assert!(ok && stderr.contains("package.json: ") && stderr.contains("valid JSON"), "{stderr}");
+
+    fs::write(&settings, r#"{"packages":["npm:bad name"]}"#).unwrap();
+    let (ok, stderr) = said(&["update", "--extensions"]);
+    assert!(ok && stderr.contains("skipped \"npm:bad name\"") && stderr.contains("settings.json"), "{stderr}");
+    let (ok, stderr) = said(&["remove", "npm:bad name"]);
+    assert!(ok, "{stderr}");
+    assert!(f.cfg()["packages"].is_empty());
+
+    fs::write(&settings, r#"{"packages":"./pkg"}"#).unwrap();
+    for args in [&["list"][..], &["update", "--extensions"]] {
+        let (_, stderr) = said(args);
+        assert!(stderr.contains("is not a list"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn local_lifecycle_preserves_paths_filters_and_trust_scopes() {
     let f = Fixture::new("local");
     let file = f.work.join("plugin.ts");

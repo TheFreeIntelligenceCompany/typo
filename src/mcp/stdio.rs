@@ -240,8 +240,20 @@ impl StdioTransport {
             use rustix::process::{Signal, kill_process_group};
             let group = rustix::process::Pid::from_child(&self.child);
             let _ = kill_process_group(group, Signal::TERM);
-            if !exited && !wait_for_exit(&mut self.child, Duration::from_secs(2)) {
-                let _ = kill_process_group(group, Signal::KILL);
+            // A helper may ignore SIGTERM after the server is gone, so the whole group is waited
+            // for and then killed. An empty group costs no time.
+            let grace = Duration::from_millis(if exited { 500 } else { 2000 });
+            let deadline = Instant::now() + grace;
+            loop {
+                let _ = self.child.try_wait();
+                if rustix::process::test_kill_process_group(group).is_err() {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let _ = kill_process_group(group, Signal::KILL);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
             }
         }
         if !exited {
@@ -268,6 +280,30 @@ mod tests {
         let started = Instant::now();
         transport.send(json::object! {params:"x".repeat(4 * 1024 * 1024)}).unwrap();
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn closing_kills_a_helper_that_ignores_sigterm() {
+        let helper = "trap '' TERM; echo $$; exec sleep 30 >/dev/null 2>&1";
+        let config = json::object! {command:"sh",args:["-c",format!("sh -c \"{}\" & read x", helper.replace('$', "\\$"))]};
+        let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        let line = transport.messages.recv_timeout(Duration::from_secs(30)).unwrap().unwrap().1;
+        let pid: u32 = line.trim().parse().unwrap();
+        drop(transport);
+        let running = || {
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .is_ok_and(|out| {
+                    let stat = String::from_utf8_lossy(&out.stdout);
+                    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+                })
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!running(), "helper {pid} is still running");
     }
     #[cfg(unix)]
     #[test]

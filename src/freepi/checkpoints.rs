@@ -3179,6 +3179,8 @@ mod tests {
             fs::write(&object, "").unwrap();
         }
         assert!(list(&root, "ruined").unwrap().is_empty());
+        // The same files in the same second would be the damaged commit itself.
+        fs::write(root.join("tracked.txt"), "third\n").unwrap();
         assert_eq!(save(&root, "ruined", None, now()).unwrap().unwrap().seq, 3);
         fs::remove_dir_all(root).unwrap();
     }

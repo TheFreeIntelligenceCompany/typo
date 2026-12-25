@@ -357,6 +357,15 @@ fn send_reply(stdin: &mut impl Write, id: u64, mut response: Value) -> Result<()
     }
 }
 
+/// The tools among `calls` that `which` picks, each with how many calls it was.
+fn counted(calls: &[Value], which: impl Fn(&Value) -> bool) -> String {
+    let mut names = std::collections::BTreeMap::new();
+    for call in calls.iter().filter(|call| which(call)) {
+        *names.entry(call["name"].as_str().unwrap_or("?")).or_insert(0_usize) += 1;
+    }
+    names.iter().map(|(name, count)| format!("{name} ({count})")).collect::<Vec<_>>().join(", ")
+}
+
 pub fn execute(
     args: Value,
     bindings: Bindings,
@@ -568,6 +577,15 @@ pub fn execute(
                                     });
                                 }
                             }
+                        } else if matches!(name, "models.getModelsOfType" | "models.getModelOfType") {
+                            // Answered here, one at a time: each catalog is megabytes, and a
+                            // thread apiece would hold them all at once, outside the script's limit.
+                            let response = match discover(name, args, &available, &providers, nested) {
+                                Ok(Some(value)) => object! {value:value},
+                                Ok(None) => Value::new_object(),
+                                Err(error) => object! {error:error.to_string()},
+                            };
+                            send_reply(&mut stdin, reply, response)?;
                         } else {
                             let name = name.to_owned();
                             let args = args.clone();
@@ -636,6 +654,17 @@ pub fn execute(
             "type": "text",
             text: "(No output was printed. Call console.log(...) or return a value from the script to inspect tool results.)"
         });
+    }
+    // What the script did not wait for it never saw, so neither would whoever reads its output.
+    if result.is_ok() {
+        let cancelled = counted(&calls, |c| c["status"] == "cancelled");
+        if !cancelled.is_empty() {
+            items.push(object! {"type":"text",text:format!("Warning: the script ended before these calls finished, so they were cancelled and may not have run: {cancelled}. Await every tool call.")});
+        }
+        let failed = counted(&calls, |c| c["status"] == "error" && (c["name"] == "edit" || c["name"] == "write"));
+        if !failed.is_empty() {
+            items.push(object! {"type":"text",text:format!("Note: these calls failed and did not change their file: {failed}.")});
+        }
     }
     let status = if result.is_ok() {
         "Script completed"
@@ -751,6 +780,53 @@ mod tests {
         assert_eq!(result["isError"], true);
         assert!(result["content"][1]["text"].as_str().unwrap().contains("self-contained"), "{}", result.dump());
         assert!(writes["saves"].is_empty());
+    }
+
+    #[test]
+    fn calls_the_script_did_not_see_the_end_of_are_named() {
+        let tool = |name: &str| object! {name:name,jsName:name,description:name,parameters:{type:"object"}};
+        let mut held = Vec::new();
+        let result = execute(
+            object! {code:"tools.write({}); try { await tools.edit({}) } catch {} return 'saved'"},
+            Bindings { tools: vec![tool("write"), tool("edit")], store: Value::new_object(), providers: Default::default(), spend_left: None },
+            "script", &Cancellation::default(), |_| Ok(()),
+            |function, _, _, _, _, complete| {
+                if function["name"] == "edit" {
+                    complete.finish(Err("Could not find the exact text".into()));
+                } else {
+                    held.push(complete);
+                }
+                Ok(())
+            },
+        )
+        .unwrap()
+        .0;
+        let said = result.dump();
+        assert!(said.contains("saved"), "{said}");
+        assert!(said.contains("cancelled and may not have run: write (1)"), "{said}");
+        assert!(said.contains("did not change their file: edit (1)"), "{said}");
+    }
+
+    /// Runs itself in a process of its own, so that its peak memory is only the script's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn catalog_lookups_made_at_once_are_not_all_held_at_once() {
+        const ALONE: &str = "TYPO_TEST_CATALOG_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let test = "codemode::tests::catalog_lookups_made_at_once_are_not_all_held_at_once";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test, "--exact", "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            return;
+        }
+        run("await Promise.all(Array.from({length: 60}, () => models.getModelsOfType('chat')))");
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let peak: usize = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap()
+            .trim().trim_end_matches(" kB").parse().unwrap();
+        assert!(peak < 200_000, "peak memory was {peak} kB");
     }
 
     #[test]

@@ -288,6 +288,8 @@ Exposure modes:
 
 Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
 
+A script should `await` every tool call. Calls still running when it returns are cancelled, and its output then names them, as it names any `edit` or `write` that failed.
+
 ### Saved Code Mode tools
 
 A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other. Up to 200 tools are kept; saving a new one past that is refused. A script may output 33,554,432 characters of text and images at most.

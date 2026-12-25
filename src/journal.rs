@@ -954,16 +954,9 @@ fn save_journal(summary: &JournalSummary) -> Result<PathBuf, Error> {
     let mut f = opts.open(&md_path)?;
     f.write_all(entry.as_bytes())?;
 
-    let latest_path = dir.join("latest.json");
-    let mut jopts = fs::OpenOptions::new();
-    jopts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        jopts.mode(0o600);
-    }
-    let mut jf = jopts.open(&latest_path)?;
-    jf.write_all(summary.to_json().pretty(2).as_bytes())?;
+    // Replaced in one step: another Typo may be saving or reading it.
+    let latest = summary.to_json().pretty(2);
+    crate::workflows::write_atomic(&dir.join("latest.json"), latest.as_bytes(), true)?;
 
     Ok(md_path)
 }

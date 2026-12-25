@@ -12,7 +12,8 @@ thread_local! {
     static KEPT: Cell<Option<PathBuf>> = const { Cell::new(None) };
 }
 
-/// Typo writes plain JSON, so a file that holds comments is copied aside before it is rewritten.
+/// Typo writes plain UTF-8 JSON, so a file that holds comments, or bytes that are not UTF-8,
+/// is copied aside before it is rewritten.
 pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
     let old = match fs::read(path) {
         Ok(old) => old,
@@ -21,7 +22,7 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
     };
     let text = String::from_utf8_lossy(&old);
     // Stripping shortens the text only when there is a comment to remove.
-    if strip_comments(&text).len() == text.len() {
+    if std::str::from_utf8(&old).is_ok() && strip_comments(&text).len() == text.len() {
         return Ok(());
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -43,7 +44,9 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
                 file.write_all(&old)?;
                 file.set_permissions(fs::metadata(path)?.permissions())?;
                 file.sync_all()?;
-                KEPT.set(Some(backup));
+                if name == "models.json" {
+                    KEPT.set(Some(backup));
+                }
                 return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
@@ -55,7 +58,7 @@ pub(crate) fn keep_comments(path: &Path) -> std::io::Result<()> {
 /// What to add to the message after a save that made such a copy; empty otherwise.
 pub(crate) fn kept_note() -> String {
     KEPT.take()
-        .map(|path| format!(" The old file, with your comments, is kept in {}.", path.display()))
+        .map(|path| format!(" The old file, as you wrote it, is kept in {}.", path.display()))
         .unwrap_or_default()
 }
 
@@ -295,6 +298,26 @@ fn strip_comments(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_file_that_is_not_utf8_keeps_the_original_bytes() {
+        let dir = std::env::temp_dir().join(format!("typo-latin1-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, old) in [
+            ("models.json", &b"{\"providers\":{\"a\":{\"name\":\"Jos\xe9\"}}}"[..]),
+            ("settings.json", &b"{\"shellPath\":\"/opt/caf\xe9/bash\"}"[..]),
+        ] {
+            fs::write(dir.join(name), old).unwrap();
+            crate::resources::update_json(&dir, name, |config| {
+                config["theme"] = "dark".into();
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(fs::read(dir.join(format!("{name}.bak"))).unwrap(), old, "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+        KEPT.take();
+    }
 
     #[test]
     fn limits_written_as_floats_or_with_an_exponent_still_count() {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Saving a `models.json` or `settings.json` that is not UTF-8 first keeps a `.bak` copy of the original bytes.
 - `contextWindow` and `maxTokens` written as `1e6` or `200000.0`, in `models.json` or a model list, are no longer silently ignored.
 - A provider error page is cut to about 4,000 characters, and errors printed by `typo -p` can no longer send control sequences to the terminal.
 - A key with dots or slashes pasted where an address goes is masked and refused, not saved and contacted as a host name.

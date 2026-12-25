@@ -774,3 +774,30 @@ fn a_harness_that_dies_part_way_is_reported_as_failed() {
         assert!(failed && text.contains("ended before finishing") && text.contains(partial), "{id}: {text}");
     }
 }
+
+/// An ACP agent that runs `on_prompt` for the prompt, then finishes the turn.
+fn acp_agent(on_prompt: &str) -> String {
+    format!(
+        r#"#!/usr/bin/env python3
+import json, sys
+def send(m): print(json.dumps(dict(jsonrpc="2.0", **m)), flush=True)
+def say(text): send(dict(method="session/update", params=dict(sessionId="s", update=dict(sessionUpdate="agent_message_chunk", content=dict(type="text", text=text)))))
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize": send(dict(id=m["id"], result=dict(protocolVersion=1)))
+    elif m.get("method") == "session/new": send(dict(id=m["id"], result=dict(sessionId="s")))
+    elif m.get("method") == "session/prompt":
+{on_prompt}
+        send(dict(id=m["id"], result=dict(stopReason="end_turn")))
+"#
+    )
+}
+
+#[test]
+fn an_agent_request_with_the_prompt_id_does_not_end_the_prompt() {
+    let script = acp_agent(
+        "        send(dict(id=m['id'], method='fs/read_text_file', params={}))\n        say('REAL')",
+    );
+    let (failed, text) = run_program("acp-id", "gemini", "acp", &script, 20);
+    assert!(!failed && text.contains("REAL"), "{text}");
+}

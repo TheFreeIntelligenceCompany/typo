@@ -431,7 +431,8 @@ fn read_until_id(
         }
 
         // Match response by JSON-RPC `id`
-        if msg["id"].as_u64() == Some(target_id) {
+        // The agent numbers its own requests, so one may carry the same id: it has a `method`.
+        if msg["method"].is_null() && msg["id"].as_u64() == Some(target_id) {
             if !msg["error"].is_null() {
                 let err_msg = msg["error"]["message"]
                     .as_str()

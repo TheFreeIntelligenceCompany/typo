@@ -6,6 +6,7 @@
 - An agent run by Claude Code, Codex or another harness no longer comes back empty when the harness writes bytes that are not UTF-8 to its error output, and a huge error line no longer becomes a huge error message.
 - A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.
 - An agent whose harness crashes or exits with an error before finishing is reported as failed, with the exit status and the text so far, not as a success with part of the answer.
+- An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
 
 ## 0.1.41
 

@@ -137,6 +137,14 @@ fn install(agent: &Path, cwd: &Path, scope: &str, source: &Source, npm: &Npm) ->
             if !target.exists() {
                 return Err(format!("Path does not exist: {}", target.display()).into());
             }
+            // Saved, a file the extension host cannot load would stop every later start.
+            let loads = ["js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx"];
+            if target.is_file() && !target.extension().and_then(|e| e.to_str()).is_some_and(|e| loads.contains(&e)) {
+                return Err(format!("{} is not an extension. Install a .js or .ts file, or a folder.", target.display()).into());
+            }
+            if let Some(warning) = manifest_error(&target) {
+                eprintln!("Warning: {warning}");
+            }
         }
         Source::Npm { spec, .. } => {
             let root = source.npm_root(agent, cwd, scope)?;
@@ -211,6 +219,13 @@ pub(crate) fn ensure_installed(
     install(agent, cwd, scope, &parsed, &npm)?;
     Ok(existing(&parsed, agent, cwd, scope, &npm))
 }
+/// Why the `package.json` of a package declares nothing, when it cannot be read.
+pub(crate) fn manifest_error(root: &Path) -> Option<String> {
+    let path = root.join("package.json");
+    let text = fs::read_to_string(&path).ok()?;
+    let error = json::parse(text.trim_start_matches('\u{feff}')).err()?;
+    Some(format!("{}: {error}. Nothing it declares is loaded until it is valid JSON.", path.display()))
+}
 fn source_str(entry: &Value) -> Option<&str> {
     entry.as_str().or_else(|| entry["source"].as_str())
 }
@@ -224,6 +239,22 @@ fn mutate(
     remove: bool,
 ) -> Result<(), Error> {
     let base = scope_dir(agent, cwd, scope)?;
+    // An entry written by hand may name no source at all: it can still be taken out, as written.
+    if remove && let Err(invalid) = Source::parse(source) {
+        let _guard = lock(agent, cwd, scope)?;
+        let mut found = false;
+        resources::update_json(&base, "settings.json", |doc| {
+            let mut packages: Vec<_> = doc["packages"].members().cloned().collect();
+            let before = packages.len();
+            packages.retain(|entry| source_str(entry) != Some(source));
+            found = packages.len() < before;
+            if found {
+                doc["packages"] = packages.into();
+            }
+            Ok(())
+        })?;
+        return if found { Ok(()) } else { Err(invalid) };
+    }
     let parsed = Source::parse(source)?;
     let input_key = parsed.identity(cwd)?;
     let normalized = match &parsed {

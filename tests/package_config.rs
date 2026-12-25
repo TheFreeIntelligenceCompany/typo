@@ -44,6 +44,19 @@ fn config_help_and_errors_follow_the_subcommand_parser() {
 
 #[test]
 #[cfg(unix)]
+fn config_switches_off_a_package_that_is_one_file() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/config_file_package.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+#[cfg(unix)]
 fn config_toggles_package_and_discovered_resources_across_scopes() {
     let status = Command::new("python3")
         .args([

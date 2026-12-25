@@ -4,13 +4,15 @@ use std::{
     collections::VecDeque,
     io::{self, BufRead, BufReader, Read, Write},
     process::{Child, Stdio},
-    sync::mpsc::{Receiver, sync_channel},
+    sync::mpsc::{Receiver, Sender, channel, sync_channel},
     thread,
     time::{Duration, Instant},
 };
 
 pub(super) struct StdioTransport {
     child: Child,
+    /// Lines for the thread that writes to the server's stdin; `None` once closed.
+    input: Option<Sender<String>>,
     pub(super) messages: Receiver<io::Result<(Instant, String)>>,
 
     stderr: Receiver<Vec<u8>>,
@@ -152,8 +154,20 @@ impl StdioTransport {
                 }
             }
         });
+        // A server that stops reading fills the pipe. Writing on a thread of its own keeps the
+        // caller's time limit and cancel in force, and closing kills the server, which frees it.
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let (input, lines) = channel::<String>();
+        thread::spawn(move || {
+            for line in lines {
+                if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Self {
             child,
+            input: Some(input),
             messages,
 
             stderr: stderr_tail,
@@ -195,9 +209,8 @@ impl StdioTransport {
         said.into()
     }
     pub(super) fn send(&mut self, msg: Value) -> Result<(), Error> {
-        let input = self.child.stdin.as_mut().ok_or("MCP server closed stdin")?;
-        writeln!(input, "{}", msg.dump())?;
-        input.flush()?;
+        let line = format!("{}\n", msg.dump());
+        self.input.as_ref().and_then(|input| input.send(line).ok()).ok_or("MCP server closed stdin")?;
         Ok(())
     }
 }
@@ -219,7 +232,8 @@ impl StdioTransport {
             return;
         }
         self.closed = true;
-        drop(self.child.stdin.take());
+        // The writer closes stdin once it has written what it was given.
+        self.input = None;
         let exited = wait_for_exit(&mut self.child, Duration::from_millis(500));
         #[cfg(unix)]
         {
@@ -246,6 +260,15 @@ impl Drop for StdioTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_stops_reading_does_not_block_the_sender() {
+        let config = json::object! {command:"sleep",args:["8"]};
+        let mut transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        let started = Instant::now();
+        transport.send(json::object! {params:"x".repeat(4 * 1024 * 1024)}).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
     #[cfg(unix)]
     #[test]
     fn a_server_that_stops_is_named_with_its_last_stderr_line() {

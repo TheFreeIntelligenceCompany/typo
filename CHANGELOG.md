@@ -28,6 +28,29 @@
 - A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
 - A job the agent schedules with a relative folder uses the folder under the session's, not the process's.
 - A message typed during a long FreePi run is no longer lost when the pause for input and compaction fall together.
+- `/resume` no longer deletes a session another Typo is working in.
+- A package that is a single file can be switched off in `typo config`, globally and for one project. Before, it showed as off and still loaded.
+- Deeply nested YAML frontmatter in a skill, prompt or agent file is refused with a message. It used to crash Typo with a stack overflow.
+- Control characters in an MCP server's messages, a package file's name, a prompt's file name or a theme setting are no longer written to the terminal by `typo mcp list`, `typo config` and startup.
+- `/import` lists a history that begins with a large record, such as a pasted screenshot, instead of leaving it out.
+- Saving a setting or installing a package no longer replaces bytes that are not UTF-8 in `settings.json`. Nothing is saved and the file is named.
+- Opening an old session through a symbolic link upgrades the file it points to and keeps the link.
+- One damaged undo checkpoint no longer takes `/undo` away from the whole session or stops new ones.
+- A file name that is not UTF-8 is named in the message that says why there is no undo.
+- Session ids that differ only in dots or past 48 characters no longer share undo checkpoints. Checkpoints saved earlier under such a custom id are not listed any more.
+- In RPC, reopening the current session while a background agent runs no longer makes every later write fail.
+- In RPC, a `compact` still waiting when input ends gets an answer.
+- `typo mcp add` and `typo mcp remove` accept an `mcp.json` that starts with a byte order mark.
+- `typo mcp serve` answers each request of a JSON-RPC batch instead of rejecting the whole array.
+- An MCP result with line-wrapped, unpadded or URL-safe base64 is read. A blob that cannot be read is named in place, and the rest of the result is kept.
+- An MCP server that stops reading its input no longer holds Typo past timeouts and cancel.
+- A theme that cannot be used is named together with the colour that is wrong or missing, on `--export` too.
+- `/import` saves the copy of a damaged old session beside the imported one, not under a hidden temporary name.
+- A `keybindings.json` that cannot be read is named at start and by `/reload`, instead of being ignored silently.
+- A `package.json` that is not valid JSON is named, instead of its package loading nothing in silence.
+- One bad entry under `packages` in `settings.json` no longer stops `typo update --extensions`; `typo remove` can take it out.
+- `typo list` and `typo update` say when `packages` is not a list.
+- `typo install` refuses a file that cannot be an extension, after which Typo would not have started.
 
 ## 0.1.39
 

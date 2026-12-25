@@ -24,6 +24,7 @@ struct Item {
     scope: &'static str,
     package: bool,
     local_package: bool,
+    file_package: bool,
     kind: &'static str,
     enabled: bool,
 }
@@ -40,7 +41,14 @@ impl Item {
                 .clone(),
         )
     }
+    /// Names come from files, packages among them: none may write to the terminal.
     fn name(&self) -> String {
+        one_line(&self.raw_name())
+    }
+    fn group(&self) -> String {
+        one_line(&self.raw_group())
+    }
+    fn raw_name(&self) -> String {
         if self.source == "builtin" {
             return self
                 .path
@@ -70,7 +78,7 @@ impl Item {
             settings::relative(&self.base, &self.path)
         }
     }
-    fn group(&self) -> String {
+    fn raw_group(&self) -> String {
         if self.package {
             return format!("{} ({})", self.source, self.scope);
         }
@@ -97,6 +105,10 @@ impl Item {
     }
 }
 
+fn one_line(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 fn list(r: &Resources) -> Vec<Item> {
     let mut output = Vec::new();
     let mut seen = HashSet::new();
@@ -116,6 +128,7 @@ fn list(r: &Resources) -> Vec<Item> {
                     scope: "user",
                     package: false,
                     local_package: false,
+                    file_package: false,
                     kind,
                     enabled: resource_paths::builtin_enabled(r, name),
                 });
@@ -133,6 +146,7 @@ fn list(r: &Resources) -> Vec<Item> {
                 kind,
                 package: true,
                 local_package,
+                file_package: p.file,
             };
             if seen.insert(item.key()) {
                 output.push(item)
@@ -195,6 +209,7 @@ fn list(r: &Resources) -> Vec<Item> {
                     kind,
                     package: false,
                     local_package: false,
+                    file_package: false,
                 };
                 if seen.insert(item.key()) {
                     output.push(item)

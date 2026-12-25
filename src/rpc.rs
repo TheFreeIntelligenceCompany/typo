@@ -572,13 +572,17 @@ impl Server {
         let (shutdown, start) = self.idle()?.replacement_events(Some(&session), reason);
         self.session_hook(shutdown)?;
         self.finish_outgoing_bash()?;
+        // As in the terminal: reopening the same file may add nothing to it, or the
+        // replacement, already loaded, would refuse every later write.
+        let reopened = self.idle()?.session.as_ref().is_some_and(|old| old.path == session.path);
         if reason == "resume" {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }
         let next = Agent::load(&self.args, Some(session))?;
         // Left running, its agents would also keep the old session locked.
         let old = self.idle()?;
-        if let Some(entry) = old.subagents.stopped_at_close(None)
+        if !reopened
+            && let Some(entry) = old.subagents.stopped_at_close(None)
             && let Some(session) = old.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {
@@ -2683,10 +2687,13 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     let _ = reply.send(result.map_err(|error| error.to_string()));
                 }
                 s.flush_pending_bash();
-                if let Some(pending) = s.pending_compact.take()
-                    && !eof
-                {
-                    s.start_compaction(pending)?;
+                if let Some(pending) = s.pending_compact.take() {
+                    if eof {
+                        // Every command is answered, also one that can no longer run.
+                        write(response(&pending, Err("Compaction cancelled".into())))?;
+                    } else {
+                        s.start_compaction(pending)?;
+                    }
                 }
             }
             Input::NavigationCommitted(result) => {
@@ -2739,10 +2746,13 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                 if let Some(failed) = failed_event {
                     s.session_hook(failed)?;
                 }
-                if let Some(pending) = s.pending_compact.take()
-                    && !eof
-                {
-                    s.start_compaction(pending)?;
+                if let Some(pending) = s.pending_compact.take() {
+                    if eof {
+                        // Every command is answered, also one that can no longer run.
+                        write(response(&pending, Err("Compaction cancelled".into())))?;
+                    } else {
+                        s.start_compaction(pending)?;
+                    }
                 }
                 let answer = result.as_ref().map(Clone::clone).map_err(|e| e.to_string());
                 if !cmd.is_null() {

@@ -108,13 +108,14 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
     }
     let root = repo_root(cwd)?;
     let session = safe_session(session_id);
-    let existing = list(&root, &session)?;
-    let seq = seq.unwrap_or_else(|| existing.last().map_or(1, |last| last.seq.saturating_add(1)));
+    // A damaged one keeps its number: it is not listed, and not written over.
+    let (existing, highest) = readable(&root, session_id)?;
+    let seq = seq.unwrap_or_else(|| highest.saturating_add(1));
     let reference = format!("{PREFIX}/{session}/{seq:04}");
     if existing.iter().any(|item| item.seq == seq) {
         return Err("Checkpoint sequence already exists.".into());
     }
-    if existing.is_empty() && private_dir(&root).is_some() {
+    if highest == 0 && private_dir(&root).is_some() {
         expire_private(&root);
     }
     let key = (root.clone(), session.clone());
@@ -273,6 +274,11 @@ fn resolve_head(root: &Path) -> Option<String> {
 }
 
 pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
+    Ok(readable(cwd, session_id)?.0)
+}
+
+/// The checkpoints Git can still read, and the highest number any has.
+fn readable(cwd: &Path, session_id: &str) -> Result<(Vec<Checkpoint>, u32), Error> {
     let root = repo_root(cwd)?;
     let session = safe_session(session_id);
     let prefix = format!("{PREFIX}/{session}/");
@@ -306,16 +312,24 @@ pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Erro
             refs.push((seq, reference.to_owned(), sha.to_owned()));
         }
     }
+    let highest = refs.iter().map(|(seq, _, _)| *seq).max().unwrap_or(0);
     if refs.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), highest));
     }
-    let mut args = vec![
-        "log".into(),
-        "--no-walk=unsorted".into(),
-        "--format=%H %T %ct".into(),
-    ];
-    args.extend(refs.iter().map(|(_, _, sha)| sha.clone()));
-    let commits = run_git(&root, &args, &[], None, Duration::from_secs(2))?;
+    let log = |shas: &[&(u32, String, String)]| {
+        let mut args = vec![
+            "log".into(),
+            "--no-walk=unsorted".into(),
+            "--format=%H %T %ct".into(),
+        ];
+        args.extend(shas.iter().map(|(_, _, sha)| sha.clone()));
+        run_git(&root, &args, &[], None, Duration::from_secs(2))
+    };
+    // One damaged commit fails them all: then ask for each and leave that one out.
+    let commits = log(&refs.iter().collect::<Vec<_>>()).or_else(|error| {
+        let each: Vec<u8> = refs.iter().filter_map(|one| log(&[one]).ok()).flatten().collect();
+        if each.is_empty() && refs.len() > 1 { Err(error) } else { Ok(each) }
+    })?;
     let mut metadata = BTreeMap::new();
     for line in String::from_utf8_lossy(&commits).lines() {
         let fields = line.split_whitespace().collect::<Vec<_>>();
@@ -340,7 +354,7 @@ pub(crate) fn list(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Erro
         })
         .collect::<Vec<_>>();
     entries.sort_by_key(|item| item.seq);
-    Ok(entries)
+    Ok((entries, highest))
 }
 
 /// The number that stands for the files the last undo replaced; the one before it is this plus one, and so on.
@@ -1305,6 +1319,13 @@ struct IndexFile {
     mode: String,
     oid: String,
 }
+/// Checkpoints name files in text, so a project with another kind of name has none.
+fn utf8_name(bytes: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(bytes).map_err(|_| {
+        let name = crate::interactive::printable(&String::from_utf8_lossy(bytes));
+        format!("No undo here: the file name {name:?} is not UTF-8. Rename that file to save checkpoints.").into()
+    })
+}
 fn parse_index_entries(bytes: &[u8]) -> Result<BTreeMap<String, IndexFile>, Error> {
     let mut entries = BTreeMap::new();
     for record in bytes.split(|b| *b == 0).filter(|r| !r.is_empty()) {
@@ -1313,8 +1334,7 @@ fn parse_index_entries(bytes: &[u8]) -> Result<BTreeMap<String, IndexFile>, Erro
             .position(|b| *b == b'\t')
             .ok_or("Invalid Git index entry")?;
         let header = std::str::from_utf8(&record[..tab]).map_err(|_| "Invalid Git index entry")?;
-        let path = std::str::from_utf8(&record[tab + 1..])
-            .map_err(|_| "Project contains a non-UTF8 path")?;
+        let path = utf8_name(&record[tab + 1..])?;
         let mut fields = header.split_whitespace();
         let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
         else {
@@ -1346,8 +1366,7 @@ fn parse_status_paths(bytes: &[u8]) -> Result<BTreeSet<String>, Error> {
         {
             return Err("Unmerged files cannot be checkpointed safely.".into());
         }
-        let path = std::str::from_utf8(&record[3..])
-            .map_err(|_| "Project contains a non-UTF8 changed path")?;
+        let path = utf8_name(&record[3..])?;
         paths.insert(path.to_owned());
     }
     Ok(paths)
@@ -1713,11 +1732,12 @@ fn safe_session(raw: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         .take(48)
         .collect::<String>();
-    if clean.is_empty() {
-        "session".into()
-    } else {
-        clean
+    if clean == raw && !clean.is_empty() {
+        return clean;
     }
+    // Ids that differ only in what a ref name cannot hold keep their own checkpoints (FNV-1a).
+    let hash = raw.bytes().fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    format!("{clean}-{hash:08x}")
 }
 fn safe_relative(path: &str) -> bool {
     !path.is_empty()
@@ -2464,6 +2484,48 @@ mod tests {
         assert!(!listing.contains("linked.txt"));
         fs::remove_file(root.join("linked.txt")).unwrap();
         fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_checkpoint_leaves_the_others_usable() {
+        let root = temp_repo();
+        let first = capture(&root, "damaged", 1).unwrap().unwrap();
+        fs::write(root.join("tracked.txt"), "second\n").unwrap();
+        capture(&root, "damaged", 2).unwrap().unwrap();
+        let object = root.join(".git/objects").join(&first.commit_sha[..2]).join(&first.commit_sha[2..]);
+        fs::remove_file(&object).unwrap();
+        fs::write(&object, "").unwrap();
+        let left: Vec<u32> = list(&root, "damaged").unwrap().iter().map(|c| c.seq).collect();
+        assert_eq!(left, [2]);
+        fs::write(root.join("tracked.txt"), "third\n").unwrap();
+        assert_eq!(save(&root, "damaged", None, now()).unwrap().unwrap().seq, 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn session_ids_that_clean_up_alike_do_not_share_checkpoints() {
+        let root = temp_repo();
+        capture(&root, "v1.2", 1).unwrap().unwrap();
+        assert!(list(&root, "v12").unwrap().is_empty());
+        assert_eq!(list(&root, "v1.2").unwrap().len(), 1);
+        let long = "a-session-id.".repeat(5);
+        for seq in [1, 2] {
+            fs::write(root.join("long.txt"), seq.to_string()).unwrap();
+            assert_eq!(save(&root, &long, None, now()).unwrap().unwrap().seq, seq);
+        }
+        assert_eq!(list(&root, &long).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_name_that_is_not_utf8_is_named_in_the_error() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = temp_repo();
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad\xffname")), "x").unwrap();
+        let error = capture(&root, "bytes", 1).unwrap_err().to_string();
+        assert!(error.contains("bad") && error.contains("Rename"), "{error}");
         fs::remove_dir_all(root).unwrap();
     }
 

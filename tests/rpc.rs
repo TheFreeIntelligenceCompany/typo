@@ -154,6 +154,29 @@ impl Drop for Client {
 const ANSWER: &str = "printf 'data: %s\\n\\n' '{\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}'";
 
 #[test]
+fn a_compact_still_waiting_when_input_ends_is_answered() {
+    let dir = std::env::temp_dir().join(format!("typo-rpc-compact-eof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--mode", "rpc", "--offline", "--no-session", "--no-extensions"])
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let commands = b"{\"id\":\"a\",\"type\":\"compact\"}\n{\"id\":\"b\",\"type\":\"compact\"}\n";
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), commands).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    for id in ["\"id\":\"a\"", "\"id\":\"b\""] {
+        assert!(said.lines().any(|line| line.contains("\"type\":\"response\"") && line.contains(id)), "{id}: {said}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn custom_model_definition_resets_builtin_metadata_and_merges_request_routing() {
     let id = "moonshotai/kimi-k2.6";
     let mut c = Client::with_args(

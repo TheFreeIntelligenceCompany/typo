@@ -2150,10 +2150,15 @@ fn reload_notice(agent: &Agent) -> String {
         .and_then(|dir| crate::resources::config(&dir, "models.json"))
         .err()
         .map(|error| format!("models.json error: {error}\n"));
+    let keys_error = crate::resources::agent_dir()
+        .and_then(|dir| crate::keybinding_config::load(&dir))
+        .err()
+        .map(|error| printable(&format!("keybindings.json error (using defaults): {error}")) + "\n");
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
+        .chain(keys_error)
         .chain(models_error)
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
@@ -3618,7 +3623,8 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
                     };
                     if !theme_known(theme, custom) {
                         let msg = format!(
-                            "settings.json warning: unknown theme \"{theme}\" (falling back to default)"
+                            "settings.json warning: unknown theme \"{}\" (falling back to default)",
+                            printable(theme)
                         );
                         if fullscreen {
                             emit_notice(true, crate::canvas::warning(&msg));
@@ -3633,6 +3639,14 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
     for problem in theme_problems(theme_files) {
         let problem = crate::canvas::warning(&printable(&problem));
         if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
+    }
+    if let Err(error) = crate::keybinding_config::load(&dir) {
+        let msg = printable(&format!("keybindings.json error (using defaults): {error}"));
+        if fullscreen {
+            emit_notice(true, crate::canvas::warning(&msg));
+        } else {
+            eprintln!("{msg}");
+        }
     }
     if let Err(error) = crate::resources::config(&dir, "models.json") {
         let msg = format!("models.json error: {error}");
@@ -4721,6 +4735,7 @@ fn builtin_header(agent: &Agent) -> String {
 
     let home = crate::path_input::home_dir();
     let cwd = crate::footer::format_cwd(&agent.settings.shell.cwd, home.as_deref());
+    // From settings.json or an extension, so it may hold control characters.
     let theme_name = agent
         .extension_commands()
         .active_theme()
@@ -4732,6 +4747,7 @@ fn builtin_header(agent: &Agent) -> String {
                 "system".into()
             }
         });
+    let theme_name = printable(&theme_name);
     let subtitle = if agent.connection.is_some() {
         "A terminal coding assistant."
     } else if has_models(agent) {

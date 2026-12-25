@@ -284,37 +284,44 @@ fn read_requests<R: BufRead>(
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(req) = json::parse(trimmed) else {
+        let Ok(message) = json::parse(trimmed) else {
             let _ = write_frame(out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
             continue;
         };
-        if !req.is_object() {
-            let _ = write_frame(
-                out,
-                &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
-            );
-            continue;
-        }
-        if req["method"] == "notifications/cancelled" {
-            let id = req["params"]["requestId"].dump();
-            if let Some(cancel) = in_flight.lock().unwrap().get(&id) {
-                cancel.abort();
+        // Protocol 2025-03-26 lets a client send several in an array. Each is answered by its id.
+        let messages = match message {
+            Value::Array(members) if !members.is_empty() => members,
+            single => vec![single],
+        };
+        for req in messages {
+            if !req.is_object() {
+                let _ = write_frame(
+                    out,
+                    &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
+                );
+                continue;
             }
-            continue;
-        }
-        if req["method"] == "ping" && !req["id"].is_null() {
-            let _ = write_frame(out, &jsonrpc_result(req["id"].clone(), object! {}));
-            continue;
-        }
-        let cancel = Cancellation::default();
-        if !req["id"].is_null() {
-            in_flight
-                .lock()
-                .unwrap()
-                .insert(req["id"].dump(), cancel.clone());
-        }
-        if queue.send(Some(Ok((req, cancel)))).is_err() {
-            return;
+            if req["method"] == "notifications/cancelled" {
+                let id = req["params"]["requestId"].dump();
+                if let Some(cancel) = in_flight.lock().unwrap().get(&id) {
+                    cancel.abort();
+                }
+                continue;
+            }
+            if req["method"] == "ping" && !req["id"].is_null() {
+                let _ = write_frame(out, &jsonrpc_result(req["id"].clone(), object! {}));
+                continue;
+            }
+            let cancel = Cancellation::default();
+            if !req["id"].is_null() {
+                in_flight
+                    .lock()
+                    .unwrap()
+                    .insert(req["id"].dump(), cancel.clone());
+            }
+            if queue.send(Some(Ok((req, cancel)))).is_err() {
+                return;
+            }
         }
     }
     // The signal thread holds a sender too, so the end is said, not left to the last drop.

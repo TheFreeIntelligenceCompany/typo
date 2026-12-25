@@ -715,6 +715,27 @@ impl Working {
     }
 }
 
+/// The lock that stands for a session file.
+fn working_file(session: &Path) -> Result<PathBuf, Error> {
+    use std::hash::{Hash, Hasher};
+    let mut name = std::hash::DefaultHasher::new();
+    // The file of a new session does not exist yet, its folder does.
+    let folder = session.parent().and_then(|folder| folder.canonicalize().ok());
+    folder.map_or_else(|| session.to_path_buf(), |folder| folder.join(session.file_name().unwrap_or_default())).hash(&mut name);
+    Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+}
+
+/// Whether another Typo works in the session at `session` at this moment.
+pub(crate) fn busy_elsewhere(session: &Path) -> bool {
+    let Ok(path) = working_file(session) else { return false };
+    let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    if mine.contains(&path) {
+        return false;
+    }
+    // Shared, so that two that only ask do not take each other for a run.
+    OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+}
+
 /// The locks this process holds. A second handle of the same process would not get past them.
 static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -729,12 +750,7 @@ impl Drop for Working {
 
 impl Session {
     fn working_file(&self) -> Result<PathBuf, Error> {
-        use std::hash::{Hash, Hasher};
-        let mut name = std::hash::DefaultHasher::new();
-        // The file of a new session does not exist yet, its folder does.
-        let folder = self.path.parent().and_then(|folder| folder.canonicalize().ok());
-        folder.map_or_else(|| self.path.clone(), |folder| folder.join(self.path.file_name().unwrap_or_default())).hash(&mut name);
-        Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+        working_file(&self.path)
     }
     /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
     pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
@@ -757,13 +773,7 @@ impl Session {
     }
     /// Whether another Typo works in this session at this moment.
     pub(crate) fn busy_elsewhere(&self) -> bool {
-        let Ok(path) = self.working_file() else { return false };
-        let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
-        if self.ephemeral || mine.contains(&path) {
-            return false;
-        }
-        // Shared, so that two that only ask do not take each other for a run.
-        OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+        !self.ephemeral && busy_elsewhere(&self.path)
     }
     pub(crate) fn is_saved(&self) -> bool {
         !self.ephemeral
@@ -1421,6 +1431,15 @@ impl Session {
             match fs::hard_link(&temporary, destination) {
                 Ok(()) => {
                     imported.path = destination.to_owned();
+                    // Loading kept the lines it could not read beside the temporary copy.
+                    let kept = temporary.with_extension("jsonl.damaged");
+                    if kept.try_exists()? {
+                        let beside = destination.with_extension("jsonl.damaged");
+                        // A file of that name is from an earlier session: leave both.
+                        let beside = if beside.try_exists()? { kept.clone() } else { fs::rename(&kept, &beside)?; beside };
+                        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        imported.damage = imported.damage.map(|said| said.replace(&name(&kept), &name(&beside)));
+                    }
                     Ok(Some(imported))
                 }
                 // Windows reports an existing destination as PermissionDenied
@@ -1513,7 +1532,9 @@ impl Session {
         if current != raw {
             return Err("Session changed during migration".into());
         }
-        let temporary = path.with_extension(format!("{}.tmp", uuid()?));
+        // Through a link, the file it leads to is replaced, so that the link stays.
+        let target = path.canonicalize()?;
+        let temporary = target.with_extension(format!("{}.tmp", uuid()?));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -1526,7 +1547,7 @@ impl Session {
             file.set_permissions(original.metadata()?.permissions())?;
             file.write_all(upgraded.as_bytes())?;
             file.sync_all()?;
-            fs::rename(&temporary, &path)
+            fs::rename(&temporary, &target)
         })();
         if let Err(e) = result {
             let _ = fs::remove_file(temporary);
@@ -2201,6 +2222,19 @@ mod discovery_tests {
             .unwrap()
             .to_string();
         assert!(error.contains("bad.jsonl") && !error.contains(".import-"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_old_session_keeps_its_backup_beside_the_import() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("old.jsonl");
+        fs::write(&source, "{\"type\":\"session\",\"version\":2,\"id\":\"old\",\"cwd\":\"/tmp\"}\ngarbage line\n").unwrap();
+        let imported = Session::import(&source, &root.join("stored"), |_| Ok(true)).unwrap().unwrap();
+        assert!(root.join("stored/old.jsonl.damaged").is_file());
+        let said = imported.damage.unwrap();
+        assert!(said.contains("saved as old.jsonl.damaged"), "{said}");
         fs::remove_dir_all(root).unwrap();
     }
 

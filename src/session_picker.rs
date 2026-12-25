@@ -2619,6 +2619,12 @@ fn delete_session(
     if active.is_some_and(|s| identity(&s.path).ok() == Some(original)) {
         return Err("This session is open. Type /new, then delete it.".into());
     }
+    // Asked again after the confirmation: the other run may have started while it was open.
+    let in_use = || match crate::session::busy_elsewhere(path) {
+        true => Err(Error::from("Another Typo is working in this session. Wait or close it.")),
+        false => Ok(()),
+    };
+    in_use()?;
     loop {
         let layout = Layout::of(term);
         let mut rows = modal::text(target, layout.width, crate::canvas::accent);
@@ -2642,6 +2648,7 @@ fn delete_session(
     if identity(path)? != original {
         return Err("Session file changed during confirmation".into());
     }
+    in_use()?;
     if Command::new("trash")
         .arg(path)
         .stdin(Stdio::null())

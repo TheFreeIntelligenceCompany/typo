@@ -656,7 +656,8 @@ pub fn split_shell_words(input: &str) -> Vec<String> {
         match quote {
             Some(q) if c == q => quote = None,
             Some(_) => cur.push(c),
-            None if c == '"' || c == '\'' => quote = Some(c),
+            // A quote opens at the start of a word or after `=`; inside one it is an apostrophe.
+            None if (c == '"' || c == '\'') && (cur.is_empty() || cur.ends_with('=')) => quote = Some(c),
             None if c.is_whitespace() => {
                 if !cur.is_empty() {
                     out.push(std::mem::take(&mut cur));
@@ -1755,6 +1756,12 @@ mod tests {
         ] {
             assert_eq!(interpolate_template_checked(template, &inputs, &BTreeMap::new()).unwrap(), filled);
         }
+    }
+
+#[test]
+    fn an_apostrophe_inside_a_word_is_kept() {
+        assert_eq!(split_shell_words("w q=what's n=2"), ["w", "q=what's", "n=2"]);
+        assert_eq!(split_shell_words("w msg='two words' \"a b\""), ["w", "msg=two words", "a b"]);
     }
 
     fn temp(name: &str) -> PathBuf {

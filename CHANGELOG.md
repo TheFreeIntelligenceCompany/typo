@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A commit from `/panel` no longer changes how git hooks read path patterns, so a `*.js` check in a pre-commit hook runs again.
 - A subscript or matrix inside the limits of a displayed `\sum` or `\lim` is drawn, not shown as unprintable characters.
 - A huge or very uneven LaTeX matrix is shown as source, and deeply nested lists and quotes stop indenting part way across the window.
 - Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.

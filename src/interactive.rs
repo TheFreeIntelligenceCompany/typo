@@ -2291,7 +2291,12 @@ fn command(
                 "/secret-shield" => freepi::shield_command(arg)?,
                 _ => crate::freepi::spending::command(arg)?,
             };
-            if !output.is_empty() { emit_notice(fullscreen, output); }
+            // A finished undo is saved in the conversation, which is drawn again after its dialog.
+            let drawn = fullscreen
+                && agent.session.as_ref().and_then(|s| s.transcript.last()).is_some_and(|entry| {
+                    entry["customType"] == "undo" && entry["details"]["said"] == output.as_str()
+                });
+            if !output.is_empty() && !drawn { emit_notice(fullscreen, output); }
         }
         "/drive" => {
             if !agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)) {

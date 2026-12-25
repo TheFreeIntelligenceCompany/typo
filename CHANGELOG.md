@@ -18,6 +18,7 @@
 - Idle compaction no longer doubles the escapes of the previous checkpoint until they push out the history.
 - Agent files may have comments after their values, and `/agent` says why a file was not loaded.
 - `/undo` and checkpoints:
+  - The line saying what was restored is shown once, not twice.
   - A lock left by a killed Git no longer stops every later checkpoint, and a session whose saved checkpoints are all damaged saves new ones again.
   - Undo no longer refuses with `core.filemode=false`, or when an ignored file sits under a path Git tracks as a file.
   - Files ignored through your own `core.excludesFile` are not saved or removed.

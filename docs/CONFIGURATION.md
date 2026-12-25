@@ -290,6 +290,8 @@ When a stdio server is closed, its whole process group gets SIGTERM and, shortly
 
 A stdio message over 16 MB, or one cut short, ends the connection; the error names the server and the next call restarts it.
 
+An HTTP server's event stream that ends within a second is reopened after at least half a second, whatever `retry` the server sends.
+
 A tool result passes PNG, JPEG, GIF and WebP images to the model. An SVG image is read as text; any other image, or one without valid base64 data, becomes a note that names the server.
 
 Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second. A tool name a server lists twice is used once, and when two servers would still give a tool the same name the first keeps it; both are warned about.

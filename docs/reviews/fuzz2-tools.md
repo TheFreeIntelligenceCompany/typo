@@ -60,7 +60,14 @@ A failed `bash` or extension call that a Code Mode script did not await is still
 
 ## Test results
 
-The whole suite was run on this branch. Comparison with `origin/main` in the same container is still running; this section will be updated.
+`cargo test --locked --no-fail-fast` was run on this branch and on `origin/main` in the same container; both ran all 57 test binaries. No test fails on the branch that does not also fail on `main`. The branch has 137 failing tests and `main` 140; the three that failed only on `main` (two `native_*` tests and `skills_match_reference_expectations`) were not examined. The branch run was made after the last code change.
+
+So the suite does not pass here, and these failures verify nothing about the fixes:
+
+- Extension tests need Node.js 24; this container has 22.
+- The tests run as root and `fd` is not installed, which accounts for some of the four failing library tests.
+- Many tests in `tests/events.rs` stop with "Expected HTTP response status" from their stand-in `curl` scripts, on `main` too. They include tests of edit, grep and cut-off tool calls. For edit with BOM and CRLF, a failed edit batch, and grep errors, the behaviour was checked through `typo mcp serve` instead.
+- The other failures were not examined.
 
 ## Not covered
 

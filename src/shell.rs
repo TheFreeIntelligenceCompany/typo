@@ -1089,7 +1089,7 @@ fn run_tool(
         Some(sender),
     );
     let _ = reporter.join();
-    let result = result?;
+    let mut result = result?;
     if result["cancelled"] == true {
         return Err(
             format!("{}\n\nCommand aborted", display_tool_output(&result, ""))
@@ -1097,6 +1097,10 @@ fn run_tool(
                 .to_owned()
                 .into(),
         );
+    }
+    // The command may have removed its own log, as `rm /tmp/*.log` does. Its output is still held.
+    if result["fullOutputPath"].as_str().is_some_and(|path| !std::path::Path::new(path).is_file()) {
+        result.remove("fullOutputPath");
     }
     let mut text = display_tool_output(&result, "(no output)");
     let code = require_exit_code(&result, &text)?;
@@ -1123,6 +1127,33 @@ fn run_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_removes_its_own_log_keeps_its_output() {
+        // The log's name is not known to the script, so it removes it from a folder of its own.
+        const CHILD: &str = "TYPO_TEST_LOG_REMOVED";
+        if std::env::var_os(CHILD).is_some() {
+            let script = "seq 1 100000; sleep 1; rm -f \"$TMPDIR\"/typo-bash-*.log; echo KEEP";
+            let result = tool(false, &Settings::default(), script, None, &Default::default()).unwrap();
+            assert_eq!(result["structuredContent"]["exit_code"], 0);
+            assert!(result["content"][0]["text"].as_str().unwrap().contains("KEEP"));
+            assert!(!result["details"].has_key("fullOutputPath"));
+            println!("removed log checked");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-log-removed-{}", crate::session::uuid().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture", "shell::tests::a_command_that_removes_its_own_log_keeps_its_output"])
+            .env(CHILD, "1")
+            .env("TMPDIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("removed log checked"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn an_unfinished_osc_sequence_takes_only_its_line() {

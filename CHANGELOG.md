@@ -14,6 +14,7 @@
 - `typo workflow` no longer sends control codes from workflow files or step output to the terminal.
 - An unfinished title sequence in `!command` output no longer hides everything printed after it.
 - A very long line of background output no longer starts with a broken character.
+- A command that deletes Typo's output log no longer fails with "No such file" and lose its output.
 
 ## 0.1.39
 

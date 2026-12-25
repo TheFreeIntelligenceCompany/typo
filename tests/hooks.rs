@@ -192,3 +192,13 @@ fn a_second_interrupt_leaves_no_hook_behind() {
     assert_eq!(code, Some(130));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_hook_that_cannot_be_installed_is_reported_at_start() {
+    let dir = scratch("warned");
+    let out = run(&dir, r#"{"hooks":{"PreToolUse":[{"matcher":"(","hooks":[{"command":"exit 2"}]}],
+        "UserPromptSubmit":[{"hooks":[{"command":"exit 2"}]}]}}"#, "hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Warning: hooks: user settings: PreToolUse: invalid matcher"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

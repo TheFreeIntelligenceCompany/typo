@@ -431,7 +431,7 @@ mod session_picker {
 pub type Error = Box<dyn std::error::Error>;
 
 /// What stops part of Typo from working, said once at start: rules that refuse every tool,
-/// and `mcp.json` files that could not be used.
+/// hooks that are not installed as written, and `mcp.json` files that could not be used.
 pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
     let mcp = agent.mcp_view().1.into_iter();
     // The others come from extensions, which have already been reported.
@@ -442,6 +442,7 @@ pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
         harness::HarnessRegistry::load(&agent.settings.shell.cwd, &dir, trusted).problems().to_vec()
     });
     agent.permissions.broken.iter().chain(&agent.permissions.warnings).cloned()
+        .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| format!("hooks: {warning}")))
         .chain(mcp)
         .chain(harnesses.unwrap_or_default())
         .collect()

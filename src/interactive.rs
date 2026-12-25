@@ -2160,6 +2160,7 @@ fn reload_notice(agent: &Agent) -> String {
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(keys_error)
         .chain(models_error)
+        .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| printable(&format!("hooks: {warning}")) + "\n"))
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
         .collect()

@@ -12,6 +12,7 @@
 - `typo harnesses list` and `/agents` no longer wait for a background program the probed command left running.
 - A Codex agent that reports an error, recovers and completes its turn is no longer marked failed.
 - Hook settings in the wrong shape now warn instead of being dropped or changed silently.
+- Problems in hook settings are now shown at start and after `/reload`, not only in `/hooks`.
 
 ## 0.1.41
 

@@ -153,7 +153,7 @@ pub(crate) fn run_jsonl(
 
     let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(watchdog.output(stdout));
     let mut line = String::new();
     let mut final_text = String::new();
     let mut turn_error: Option<String> = None;

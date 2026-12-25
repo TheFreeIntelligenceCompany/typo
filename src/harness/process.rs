@@ -213,10 +213,58 @@ pub(crate) fn next_line(reader: &mut impl BufRead, line: &mut String) -> std::io
     Ok(true)
 }
 
+/// A harness's output pipe that stops being read once the harness has been stopped. A process
+/// that left the harness's process group survives that and can hold the pipe open for ever.
+pub(crate) struct Output<R> {
+    pipe: R,
+    stopped: Arc<AtomicBool>,
+}
+
+impl<R> Output<R> {
+    pub(crate) fn new(pipe: R, stopped: Arc<AtomicBool>) -> Self {
+        Self { pipe, stopped }
+    }
+}
+
+#[cfg(unix)]
+impl<R: Read + std::os::fd::AsFd> Read for Output<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let pause = Timespec { tv_sec: 0, tv_nsec: 50_000_000 };
+        loop {
+            if self.stopped.load(Ordering::Relaxed) {
+                return Ok(0);
+            }
+            match poll(&mut [PollFd::new(&self.pipe, PollFlags::IN)], Some(&pause)) {
+                Ok(0) | Err(rustix::io::Errno::INTR) => {}
+                Ok(_) => return self.pipe.read(buf),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl<R: Read> Read for Output<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.pipe.read(buf)
+    }
+}
+
+/// Give the reader of a stopped harness a moment to take what is left, then end its output.
+pub(crate) fn stop_reading(done: &AtomicBool, stopped: &AtomicBool) {
+    let grace = Instant::now() + Duration::from_millis(500);
+    while !done.load(Ordering::Relaxed) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    stopped.store(true, Ordering::Relaxed);
+}
+
 /// Stops a harness that is cancelled or out of time while the caller reads its output.
 pub(crate) struct Watchdog {
     done: Arc<AtomicBool>,
     timed_out: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -225,6 +273,8 @@ impl Watchdog {
         let done = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let (wd_done, wd_timed_out, wd_cancel) = (done.clone(), timed_out.clone(), cancel.clone());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let wd_stopped = stopped.clone();
         let deadline = Instant::now() + timeout;
         let thread = std::thread::Builder::new()
             .name(format!("typo-harness-wd-{pid}"))
@@ -244,9 +294,15 @@ impl Watchdog {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
+                stop_reading(&wd_done, &wd_stopped);
             })
             .ok();
-        Self { done, timed_out, thread }
+        Self { done, timed_out, stopped, thread }
+    }
+
+    /// The harness's output, which ends once the harness has been stopped.
+    pub(crate) fn output<R>(&self, pipe: R) -> Output<R> {
+        Output::new(pipe, self.stopped.clone())
     }
 
     /// Call once the output has ended and before reaping. True when the time ran out.

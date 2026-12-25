@@ -8,6 +8,7 @@
 - An agent whose harness crashes or exits with an error before finishing is reported as failed, with the exit status and the text so far, not as a success with part of the answer.
 - An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
 - An ACP agent that asks for something Typo does not offer is told so, instead of waiting until the run times out.
+- A process a harness leaves outside its process group no longer makes an agent ignore its time limit or cancel.
 
 ## 0.1.41
 

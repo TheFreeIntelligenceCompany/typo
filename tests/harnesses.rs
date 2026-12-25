@@ -810,3 +810,15 @@ fn an_unsupported_agent_request_is_answered_with_an_error() {
     let (failed, text) = run_program("acp-unsupported", "gemini", "acp", &script, 6);
     assert!(!failed && text.contains("code -32601"), "{text}");
 }
+
+#[test]
+fn a_process_that_left_the_group_with_the_output_does_not_outlast_the_run() {
+    let answer = r#"echo '{"type":"result","result":"ANSWER"}'"#;
+    for (body, failed_as_expected) in [(answer.to_owned(), false), ("sleep 30".to_owned(), true)] {
+        let script = format!("#!/bin/sh\ncat >/dev/null\nsetsid sleep 9 &\n{body}\n");
+        let started = Instant::now();
+        let (failed, text) = run_program("escaped", "claude", "claude-stream-json", &script, 2);
+        assert!(started.elapsed() < Duration::from_secs(7), "{:?}: {text}", started.elapsed());
+        assert_eq!(failed, failed_as_expected, "{text}");
+    }
+}

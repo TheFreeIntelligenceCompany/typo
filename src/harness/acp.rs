@@ -10,7 +10,7 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
-    ErrorOutput, next_line,
+    ErrorOutput, Output, next_line, stop_reading,
     configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
@@ -141,6 +141,8 @@ pub(crate) fn run(
     let session_id_holder: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let done_flag = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let wd_stopped = stopped.clone();
     let wd_done = done_flag.clone();
     let wd_timed_out = timed_out.clone();
     let wd_cancel = cancel.clone();
@@ -196,10 +198,11 @@ pub(crate) fn run(
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
+            stop_reading(&wd_done, &wd_stopped);
         })
         .ok();
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(Output::new(stdout, stopped));
     let run_result = drive_acp_protocol(
         spec,
         ctx,
@@ -257,7 +260,7 @@ fn drive_acp_protocol(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     session_id_holder: &Arc<Mutex<Option<String>>>,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<String, Error> {
@@ -397,7 +400,7 @@ fn read_until_id(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     streamed_text: &mut String,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<Value, Error> {

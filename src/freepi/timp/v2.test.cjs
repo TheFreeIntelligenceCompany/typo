@@ -93,6 +93,12 @@ test("refuses cut, reordered, padded and mistyped streams", () => {
   for (const [events, error] of cases) assert.throws(() => relayAll(events), error);
 });
 
+test("refuses chunks of another answer or of none", () => {
+  const [first] = vectors.stream;
+  assert.throws(() => relayAll([event(first), event(vectors.chunkOtherAnswer)]), /another answer/);
+  assert.throws(() => relayAll([event(vectors.chunkNoAid)]), /another answer/);
+});
+
 test("binds the meter, TLS key, E2EE key and nonce into report_data", () => {
   const v = vectors.reportData;
   const good = {
@@ -136,7 +142,7 @@ test("gives a tool call from a sealed chunk its position as index", () => {
   const enclave = timp.nacl.box.keyPair.fromSecretKey(bytes(vectors.enclaveSecretKey));
   const client = timp.nacl.box.keyPair.fromSecretKey(clientSecretKey);
   const nonce = timp.nacl.randomBytes(24);
-  const plain = Buffer.from(JSON.stringify({ type: "chunk", rid: vectors.requestId, seq: 0, tool_calls: [{ id: "a" }, { id: "b" }] }));
+  const plain = Buffer.from(JSON.stringify({ type: "chunk", rid: vectors.requestId, aid: "a1", seq: 0, tool_calls: [{ id: "a" }, { id: "b" }] }));
   const ct = Buffer.concat([nonce, timp.nacl.box(plain, nonce, client.publicKey, enclave.secretKey)]).toString("base64url");
   const wire = "TIMP-E2EE-CHUNK-v2:" + Buffer.from(JSON.stringify({ v: 2, epk: vectors.enclavePubkey, ct })).toString("base64url") + "\n";
   const [chunk] = relayAll([event(wire)]).chunks;
@@ -286,6 +292,13 @@ test("does not send again after output, a refusal, an unopenable answer or an ab
     }],
   ];
   for (const replies of cases) assert.equal((await repeat(replies)).sent.length, 1);
+});
+
+test("reports a part that fails verification before output as invalid, sent once", async () => {
+  for (const part of [vectors.chunkWrongRid, vectors.chunkNoAid, vectors.v1Envelope + "\n"]) {
+    const run = await repeat([() => reply(sse(event(part), "[DONE]"))]);
+    assert.deepEqual([run.value?.kind, run.sent.length, run.output.length], ["invalid", 1, 0]);
+  }
 });
 
 test("gives up after three attempts with the last error", async () => {

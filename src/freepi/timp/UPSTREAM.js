@@ -153,6 +153,7 @@ function brokenRead(err) {
 class E2eeStreamDecryptor {
   nextSeq = 0;
   finishReason = null;
+  answerId = null;
   expectedPub;
   clientSecretKey;
   expectedRequestId;
@@ -171,6 +172,11 @@ class E2eeStreamDecryptor {
       expectedType: "chunk",
       expectedSeq: this.nextSeq
     });
+    const { aid } = opened;
+    if (typeof aid !== "string" || !aid || (this.answerId !== null && aid !== this.answerId)) {
+      throw new Error("TIMP-E2EE chunk belongs to another answer");
+    }
+    this.answerId = aid;
     if (opened.final === true) {
       if (opened.chunks !== this.nextSeq + 1 || typeof opened.finish_reason !== "string") {
         throw new Error("TIMP-E2EE final chunk is invalid");
@@ -759,7 +765,13 @@ async function readSealedAnswer(response, { clientSecretKey, enclavePubkey, requ
           const line = rawLine.trim();
           if (!line.startsWith("data:"))
             continue;
-          const relayed = relay.push(line.slice(5).trim());
+          let relayed;
+          try {
+            relayed = relay.push(line.slice(5).trim());
+          } catch (err) {
+            if (started || err instanceof TimpIncompleteError) throw err;
+            return { kind: "invalid", message: err instanceof Error ? err.message : String(err) };
+          }
           for (const chunk of relayed.chunks) {
             held.push(chunk);
             started ||= chunk.choices.length > 0;

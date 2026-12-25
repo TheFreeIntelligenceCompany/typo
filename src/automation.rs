@@ -961,10 +961,23 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     Ok(out.join("\n\n"))
 }
 
+/// The job, `--list` and `--last N` of `typo cron logs`. A job's name may be a number.
+fn log_arguments(args: &[String]) -> Result<(&String, bool, usize), Error> {
+    let (mut key, mut list, mut last) = (None, false, 1);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--list" => list = true,
+            "--last" => last = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
+            _ if !arg.starts_with("--") => key = key.or(Some(arg)),
+            _ => {}
+        }
+    }
+    Ok((key.ok_or("Give a job")?, list, last))
+}
+
 fn logs(args: &[String]) -> Result<ExitCode, Error> {
-    let key = args.iter().find(|a| !a.starts_with("--") && a.parse::<usize>().is_err()).ok_or("Give a job")?;
-    let list = args.iter().any(|a| a == "--list");
-    let last = args.iter().position(|a| a == "--last").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+    let (key, list, last) = log_arguments(args)?;
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
     let files = job_logs(job)?;
@@ -1408,6 +1421,15 @@ mod tests {
         .unwrap();
         assert!(set_enabled("once", true).unwrap_err().to_string().contains("max_runs"));
         assert!(!jobs().unwrap()[0].enabled);
+    }
+
+    #[test]
+    fn a_job_named_by_a_number_can_have_its_logs_shown() {
+        for (args, expected) in [(vec!["2024"], ("2024", false, 1)), (vec!["--last", "3", "2024"], ("2024", false, 3)), (vec!["2024", "--list"], ("2024", true, 1))] {
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            let (key, list, last) = log_arguments(&args).unwrap();
+            assert_eq!((key.as_str(), list, last), expected);
+        }
     }
 
     #[test]

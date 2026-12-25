@@ -279,10 +279,10 @@ with tempfile.TemporaryDirectory() as tmp:
         os.write(m, b"/theme paper/\r")
         wait_for(b'No theme "paper/"')
 
-        # /help reaches /quit (one command per line), /hotkeys includes Paste image
+        # /help ends with Quick Start, so a newcomer sees /login first; /hotkeys includes Paste image
         buf.clear()
         os.write(m, b"/help\r")
-        wait_for(b"/reload-app")
+        wait_for(b"/login")
         buf.clear()
         os.write(m, b"/hotkeys\r")
         wait_for(b"Paste image from clipboard")

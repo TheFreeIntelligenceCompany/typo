@@ -468,6 +468,12 @@ impl Server {
     fn bind(&mut self, agent: Box<Agent>) -> Result<(), Error> {
         self.bind_preserving(agent, None)
     }
+    fn watch_subagents(&self) {
+        let events = self.sender.clone();
+        self.subagents.set_event_hook(Arc::new(move |event| {
+            let _ = events.try_send(Input::BusEvent(event));
+        }));
+    }
     fn bind_preserving(
         &mut self,
         mut agent: Box<Agent>,
@@ -502,6 +508,11 @@ impl Server {
             if preserve != Some(*seq) {
                 cancel.abort();
             }
+        }
+        // A replaced session brings its own agents and bus; the old ones must not answer for it.
+        if !Arc::ptr_eq(&self.subagents, &agent.subagents) {
+            std::mem::replace(&mut self.subagents, agent.subagents.clone()).shutdown();
+            self.watch_subagents();
         }
         self.extension_commands = agent.extension_commands().clone();
         self.commands = agent.commands();
@@ -2367,12 +2378,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
         navigation_replied: false,
     };
     s.bind(Box::new(agent))?;
-    {
-        let bus_tx = tx.clone();
-        s.subagents.set_event_hook(Arc::new(move |ev| {
-            let _ = bus_tx.try_send(Input::BusEvent(ev));
-        }));
-    }
+    s.watch_subagents();
     s.relative_session_file = s.args.relative_session_dir.is_some()
         && s.state["sessionFile"].as_str().is_some_and(|path| {
             s.args.fork.is_some()

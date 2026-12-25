@@ -1,5 +1,20 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.39
+
+- `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.
+- A `/mcp` sign-in that runs out of time says so, and a wrong pasted address keeps the box and the text so you can correct it.
+- The guest trial's GitHub bonus is shown as plain lines that wrap, not a box that breaks at 60 columns.
+- Sign-in boxes wrap a long status message instead of cutting it.
+- A failed sign-in names the next step, including timeouts and a busy Radius port.
+- The `/free` model picker's title fits at 60 columns, and a name that matches no model says to run `/free`.
+- `/drive ls` lists one file per line instead of raw JSON, says when there are more, and `/drive status` no longer shows an internal id.
+- When a FreePi command such as `/redeem`, `/invite` or `/usage` fails, it says what happened and what to do, not a raw HTTP or `curl` error.
+- `/hive` and `/remote` errors are full sentences that name the command to run.
+- Every FreePi limit message says what to do next.
+- In `/bug`, Esc goes back one step with your text kept, and offline you can still export the report.
+- `/whats-new` shows Typo's version and points to `/changelog`.
+
 ## 0.1.38
 
 - Ctrl+C on a first-start question (how to start, trust, theme, permissions) now leaves Typo and saves no answer; Esc still skips.

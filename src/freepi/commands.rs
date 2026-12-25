@@ -31,7 +31,8 @@ pub(crate) fn bug_report(text: &str, model: Option<&str>) -> Result<String, Erro
     }
     let jwt = active_jwt()?;
     let session = freepi::state().lock().ok().map(|s| s.session_id.clone());
-    let reply = api::send_bug_report(&freepi::base_url(), &jwt, text, session.as_deref(), model)?;
+    let reply = api::send_bug_report(&freepi::base_url(), &jwt, text, session.as_deref(), model)
+        .map_err(|error| plain_words(error, "bug"))?;
     let id = reply["id"].as_str().unwrap_or("recorded");
     Ok(format!("Thanks. Bug report received (#{id})."))
 }
@@ -43,6 +44,51 @@ pub fn handle_slash(name: &str, arg: &str) -> Result<Option<String>, Error> {
 }
 
 pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Option<String>, Error> {
+    run_command(name, arg, free).map_err(|error| plain_words(error, name))
+}
+
+/// Rule 8 for FreePi commands. The HTTP layer keeps its raw text, which other callers match on.
+fn plain_words(error: Error, command: &str) -> Error {
+    command_words(&error.to_string(), &freepi::base_url(), command).map_or(error, Into::into)
+}
+
+/// The server's sentence or "Could not reach FreePi", with a next step. None keeps the text.
+fn command_words(raw: &str, base: &str, command: &str) -> Option<String> {
+    let lost = ["curl", "FreePi API request timed out", "Empty or invalid HTTP response"];
+    if lost.iter().any(|start| raw.starts_with(start)) {
+        let endpoint = ("FreePi".to_owned(), base.to_owned());
+        return Some(
+            crate::interactive::transcript::plain_error(raw, Some(&endpoint))
+                .unwrap_or_else(|| "Could not reach FreePi. Check your connection, then try again.".into()),
+        );
+    }
+    let rest = raw.strip_prefix("HTTP ")?;
+    let status: u16 = rest.get(..3)?.parse().ok()?;
+    if status == 401 {
+        return Some("Your FreePi sign-in has expired. Run /login.".into());
+    }
+    let said = rest.split_once(": ").map_or("", |(_, said)| said);
+    let said = crate::interactive::strip_ansi_and_controls(said, false);
+    let mut said = said.trim().to_owned();
+    // A proxy's error page is not a sentence.
+    if said.is_empty() || said.starts_with(['<', '{']) {
+        said = format!("FreePi refused the request (HTTP {status})");
+    }
+    if !said.ends_with(['.', '!', '?']) {
+        said.push('.');
+    }
+    if said.contains(" /") {
+        return Some(said);
+    }
+    let step = match command {
+        _ if status == 429 || status >= 500 => "Try again in a moment.".to_owned(),
+        "redeem" => "Check the code, then run /redeem again.".to_owned(),
+        _ => format!("Try /{command} again later."),
+    };
+    Some(format!("{said} {step}"))
+}
+
+fn run_command(name: &str, arg: &str, free: bool) -> Result<Option<String>, Error> {
     let base = freepi::base_url();
     match name {
         "buy-credits" => {
@@ -113,13 +159,10 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
             }
             let jwt = active_jwt()?;
             let val = api::redeem_code(&base, &jwt, code)?;
-            let added = val["credits_added"]
-                .as_i64()
-                .map(credits::format_number)
-                .unwrap_or_else(|| "credits".into());
-            Ok(Some(format!(
-                "Redeemed code {code}: +{added} credits added."
-            )))
+            Ok(Some(match val["credits_added"].as_i64() {
+                Some(added) => format!("Redeemed code {code}: +{} credits added.", credits::format_number(added)),
+                None => format!("Redeemed code {code}."),
+            }))
         }
         "feedback" => {
             let text = arg.trim();
@@ -196,14 +239,15 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
         }
         "tools" => super::tool_view::command(arg).map(Some),
         "whats-new" => {
-            let mut out = format!("Typo FreePi Harness v{}", freepi::client_version());
+            let current = freepi::typo_version();
+            let mut out = format!("Typo v{current}\nRun /changelog for release notes.");
             if let Ok(st) = freepi::state().lock()
                 && let Some(ref info) = st.latest_client_version
             {
-                if let Some(ref latest) = info.latest {
-                    out.push_str(&format!("\nLatest FreePi CLI: {latest}"));
+                if let Some(latest) = info.typo_latest.as_ref().filter(|latest| *latest != current) {
+                    out.push_str(&format!("\nLatest Typo release: v{latest}"));
                 }
-                if let Some(ref notice) = info.notice {
+                for notice in [&info.typo_notice, &info.notice].into_iter().flatten() {
                     out.push_str(&format!("\n{notice}"));
                 }
             }
@@ -215,7 +259,25 @@ pub(crate) fn handle_for_mode(name: &str, arg: &str, free: bool) -> Result<Optio
 
 #[cfg(test)]
 mod tests {
-    use super::parse_gift_credits;
+    use super::{command_words, handle_slash, parse_gift_credits};
+
+    #[test]
+    fn command_errors_say_what_happened_and_what_to_do() {
+        let base = "https://freepi.ai/api";
+        let words = |raw| command_words(raw, base, "redeem").unwrap();
+        assert_eq!(words("HTTP 404 (not_found): No such code"), "No such code. Check the code, then run /redeem again.");
+        assert_eq!(words("HTTP 502: <html>bad</html>"), "FreePi refused the request (HTTP 502). Try again in a moment.");
+        assert_eq!(words("HTTP 401: nope"), "Your FreePi sign-in has expired. Run /login.");
+        assert!(words("curl: (6) Could not resolve host: freepi.ai").starts_with("Could not reach FreePi (freepi.ai)."));
+        assert_eq!(command_words("Usage: /redeem <code>", base, "redeem"), None);
+    }
+
+    #[test]
+    fn whats_new_shows_typos_version_and_points_to_the_changelog() {
+        let text = handle_slash("whats-new", "").unwrap().unwrap();
+        let start = format!("Typo v{}\nRun /changelog for release notes.", crate::freepi::typo_version());
+        assert!(text.starts_with(&start), "{text}");
+    }
 
     #[test]
     fn parses_grouped_gift_amounts_and_rejects_zero_invalid_or_overflow() {
@@ -241,7 +303,7 @@ pub fn live_usage_report() -> Result<Option<String>, Error> {
     let Some(cred) = credentials::load_credential(&dir, &base) else {
         return Ok(None);
     };
-    let me = api::fetch_me(&base, &cred.token)?;
+    let me = api::fetch_me(&base, &cred.token).map_err(|error| plain_words(error, "usage"))?;
     let stats = api::fetch_stats(&base, &cred.token).ok();
     if !freepi::publish_account(&base, &cred.token, me.clone()) {
         return Err("FreePi sign-in changed. Run the command again.".into());

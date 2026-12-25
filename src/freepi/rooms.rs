@@ -60,20 +60,22 @@ pub enum RoomError {
     Stale,
     Busy,
     NotMember,
+    NotReady,
+    Connect,
 }
 impl std::fmt::Display for RoomError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
-            Self::NotInteractive => {
-                "rooms can only be controlled from the local interactive session"
-            }
-            Self::Unauthenticated => "sign in with a FreePi user account before connecting",
-            Self::InvalidCommand => "invalid room command",
-            Self::AlreadyActive => "a room connection is already active",
-            Self::Inactive => "no matching room connection is active",
-            Self::Stale => "that room request is stale or disconnected",
-            Self::Busy => "the session is busy",
-            Self::NotMember => "that member is not in the room",
+            Self::NotInteractive => "Sharing is controlled from this terminal only. Run /hive or /remote here.",
+            Self::Unauthenticated => "Sharing needs a FreePi account. Run /login free-pi, then try again.",
+            Self::InvalidCommand => "Usage: /hive [take|kick USER|end] or /remote [off].",
+            Self::AlreadyActive => "A shared session is already open. Close it with /hive end or /remote off.",
+            Self::Inactive => "No shared session is open. Run /hive or /remote to start one.",
+            Self::Stale => "That request is no longer waiting. Ask the sender to send it again.",
+            Self::Busy => "Typo is still replying. Try again when the reply is finished.",
+            Self::NotMember => "That person is not in the room. Use a name shown in the chat with /hive kick.",
+            Self::NotReady => "The shared session is still connecting. Try /hive take again in a moment.",
+            Self::Connect => "Could not start the shared session. Run /login, then try again.",
         };
         f.write_str(message)
     }
@@ -139,7 +141,7 @@ pub fn command(
                 RelayMode::Remote
             };
             let relay = RelayClient::connect(mode, base_url, jwt, session_id, title)
-                .map_err(|_| RoomError::Inactive)?;
+                .map_err(|_| RoomError::Connect)?;
             s.session = Some(Session {
                 relay,
                 mode,
@@ -187,7 +189,7 @@ pub fn command(
                 .filter(|x| x.mode == RelayMode::Hive)
                 .ok_or(RoomError::Inactive)?;
             if !x.relay.ready() {
-                return Err(RoomError::Inactive);
+                return Err(RoomError::NotReady);
             }
             x.relay.take_control(x.revision);
             Ok(vec![])
@@ -692,6 +694,15 @@ fn safe_tool_name(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn room_errors_are_sentences_that_name_a_command() {
+        use super::RoomError::*;
+        for error in [NotInteractive, Unauthenticated, InvalidCommand, AlreadyActive, Inactive, NotMember, NotReady, Connect] {
+            let text = error.to_string();
+            assert!(text.starts_with(char::is_uppercase) && text.ends_with('.') && text.contains(" /"), "{text}");
+        }
+    }
+
     use super::*;
     #[test]
     fn remote_input_cannot_create_or_control_rooms() {
@@ -746,7 +757,7 @@ mod tests {
     fn room_errors_have_safe_user_messages() {
         assert_eq!(
             RoomError::Stale.to_string(),
-            "that room request is stale or disconnected"
+            "That request is no longer waiting. Ask the sender to send it again."
         );
         assert!(!RoomError::Unauthenticated.to_string().contains("token"));
     }

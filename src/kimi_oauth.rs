@@ -123,7 +123,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
-                return Err(crate::oauth_http::device_timeout(slowed));
+                return Err(crate::oauth_http::device_timeout("Kimi Code", slowed));
             }
             let (status, body) = request(
                 "token",
@@ -150,9 +150,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                         continue;
                     }
                     Some("expired_token") => {
-                        return Err(
-                            "Kimi Code device authorization expired. Please restart login.".into(),
-                        );
+                        return Err(crate::oauth_http::device_timeout("Kimi Code", slowed));
                     }
                     Some("access_denied") => return Err("Kimi Code login was denied.".into()),
                     _ => {}

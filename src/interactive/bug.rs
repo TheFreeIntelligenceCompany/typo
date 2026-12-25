@@ -18,9 +18,10 @@ const TRANSCRIPT: &str = "The transcript contains your messages, model output, t
 const SYSTEM: &str = "You are helping a user file a bug report about pi, the coding agent they are talking to. You will be shown the conversation transcript. Write a report for the pi developers describing what the user was doing and what went wrong.\n\nDo NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the report.";
 const INSTRUCTIONS: &str = "Write the bug report in Markdown with these sections:\n\n## What the user was doing\nOne short paragraph.\n\n## What went wrong\nConcrete description of the failure: wrong output, errors, hangs, tool failures, unexpected behavior. Quote error messages and tool output verbatim where they exist.\n\n## Steps to reproduce\nNumbered list, as specific as the transcript allows.\n\n## Relevant details\nTool calls involved, files touched, model behavior, anything else that helps a developer reproduce or locate the problem.\n\nDo not include file contents, secrets, or credentials from the transcript; refer to files by path only. Keep the report factual and concise.";
 
-fn choose(title: &str, description: &str, options: &[&str]) -> Result<Option<String>, Error> {
+/// `initial` is the earlier answer when a step is shown again. `back`: Esc returns to the step before.
+fn choose(title: &str, description: &str, options: &[&str], initial: usize, back: bool) -> Result<Option<String>, Error> {
     let mut selector = ExtensionSelector::open(
-        object! {method:"select",title:title,description:description,options:options.to_vec()},
+        object! {method:"select",title:title,description:description,options:options.to_vec(),initialIndex:initial,back:back},
     )?;
     loop {
         if let Some(value) = selector.poll()? {
@@ -178,112 +179,164 @@ pub(super) fn run(agent: &mut Agent, hint: &str, offline: bool) -> Result<(), Er
 
 fn collect_and_deliver(agent: &mut Agent, hint: &str, offline: bool) -> Result<Option<()>, Error> {
     let is_offline = offline || std::env::var_os("PI_OFFLINE").is_some_and(|v| !v.is_empty());
-    let request = object! {method:"editor",title:"Report a bug",description:DISCLOSURE,prefill:hint.trim(),externalEditor:agent.settings.external_editor.as_str()};
-    let Some(description) = Editor::read_dialog(&request, Terminal::key)? else {
-        return Ok(None);
-    };
-    let hint = Some(description.trim()).filter(|s| !s.is_empty());
-    let Some(answer) = choose(
-        "Include the session transcript?",
-        TRANSCRIPT,
-        &["Yes, include the transcript", "No"],
-    )?
-    else {
-        return Ok(None);
-    };
-    let include = answer != "No";
     let model = agent.model_description();
     let name = model["name"].as_str().unwrap_or("the current model");
-    let mut include_summary = false;
-    if !include && agent.connection.is_some() {
-        let provider = model["provider"].as_str().unwrap_or("your provider");
-        let Some(answer) = choose(
-            &format!("Attach a summary written by {name} instead?"),
-            &format!(
-                "The transcript is sent to {provider} with your credentials and tokens. Only the generated summary is attached; the transcript stays on your machine."
-            ),
-            &["Yes, generate a summary", "No"],
-        )?
-        else {
-            return Ok(None);
-        };
-        include_summary = answer != "No";
-    }
-    let endpoint = crate::bug_report::upload_endpoint()?;
-    let destination = &endpoint[url::Position::BeforeHost..url::Position::AfterPort];
-    let status = format!(
-        "Description: {}\nTranscript: {}\nSummary: {}\n\nUpload sends the report to {destination}. Export writes a zip archive to the current directory instead.",
-        hint.unwrap_or("none"),
-        if include { "included" } else { "not included" },
-        if include_summary {
-            format!("written by {name}")
-        } else {
-            "none".to_owned()
-        }
-    );
-    let Some(delivery) = choose(
-        "Bug report",
-        &status,
-        &["Upload Report", "Export as Zip", "Cancel"],
-    )?
-    else {
-        return Ok(None);
-    };
-    if delivery == "Cancel" {
-        return Ok(None);
-    }
-    let upload = delivery == "Upload Report";
-    if upload && is_offline {
-        return Err(
-            "Uploading bug reports requires online mode. Use Export as Zip instead.".into(),
-        );
-    }
-    let summary = if include_summary {
-        let Some(result) = summary(agent, hint, name)
-            .map_err(|e| format!("Failed to write bug report summary: {e}"))?
-        else {
-            return Ok(None);
-        };
-        Some(result)
-    } else {
-        None
-    };
-    let report = Report::collect(agent, hint, include, summary.as_deref())
-        .map_err(|e| format!("Failed to build bug report: {e}"))?;
-    if upload {
-        match report.upload(agent) {
-            Ok(Some(id)) => {
-                report.record(agent, None)?;
-                super::emit_notice(
-                    agent.settings.fullscreen,
-                    format!("Bug report uploaded. Report ID: {}", super::printable(&id)),
-                );
-                return Ok(Some(()));
-            }
-            Ok(None) => return Ok(None),
-            Err(e) => {
-                let answer = choose(
-                    "Upload failed",
-                    &format!("{e}\n\nExport the report as a zip archive instead?"),
-                    &["Export as Zip", "Cancel"],
-                )?;
-                if answer.as_deref() != Some("Export as Zip") {
+    let provider = model["provider"].as_str().unwrap_or("your provider");
+    // Every answer is kept, so Esc goes back one step with what was typed and chosen still there.
+    let mut description = hint.trim().to_owned();
+    let (mut include, mut wants_summary) = (true, true);
+    let mut problem = String::new();
+    // The description a summary was written for, and the summary: a second try does not pay for it again.
+    let mut written: Option<(String, String)> = None;
+    let mut step = 0;
+    loop {
+        let asks_summary = !include && agent.connection.is_some();
+        match step {
+            0 => {
+                let request = object! {method:"editor",title:"Report a bug",description:DISCLOSURE,prefill:description.as_str(),externalEditor:agent.settings.external_editor.as_str()};
+                let Some(text) = Editor::read_dialog(&request, Terminal::key)? else {
                     return Ok(None);
+                };
+                description = text;
+                step = 1;
+                continue;
+            }
+            1 => {
+                let answer = choose(
+                    "Include the session transcript?",
+                    TRANSCRIPT,
+                    &["Yes, include the transcript", "No"],
+                    usize::from(!include),
+                    true,
+                )?;
+                step = match answer {
+                    None => 0,
+                    Some(answer) => {
+                        include = answer != "No";
+                        if !include && agent.connection.is_some() { 2 } else { 3 }
+                    }
+                };
+                continue;
+            }
+            2 => {
+                let answer = choose(
+                    &format!("Attach a summary written by {name} instead?"),
+                    &format!(
+                        "The transcript is sent to {provider} with your credentials and tokens. Only the generated summary is attached; the transcript stays on your machine."
+                    ),
+                    &["Yes, generate a summary", "No"],
+                    usize::from(!wants_summary),
+                    true,
+                )?;
+                step = match answer {
+                    None => 1,
+                    Some(answer) => {
+                        wants_summary = answer != "No";
+                        3
+                    }
+                };
+                continue;
+            }
+            _ => {}
+        }
+        let hint = Some(description.trim()).filter(|s| !s.is_empty());
+        let include_summary = asks_summary && wants_summary;
+        let endpoint = crate::bug_report::upload_endpoint()?;
+        let destination = &endpoint[url::Position::BeforeHost..url::Position::AfterPort];
+        let next = if is_offline {
+            "You are offline. Export writes a zip archive to the current directory.".to_owned()
+        } else {
+            format!("Upload sends the report to {destination}. Export writes a zip archive to the current directory instead.")
+        };
+        let status = format!(
+            "{problem}Description: {}\nTranscript: {}\nSummary: {}\n\n{next}",
+            hint.unwrap_or("none"),
+            if include { "included" } else { "not included" },
+            if include_summary {
+                format!("written by {name}")
+            } else {
+                "none".to_owned()
+            }
+        );
+        let options: &[&str] = if is_offline {
+            &["Export as Zip", "Cancel"]
+        } else {
+            &["Upload Report", "Export as Zip", "Cancel"]
+        };
+        let Some(delivery) = choose("Bug report", &status, options, 0, true)? else {
+            step = if asks_summary { 2 } else { 1 };
+            continue;
+        };
+        if delivery == "Cancel" {
+            return Ok(None);
+        }
+        // A failure or a stopped step comes back to this screen: nothing typed is lost.
+        problem.clear();
+        let summary = if include_summary {
+            if written.as_ref().is_none_or(|(about, _)| *about != description) {
+                match summary(agent, hint, name) {
+                    Ok(Some(result)) => written = Some((description.clone(), result)),
+                    Ok(None) => continue,
+                    Err(e) => {
+                        problem = format!("Failed to write bug report summary: {e}\n\n");
+                        continue;
+                    }
+                }
+            }
+            written.as_ref().map(|(_, text)| text.clone())
+        } else {
+            None
+        };
+        let report = match Report::collect(agent, hint, include, summary.as_deref()) {
+            Ok(report) => report,
+            Err(e) => {
+                problem = format!("Failed to build bug report: {e}\n\n");
+                continue;
+            }
+        };
+        if delivery == "Upload Report" {
+            match report.upload(agent) {
+                Ok(Some(id)) => {
+                    report.record(agent, None)?;
+                    super::emit_notice(
+                        agent.settings.fullscreen,
+                        format!("Bug report uploaded. Report ID: {}", super::printable(&id)),
+                    );
+                    return Ok(Some(()));
+                }
+                Ok(None) => continue,
+                Err(e) => {
+                    let answer = choose(
+                        "Upload failed",
+                        &format!("{e}\n\nExport the report as a zip archive instead?"),
+                        &["Export as Zip", "Cancel"],
+                        0,
+                        true,
+                    )?;
+                    match answer.as_deref() {
+                        Some("Export as Zip") => {}
+                        Some(_) => return Ok(None),
+                        None => continue,
+                    }
                 }
             }
         }
+        let path = match report.write_zip() {
+            Ok(path) => path,
+            Err(e) => {
+                problem = format!("Failed to write bug report: {e}\n\n");
+                continue;
+            }
+        };
+        report.record(agent, Some(&path))?;
+        super::emit_notice(
+            agent.settings.fullscreen,
+            format!(
+                "Bug report exported to: {}\nReport ID: {}",
+                super::printable(&path.display().to_string()),
+                report.id()
+            ),
+        );
+        return Ok(Some(()));
     }
-    let path = report
-        .write_zip()
-        .map_err(|e| format!("Failed to write bug report: {e}"))?;
-    report.record(agent, Some(&path))?;
-    super::emit_notice(
-        agent.settings.fullscreen,
-        format!(
-            "Bug report exported to: {}\nReport ID: {}",
-            super::printable(&path.display().to_string()),
-            report.id()
-        ),
-    );
-    Ok(Some(()))
 }

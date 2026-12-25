@@ -234,11 +234,7 @@ impl Prompt {
             rest.push(format!("{} {shown}", accent("›")));
         }
         let elapsed = format!("  {}:{:02}", seconds / 60, seconds % 60);
-        rest.push(format!(
-            "{}{}",
-            clipped(&self.status, w.saturating_sub(elapsed.len())),
-            muted(&elapsed)
-        ));
+        rest.extend(status_rows(&self.status, &elapsed, w));
         // A long link is cut before what to do, the code or the status are: Tab copies all of it.
         let mut rows = modal::text(&self.guidance, w, muted);
         let room = layout.rows.saturating_sub(rest.len() + rows.len());
@@ -386,13 +382,32 @@ fn retry_message(error: &str) -> String {
     }
 }
 
+/// The status, wrapped and never cut, with the time on its last row.
+fn status_rows(status: &str, elapsed: &str, width: usize) -> Vec<String> {
+    let mut rows = crate::modal::text(status, width.saturating_sub(elapsed.len()), str::to_owned);
+    match rows.last_mut() {
+        Some(last) => last.push_str(&crate::canvas::muted(elapsed)),
+        None => rows.push(crate::canvas::muted(elapsed)),
+    }
+    rows
+}
+
 fn clipped(text: &str, width: usize) -> String {
     text.chars().take(width).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{normalize, status_rows};
+
+    #[test]
+    fn a_long_status_is_wrapped_and_keeps_its_instruction() {
+        let status = "Callback listener failed. Paste the final URL from the browser.";
+        let rows = status_rows(status, "  0:05", 52);
+        assert!(rows.len() > 1 && rows.iter().all(|row| crate::width::visible_width(row) <= 52), "{rows:?}");
+        let shown = rows.join(" ");
+        assert!(shown.contains("from the browser") && shown.contains("0:05"), "{shown}");
+    }
 
     #[test]
     fn strips_only_balanced_surrounding_quotes_and_angle_brackets() {

@@ -414,7 +414,7 @@ pub fn login(args: &[String]) -> Result<(), Error> {
         Err(e) => match e.downcast_ref::<super::http::AuthRequired>() {
             Some(challenge) => {
                 super::oauth_login::sign_in(name, &url, &cfg["oauth"], challenge, timeout)
-                    .map_err(|e| if e.is::<super::oauth_login::Cancelled>() {
+                    .map_err(|e| if e.is::<super::oauth_login::Cancelled>() || e.is::<super::oauth_login::TimedOut>() {
                         format!("Sign-in to MCP server \"{name}\" was cancelled or not completed within {} seconds.",timeout.as_secs_f64().round())
                     } else {format!("Sign-in to MCP server \"{name}\" failed: {e}")})?
             }

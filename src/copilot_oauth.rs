@@ -336,7 +336,7 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
                 || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
-                return Err(oauth_http::device_timeout(slowed));
+                return Err(oauth_http::device_timeout("GitHub Copilot", slowed));
             }
             let body = form(
                 "oauth/access_token",
@@ -351,6 +351,7 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
             }
             match body["error"].as_str() {
                 Some("authorization_pending") => {}
+                Some("expired_token") => return Err(oauth_http::device_timeout("GitHub Copilot", slowed)),
                 Some("slow_down") => {
                     slowed = true;
                     interval = body["interval"]

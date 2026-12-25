@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The `typo remove` command suggested for a package folder that is gone now works: it names the full folder, with `-l` for a project package.
 - An HTTP MCP server that says `retry: 0` and closes at once no longer makes Typo start curl over and over without pause.
 - After a message over 16 MB or cut short, an MCP server is restarted on the next call instead of that call failing too, and the error names the server.
 - A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.

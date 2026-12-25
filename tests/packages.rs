@@ -109,6 +109,30 @@ fn a_local_package_whose_folder_is_gone_is_named() {
     assert!(said.contains(&warning) && said.contains("typo remove"), "{said}");
 }
 #[test]
+fn the_command_suggested_for_a_gone_folder_removes_the_entry() {
+    let f = Fixture::new("missing-remove");
+    for name in ["mine", "ours"] {
+        fs::create_dir_all(f.work.join(name).join("prompts")).unwrap();
+    }
+    f.success(&["install", "./mine"]);
+    f.success(&["install", "./ours", "-l", "--approve"]);
+    for name in ["mine", "ours"] {
+        fs::rename(f.work.join(name), f.work.join(format!("{name}-moved"))).unwrap();
+    }
+    let out = successful(f.command().args(["extension", "list", "--approve"]));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let commands: Vec<_> = said.lines().filter_map(|line| line.split_once("or run: typo ")).collect();
+    assert_eq!(commands.len(), 2, "{said}");
+    for (_, command) in commands {
+        let mut args: Vec<_> = command.split(' ').collect();
+        args.push("--approve");
+        f.success(&args);
+    }
+    assert!(f.cfg()["packages"].is_empty());
+    let project = fs::read_to_string(f.work.join(".pi/settings.json")).unwrap();
+    assert!(json::parse(&project).unwrap()["packages"].is_empty(), "{project}");
+}
+#[test]
 fn entries_that_cannot_load_are_refused_or_named() {
     let f = Fixture::new("unloadable");
     let settings = f.agent.join("settings.json");

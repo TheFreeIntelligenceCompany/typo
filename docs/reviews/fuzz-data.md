@@ -2,7 +2,7 @@
 
 Branch `claude/fuzz-data`, from `origin/main` at `8292d81`. Nothing was released, merged or tagged.
 
-Eight agents in one workflow: four fuzzers, two readers, two refuters. They reported 34 findings. The refuters dropped 5 and merged none of the 29 they kept, although two of the 29 are the same bug (BOM in `mcp.json`). One kept finding turned out, on the full test run, to be intended behaviour. That leaves **27 distinct defects fixed**.
+Eight agents in one workflow: four fuzzers, two readers, two refuters. They reported 34 findings. The refuters dropped 5 and kept 29, two of which are the same bug (BOM in `mcp.json`). One kept finding turned out, on the full test run, to be intended behaviour. That leaves **27 distinct defects fixed**.
 
 ## What was fuzzed
 
@@ -59,7 +59,7 @@ One behaviour change to know about: checkpoints saved earlier under a custom ses
 
 ## Rejected
 
-- **Fork past a lost parent answers `Entry <id> not found`.** Both refuters' evidence and my first fix treated it as a bug. `rpc_clone_recovers_surviving_history_when_an_ancestor_is_missing` requires that exact refusal, so the fix was reverted. The message still names no next step.
+- **Fork past a lost parent answers `Entry <id> not found`.** The finder, the refuter and my first fix treated it as a bug. `rpc_clone_recovers_surviving_history_when_an_ancestor_is_missing` requires that exact refusal, so the fix was reverted. The message still names no next step.
 - Two processes resuming one session at once, one exiting 1: the intended concurrent-writer refusal, and it needs a session Typo did not create.
 - Request ids above 2^64 lose precision: no real client sends them.
 - A hand-made last record without an `id` hides the conversation: no realistic producer.

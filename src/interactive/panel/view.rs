@@ -375,7 +375,9 @@ pub(crate) fn screen(
     let (tabs, mut hits) = header(open, waiting, inner);
     let mut rows = vec![tabs, Tone::Dim.paint(&"─".repeat(inner))];
     rows.extend([search.row(inner), String::new()]);
-    hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });
+    if !search.typing {
+        hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });
+    }
     hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 4, ..h }));
     rows.extend(body.rows);
     rows.resize(height - 2, String::new());

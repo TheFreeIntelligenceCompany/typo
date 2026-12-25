@@ -20,16 +20,20 @@ fn their_name(provider: &str) -> &str {
     }
 }
 
+/// Whether neither the user, the built-in catalog nor Pi's says what `model` costs.
+fn missing(provider: &str, id: &str, model: &Value, store: &Value) -> bool {
+    model["cost"].is_null()
+        && crate::footer::price_unknown(&format!("{provider}/{id}"))
+        && !store[provider]["models"].members().any(|m| m["id"] == id && !m["cost"].is_null())
+}
+
 /// `(provider, id)` of configured models whose price nothing says.
 fn unpriced(config: &Value, store: &Value) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for (provider, cfg) in config["providers"].entries() {
         for model in cfg["models"].members() {
             let Some(id) = model["id"].as_str() else { continue };
-            if model["cost"].is_null()
-                && crate::footer::price_unknown(&format!("{provider}/{id}"))
-                && !store[provider]["models"].members().any(|m| m["id"] == id && !m["cost"].is_null())
-            {
+            if missing(provider, id, model, store) {
                 found.push((provider.to_owned(), id.to_owned()));
             }
         }
@@ -57,8 +61,10 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
     }
     for (provider, cfg) in config["providers"].entries_mut() {
         for model in cfg["models"].members_mut() {
-            let name = format!("{provider}/{}", model["id"].as_str().unwrap_or_default());
-            if model["cost"].is_null() && known[name.as_str()].is_object() {
+            let Some(id) = model["id"].as_str().map(str::to_owned) else { continue };
+            let name = format!("{provider}/{id}");
+            // A catalog that lists it by now knows better than this copy.
+            if known[name.as_str()].is_object() && missing(provider, &id, model, store) {
                 model["cost"] = known[name.as_str()].clone();
             }
         }
@@ -116,6 +122,10 @@ mod tests {
         let models = &config["providers"]["fireworks"]["models"];
         assert_eq!((models[0]["cost"]["input"].as_f64(), models[0]["cost"]["cacheRead"].as_f64()), (Some(0.375), Some(0.0075)));
         assert_eq!(models[1]["cost"]["input"], 1);
+        store["fireworks"] = object! {models: [{id: ID, cost: {input: 9, output: 9}}]};
+        let mut later = object! {providers: {fireworks: {models: [{id: ID}]}}};
+        restore(&store, &mut later);
+        assert!(later["providers"]["fireworks"]["models"][0]["cost"].is_null());
         assert!(config["providers"]["my-server"]["models"][0]["cost"].is_null());
     }
 }

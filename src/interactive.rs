@@ -1790,8 +1790,13 @@ fn without_typed_command<'a>(line: &'a str, kept: Option<&str>) -> &'a str {
 
 /// A reload's continuation is the model's text: it is sent, never run as a `!` or `/` command.
 fn continuation_as_prompt(text: String) -> String {
+    as_prompt("Continue", text)
+}
+
+/// Text for the model that would otherwise run as a command or leave Typo.
+fn as_prompt(verb: &str, text: String) -> String {
     if text.trim_start().starts_with(['!', '/']) || exit_word(&text) {
-        format!("Continue: {text}")
+        format!("{verb}: {text}")
     } else {
         text
     }
@@ -5640,7 +5645,7 @@ pub fn run(
                     let typed_line = editor.read(
                     sink.take_editor_changes(),
                     &agent.settings.external_editor.clone(),
-                    || shutdown.load(std::sync::atomic::Ordering::Relaxed) || crate::terminal::process_signal() != 0,
+                    || shutdown.load(std::sync::atomic::Ordering::Relaxed) || crate::terminal::process_signal() != 0 || panel::asked(),
                     agent.cache_warmer.monitor(),
                     idle_plan.as_ref().map(|plan| plan.window),
                     |editor, event, before, after| {
@@ -5965,6 +5970,11 @@ pub fn run(
                         sink.take_editor_changes()
                     },
                     )?;
+                    // Asked in the panel: send that first. The editor keeps the draft.
+                    if typed_line.is_none() && panel::asked() {
+                        sink.set_editor_cursor(String::new(), String::new());
+                        continue;
+                    }
                     // The editor is empty now; what its events last reported is stale.
                     sink.set_editor_cursor(String::new(), String::new());
                     typed_line

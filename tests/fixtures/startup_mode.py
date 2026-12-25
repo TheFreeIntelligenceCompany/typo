@@ -55,8 +55,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 wait_for(b"anthropic/claude-opus-4-8")
                 buf.clear()
                 os.write(m, b"/usage\r")
-                wait_for(b"Session Info")
-                assert b"FreePi credits" not in buf and b"/login free-pi" not in buf
+                wait_for(b"Nothing spent yet")
+                assert b"Credits" not in buf and b"/login" not in buf
+                buf.clear()
+                os.write(m, b"\x1b")  # back to the chat
+                wait_for(b"claude-opus-4-8")
             elif expected:
                 if option:  # choosing free models goes straight to connecting FreePi
                     wait_for(b"Connect FreePi")

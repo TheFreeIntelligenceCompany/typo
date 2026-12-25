@@ -12,6 +12,11 @@ use std::sync::Mutex;
 /// What was asked for in the panel, to send as the next message.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 
+/// A request from the panel waits to be sent.
+pub(crate) fn asked() -> bool {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 pub(crate) fn take_asked() -> Option<String> {
     ASKED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }

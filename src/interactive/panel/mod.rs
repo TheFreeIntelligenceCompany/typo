@@ -23,7 +23,7 @@ mod usage;
 pub(crate) mod view;
 
 pub(crate) use source::{Cost, Source};
-pub(crate) use open::{idle, kept, live, open_first, parse, take_asked, tell_kept};
+pub(crate) use open::{idle, kept, live, open_first, parse, asked, take_asked, tell_kept};
 
 use crate::Error;
 use crate::interactive::tasks;
@@ -661,6 +661,11 @@ impl Panel {
             _ => {}
         }
         if agents {
+            if matches!(key, Key::Text('X' | 's' | 'S')) && !self.filter.is_empty() {
+                // It stops agents the search hides too.
+                self.notice = Some((Tone::Warn, "Esc first: stopping all includes agents this search hides.".to_owned()));
+                return Ok(None);
+            }
             return Ok(self.agents.key(snap, key, space).then_some(Outcome::Close));
         }
         let page = space.1.saturating_sub(3).max(1);
@@ -858,7 +863,7 @@ impl Panel {
                     let (_, _, message) = self.section.ask().unwrap_or(("", "", "{}"));
                     let message = message.replace("{}", text.trim());
                     // Text for the model, also when it starts like a command.
-                    let message = if message.starts_with(['/', '!']) { format!("Do this: {message}") } else { message };
+                    let message = crate::interactive::as_prompt("Do this", message);
                     if !src.busy() {
                         return Ok(Some(Outcome::Ask(message)));
                     }

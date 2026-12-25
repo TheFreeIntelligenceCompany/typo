@@ -25,6 +25,15 @@ pub(crate) fn truncate_error_body(body: &str) -> std::borrow::Cow<'_, str> {
     .into()
 }
 
+/// A plain body is kept whole, as Pi keeps it, until it is far longer than any error
+/// message: then it is a proxy's page, which can run to megabytes, and only its start stays.
+pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
+    if body.len() <= 16_000 {
+        return body.into();
+    }
+    truncate_error_body(body)
+}
+
 pub(crate) fn error_value_present(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -59,8 +68,7 @@ pub(crate) fn responses_error_message(model: &Value, mut message: String) -> Str
 
 fn sdk_http_message(status: u16, body: &str, payload: Option<&Value>) -> String {
     let text = payload.map_or_else(|| body.into(), sdk_error_payload);
-    // A proxy's error page can run to megabytes.
-    let text = truncate_error_body(&text);
+    let text = cut_error_page(&text);
     if text.is_empty() {
         format!("{status} status code (no body)")
     } else {
@@ -77,9 +85,10 @@ mod error_body_tests {
         let body = format!("<html>{}</html>", "a line of the proxy's error page\n".repeat(40_000));
         for api in ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] {
             let error = native_http_error(&object! {api:api}, 502, "Bad Gateway", &body).to_string();
-            assert!(error.len() < 8500 && error.contains("502"), "{api}: {}", error.len());
+            assert!(error.len() < 16_500 && error.contains("502"), "{api}: {}", error.len());
         }
         assert!(crate::codex_responses::http_error(502, "Bad Gateway", &body).to_string().len() < 4100);
+        assert_eq!(cut_error_page(&"a".repeat(4001)).len(), 4001);
     }
 }
 
@@ -123,9 +132,9 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
     let response = json::parse(body).ok();
     if crate::google::uses_api(model) {
         return response
-            .filter(|value| value.dump().len() <= 8000)
+            .filter(|value| value.dump().len() <= 16_000)
             .map_or_else(
-                || object! {error:{message:truncate_error_body(body).as_ref(),code:status,status:reason}}.dump(),
+                || object! {error:{message:cut_error_page(body).as_ref(),code:status,status:reason}}.dump(),
                 |value| value.dump(),
             )
             .into();
@@ -165,7 +174,7 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
                 && !message.contains(raw)
             {
                 message.push('\n');
-                message.push_str(&truncate_error_body(raw));
+                message.push_str(&cut_error_page(raw));
             }
             if status == 401
                 && model["provider"]

@@ -11,7 +11,7 @@ Usage: typo [options] [@file ...] [message ...]
        typo mcp --help
        typo secret --help
        typo guide [topic]
-       typo panel [now|agents|changes|schedule|mcp|skills|permissions]
+       typo panel [now|agents|changes|schedule|mcp|skills|permissions|usage]
        typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
        typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]
        typo cron --help

@@ -1558,7 +1558,7 @@ mod tests {
     fn screen(snap: &SubagentSnapshot, state: &BrowserState, w: usize, h: usize) -> String {
         use crate::interactive::panel::{Section, view};
         let body = render(snap, state, w - 2, h - view::CHROME, 0);
-        plain(&view::frame(&view::screen(Section::Agents, 0, body, None, w, h).0, w))
+        plain(&view::frame(&view::screen(Section::Agents, 0, body, None, &view::Search { text: "", typing: false, found: 0 }, w, h).0, w))
     }
 
     #[test]

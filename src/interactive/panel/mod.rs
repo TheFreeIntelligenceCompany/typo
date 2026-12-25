@@ -19,10 +19,11 @@ pub(crate) mod permissions;
 pub(crate) mod schedule;
 mod skills;
 mod source;
+mod usage;
 pub(crate) mod view;
 
 pub(crate) use source::{Cost, Source};
-pub(crate) use open::{idle, kept, live, open_first, parse, tell_kept};
+pub(crate) use open::{idle, kept, live, open_first, parse, take_asked, tell_kept};
 
 use crate::Error;
 use crate::interactive::tasks;
@@ -43,11 +44,12 @@ pub(crate) enum Section {
     Mcp,
     Skills,
     Permissions,
+    Usage,
 }
 
 impl Section {
-    pub(crate) const ALL: [Self; 7] =
-        [Self::Now, Self::Agents, Self::Changes, Self::Schedule, Self::Mcp, Self::Skills, Self::Permissions];
+    pub(crate) const ALL: [Self; 8] =
+        [Self::Now, Self::Agents, Self::Changes, Self::Schedule, Self::Mcp, Self::Skills, Self::Permissions, Self::Usage];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -58,6 +60,7 @@ impl Section {
             Self::Mcp => "MCP",
             Self::Skills => "Skills",
             Self::Permissions => "Permissions",
+            Self::Usage => "Usage",
         }
     }
 
@@ -79,6 +82,7 @@ impl Section {
             Self::Mcp => "MCP servers and their tools",
             Self::Skills => "Read and use skills",
             Self::Permissions => "What Typo may do without asking",
+            Self::Usage => "Cost, tokens and messages of this session",
         }
     }
 
@@ -90,13 +94,26 @@ impl Section {
         Self::ALL.into_iter().find(|s| s.name().eq_ignore_ascii_case(arg))
     }
 
+    /// What `N` asks for here: a question, an example, and the message sent to Typo.
+    fn ask(self) -> Option<(&'static str, &'static str, &'static str)> {
+        Some(match self {
+            Self::Now => ("What should Typo do?", "run the tests and fix what fails", "{}"),
+            Self::Agents => ("What should a new agent do?", "review the last commit", "Start an agent in the background for this: {}"),
+            Self::Changes => ("What should Typo do with these changes?", "split them into two commits", "About the uncommitted changes here: {}"),
+            Self::Schedule => ("What should run, and when?", "check the build every 30 minutes", "Schedule this: {}"),
+            Self::Mcp => ("Which tool or service should Typo connect to?", "our Linear issues", "Set up an MCP server for this: {}"),
+            Self::Skills => ("What should the new skill do?", "write release notes the way we do", "Write a skill for this: {}"),
+            Self::Permissions | Self::Usage => return None,
+        })
+    }
+
     fn at(self, step: isize) -> Self {
         let n = Self::ALL.len() as isize;
         Self::ALL[(self as isize + step).rem_euclid(n) as usize]
     }
 }
 
-const USAGE: &str = "Usage: /panel [now|agents|changes|schedule|mcp|skills|permissions]";
+const USAGE: &str = "Usage: /panel [now|agents|changes|schedule|mcp|skills|permissions|usage]";
 
 /// What an action does.
 #[derive(Clone, Debug)]
@@ -155,7 +172,11 @@ struct Ctx<'a> {
     waiting: Vec<(u64, String)>,
     jobs: Result<Vec<crate::automation::Job>, String>,
     scheduler: bool,
+    /// FreePi credits: none without FreePi, then none while they are read.
+    credits: Option<Credits>,
 }
+
+type Credits = Option<Result<Option<String>, String>>;
 
 struct GitView {
     status: Option<Result<git::Status, String>>,
@@ -166,6 +187,8 @@ enum Dialog {
     Confirm { title: String, body: String, yes: &'static str, act: Act },
     /// `refused` says why the last try did not commit.
     Commit { text: String, refused: Option<String> },
+    /// Something for Typo to do.
+    Ask(String),
 }
 
 /// How the panel was left.
@@ -174,6 +197,8 @@ pub(crate) enum Outcome {
     /// Run this and open the panel again.
     Command(String),
     Draft(String),
+    /// Send this to Typo.
+    Ask(String),
     /// The turn it was opened in is over, or a scheduled prompt is due: let that happen
     /// and open the panel again after it.
     Leave,
@@ -242,6 +267,9 @@ impl Panel {
         let git = git::Git::of(&src.cwd);
         let started = Instant::now();
         let scheduler = crate::automation::installed();
+        // Asked once, and only when the section is opened: it uses the network.
+        let credits: std::sync::Arc<std::sync::Mutex<Credits>> = Default::default();
+        let mut reading = false;
         self.agents.start(&src.subagents);
         // Permissions opens on the mode in use.
         let mode = &mut self.picked[Section::Permissions as usize];
@@ -283,6 +311,13 @@ impl Panel {
                     // Connecting may have printed a warning over the panel.
                     drawn.clear();
                 }
+                if self.section == Section::Usage && src.freepi && !std::mem::replace(&mut reading, true) {
+                    let credits = credits.clone();
+                    std::thread::spawn(move || {
+                        let report = crate::freepi::commands::live_usage_report().map_err(|e| e.to_string());
+                        *credits.lock().unwrap() = Some(report);
+                    });
+                }
                 let src = &src;
                 let ctx = Ctx {
                     src,
@@ -302,6 +337,7 @@ impl Panel {
                     waiting: crate::permissions::waiting_questions(),
                     jobs: if self.section == Section::Schedule { crate::automation::jobs().map_err(|e| e.to_string()) } else { Ok(Vec::new()) },
                     scheduler,
+                    credits: src.freepi.then(|| credits.lock().unwrap().clone()),
                 };
                 waiting = ctx.waiting.len();
                 items = self.items(&ctx);
@@ -319,11 +355,17 @@ impl Panel {
                 }
             }
 
-            let snap = src.subagents.snapshot();
+            let mut snap = src.subagents.snapshot();
+            let searching = !self.filter.is_empty();
+            if self.section == Section::Agents && searching {
+                snap.records.retain(|r| matches(&self.filter, &[&r.handle, &r.id, &r.role, &r.task]));
+                snap.peers.retain(|p| matches(&self.filter, &[&p.address.handle]));
+            }
             // Agents move all the time; the rest changes with a key or a new reading.
             let rows = (stale || resized || self.section == Section::Agents).then(|| {
                 space = (size.0.saturating_sub(2), size.1.saturating_sub(view::CHROME));
-                let mut body = if self.section == Section::Agents {
+                let agents = tasks::visible_entries(&snap, self.agents.filter).len();
+                let mut body = if self.section == Section::Agents && !(searching && agents == 0) {
                     let tick = (started.elapsed().as_millis() / 120) as usize;
                     self.agents.body(&snap, space.0, space.1, tick)
                 } else {
@@ -331,15 +373,17 @@ impl Panel {
                     view::body(&list, space.0, space.1)
                 };
                 max_scroll = body.max_scroll;
-                if self.section != Section::Agents {
+                if self.section == Section::Agents {
+                    let at = body.keys.len().saturating_sub(1);
+                    body.keys.insert(at, ("N new".into(), 3));
+                } else {
                     body.keys = self.hints(&items, max_scroll);
                     self.scroll = self.scroll.min(max_scroll);
                 }
-                let typed = self.filtering.then(|| view::plain(format!("Find: {}\u{2588}", self.filter)));
-                let found = (!self.filter.is_empty()).then(|| view::dim(format!("Showing \"{}\" · Esc shows all", self.filter)));
-                let notice = typed.or(self.notice.clone()).or(found).or(status.clone());
+                let notice = self.notice.clone().or(status.clone());
+                let search = view::Search { text: &self.filter, typing: self.filtering, found: if self.section == Section::Agents { agents } else { items.len() } };
                 let rows;
-                (rows, hits) = view::screen(self.section, waiting, body, notice.as_ref(), size.0, size.1);
+                (rows, hits) = view::screen(self.section, waiting, body, notice.as_ref(), &search, size.0, size.1);
                 rows
             });
 
@@ -374,7 +418,9 @@ impl Panel {
                     let Some(Target::Key(clicked)) = hit else { continue };
                     key = clicked;
                 }
-                self.dialog_key(term, &src, &git, &snap, key)?;
+                if let Some(outcome) = self.dialog_key(term, &src, &git, &snap, key)? {
+                    return Ok(outcome);
+                }
                 if self.dialog.is_none() && !self.agents.asking() {
                     drawn.clear();
                     modal::forget();
@@ -433,6 +479,7 @@ impl Panel {
             Section::Mcp => mcp::items(ctx),
             Section::Skills => skills::items(ctx),
             Section::Permissions => permissions::items(ctx),
+            Section::Usage => usage::items(ctx),
         };
         for item in &mut items {
             if item.actions.iter().any(|a| matches!(&a.act, Act::Command(c) if self.queued.contains(c))) {
@@ -440,8 +487,7 @@ impl Panel {
             }
         }
         if !self.filter.is_empty() {
-            let wanted = self.filter.to_lowercase();
-            items.retain(|i| i.title.to_lowercase().contains(&wanted) || i.note.1.to_lowercase().contains(&wanted));
+            items.retain(|i| matches(&self.filter, &[&i.title, &i.note.1, &i.group]));
         }
         items
     }
@@ -453,6 +499,7 @@ impl Panel {
             Section::Mcp => mcp::detail(ctx, id),
             Section::Skills => skills::detail(ctx, id),
             Section::Permissions => permissions::detail(ctx, id),
+            Section::Usage => usage::detail(ctx, id),
             Section::Agents | Section::Changes => Vec::new(),
         }
     }
@@ -466,7 +513,7 @@ impl Panel {
             Section::Schedule => schedule::empty(),
             Section::Mcp => mcp::empty(ctx),
             Section::Skills => skills::empty(ctx),
-            Section::Now | Section::Agents | Section::Permissions => Vec::new(),
+            Section::Now | Section::Agents | Section::Permissions | Section::Usage => Vec::new(),
         }
     }
 
@@ -481,16 +528,15 @@ impl Panel {
         }
         if let Some(item) = items.get(self.index) {
             keys.extend(item.actions.iter().filter(|a| !(self.full && matches!(a.act, Act::Open))).enumerate().map(|(i, a)| (a.hint(), i.min(3) as u8 + 1)));
-        } else if self.section == Section::Schedule {
-            keys.push(("N new".into(), 1));
         }
-        if !self.full && (items.len() > 8 || !self.filter.is_empty()) {
-            keys.push(("/ find".into(), 4));
+        if !self.full && self.section.ask().is_some() {
+            let what = if matches!(self.section, Section::Now | Section::Changes) { "N ask Typo" } else { "N new" };
+            keys.push((what.into(), if items.is_empty() { 1 } else { 3 }));
         }
         if !self.full {
-            keys.push(("1-7 section".into(), 6));
+            keys.push(("1-8 section".into(), 6));
         }
-        keys.push((if self.full || !self.filter.is_empty() { "Esc back" } else { "Esc close" }.into(), 0));
+        keys.push((if self.full { "Esc back" } else if self.filtering || !self.filter.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
         keys
     }
 
@@ -566,7 +612,14 @@ impl Panel {
     ) -> Result<Option<Outcome>, Error> {
         if self.filtering {
             match key {
-                Key::Enter | Key::Down | Key::Up => self.filtering = false,
+                Key::Enter => self.filtering = false,
+                // The list moves while you type, as in every other list.
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown if self.section == Section::Agents => {
+                    self.agents.key(snap, key, space);
+                }
+                Key::Up => self.select(items, self.index.checked_sub(1).unwrap_or(items.len().saturating_sub(1))),
+                Key::Down => self.select(items, if self.index + 1 >= items.len() { 0 } else { self.index + 1 }),
+                Key::Mouse(_) => {}
                 Key::Cancel | Key::Interrupt | Key::Eof => {
                     self.filtering = false;
                     self.filter.clear();
@@ -582,7 +635,7 @@ impl Panel {
                 crate::permissions::answer_next_question();
                 return Ok(None);
             }
-            Key::Text(c @ '1'..='7') => {
+            Key::Text(c @ '1'..='8') => {
                 self.open(Section::ALL[c as usize - '1' as usize], "");
                 return Ok(None);
             }
@@ -591,6 +644,20 @@ impl Panel {
                 return Ok(None);
             }
             Key::Eof => return Ok(Some(Outcome::Close)),
+            Key::Text('/') if !self.full && !(agents && self.agents.full_output) => {
+                self.filtering = true;
+                self.notice = None;
+                return Ok(None);
+            }
+            Key::Text('n' | 'N') if !self.full && self.section.ask().is_some() && !(agents && self.agents.full_output) => {
+                self.notice = None;
+                self.dialog = Some(Dialog::Ask(String::new()));
+                return Ok(None);
+            }
+            Key::Cancel | Key::Interrupt if agents && !self.agents.full_output && !self.filter.is_empty() => {
+                self.filter.clear();
+                return Ok(None);
+            }
             _ => {}
         }
         if agents {
@@ -626,7 +693,6 @@ impl Panel {
                 Some(_) => self.scroll = (at + 3).min(max_scroll),
                 None => {}
             },
-            Key::Text('/') if !self.full => self.filtering = true,
             Key::Paste => {
                 // Pasted text is never a row of commands.
                 term.paste()?;
@@ -643,7 +709,6 @@ impl Panel {
                         self.dialog = Some(Dialog::Confirm { title, body, yes, act });
                     }
                     Some(action) => return self.act(src, git, action.act),
-                    None if pressed == Key::Text('n') && self.section == Section::Schedule => return self.act(src, git, Act::Draft("/loop ".into())),
                     None => {}
                 }
             }
@@ -707,7 +772,7 @@ impl Panel {
     }
 
     fn dialog_box(&self, snap: &SubagentSnapshot, git: &git::Git, width: usize) -> Option<Modal> {
-        if self.section == Section::Agents {
+        if self.section == Section::Agents && self.dialog.is_none() {
             return self.agents.dialog_box(snap, width);
         }
         Some(match self.dialog.as_ref()? {
@@ -717,6 +782,14 @@ impl Panel {
                 tone: modal::Tone::Caution,
                 ..Modal::new(crate::interactive::strip_ansi_and_controls(title, false))
             },
+            Dialog::Ask(text) => {
+                let (title, example, _) = self.section.ask()?;
+                let mut rows = modal::text(&format!("> {text}\u{2588}"), width, str::to_owned);
+                rows.drain(..rows.len().saturating_sub(4));
+                rows.push(String::new());
+                rows.extend(modal::text(&format!("For example: {example}"), width, crate::canvas::muted));
+                Modal { rows, min_rows: 3, hint: "Enter ask Typo   Esc cancel".to_owned(), ..Modal::new(title.to_owned()) }
+            }
             Dialog::Commit { text, refused } => {
                 let state = git.state();
                 let (staged, all, names, branch) = match &state.status {
@@ -755,29 +828,45 @@ impl Panel {
         })
     }
 
-    fn dialog_key(&mut self, term: &mut Terminal, src: &Source, git: &git::Git, snap: &SubagentSnapshot, key: Key) -> Result<(), Error> {
-        if self.section == Section::Agents {
-            return self.agents.dialog_key(term, &src.subagents, snap, key);
+    fn dialog_key(&mut self, term: &mut Terminal, src: &Source, git: &git::Git, snap: &SubagentSnapshot, key: Key) -> Result<Option<Outcome>, Error> {
+        if self.section == Section::Agents && self.dialog.is_none() {
+            self.agents.dialog_key(term, &src.subagents, snap, key)?;
+            return Ok(None);
         }
-        let Some(mut dialog) = self.dialog.take() else { return Ok(()) };
+        let Some(mut dialog) = self.dialog.take() else { return Ok(None) };
         if matches!(key, Key::Cancel | Key::Interrupt | Key::Eof) {
             if let Dialog::Commit { text, .. } = dialog {
                 git.state().draft = text;
             }
-            return Ok(());
+            return Ok(None);
         }
         match &mut dialog {
             Dialog::Confirm { act, .. } => match key {
                 Key::Enter | Key::Text('y' | 'Y') => {
                     // Nothing that is confirmed leaves the panel.
                     self.act(src, git, act.clone())?;
-                    return Ok(());
+                    return Ok(None);
                 }
-                Key::Text('n' | 'N' | 'q' | 'Q') => return Ok(()),
+                Key::Text('n' | 'N' | 'q' | 'Q') => return Ok(None),
                 Key::Paste => {
                     term.paste()?;
                 }
                 _ => {}
+            },
+            Dialog::Ask(text) => match key {
+                Key::Enter if !text.trim().is_empty() => {
+                    let (_, _, message) = self.section.ask().unwrap_or(("", "", "{}"));
+                    let message = message.replace("{}", text.trim());
+                    // Text for the model, also when it starts like a command.
+                    let message = if message.starts_with(['/', '!']) { format!("Do this: {message}") } else { message };
+                    if !src.busy() {
+                        return Ok(Some(Outcome::Ask(message)));
+                    }
+                    self.queued.push(message);
+                    self.notice = Some((Tone::Good, "Typo does this when the current reply ends.".to_owned()));
+                    return Ok(None);
+                }
+                key => type_into(text, term, key)?,
             },
             Dialog::Commit { text, .. } => match key {
                 Key::Enter if !text.trim().is_empty() => {
@@ -785,14 +874,20 @@ impl Panel {
                     git.state().working = Some("Committing…");
                     let staged_only = matches!(&git.state().status, Some(Ok(s)) if s.files.iter().any(git::File::staged));
                     git.ask(git::Job::Commit(text.trim().to_owned(), staged_only));
-                    return Ok(());
+                    return Ok(None);
                 }
                 key => type_into(text, term, key)?,
             },
         }
         self.dialog = Some(dialog);
-        Ok(())
+        Ok(None)
     }
+}
+
+/// Whether every word of the search is somewhere in these texts.
+fn matches(search: &str, texts: &[&str]) -> bool {
+    let text = texts.join("\n").to_lowercase();
+    search.to_lowercase().split_whitespace().all(|word| text.contains(word))
 }
 
 /// Where a left click landed.

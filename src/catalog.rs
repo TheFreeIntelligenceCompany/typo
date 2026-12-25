@@ -4,6 +4,7 @@ mod account_models;
 pub(crate) use account_models::{DiscoveredModel, DiscoveryError, discover_endpoint, fetch_endpoint};
 mod auth_result;
 mod availability;
+mod prices;
 mod remote_cache;
 mod remote_http;
 #[cfg(test)]
@@ -1657,6 +1658,13 @@ pub(crate) fn refresh_providers_with_counts(
             }
         }
     });
+    // Only a missing price: models work without it.
+    if let Err(error) = prices::refresh(&dir, &cfg, now, cancel)
+        && force
+        && !cancel.aborted()
+    {
+        errors.insert("prices".to_owned(), error.to_string());
+    }
     errors.extend(crate::radius_catalog::refresh_scoped(
         &dir, providers, registry, cancel,
     )?);

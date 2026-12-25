@@ -2476,7 +2476,7 @@ fn command(
         #[cfg(any(unix, windows))]
         "/tree" if arg.is_empty() => tree::run(agent, sink, false)?,
         #[cfg(any(unix, windows))]
-        "/panel" | "/tasks" | "/subagents" | "/peers" | "/shells" if let Some(target) = panel::parse(line) => match target {
+        "/panel" | "/tasks" | "/subagents" | "/peers" | "/shells" | "/usage" if let Some(target) = panel::parse(line) => match target {
             Ok((section, filter)) if agent.settle_mcp(sink).is_ok() => panel::idle(agent, sink, section, filter, |agent, line| {
                 if let Some(args) = crate::mcp::command_arguments(line) {
                     return match agent.mcp_command(args, sink)? {
@@ -5550,6 +5550,10 @@ pub fn run(
             }
             crate::freepi::rooms::stop();
             crate::freepi::recap::shutdown(false);
+        }
+        #[cfg(any(unix, windows))]
+        if let Some(asked) = panel::take_asked() {
+            pending_commands.push_back(asked);
         }
         // The panel was open when a turn or a scheduled prompt took over: go back to it.
         #[cfg(any(unix, windows))]

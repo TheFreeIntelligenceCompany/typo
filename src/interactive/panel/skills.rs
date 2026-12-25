@@ -9,12 +9,15 @@ const MAX: u64 = 64 * 1024;
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     const ORDER: [&str; 4] = ["This project", "This session", "Yours", "From packages"];
     let mut skills: Vec<&Skill> = ctx.src.skills.iter().collect();
-    skills.sort_by_key(|s| (ORDER.iter().position(|g| *g == s.group), s.name.clone()));
+    let families = families(&skills);
+    // Families first: a long list of single skills would bury them.
+    let family = |s: &Skill| families.get(&(s.group, stem(&s.name))).cloned();
+    skills.sort_by_key(|s| (ORDER.iter().position(|g| *g == s.group), family(s).is_none(), family(s), s.name.clone()));
     let mut items: Vec<Item> = skills
         .into_iter()
         .map(|s| Item {
             id: s.path.clone(),
-            group: s.group,
+            group: family(s).map_or(s.group.into(), Into::into),
             mark: (Tone::Dim, "·"),
             title: s.name.clone(),
             note: (Tone::Dim, super::now::first(&s.description)),
@@ -25,11 +28,35 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     items
 }
 
+fn stem(name: &str) -> &str {
+    name.split(['-', ':', '_']).next().unwrap_or(name)
+}
+
+/// Skills whose names start with the same word (`cloudflare`, `cloudflare-one`) belong
+/// together, from three on. A short list needs no more headings.
+fn families<'a>(skills: &[&'a Skill]) -> std::collections::HashMap<(&'static str, &'a str), String> {
+    let mut sizes = std::collections::HashMap::new();
+    for s in skills {
+        *sizes.entry((s.group, stem(&s.name))).or_insert(0) += 1;
+    }
+    sizes.retain(|_, n| *n > 2 && skills.len() > 12);
+    sizes
+        .into_keys()
+        .map(|(group, stem)| {
+            let mut name = stem.to_owned();
+            if let Some(first) = name.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            ((group, stem), format!("{group}: {name}"))
+        })
+        .collect()
+}
+
 /// One row for each diagnostic. One file can have several, so the path alone is no id.
 fn problem_rows(problems: &[(String, String)]) -> impl Iterator<Item = Item> + '_ {
     problems.iter().enumerate().map(|(n, (message, path))| Item {
         id: format!("problem:{n}"),
-        group: "Not loaded",
+        group: "Not loaded".into(),
         mark: (Tone::Warn, "!"),
         title: path.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         note: (Tone::Warn, message.clone()),
@@ -68,8 +95,7 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
     }
     lines.extend([
         plain(""),
-        dim("A skill is a SKILL.md file with instructions Typo follows when a task matches. Ask for one in the chat:"),
-        plain("  Write a skill for how we release this project."),
+        dim("A skill is a SKILL.md file with instructions Typo follows when a task matches. Press N and say what it should do."),
         plain(""),
         dim("Or write one yourself in ~/.typo/agent/skills/<name>/SKILL.md, then /reload. It starts:"),
         plain("  ---"),
@@ -82,6 +108,17 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skills_named_alike_share_a_heading() {
+        let skill = |name: &str| Skill { name: name.into(), description: String::new(), path: name.into(), group: "Yours" };
+        let mut all: Vec<Skill> = ["cloudflare", "cloudflare-one", "cloudflare-email", "k2", "écrire"].map(skill).into();
+        assert!(families(&all.iter().collect::<Vec<_>>()).is_empty());
+        all.extend((0..10).map(|n| skill(&format!("s{n}"))));
+        let found = families(&all.iter().collect::<Vec<_>>());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[&("Yours", "cloudflare")], "Yours: Cloudflare");
+    }
 
     #[test]
     fn two_problems_in_one_file_get_two_row_ids() {

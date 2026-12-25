@@ -34,12 +34,12 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                 () => (Tone::Warn, "●"),
             };
             let tools = if s.connected { format!(" · {} {}", s.tools.len(), if s.tools.len() == 1 { "tool" } else { "tools" }) } else { String::new() };
-            Item { id: s.name.clone(), group: "MCP servers", mark: (tone, mark), title: s.name.clone(), note: (tone, format!("{}{tools}", s.state)), actions }
+            Item { id: s.name.clone(), group: "MCP servers".into(), mark: (tone, mark), title: s.name.clone(), note: (tone, format!("{}{tools}", s.state)), actions }
         })
         .collect();
     items.extend(ctx.src.mcp_errors.iter().enumerate().map(|(i, e)| Item {
         id: format!("error:{i}"),
-        group: "Problems",
+        group: "Problems".into(),
         mark: (Tone::Bad, "!"),
         title: e.rsplit('/').next().unwrap_or(e).to_owned(),
         actions: vec![Action::open("open")],
@@ -76,7 +76,7 @@ pub(super) fn empty(ctx: &Ctx) -> Vec<Line> {
     let mut lines = vec![
         plain("No MCP servers yet."),
         plain(""),
-        dim("They give Typo more tools, such as a browser or an issue tracker. Add one in the chat:"),
+        dim("They give Typo more tools, such as a browser or an issue tracker. Press N and say what to connect, or add one in the chat:"),
         plain("  /mcp add <name> <command or URL>"),
     ];
     if !ctx.src.trusted {

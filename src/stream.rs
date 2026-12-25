@@ -510,8 +510,7 @@ impl Stream {
                 i
             }
         };
-        self.text.push_str(text);
-        crate::unicode::combine_markers(&mut self.text);
+        crate::unicode::push_joined(&mut self.text, text);
         events.update(object! {"type":"text_delta",contentIndex:index,delta:text})?;
         Ok(())
     }
@@ -523,8 +522,7 @@ impl Stream {
         events: &Events,
     ) -> Result<(), Error> {
         let index = self.start_thinking(signature, events)?;
-        self.thinking.push_str(thinking);
-        crate::unicode::combine_markers(&mut self.thinking);
+        crate::unicode::push_joined(&mut self.thinking, thinking);
         events.update(object! {"type":"thinking_delta",contentIndex:index,delta:thinking})?;
         Ok(())
     }
@@ -584,14 +582,12 @@ impl Stream {
             .as_str()
             .filter(|args| !args.is_empty())
         {
-            tool.arguments.push_str(args);
-            crate::unicode::combine_markers(&mut tool.arguments);
+            crate::unicode::push_joined(&mut tool.arguments, args);
             args.to_owned()
         } else if let Some(args) = custom["input"].as_str().filter(|args| !args.is_empty())
             && tool.input_property.is_some()
         {
-            tool.arguments.push_str(args);
-            crate::unicode::combine_markers(&mut tool.arguments);
+            crate::unicode::push_joined(&mut tool.arguments, args);
             tool.argument_delta(args)
         } else {
             String::new()

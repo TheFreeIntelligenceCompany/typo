@@ -929,8 +929,7 @@ impl Response {
                         args.get_or_insert_with(Default::default).append(delta);
                     } else {
                         let mut text = b[field].take_string().unwrap_or_default();
-                        text.push_str(delta);
-                        crate::unicode::combine_markers(&mut text);
+                        crate::unicode::push_joined(&mut text, delta);
                         b[field] = text.into();
                     }
                     if let Some(kind) = update {

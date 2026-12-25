@@ -39,12 +39,22 @@ fn safe_chars(id: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
+/// `sent` cut to `limit`, ending in a hash of the whole id when cut, so two
+/// ids that only differ at the end stay two ids.
+fn fit(sent: String, limit: usize, id: &str) -> String {
+    if sent.encode_utf16().count() <= limit {
+        return sent;
+    }
+    let hash: String = short_hash(id).chars().take(8).collect();
+    let mut units = sent.encode_utf16().take(limit - hash.len() - 1).collect::<Vec<_>>();
+    units.pop_if(|unit| (0xd800..0xdc00).contains(unit));
+    format!("{}_{hash}", String::from_utf16_lossy(&units))
+}
+
 fn normalize(id: &str, model: &Value, source: &Value) -> String {
     if crate::responses::uses_api(model) {
         let part = |s: &str| {
-            safe_chars(s)
-                .take(64)
-                .collect::<String>()
+            fit(safe_chars(s).collect(), 64, s)
                 .trim_end_matches('_')
                 .to_owned()
         };
@@ -78,7 +88,7 @@ fn normalize(id: &str, model: &Value, source: &Value) -> String {
                 | "google-vertex"
         )
     ) {
-        return safe_chars(id).take(64).collect();
+        return fit(safe_chars(id).collect(), 64, id);
     }
     if let Some((call, item)) = id.split_once('|') {
         let call: String = safe_chars(call).take(41).collect();
@@ -95,7 +105,7 @@ fn normalize(id: &str, model: &Value, source: &Value) -> String {
         return format!("{}_{}", &call[..call.len().min(39 - hash.len())], hash);
     }
     if model["provider"] == "openai" {
-        return String::from_utf16_lossy(&id.encode_utf16().take(40).collect::<Vec<_>>());
+        return fit(id.to_owned(), 40, id);
     }
     id.to_owned()
 }
@@ -364,6 +374,24 @@ pub(crate) fn unrun_note<'a>(newest_first: impl Iterator<Item = &'a Value>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_ids_stay_distinct_after_switching_model() {
+        let name = "mcp__atlassian_cloud_server__getJiraIssueRemoteIssueLinks";
+        let ids = [format!("{name}_1766000000000_1"), format!("{name}_1766000000000_2")];
+        let call = |id: &str| object! {id:id,"type":"function",function:{name:name,arguments:"{}"}};
+        let history = json::array![
+            object! {role:"assistant",_sourceBlocks:{api:"google-generative-ai",provider:"google",model:"gemini-2.5-pro"},tool_calls:[call(&ids[0]), call(&ids[1])]},
+            object! {role:"tool",tool_call_id:ids[0].as_str(),content:"a"},
+            object! {role:"tool",tool_call_id:ids[1].as_str(),content:"b"}
+        ];
+        for (api, provider) in [("anthropic-messages","anthropic"),("bedrock-converse-stream","amazon-bedrock"),("openai-responses","github-copilot"),("openai-completions","openai")] {
+            let out = prepare(&history, &object! {id:"m",api:api,provider:provider});
+            assert_ne!(out[0]["tool_calls"][0]["id"], out[0]["tool_calls"][1]["id"], "{api}");
+            assert_eq!(out[1]["tool_call_id"], out[0]["tool_calls"][0]["id"], "{api}");
+            assert_eq!(out[2]["tool_call_id"], out[0]["tool_calls"][1]["id"], "{api}");
+        }
+    }
 
     #[test]
     fn malformed_calls_are_never_replayed_in_a_rejectable_form() {

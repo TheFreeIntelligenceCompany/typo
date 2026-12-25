@@ -172,6 +172,26 @@ pub struct JournalSummary {
 }
 
 impl JournalSummary {
+    /// Every piece of text here was written by a model or read from a file, and is printed.
+    fn without_controls(mut self) -> Self {
+        let clean = |text: &mut String| *text = crate::interactive::strip_ansi_and_controls(text, false);
+        clean(&mut self.window_label);
+        clean(&mut self.model_used);
+        clean(&mut self.headline);
+        for list in [
+            &mut self.completed,
+            &mut self.in_progress,
+            &mut self.next_steps,
+            &mut self.waiting_on_user,
+            &mut self.notable_decisions,
+            &mut self.stats.files,
+            &mut self.stats.projects,
+        ] {
+            list.iter_mut().for_each(clean);
+        }
+        self
+    }
+
     pub fn to_json(&self) -> Value {
         let mut tools = Value::new_object();
         for (k, v) in &self.stats.tools {
@@ -244,7 +264,7 @@ impl JournalSummary {
                 transcript_excerpt: String::new(),
                 latest_ts_ms: val["generatedAtMs"].as_u64().unwrap_or(0),
             },
-        })
+        }.without_controls())
     }
 }
 
@@ -402,9 +422,11 @@ fn collect_from_files(
         {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else {
+        // One bad byte, such as a last line cut mid-character, must not drop the whole session.
+        let Ok(bytes) = fs::read(&path) else {
             continue;
         };
+        let text = String::from_utf8_lossy(&bytes);
         let mut session_lines: Vec<String> = Vec::new();
         let mut session_had_activity = false;
         let mut session_cwd = String::new();
@@ -715,7 +737,7 @@ Be factual, plain-English, specific about files/features, and concise. Use empty
         sdk_hooks: None,
         request_metadata: None,
     };
-    let (reply, _reason) = provider::complete(
+    let (reply, reason) = provider::complete(
         conn,
         &messages,
         &Value::new_array(),
@@ -724,12 +746,30 @@ Be factual, plain-English, specific about files/features, and concise. Use empty
         &mut events,
     )?;
     let raw_text = extract_content_text(&reply["content"]);
+    check_reply(&raw_text, &reason)?;
     Ok(parse_summary_reply(
         &raw_text,
         model_label,
         window_label,
         stats,
     ))
+}
+
+/// A reply that is empty or was cut off is not a summary, so it is not saved as one.
+fn check_reply(raw: &str, reason: &str) -> Result<(), Error> {
+    let text = raw.trim();
+    let text = text.strip_prefix("```json").or_else(|| text.strip_prefix("```")).unwrap_or(text);
+    let text = text.trim_end_matches("```").trim();
+    let problem = if reason == "length" {
+        "stopped at its output limit before finishing"
+    } else if text.is_empty() {
+        "returned no text"
+    } else if text.starts_with('{') && text.rfind('}').is_none_or(|end| json::parse(&text[..=end]).is_err()) {
+        "returned a summary that cannot be read"
+    } else {
+        return Ok(());
+    };
+    Err(format!("the model {problem}. Try again, or choose another model with --model.").into())
 }
 
 fn parse_summary_reply(
@@ -790,6 +830,7 @@ fn parse_summary_reply(
         notable_decisions: list("notable_decisions"),
         stats,
     }
+    .without_controls()
 }
 
 /// Deterministic fallback when no model is authenticated or there are zero turns.
@@ -833,6 +874,7 @@ fn deterministic_summary(window_label: &str, stats: ActivityStats) -> JournalSum
         notable_decisions: Vec::new(),
         stats,
     }
+    .without_controls()
 }
 
 /// Run a full journal summarization, persist to `~/.typo/agent/journal/`, and return the summary.
@@ -930,16 +972,9 @@ fn save_journal(summary: &JournalSummary) -> Result<PathBuf, Error> {
     let mut f = opts.open(&md_path)?;
     f.write_all(entry.as_bytes())?;
 
-    let latest_path = dir.join("latest.json");
-    let mut jopts = fs::OpenOptions::new();
-    jopts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        jopts.mode(0o600);
-    }
-    let mut jf = jopts.open(&latest_path)?;
-    jf.write_all(summary.to_json().pretty(2).as_bytes())?;
+    // Replaced in one step: another Typo may be saving or reading it.
+    let latest = summary.to_json().pretty(2);
+    crate::workflows::write_atomic(&dir.join("latest.json"), latest.as_bytes(), true)?;
 
     Ok(md_path)
 }
@@ -1406,6 +1441,72 @@ mod tests {
         assert_eq!(parse_window("all").unwrap(), (None, "all".into()));
         assert!(parse_window("0m").is_err());
         assert!(parse_window("bad").is_err());
+    }
+
+    #[test]
+    fn a_summary_prints_no_control_codes() {
+        let bad = "a\u{1b}]0;title\u{7}\u{1b}[2Jb";
+        let stats = ActivityStats { turns: 1, sessions: 1, files: vec![bad.into()], ..ActivityStats::default() };
+        let raw = object! { headline: bad, completed: [bad] }.dump();
+        for summary in [
+            parse_summary_reply(&raw, bad, "15m", stats.clone()),
+            deterministic_summary("15m", stats),
+            JournalSummary::from_json(&object! { headline: bad, nextSteps: [bad] }).unwrap(),
+        ] {
+            let saved = summary.to_json().dump();
+            assert!(!saved.contains("title") && !saved.contains("u001b") && !saved.contains("u0007"), "{saved}");
+        }
+    }
+
+    #[test]
+    fn a_session_cut_mid_character_is_still_counted() {
+        let dir = std::env::temp_dir().join(format!("typo-journal-cut-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let mut text = b"{\"type\":\"session\",\"cwd\":\"/w\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n{\"type\":\"".to_vec();
+        text.push(0xc3);
+        fs::write(&path, text).unwrap();
+        let stats = collect_from_files(vec![path], None, None);
+        assert_eq!((stats.sessions, stats.turns), (1, 1));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_or_empty_summary_reply_is_an_error() {
+        for (raw, reason) in [("", "stop"), ("```json\n```", "stop"), ("{\"headline\": \"Shi", "stop"), ("{\"headline\":\"x\"}", "length")] {
+            assert!(check_reply(raw, reason).is_err(), "{raw:?} {reason}");
+        }
+        for raw in ["```json\n{\"headline\":\"x\"}\n```", "{\"headline\":\"x\"}", "Work went well."] {
+            assert!(check_reply(raw, "stop").is_ok(), "{raw:?}");
+        }
+    }
+
+    /// The agent directory comes from the environment, so this runs again in a child process.
+    #[cfg(unix)]
+    #[test]
+    fn latest_json_is_replaced_not_rewritten() {
+        const CHILD: &str = "TYPO_TEST_JOURNAL_LATEST";
+        if std::env::var_os(CHILD).is_some() {
+            save_journal(&deterministic_summary("15m", ActivityStats::default())).unwrap();
+            // A reader that already has the file open keeps a whole summary.
+            let mut held = fs::File::open(journal_dir().unwrap().join("latest.json")).unwrap();
+            save_journal(&deterministic_summary("1h", ActivityStats::default())).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut held, &mut text).unwrap();
+            assert_eq!(json::parse(&text).unwrap()["window"], "15m");
+            assert_eq!(load_latest().unwrap().window_label, "1h");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-journal-latest-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "journal::tests::latest_json_is_replaced_not_rewritten"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

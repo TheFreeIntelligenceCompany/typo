@@ -785,12 +785,13 @@ fn show_text(key: &str) -> Result<String, Error> {
     let job = &store.jobs[store.find(key)?];
     let now = crate::session::millis();
     let next = if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() };
-    Ok(format!(
+    // The model can write a job, so none of it reaches the terminal as control codes.
+    Ok(crate::interactive::strip_controls_keep_tabs(&format!(
         "{}  {}\n  schedule   {}{}\n  next run   {next}\n  directory  {}\n  model      {}\n  mode       {}\n  timeout    {}s\n  runs       {}{}\n  last       {}\n  prompt     {}",
         job.id, job.name, job.schedule, if job.enabled { "" } else { "  (paused)" }, job.cwd.display(),
         job.model.as_deref().unwrap_or("default"), job.permission_mode, job.timeout_secs, job.runs,
         job.max_runs.map_or_else(String::new, |m| format!(" of {m}")), last_summary(job, now), job.prompt
-    ))
+    )))
 }
 
 fn run_now(key: &str) -> Result<ExitCode, Error> {
@@ -821,7 +822,7 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
         }
         Ok(())
     })?;
-    if let Ok(text) = fs::read_to_string(&record.log) {
+    if let Ok(text) = read_log(&record.log) {
         print!("{text}");
     }
     println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
@@ -838,6 +839,13 @@ pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
     let name = with_store(|store| {
         let index = store.find(key)?;
         let job = &mut store.jobs[index];
+        if enabled && let Some(max) = job.max_runs.filter(|max| job.runs >= *max) {
+            return Err(format!(
+                "{} has used all {max} of its runs. Remove it and add it again, or ask the agent to raise its max_runs.",
+                job.name
+            )
+            .into());
+        }
         job.enabled = enabled;
         if enabled {
             job.next_fire_ms = next_fire(&job.schedule, now)?;
@@ -937,6 +945,11 @@ fn job_logs(job: &Job) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
+/// A log holds the run's raw output, which need not be UTF-8.
+fn read_log(path: &Path) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
 pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
@@ -946,7 +959,7 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     }
     let mut out = Vec::new();
     for file in files.iter().rev().take(last.max(1)).rev() {
-        let text = fs::read_to_string(file)?;
+        let text = read_log(file)?;
         let lines: Vec<&str> = text.lines().collect();
         let skipped = lines.len().saturating_sub(200);
         out.push(if skipped > 0 { format!("… {skipped} earlier lines omitted\n{}", lines[skipped..].join("\n")) } else { text });
@@ -954,10 +967,23 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     Ok(out.join("\n\n"))
 }
 
+/// The job, `--list` and `--last N` of `typo cron logs`. A job's name may be a number.
+fn log_arguments(args: &[String]) -> Result<(&String, bool, usize), Error> {
+    let (mut key, mut list, mut last) = (None, false, 1);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--list" => list = true,
+            "--last" => last = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
+            _ if !arg.starts_with("--") => key = key.or(Some(arg)),
+            _ => {}
+        }
+    }
+    Ok((key.ok_or("Give a job")?, list, last))
+}
+
 fn logs(args: &[String]) -> Result<ExitCode, Error> {
-    let key = args.iter().find(|a| !a.starts_with("--") && a.parse::<usize>().is_err()).ok_or("Give a job")?;
-    let list = args.iter().any(|a| a == "--list");
-    let last = args.iter().position(|a| a == "--last").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+    let (key, list, last) = log_arguments(args)?;
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
     let files = job_logs(job)?;
@@ -967,13 +993,13 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
     }
     if list {
         for file in &files {
-            let status = fs::read_to_string(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
+            let status = read_log(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
             println!("{}  {}", file.file_name().unwrap_or_default().to_string_lossy(), status.trim_start_matches("# "));
         }
         return Ok(ExitCode::SUCCESS);
     }
     for file in files.iter().rev().take(last).rev() {
-        print!("{}", fs::read_to_string(file)?);
+        print!("{}", read_log(file)?);
         println!();
     }
     Ok(ExitCode::SUCCESS)
@@ -1085,7 +1111,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
                 schedule: arguments["schedule"].as_str().ok_or("`create` needs a `schedule`")?.to_owned(),
                 prompt: arguments["prompt"].as_str().ok_or("`create` needs a `prompt`")?.to_owned(),
                 name: arguments["name"].as_str().map(str::to_owned),
-                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), PathBuf::from)),
+                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), |folder| cwd.join(folder.trim()))),
                 model: arguments["model"].as_str().map(str::to_owned),
                 permission_mode: mode.clone(),
                 tools: arguments["tools"].as_str().map(str::to_owned),
@@ -1364,6 +1390,91 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The agent directory comes from the environment, so these tests run again in a child process
+    /// that gets a private one. `true` in the child, which then does the work.
+    #[cfg(unix)]
+    fn in_own_agent_dir(test: &str) -> bool {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_OWN_DIR";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-{test}-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("automation::tests::{test}")])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+        false
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_used_up_its_runs_is_not_resumed() {
+        if !in_own_agent_dir("a_job_that_used_up_its_runs_is_not_resumed") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "once", max_runs: 1 }, &cwd, "auto").unwrap();
+        with_store(|store| {
+            (store.jobs[0].runs, store.jobs[0].enabled) = (1, false);
+            Ok(())
+        })
+        .unwrap();
+        assert!(set_enabled("once", true).unwrap_err().to_string().contains("max_runs"));
+        assert!(!jobs().unwrap()[0].enabled);
+    }
+
+    #[test]
+    fn a_job_named_by_a_number_can_have_its_logs_shown() {
+        for (args, expected) in [(vec!["2024"], ("2024", false, 1)), (vec!["--last", "3", "2024"], ("2024", false, 3)), (vec!["2024", "--list"], ("2024", true, 1))] {
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            let (key, list, last) = log_arguments(&args).unwrap();
+            assert_eq!((key.as_str(), list, last), expected);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shown_job_holds_no_control_codes() {
+        if !in_own_agent_dir("a_shown_job_holds_no_control_codes") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "x \u{1b}]0;T\u{7}\u{1b}[2J\n\ty", name: "e" }, &cwd, "auto").unwrap();
+        let shown = show_text("e").unwrap();
+        assert!(!shown.contains('\u{1b}') && !shown.contains('\u{7}') && shown.contains("\n\ty"), "{shown:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_with_a_byte_that_is_not_utf8_is_still_shown() {
+        if !in_own_agent_dir("a_log_with_a_byte_that_is_not_utf8_is_still_shown") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "u" }, &cwd, "auto").unwrap();
+        let runs = dir().unwrap().join("runs").join(&jobs().unwrap()[0].id);
+        fs::create_dir_all(&runs).unwrap();
+        fs::write(runs.join("1.log"), b"hi \xff\n# ok\n").unwrap();
+        assert!(latest_logs("u", 1).unwrap().contains("# ok"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_jobs_relative_folder_is_under_the_sessions() {
+        if !in_own_agent_dir("a_new_jobs_relative_folder_is_under_the_sessions") {
+            return;
+        }
+        let session = dir().unwrap().join("session");
+        fs::create_dir_all(session.join("only-here")).unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", cwd: "only-here" }, &session, "auto").unwrap();
+        assert_eq!(jobs().unwrap()[0].cwd, session.join("only-here"));
+    }
 
     #[test]
     fn jobs_survive_a_round_trip_through_json() {

@@ -1,5 +1,34 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A refused message to a finished agent no longer uses up an agent slot.
+- An agent can no longer be given a handle such as `sa-2` that is another agent's id.
+- Stopping all agents also stops a running workflow, which starts no more steps.
+- The agents view no longer lets a child's tool name send control codes to the terminal.
+- Of two workflow files with the same name, `<name>.json` is used, not whichever the folder listed first.
+- A workflow step runs when the step it waits for was skipped and says `onError: continue`.
+- Resuming a copied or edited run file saves to that file, whatever `runId` it holds.
+- A literal `{{` in a workflow prompt no longer leaves the next placeholder unfilled or changes other braces.
+- An apostrophe inside a word, as in `q=what's`, is kept and no longer swallows the arguments after it.
+- `typo workflow` no longer sends control codes from workflow files or step output to the terminal.
+- An unfinished title sequence in `!command` output no longer hides everything printed after it.
+- A very long line of background output no longer starts with a broken character.
+- A command that deletes Typo's output log no longer fails with "No such file" and lose its output.
+- Background output no longer keeps pieces of escape sequences such as the `(B` that `tput sgr0` prints.
+- A background command killed by a signal shows its exit code, such as 137, not -1.
+- A background command in a deleted folder says the folder does not exist.
+- The journal card, its saved files and its notice no longer print control codes from a session or a model.
+- `typo journal` no longer leaves out a whole session because of one broken byte.
+- Journal runs at the same time no longer leave `latest.json` unreadable.
+- A journal summary that is cut off or empty is reported, not saved with raw text as its headline.
+- Resuming a scheduled job that has used all its `--max-runs` says so instead of running it again.
+- `typo cron logs 2024` finds the job named 2024.
+- `typo cron show` no longer sends control codes from a job's prompt to the terminal.
+- A scheduled run's log with a byte that is not UTF-8 is shown, not refused.
+- A job the agent schedules with a relative folder uses the folder under the session's, not the process's.
+- A message typed during a long FreePi run is no longer lost when the pause for input and compaction fall together.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

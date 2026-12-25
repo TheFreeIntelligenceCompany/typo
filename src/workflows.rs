@@ -603,31 +603,18 @@ const MAX_INTERPOLATED_STEP_CHARS: usize = 16_384;
 
 /// Extract step IDs referenced via `{{steps.<id>}}`, `{{steps.<id>.output}}`, or `{{steps.<id>.status}}`.
 fn referenced_step_ids(template: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            break;
-        };
-        let key = after[..end].trim();
-        if let Some(step_expr) = key.strip_prefix("steps.") {
-            let step_id = step_expr
-                .strip_suffix(".status")
-                .or_else(|| step_expr.strip_suffix(".output"))
-                .unwrap_or(step_expr);
-            if !step_id.is_empty() {
-                out.push(step_id.to_owned());
-            }
-        }
-        rest = &after[end + 2..];
-    }
-    out
+    placeholders(template)
+        .filter_map(|key| key.strip_prefix("steps."))
+        .map(|expr| expr.strip_suffix(".status").or_else(|| expr.strip_suffix(".output")).unwrap_or(expr))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The names inside each `{{…}}` of a template.
 fn placeholders(template: &str) -> impl Iterator<Item = &str> {
-    template.split("{{").skip(1).filter_map(|part| part.split_once("}}")).map(|(key, _)| key.trim())
+    // As when they are filled in, a placeholder opens at the last `{{` before its `}}`.
+    template.split_inclusive("}}").filter_map(|part| part.strip_suffix("}}")?.rsplit_once("{{")).map(|(_, key)| key.trim())
 }
 
 /// The `key=value` words after `/workflow run`; `None` when one has no `=`.
@@ -670,6 +657,8 @@ pub fn split_shell_words(input: &str) -> Vec<String> {
         match quote {
             Some(q) if c == q => quote = None,
             Some(_) => cur.push(c),
+            // Between two letters it is an apostrophe, as in `what's`.
+            None if c == '\'' && cur.ends_with(char::is_alphanumeric) && chars.peek().is_some_and(|n| n.is_alphanumeric()) => cur.push(c),
             None if c == '"' || c == '\'' => quote = Some(c),
             None if c.is_whitespace() => {
                 if !cur.is_empty() {
@@ -703,14 +692,15 @@ pub fn interpolate_template_checked(
 ) -> Result<String, Error> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str("{{");
-            rest = after;
+    while let Some(first) = rest.find("{{") {
+        let Some(close) = rest[first + 2..].find("}}").map(|i| first + 2 + i) else {
             break;
         };
+        // The placeholder opens at the last `{{` before the `}}`; earlier braces are text.
+        let start = rest[..close].rfind("{{").unwrap_or(first);
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = close - start - 2;
         let key = after[..end].trim();
         let replacement = if let Some(inp) = key.strip_prefix("inputs.") {
             match inputs.get(inp) {
@@ -737,12 +727,9 @@ pub fn interpolate_template_checked(
         } else {
             inputs.get(key).cloned()
         };
-        if let Some(val) = replacement {
-            out.push_str(&val);
-        } else {
-            out.push_str("{{");
-            out.push_str(key);
-            out.push_str("}}");
+        match replacement {
+            Some(val) => out.push_str(&val),
+            None => out.push_str(&rest[start..close + 2]),
         }
         rest = &after[end + 2..];
     }
@@ -856,23 +843,37 @@ fn scan_workflows(
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        // Two files can hold one name: `<name>.json` wins, then the first by file name, so the
+        // choice does not depend on the order the directory is read in.
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        let mut found: BTreeMap<String, SavedWorkflow> = BTreeMap::new();
+        let mut unusable = Vec::new();
+        for path in paths {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
+            let stem = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned);
             match read_workflow(&path) {
                 Ok(spec) => {
-                    broken.remove(&spec.name);
-                    by_name.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                    if stem.as_deref() == Some(spec.name.as_str()) || !found.contains_key(&spec.name) {
+                        found.insert(spec.name.clone(), SavedWorkflow { scope, path, spec });
+                    }
                 }
                 Err(error) => {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        by_name.remove(stem);
-                        broken.insert(stem.to_owned(), format!("{}: {error}", path.display()));
+                    if let Some(stem) = stem {
+                        unusable.push((stem, format!("{}: {error}", path.display())));
                     }
                 }
             }
+        }
+        for (name, workflow) in found {
+            broken.remove(&name);
+            by_name.insert(name, workflow);
+        }
+        for (stem, why) in unusable {
+            by_name.remove(&stem);
+            broken.insert(stem, why);
         }
     }
     (by_name, broken)
@@ -952,7 +953,10 @@ pub fn load_run(agent_dir: &Path, run_id: &str) -> Result<WorkflowRun, Error> {
     let text = fs::read_to_string(&path)
         .map_err(|_| format!("Workflow run \"{run_id}\" not found"))?;
     let val = json::parse(&text)?;
-    WorkflowRun::from_json(&val)
+    let mut run = WorkflowRun::from_json(&val)?;
+    // The file's name is the run: it is what gets locked, and where progress is saved.
+    run.run_id = run_id.to_owned();
+    Ok(run)
 }
 
 pub fn list_runs(agent_dir: &Path, limit: usize) -> Vec<WorkflowRun> {
@@ -967,8 +971,10 @@ pub fn list_runs(agent_dir: &Path, limit: usize) -> Vec<WorkflowRun> {
         }
         if let Ok(text) = fs::read_to_string(&path)
             && let Ok(val) = json::parse(&text)
-            && let Ok(run) = WorkflowRun::from_json(&val)
+            && let Ok(mut run) = WorkflowRun::from_json(&val)
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
+            run.run_id = stem.to_owned();
             runs.push(run);
         }
     }
@@ -1253,8 +1259,12 @@ pub fn execute_workflow(
     let step_map: BTreeMap<&str, &WorkflowStep> =
         spec.steps.iter().map(|s| (s.id.as_str(), s)).collect();
 
+    // Stopping every agent stops the workflow that launches them, not only the ones now running.
+    let stops = subagents.stop_generation();
+    let stopped = || cancel.aborted() || subagents.stop_generation() != stops;
+
     loop {
-        if cancel.aborted() {
+        if stopped() {
             run.status = "aborted".to_owned();
             run.updated_at = crate::session::millis();
             save_run(agent_dir, &run)?;
@@ -1269,7 +1279,7 @@ pub fn execute_workflow(
 
         // Find all pending steps whose dependencies are satisfied.
         let mut ready: Vec<usize> = Vec::new();
-        let mut any_failed_blocking = false;
+        let mut blocked: Vec<usize> = Vec::new();
         for (idx, sr) in run.steps.iter().enumerate() {
             if sr.status != "pending" {
                 continue;
@@ -1288,7 +1298,7 @@ pub fn execute_workflow(
                     "completed" => {}
                     "failed" | "skipped" if dep_def.on_error == "continue" => {}
                     "failed" | "skipped" => {
-                        any_failed_blocking = true;
+                        blocked.push(idx);
                         all_ready = false;
                     }
                     _ => {
@@ -1302,23 +1312,24 @@ pub fn execute_workflow(
         }
 
         if ready.is_empty() {
-            if any_failed_blocking {
-                for sr in &mut run.steps {
-                    if sr.status == "pending" {
-                        sr.status = "skipped".to_owned();
-                    }
-                }
+            // Skip only what waits on a failure, then look again: a step after a skipped one
+            // that says `continue` still runs.
+            if blocked.is_empty() {
+                break;
             }
-            break;
+            for idx in blocked {
+                run.steps[idx].status = "skipped".to_owned();
+            }
+            continue;
         }
 
         // A step is launched as a single agent, which is refused when every slot is taken, so wait
         // for one. With no slots at all none would ever free, and the launch says so.
         let max = subagents.config.max_concurrent;
-        while max > 0 && subagents.running_count() >= max && !cancel.aborted() {
+        while max > 0 && subagents.running_count() >= max && !stopped() {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        if cancel.aborted() {
+        if stopped() {
             continue;
         }
         // At most 4 per wave, so that wide waves do not exhaust OS threads.
@@ -1419,7 +1430,7 @@ pub fn execute_workflow(
     }
 
     let any_failed = run.steps.iter().any(|s| s.status == "failed");
-    run.status = if cancel.aborted() {
+    run.status = if stopped() {
         "aborted".to_owned()
     } else if any_failed {
         "failed".to_owned()
@@ -1533,6 +1544,11 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Workflow files and step outputs are not ours, so their control codes never reach the terminal.
+fn print_clean(text: &str) {
+    println!("{}", crate::interactive::strip_controls_keep_tabs(text));
+}
+
 /// CLI handler for `typo workflow <list|show|runs|status|delete|help>`.
 pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
     let agent_dir = resources::agent_dir()?;
@@ -1549,7 +1565,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             } else {
                 for wf in items {
                     let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
-                    println!(
+                    print_clean(&format!(
                         "{} [{}] — {} ({} steps: {})",
                         wf.spec.name,
                         wf.scope,
@@ -1560,7 +1576,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                         },
                         wf.spec.steps.len(),
                         step_ids.join(" → ")
-                    );
+                    ));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -1570,8 +1586,8 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 .get(1)
                 .ok_or("Usage: typo workflow show <name>")?;
             let wf = load_workflow(name, &agent_dir, &cwd, true)?;
-            println!("{}", wf.spec.format_summary());
-            println!("  File: {}", wf.path.display());
+            print_clean(&wf.spec.format_summary());
+            print_clean(&format!("  File: {}", wf.path.display()));
             Ok(ExitCode::SUCCESS)
         }
         "runs" => {
@@ -1580,7 +1596,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 println!("No workflow runs recorded yet.");
             } else {
                 for r in runs {
-                    println!("{}", r.format_report());
+                    print_clean(&r.format_report());
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -1590,10 +1606,10 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 .get(1)
                 .ok_or("Usage: typo workflow status <run-id>")?;
             let run = load_run(&agent_dir, run_id)?;
-            println!("{}", run.format_report());
+            print_clean(&run.format_report());
             for s in &run.steps {
                 if !s.output.is_empty() {
-                    println!("\n--- {} ---\n{}", s.id, s.output);
+                    print_clean(&format!("\n--- {} ---\n{}", s.id, s.output));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -1683,6 +1699,78 @@ mod tests {
         assert!(error.contains("w.json"), "{error}");
         assert!(list_workflows(&agent_dir, &cwd, true).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn of_two_files_with_one_name_the_one_named_after_it_is_used() {
+        let dir = temp("twins");
+        let folder = global_workflows_dir(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        let body = |description: &str| format!(r#"{{"name":"deploy","description":"{description}","steps":[{{"id":"a","prompt":"x"}}]}}"#);
+        // Enough backups that directory order alone would not pick the right file.
+        for n in 0..20 {
+            fs::write(folder.join(format!("old{n}.json")), body("backup")).unwrap();
+        }
+        fs::write(folder.join("deploy.json"), body("current")).unwrap();
+        assert_eq!(load_workflow("deploy", &dir, &dir, false).unwrap().spec.description, "current");
+        fs::write(folder.join("deploy.json"), "{").unwrap();
+        assert!(load_workflow("deploy", &dir, &dir, false).is_err(), "a backup ran in place of the broken file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn a_skipped_step_that_says_continue_does_not_block_the_next() {
+        let dir = temp("skip-continue");
+        let manager = crate::subagent::SubagentManager::new(Default::default(), dir.clone(), "sess-skip".into(), None).unwrap();
+        let mut spec = WorkflowSpec::from_json(&object! { name: "s", steps: [
+            { id: "a", prompt: "x" },
+            { id: "b", dependsOn: ["a"], onError: "continue", prompt: "x" },
+            { id: "c", dependsOn: ["b"], prompt: "x" },
+        ] }).unwrap();
+        // `a` and `c` fail on their templates before any agent is started, so no model is needed.
+        for id in [0, 2] {
+            spec.steps[id].prompt = "{{inputs.missing}}".into();
+        }
+        let provider = InheritedProvider {
+            provider: "local".into(), model: "none".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        };
+        let run = execute_workflow(&spec, &BTreeMap::new(), None, &dir, &manager, &Default::default(), &[], &provider, &Cancellation::default()).unwrap();
+        let states: Vec<&str> = run.steps.iter().map(|s| s.status.as_str()).collect();
+        assert_eq!(states, ["failed", "skipped", "failed"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn a_run_is_saved_to_the_file_it_was_read_from() {
+        let dir = temp("run-id");
+        fs::create_dir_all(runs_dir(&dir)).unwrap();
+        fs::write(runs_dir(&dir).join("copy.json"), r#"{"runId":"../../escaped","workflow":"w","steps":[]}"#).unwrap();
+        assert_eq!(load_run(&dir, "copy").unwrap().run_id, "copy");
+        assert_eq!(list_runs(&dir, 5)[0].run_id, "copy");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn braces_that_are_not_a_placeholder_are_left_as_written() {
+        let inputs = BTreeMap::from([("topic".to_owned(), "tea".to_owned())]);
+        for (template, filled) in [
+            ("To write {{ literally. Topic: {{inputs.topic}}", "To write {{ literally. Topic: tea"),
+            ("{{ .Values.name }}", "{{ .Values.name }}"),
+            ("{{{inputs.topic}}}", "{tea}"),
+            ("{{ inputs.topic }} and {{", "tea and {{"),
+        ] {
+            assert_eq!(interpolate_template_checked(template, &inputs, &BTreeMap::new()).unwrap(), filled);
+        }
+        assert_eq!(referenced_step_ids("{{ x {{{steps.a.output}}} {{steps.b}} }}"), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_apostrophe_inside_a_word_is_kept() {
+        assert_eq!(split_shell_words("w q=what's n=2"), ["w", "q=what's", "n=2"]);
+        assert_eq!(split_shell_words("w msg='two words' \"a b\""), ["w", "msg=two words", "a b"]);
+        assert_eq!(split_shell_words("~/\"My Dir\"/a.png it/'s b'/c"), ["~/My Dir/a.png", "it/s b/c"]);
     }
 
     fn temp(name: &str) -> PathBuf {

@@ -198,6 +198,11 @@ pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String
     out
 }
 
+/// For text that is printed as it was written: only the control codes go.
+pub(crate) fn strip_controls_keep_tabs(text: &str) -> String {
+    text.split('\t').map(|part| strip_ansi_and_controls(part, true)).collect::<Vec<_>>().join("\t")
+}
+
 thread_local! {
     static PENDING_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static IN_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

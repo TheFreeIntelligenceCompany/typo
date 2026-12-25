@@ -3724,6 +3724,8 @@ impl Editor {
                         && self.widgets.editor.is_none()
                         && !self.widget_data["completionTriggers"].is_array()
                         && !before.trim_start().starts_with('/')
+                        // `!` changes the border, so it takes a full redraw.
+                        && !before.starts_with('!')
                         && !menu.has_provider()
                     {
                         write!(self.term.output, "{c}")?;

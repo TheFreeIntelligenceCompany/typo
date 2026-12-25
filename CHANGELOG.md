@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With `showHardwareCursor` on, typing `!` switches to the shell box border at once.
 - A file saved by the external editor with a byte that is not UTF-8 keeps your text instead of discarding it.
 - The Delete key works in one-line fields such as Rename session.
 - Text from extensions and provider errors can no longer slip title, clipboard or screen-clear sequences to the terminal.

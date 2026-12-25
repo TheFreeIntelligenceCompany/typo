@@ -128,6 +128,7 @@ mod package_startup;
 mod packages;
 mod path_input;
 mod pi_messages;
+mod plan_usage;
 mod process_env;
 mod provider;
 mod provider_names;

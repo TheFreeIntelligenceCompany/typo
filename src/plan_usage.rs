@@ -1,0 +1,212 @@
+//! How much of a subscription's 5-hour and weekly limits is used, for the footer and `/usage`.
+//! Claude's figures come from the running Claude Code, Codex's from the address its own
+//! `/status` reads.
+use crate::{Error, provider::Cancellation};
+use json::JsonValue as Value;
+use std::{collections::BTreeMap, sync::Mutex, time::{Duration, Instant}};
+
+pub(crate) const CODEX: &str = "openai-codex";
+const CODEX_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+/// Codex is asked again after a reply at most this often.
+const EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Window {
+    /// How long it lasts in minutes, then the one model it is for. Also the order shown.
+    pub key: (u64, String),
+    pub used: f64,
+    /// Seconds since 1970; 0 when not said.
+    pub resets: u64,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct Plan {
+    pub windows: Vec<Window>,
+    /// Codex: how many times the user may still reset the limits early.
+    pub reset_credits: u64,
+}
+
+static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn plans() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, Plan>> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn all() -> Vec<(&'static str, Plan)> {
+    plans().iter().filter(|(_, plan)| !plan.windows.is_empty()).map(|(name, plan)| (*name, plan.clone())).collect()
+}
+
+/// The sign-in changed: what is known belongs to another account.
+pub(crate) fn forget(provider: &str) {
+    plans().remove(provider);
+}
+
+fn seconds(value: &Value) -> u64 {
+    value.as_u64().or_else(|| Some(crate::session::parse_timestamp(value.as_str()?)? / 1000)).unwrap_or(0)
+}
+
+const FIVE_HOURS: u64 = 300;
+const WEEK: u64 = 10_080;
+
+/// Claude Code's `get_usage` answer. It is marked experimental: anything not understood is left out.
+pub(crate) fn claude_report(usage: &Value) {
+    let limits = &usage["rate_limits"];
+    let window = |minutes: u64, model: &str, used: &Value, resets: &Value| Some(Window {
+        key: (minutes, crate::interactive::strip_ansi_and_controls(model, false)), used: used.as_f64()?, resets: seconds(resets),
+    });
+    let mut windows: Vec<Window> = [("five_hour", FIVE_HOURS), ("seven_day", WEEK)].into_iter()
+        .filter_map(|(name, minutes)| window(minutes, "", &limits[name]["utilization"], &limits[name]["resets_at"])).collect();
+    windows.extend(limits["limits"].members().filter(|limit| limit["kind"] == "weekly_scoped")
+        .filter_map(|limit| window(WEEK, limit["scope"]["model"]["display_name"].as_str()?, &limit["percent"], &limit["resets_at"])));
+    if !windows.is_empty() {
+        plans().insert(crate::claude_code::PROVIDER, Plan { windows, reset_credits: 0 });
+    }
+}
+
+/// The `rate_limit_info` Claude Code sends with a reply. It may name only some of the limits.
+pub(crate) fn claude_event(info: &Value) {
+    let mut plans = plans();
+    let plan = plans.entry(crate::claude_code::PROVIDER).or_default();
+    for (name, minutes) in [("five_hour", FIVE_HOURS), ("seven_day", WEEK)] {
+        let now = &info["unifiedWindows"][name];
+        let Some(used) = now["utilization"].as_f64() else { continue };
+        let key = (minutes, String::new());
+        plan.windows.retain(|window| window.key != key);
+        plan.windows.push(Window { key, used: used * 100.0, resets: seconds(&now["resetsAt"]) });
+    }
+    plan.windows.sort_by(|a, b| a.key.cmp(&b.key));
+}
+
+fn codex_plan(body: &Value) -> Plan {
+    let limit = &body["rate_limit"];
+    let mut windows: Vec<Window> = ["primary_window", "secondary_window"].into_iter().filter_map(|name| Some(Window {
+        key: (limit[name]["limit_window_seconds"].as_u64()?.div_ceil(60), String::new()),
+        used: limit[name]["used_percent"].as_f64()?, resets: seconds(&limit[name]["reset_at"]),
+    })).collect();
+    windows.sort_by(|a, b| a.key.cmp(&b.key));
+    Plan { windows, reset_credits: body["rate_limit_reset_credits"]["available_count"].as_u64().unwrap_or(0) }
+}
+
+fn read_codex(registry: &crate::catalog::ProviderRegistrations) -> Result<(), Error> {
+    let dir = crate::resources::agent_dir()?;
+    let cancel = Cancellation::default();
+    let credential = crate::extensions::oauth::credential_with_validity(
+        CODEX, registry, &dir, &cancel, crate::extensions::oauth::Validity::new(0),
+    )?;
+    let token = credential["access"].as_str().ok_or("Codex is not signed in")?;
+    let account = crate::codex_responses::account_id(token).ok_or("Failed to extract accountId from token")?;
+    let headers = [
+        format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {account}"), "originator: pi".to_owned(),
+        format!("User-Agent: {}", crate::connection::user_agent()), "Accept: application/json".to_owned(),
+    ];
+    let (status, body) = crate::catalog::fetch_endpoint(CODEX_URL, &headers, &cancel)?;
+    if status != 200 {
+        return Err(format!("Codex answered {status}").into());
+    }
+    plans().insert(CODEX, codex_plan(&json::parse(&body)?));
+    Ok(())
+}
+
+/// Ask Codex in the background, when its subscription is signed in. What was known stays when it fails.
+pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, offline: bool) {
+    if crate::resources::offline(offline) || !crate::footer::using_subscription(CODEX, registry) {
+        return;
+    }
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if asked.is_some_and(|at| at.elapsed() < EVERY) {
+        return;
+    }
+    *asked = Some(Instant::now());
+    let registry = registry.clone();
+    std::thread::spawn(move || {
+        let _ = read_codex(&registry);
+    });
+}
+
+/// `3h`, `6d`, or none when it is over or unknown.
+fn until(resets: u64, now: u64) -> Option<String> {
+    let minutes = resets.checked_sub(now).filter(|left| *left > 0)?.div_ceil(60);
+    Some(match minutes {
+        ..=90 => format!("{minutes}m"),
+        ..=2880 => format!("{}h", minutes.div_ceil(60)),
+        _ => format!("{}d", minutes.div_ceil(1440)),
+    })
+}
+
+fn now() -> u64 {
+    crate::session::millis() / 1000
+}
+
+impl Window {
+    pub(crate) fn name(&self) -> String {
+        let length = match self.key.0 {
+            WEEK => "Week".to_owned(),
+            43_200.. => "Month".to_owned(),
+            minutes if minutes % 1440 == 0 => format!("{} days", minutes / 1440),
+            minutes => format!("{} hours", minutes.div_ceil(60)),
+        };
+        if self.key.1.is_empty() { length } else { format!("{length}, {} only", self.key.1) }
+    }
+
+    /// What is used now: a limit that has reset since is empty again.
+    pub(crate) fn percent(&self) -> f64 {
+        if self.resets > 0 && self.resets <= now() { 0.0 } else { self.used.clamp(0.0, 100.0) }
+    }
+
+    pub(crate) fn resets_text(&self) -> String {
+        match until(self.resets, now()) {
+            Some(left) => {
+                let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
+                let (year, month, day, hour, minute, _) = crate::clock::civil((self.resets * 1000).saturating_add_signed(offset));
+                format!("Resets {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} (in {left})")
+            }
+            _ if self.resets > 0 => "Has reset".to_owned(),
+            _ => "Reset time not given".to_owned(),
+        }
+    }
+}
+
+/// `5h 12%, resets in 3h · week 13%, resets in 6d`
+pub(crate) fn short(plan: &Plan) -> String {
+    plan.windows.iter().filter(|window| window.key.1.is_empty()).map(|window| {
+        let name = match window.key.0 {
+            WEEK => "week".to_owned(),
+            43_200.. => "month".to_owned(),
+            minutes if minutes % 1440 == 0 => format!("{}d", minutes / 1440),
+            minutes => format!("{}h", minutes.div_ceil(60)),
+        };
+        let resets = until(window.resets, now()).map(|left| format!(", resets in {left}")).unwrap_or_default();
+        format!("{name} {:.0}%{resets}", window.percent())
+    }).collect::<Vec<_>>().join(" · ")
+}
+
+/// For the footer of a chat on `provider`.
+pub(crate) fn footer(provider: &str) -> Option<String> {
+    plans().get(provider).map(short).filter(|text| !text.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_subscriptions_are_read_and_shown_alike() {
+        // As Claude Code 2.1.358 answered `get_usage`, with the times moved.
+        let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");
+        claude_report(&json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
+            limits:[{kind:"weekly_all",percent:13},{kind:"weekly_scoped",percent:2,resets_at:at(60),scope:{model:{display_name:"Fable"}}}]}});
+        assert_eq!(footer("claude-code").unwrap(), "week 13%, resets in 6d");
+        // A reply names both, and the limit for one model stays.
+        claude_event(&json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
+        assert_eq!(footer("claude-code").unwrap(), "5h 50%, resets in 3h · week 0%");
+        let plan = plans()["claude-code"].clone();
+        assert_eq!(plan.windows.iter().map(Window::name).collect::<Vec<_>>(), ["5 hours", "Week", "Week, Fable only"]);
+
+        // The fields of Codex's own client.
+        let plan = codex_plan(&json::object! {rate_limit:{secondary_window:{used_percent:40,limit_window_seconds:604800,reset_at:now()+86400*3-60},
+            primary_window:{used_percent:7,limit_window_seconds:18000,reset_at:now()+1740}},rate_limit_reset_credits:{available_count:2}});
+        assert_eq!((short(&plan).as_str(), plan.reset_credits), ("5h 7%, resets in 29m · week 40%, resets in 3d", 2));
+        assert_eq!(codex_plan(&json::object! {}), Plan::default());
+    }
+}

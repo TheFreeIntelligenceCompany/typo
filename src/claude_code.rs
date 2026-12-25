@@ -397,7 +397,11 @@ pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
     if lower.contains("not logged in") || lower.contains("please run /login") || lower.contains("invalid authentication")
         || lower.contains("oauth token has expired") || lower.contains("authentication_error")
     {
-        return SIGN_IN.to_owned();
+        // An answer to "what should pay" can be what keeps a key from being used.
+        return match (key_in_env(), use_key()) {
+            (Some(_), Ok(Some(false))) => format!("{SIGN_IN} To use the API key of this terminal instead, set `\"{USE_KEY}\": true` in Typo's settings.json."),
+            _ => SIGN_IN.to_owned(),
+        };
     }
     if lower.contains("invalid api key") {
         return format!("Claude Code used an API key that Anthropic refused. Correct the key, or set `\"{USE_KEY}\": false` in Typo's settings.json to use your Claude Code sign-in.");
@@ -558,13 +562,22 @@ pub(crate) fn asks() -> bool {
     ASKS.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os(ENV_ASKS).is_some()
 }
 
+fn cloud(value: impl Fn(&str) -> Option<String>) -> bool {
+    // Claude Code 2.1.358 takes `0`, `false` and even `on` as off.
+    CLOUD_ENV.into_iter().any(|name| value(name).is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true")))
+}
+
+fn in_env(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
+
 /// The key that would pay, when there is a choice to make.
-fn key_to_choose(set: impl Fn(&str) -> bool) -> Option<&'static str> {
-    if CLOUD_ENV.into_iter().any(&set) { None } else { KEY_ENV.into_iter().find(|name| set(name)) }
+fn key_to_choose(value: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    if cloud(&value) { None } else { KEY_ENV.into_iter().find(|name| value(name).is_some_and(|value| !value.is_empty())) }
 }
 
 fn key_in_env() -> Option<&'static str> {
-    key_to_choose(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    key_to_choose(in_env)
 }
 
 /// Unreadable settings are an error: the answer in them may be "not the key".
@@ -623,7 +636,19 @@ impl Payer {
     }
 
     fn note(payer: Option<Self>) {
+        if payer != Some(Self::Subscription) {
+            crate::plan_usage::forget(PROVIDER);
+        }
         *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer;
+    }
+}
+
+/// Whether replies cost the user money per token, so that the spending limit covers them.
+pub(crate) fn billed() -> bool {
+    match *PAYER.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(payer) => payer != Payer::Subscription,
+        // It has not run yet: a cloud account or a key pays unless the user said otherwise.
+        None => cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false),
     }
 }
 
@@ -691,7 +716,7 @@ fn follow(
         match line["type"].as_str() {
             Some("stream_event") if line["parent_tool_use_id"].is_null() => {
                 let mut event = line["event"].clone();
-                // Typo does not bill these replies and Claude Code watches its own context: nothing to count.
+                // Claude Code watches its own context, and says itself what a reply cost: see `cost_of_reply`.
                 event.remove("usage");
                 event["message"].remove("usage");
                 match event["type"].as_str() {
@@ -712,6 +737,7 @@ fn follow(
                 stream.anthropic.event(&event, model, sink)?;
                 stream.publish_updates(model, sink, None)?;
                 if event["type"] == "message_stop" && calls && stopping.is_none() {
+                    stream.anthropic.billed = claude.cost_of_reply(sink)?;
                     let (reply, reason) = stream.anthropic.finish_stream(model)?;
                     claude.open = reply["tool_calls"].members().map(|call| call["id"].to_string()).collect();
                     reached(host, Some(digest(&as_message(&reply))));
@@ -734,11 +760,15 @@ fn follow(
                     host.claude = None;
                     return Err(plain_error(&said, &limit).into());
                 }
+                stream.anthropic.billed = claude.cost_of_reply(sink)?;
                 let (reply, reason) = stream.anthropic.finish_stream(model)?;
                 reached(host, Some(digest(&as_message(&reply))));
                 return Ok((reply, reason));
             }
-            Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
+            Some("rate_limit_event") => {
+                limit = line["rate_limit_info"].clone();
+                crate::plan_usage::claude_event(&limit);
+            }
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
                 if let Some(payer) = Payer::of(&line) {
@@ -775,6 +805,9 @@ struct Claude {
     /// Counts how often Claude Code asked for the tools.
     listed: usize,
     session: Option<String>,
+    /// Dollars this program had spent when last asked, and those no reply has been given yet.
+    spent: Option<f64>,
+    unpriced: f64,
     /// Tool calls of the last reply that wait for Typo's next request.
     open: Vec<String>,
     /// Calls Claude Code has made, by tool call id, and results that came before the call did.
@@ -836,10 +869,12 @@ impl Claude {
         }));
         let mut claude = Self {
             pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, prompt, tools,
-            listed: 0, session: None, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
+            listed: 0, session: None, spent: None, unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
         claude.request(first)?;
+        // What a continued conversation had cost before, and how much of a subscription is used.
+        claude.request(object! { subtype: "get_usage", skip_behaviors: true })?;
         Ok(claude)
     }
 
@@ -929,7 +964,40 @@ impl Claude {
     }
 
     /// Answer what Claude Code itself asks: it is the client of Typo's tools.
+    /// What the reply that just ended cost, when a key or a cloud account pays. Claude Code knows the price of every
+    /// model it runs. The amount is asked for after each step, so that the spending limit can stop a long turn.
+    fn cost_of_reply(&mut self, sink: &Events) -> Result<f64, Error> {
+        if !billed() {
+            return Ok(0.0);
+        }
+        self.request(object! { subtype: "get_usage", skip_behaviors: true })?;
+        let id = format!("typo-{}", self.requests);
+        let asked = Instant::now();
+        // An answer that comes too late is counted with the next reply.
+        while asked.elapsed() < Duration::from_secs(3) && !sink.cancel.aborted() {
+            match self.lines.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => {
+                    self.serve(&line)?;
+                    if line["type"] == "control_response" && line["response"]["request_id"] == id.as_str() {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Ok(std::mem::take(&mut self.unpriced))
+    }
+
     fn serve(&mut self, line: &Value) -> Result<(), Error> {
+        let answer = &line["response"]["response"];
+        if line["type"] == "control_response" && let Some(total) = answer["session"]["total_cost_usd"].as_f64() {
+            // The first amount is from before this program's first reply.
+            self.unpriced += (total - self.spent.replace(total).unwrap_or(total)).max(0.0);
+            if !billed() {
+                crate::plan_usage::claude_report(answer);
+            }
+        }
         if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
             remember(&line["response"]["response"]);
         }
@@ -1082,7 +1150,7 @@ mod tests {
 
     #[test]
     fn errors_say_what_to_do() {
-        assert_eq!(plain_error("Not logged in · Please run /login", &Value::Null), SIGN_IN);
+        assert!(plain_error("Not logged in · Please run /login", &Value::Null).starts_with(SIGN_IN));
         assert!(plain_error("Invalid API key · Fix external API key", &Value::Null).contains("claudeCodeUseApiKey"));
         let later = crate::session::millis() / 1000 + 3 * 3600;
         let limit = object! {status:"rejected",resetsAt:later,rateLimitType:"seven_day"};
@@ -1119,10 +1187,10 @@ mod tests {
         // A key pays even when a subscription is signed in as well.
         assert_eq!(Payer::of(&object! {subscriptionType:"Claude Pro",apiKeySource:"ANTHROPIC_API_KEY"}), Some(Payer::ApiKey));
         // Asked about the key Claude Code would take, and not when a cloud account pays anyway.
-        assert_eq!(key_to_choose(|name| KEY_ENV.contains(&name)), Some("ANTHROPIC_AUTH_TOKEN"));
-        assert_eq!(key_to_choose(|name| name == "ANTHROPIC_API_KEY"), Some("ANTHROPIC_API_KEY"));
-        assert_eq!(key_to_choose(|_| true), None);
-        assert_eq!(key_to_choose(|_| false), None);
+        assert_eq!(key_to_choose(|name| KEY_ENV.contains(&name).then(|| "x".into())), Some("ANTHROPIC_AUTH_TOKEN"));
+        assert_eq!(key_to_choose(|name| Some(if name == "ANTHROPIC_API_KEY" { "x" } else if name == "ANTHROPIC_AUTH_TOKEN" { "" } else { "0" }.into())), Some("ANTHROPIC_API_KEY"));
+        assert_eq!(key_to_choose(|_| Some("1".into())), None);
+        assert_eq!(key_to_choose(|_| None), None);
         // `none` in the `init` line does not undo what the first answer said.
         assert_eq!(Payer::of(&object! {apiKeySource:"none"}), None);
     }

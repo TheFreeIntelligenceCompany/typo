@@ -79,6 +79,8 @@ pub(crate) struct Source {
     pub cost: Cost,
     /// The chat runs on FreePi, so its credits are shown.
     pub freepi: bool,
+    pub providers: crate::catalog::ProviderRegistrations,
+    pub offline: bool,
     /// Set while a turn runs; true once it ended.
     pub turn: Option<Arc<AtomicBool>>,
     /// The chat holds an unsent message, which a due `/loop` prompt waits for.
@@ -107,6 +109,8 @@ impl Source {
             trusted: agent.prompt_resources.trusted,
             cost: Cost::default(),
             freepi: agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+            providers: agent.prompt_resources.providers.clone(),
+            offline: agent.args.offline,
             turn: None,
             drafting: false,
         }

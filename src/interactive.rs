@@ -6649,6 +6649,9 @@ pub fn run(
                     Err(error) => emit_notice(fullscreen, printable(&error.to_string())),
                 }
             }
+            if agent.connection.as_ref().is_some_and(|connection| connection.provider == crate::plan_usage::CODEX) {
+                crate::plan_usage::refresh_codex(&agent.prompt_resources.providers, args.offline);
+            }
             // An answer proves the key, whatever could be checked when it was pasted.
             if result.is_ok() && !sink.cancel.aborted() && let Some(connection) = &agent.connection {
                 let _ = provider_setup::mark_key(&connection.provider, true);

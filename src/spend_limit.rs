@@ -41,6 +41,9 @@ pub(crate) fn from_json(value: &Value) -> Result<Option<f64>, String> {
         Ok(None)
     } else if let Some(text) = value.as_str() {
         parse(text)
+    } else if let Some(number) = value.as_f64().filter(|n| n.is_finite() && *n > 0.0) {
+        // Read as a number: a very large one is written `1e21`, which `parse` refuses.
+        Ok(Some(number))
     } else {
         parse(&value.dump())
     }
@@ -76,6 +79,12 @@ pub(crate) struct Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_very_large_saved_limit_reads_back() {
+        let typed = parse("1000000000000000000000").unwrap().unwrap();
+        assert_eq!(from_json(&json::from(typed)), Ok(Some(typed)));
+    }
 
     #[test]
     fn amounts_are_plain_numbers_and_off_removes() {

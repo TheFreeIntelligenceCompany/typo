@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- `/resume` no longer deletes a session another Typo is working in.
+
 ## 0.1.39
 
 - `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.

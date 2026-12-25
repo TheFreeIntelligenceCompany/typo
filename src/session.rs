@@ -715,6 +715,27 @@ impl Working {
     }
 }
 
+/// The lock that stands for a session file.
+fn working_file(session: &Path) -> Result<PathBuf, Error> {
+    use std::hash::{Hash, Hasher};
+    let mut name = std::hash::DefaultHasher::new();
+    // The file of a new session does not exist yet, its folder does.
+    let folder = session.parent().and_then(|folder| folder.canonicalize().ok());
+    folder.map_or_else(|| session.to_path_buf(), |folder| folder.join(session.file_name().unwrap_or_default())).hash(&mut name);
+    Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+}
+
+/// Whether another Typo works in the session at `session` at this moment.
+pub(crate) fn busy_elsewhere(session: &Path) -> bool {
+    let Ok(path) = working_file(session) else { return false };
+    let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    if mine.contains(&path) {
+        return false;
+    }
+    // Shared, so that two that only ask do not take each other for a run.
+    OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+}
+
 /// The locks this process holds. A second handle of the same process would not get past them.
 static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -729,12 +750,7 @@ impl Drop for Working {
 
 impl Session {
     fn working_file(&self) -> Result<PathBuf, Error> {
-        use std::hash::{Hash, Hasher};
-        let mut name = std::hash::DefaultHasher::new();
-        // The file of a new session does not exist yet, its folder does.
-        let folder = self.path.parent().and_then(|folder| folder.canonicalize().ok());
-        folder.map_or_else(|| self.path.clone(), |folder| folder.join(self.path.file_name().unwrap_or_default())).hash(&mut name);
-        Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+        working_file(&self.path)
     }
     /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
     pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
@@ -757,13 +773,7 @@ impl Session {
     }
     /// Whether another Typo works in this session at this moment.
     pub(crate) fn busy_elsewhere(&self) -> bool {
-        let Ok(path) = self.working_file() else { return false };
-        let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
-        if self.ephemeral || mine.contains(&path) {
-            return false;
-        }
-        // Shared, so that two that only ask do not take each other for a run.
-        OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+        !self.ephemeral && busy_elsewhere(&self.path)
     }
     pub(crate) fn is_saved(&self) -> bool {
         !self.ephemeral

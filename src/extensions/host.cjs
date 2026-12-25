@@ -4,7 +4,6 @@ const { readFileSync, statSync } = require("node:fs");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
-const { createInterface } = require("node:readline");
 const { isDeepStrictEqual, stripVTControlCharacters } = require("node:util");
 const plain = text => stripVTControlCharacters(String(text)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 // Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
@@ -5040,7 +5039,19 @@ function logUncaught(error) {
 }
 process.on("uncaughtException", logUncaught);
 process.on("unhandledRejection", logUncaught);
-createInterface({input:process.stdin, crlfDelay:Infinity})
-    .on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))))
-    // Typo closed the pipe or died; a live timer would otherwise keep Node running.
-    .on("close", () => process.exit(0));
+// Frames end at "\n" only. `readline` also splits at U+2028 and U+2029, which
+// JSON carries unescaped inside strings.
+const partialLine = [];
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => {
+    let start = 0;
+    for (let end; (end = chunk.indexOf("\n", start)) >= 0; start = end + 1) {
+        partialLine.push(chunk.slice(start, end));
+        const line = partialLine.splice(0).join("");
+        try { extensionContext.run({},()=>handle(JSON.parse(line))); }
+        catch (error) { logUncaught(error); }
+    }
+    if (start < chunk.length) partialLine.push(chunk.slice(start));
+});
+// Typo closed the pipe or died; a live timer would otherwise keep Node running.
+process.stdin.on("end", () => process.exit(0)).on("close", () => process.exit(0));

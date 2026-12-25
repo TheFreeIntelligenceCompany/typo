@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.
+
 ## 0.1.41
 
 - `/provider` can remove just a provider's key. A server on this computer then works without one.

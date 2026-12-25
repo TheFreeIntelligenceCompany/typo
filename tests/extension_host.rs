@@ -313,3 +313,14 @@ fn abort_ends_a_command_that_blocks_the_host() {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn a_line_separator_inside_a_frame_does_not_split_it() {
+    let mut c = Client::new(
+        "u2028",
+        r#"pi.registerCommand("say", {handler: async (args, ctx) => ctx.ui.notify("[" + args + "]")});"#,
+    );
+    c.send(object! {type:"prompt",id:"say",message:"/say a\u{2028}b\u{2029}c"});
+    c.until("echo", |f| f["message"] == "[a\u{2028}b\u{2029}c]");
+    c.ping();
+}

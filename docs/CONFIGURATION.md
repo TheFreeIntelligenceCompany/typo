@@ -134,6 +134,8 @@ Periodic model-generated journals are off by default. Use `/journal on` to enabl
 
 The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider. If that model cannot be used or its request fails, the command reports the error instead of writing a local summary.
 
+`httpIdleTimeoutMs` (default 300000, `0` for no limit) is how long a model request may stay silent, over HTTP and over the Codex WebSocket. `retry.provider.timeoutMs`, when set, takes its place.
+
 ### Idle compaction
 
 In the terminal, **Idle compaction** is on by default. Switch it off in `/settings` or set `"idleCompaction": false` in the global settings file. This leaves ordinary context-limit compaction alone. Turning off **Auto-compact** disables both.

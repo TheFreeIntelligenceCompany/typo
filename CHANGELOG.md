@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Codex WebSocket follows `httpIdleTimeoutMs`, as SSE does, instead of giving up after 180 seconds of silence.
 - A server that answers a chat request with a JSON error and a success status now has its message shown.
 - A byte that is not UTF-8 in a streamed reply becomes `\ufffd` instead of failing the whole reply.
 - Denying access in the browser ends a ChatGPT or Codex sign-in and says so.

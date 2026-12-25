@@ -1752,9 +1752,7 @@ impl Server {
             let parent = (!parent.is_null()
                 && parent != false
                 && parent != ""
-                && parent.as_f64() != Some(0.0)
-                // A parent lost to a damaged line: the branch starts here, as the loaded one does.
-                && self.entries.iter().any(|entry| entry["id"] == parent))
+                && parent.as_f64() != Some(0.0))
             .then_some(parent);
             let text = crate::session_message::user_text(&entry["message"]);
             (parent, Some(text))

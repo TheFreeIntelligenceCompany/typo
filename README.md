@@ -192,6 +192,7 @@ See [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 | [Extensions](docs/EXTENSIONS.md) | Write your own tools, slash commands and tool-call checks in TypeScript: `typo extension new NAME`, the full API, recipes and troubleshooting |
 | [Configuration Reference](docs/CONFIGURATION.md) | `TYPO_AGENT_DIR` (`~/.typo/agent`), `settings.json`, `models.json`, `mcp.json`, `keybindings.json`, project trust, context files, prompts, and skills |
 | [RPC & Embedding Guide](docs/RPC_AND_EMBEDDING.md) | Driving Typo programmatically via `--mode rpc` and `--mode json` for automation and cloud sandboxes |
+| [Cloud Testing](docs/CLOUD_TESTING.md) | The cloud environment and the scheduled tasks that test each release and fuzz one part a week |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Rust module layout, tool scheduler, session tree, provider transports, and the current JS extension boundary |
 | [Runnable Examples](examples/README.md) | Self-contained offline & live examples covering print mode, tools, JSON streaming, RPC, sessions, HTML export, MCP, and extensions |
 | [Typo Chromatic](examples/chromatic/README.md) | Game Boy Color ROM and Apple silicon Mac app with local dictation, editable prompts and FreePi QR sign-in |

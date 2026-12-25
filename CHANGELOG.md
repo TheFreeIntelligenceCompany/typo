@@ -5,6 +5,7 @@
 - Claude through Claude Code: when it is signed in with an API key instead of a subscription, Typo now stops before anything is sent. A project's settings can no longer make it the start model. After `claude` ends in the middle of a reply, the last message is no longer given to it twice.
 - Claude through Claude Code no longer repeats a command when the thinking level changes, or when `claude` ends, while that command runs. A new thinking level starts with your next message.
 - `/workflow run` and `resume` show a working line that says Esc stops them. Workflow reports and `{{steps.id}}` hold each agent's answer, without Typo's agent header.
+- Ctrl+C while an external editor (Ctrl+G) is open no longer ends Typo and loses the unsent message.
 - An agent stopped by `max_turns` says so instead of "Request aborted".
 - read, edit and write open a file exactly as named when it exists, including names with no-break spaces or a leading `@`. Before, `write` could change a different file.
 - `/import` keeps the newest messages of a long history, says how many older ones were left out, and accepts histories over 8 MB.

@@ -2504,6 +2504,16 @@ mod help_reflow_tests {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn dropping_a_status_ignores_the_same_words_still_streaming() {
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.draw(60, 10, None, &mut Vec::new()).unwrap();
+        viewport.append("Press Esc again to stop");
+        viewport.set_live_tail("The footer says Press Esc again to stop");
+        viewport.drop_status("Press Esc again to stop");
+        assert!(viewport.messages.iter().all(|(_, text)| !text.contains("Press Esc")));
+    }
+
+    #[test]
     fn notes_return_to_their_turn_after_a_reload() {
         let messages = vec![
             (false, "header".to_owned()),
@@ -3130,15 +3140,5 @@ mod note_order_tests {
         let out = with_notes(messages, &[(0, " help".to_owned())]);
         let texts: Vec<_> = out.iter().map(|(_, text)| text.as_str()).collect();
         assert_eq!(texts, ["header", " help", "\n \x1b[1m! ls\x1b[0m\n   a.txt"]);
-    }
-
-    #[test]
-    fn dropping_a_status_ignores_the_same_words_still_streaming() {
-        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
-        viewport.draw(60, 10, None, &mut Vec::new()).unwrap();
-        viewport.append("Press Esc again to stop");
-        viewport.set_live_tail("The footer says Press Esc again to stop");
-        viewport.drop_status("Press Esc again to stop");
-        assert!(viewport.messages.iter().all(|(_, text)| !text.contains("Press Esc")));
     }
 }

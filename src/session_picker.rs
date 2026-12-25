@@ -1,6 +1,6 @@
 //! Terminal session selection shared by startup and /resume.
 use crate::modal::{self, Layout, Modal, Tone};
-use crate::terminal::{Key, Terminal};
+use crate::terminal::{EditKey, Key, Terminal};
 use crate::{
     Error,
     session::Session,
@@ -361,7 +361,6 @@ fn is_draft_key(key: Key) -> bool {
 /// Whether a key writes or erases text. Other keys kept for the message box, such as
 /// a shortcut or a cursor key, are not someone writing.
 fn writes_text(key: Key) -> bool {
-    use crate::terminal::EditKey;
     matches!(
         key,
         Key::Text(_) | Key::Paste | Key::Erase | Key::Delete | Key::WordErase | Key::Edit(EditKey::Newline | EditKey::Yank)

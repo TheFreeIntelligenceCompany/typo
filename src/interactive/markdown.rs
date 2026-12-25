@@ -4,7 +4,7 @@ mod table;
 
 use super::{Agent, printable};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::{collections::HashMap, env, sync::Arc};
+use std::{collections::HashMap, env, ops::Range, sync::Arc};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone)]
@@ -632,7 +632,14 @@ fn valid_dollar(content: &str, after: &str) -> bool {
     true
 }
 
-fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
+/// Extract the formulas from one line, which starts at byte `base` of the
+/// source that `literal` indexes.
+fn inline_math(
+    line: &str,
+    base: usize,
+    literal: &[Range<usize>],
+    spans: &mut Vec<MathSpan>,
+) -> String {
     let mut out = String::with_capacity(line.len());
     // A formula cannot reach across a table's cell border: `|$2|$3|` holds two prices.
     let row = line.trim_start().starts_with('|');
@@ -664,9 +671,18 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
         };
         if let Some((open, close)) = opening
             && !is_escaped(line, i)
+            && !within(literal, base + i)
         {
             let content_start = i + open.len();
-            if let Some(close_start) = find_unescaped(line, close, content_start) {
+            let mut closer = find_unescaped(line, close, content_start);
+            // One that closes only inside code or a URL is not still being written.
+            let unfinished = closer.is_none();
+            while let Some(at) = closer
+                && within(literal, base + at)
+            {
+                closer = find_unescaped(line, close, at + close.len());
+            }
+            if let Some(close_start) = closer {
                 let content = &line[content_start..close_start];
                 let after = &line[close_start + close.len()..];
                 if !content.is_empty()
@@ -687,8 +703,9 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
                     i = close_start + close.len();
                     continue;
                 }
-            } else if open.starts_with('\\')
-                || !(row && line[content_start..].contains('|')) && looks_like_pending_math(&line[content_start..])
+            } else if unfinished
+                && (open.starts_with('\\')
+                    || !(row && line[content_start..].contains('|')) && looks_like_pending_math(&line[content_start..]))
             {
                 let index = spans.len();
                 spans.push(MathSpan {
@@ -710,14 +727,106 @@ fn inline_math(line: &str, spans: &mut Vec<MathSpan>) -> String {
     out
 }
 
+/// Byte ranges of code blocks and code spans, as the parser that draws them
+/// sees them, so nothing rewrites what a reader may copy.
+fn code_ranges(source: &str) -> Vec<Range<usize>> {
+    Parser::new_ext(source, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(_)) | Event::Code(_)
+            )
+            .then_some(range)
+        })
+        .collect()
+}
+
+/// Whether `index` falls in one of `ranges`, which are in order and apart.
+fn within(ranges: &[Range<usize>], index: usize) -> bool {
+    let after = ranges.partition_point(|range| range.start <= index);
+    after > 0 && index < ranges[after - 1].end
+}
+
+/// The length of the bare URL at the start of `tail`, without the punctuation
+/// that ends its sentence. A closing bracket stays when the URL opened it.
+fn url_length(tail: &str) -> usize {
+    let end = tail
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`'))
+        .map_or(tail.len(), |(j, _)| j);
+    let mut url = &tail[..end];
+    // How many more brackets of each kind close than open.
+    let mut unopened = [0isize; 3];
+    for c in url.chars() {
+        match c {
+            '(' => unopened[0] -= 1,
+            ')' => unopened[0] += 1,
+            '[' => unopened[1] -= 1,
+            ']' => unopened[1] += 1,
+            '{' => unopened[2] -= 1,
+            '}' => unopened[2] += 1,
+            _ => {}
+        }
+    }
+    while let Some(last) = url.chars().next_back() {
+        let bracket = match last {
+            ')' => Some(0),
+            ']' => Some(1),
+            '}' => Some(2),
+            '.' | ',' | ';' | ':' | '!' | '?' => None,
+            _ => break,
+        };
+        if let Some(kind) = bracket {
+            if unopened[kind] <= 0 {
+                break;
+            }
+            unopened[kind] -= 1;
+        }
+        url = &url[..url.len() - 1];
+    }
+    url.len()
+}
+
+fn starts_url(text: &str, index: usize) -> bool {
+    let tail = &text[index..];
+    (tail.starts_with("http://") || tail.starts_with("https://"))
+        && (index == 0 || !text.as_bytes()[index - 1].is_ascii_alphanumeric())
+}
+
+/// Code and URLs: the text in which `$` and `\(` are not math.
+fn literal_ranges(source: &str) -> Vec<Range<usize>> {
+    let mut ranges = code_ranges(source);
+    ranges.extend(
+        source
+            .match_indices("http")
+            .filter(|(index, _)| starts_url(source, *index))
+            .map(|(index, _)| index..index + url_length(&source[index..])),
+    );
+    ranges.sort_by_key(|range| range.start);
+    ranges.dedup_by(|next, kept| {
+        let overlaps = next.start < kept.end;
+        if overlaps {
+            kept.end = kept.end.max(next.end);
+        }
+        overlaps
+    });
+    ranges
+}
+
 const ESCAPE_SENTINEL: char = '\u{e200}';
 const TILDE_SENTINEL: char = '\u{e201}';
 
 fn protect_backslash_escapes(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
+    let code = code_ranges(source);
     let mut chars = source.chars().peekable();
+    let mut index = 0;
     while let Some(c) = chars.next() {
+        let at = index;
+        index += c.len_utf8();
         if c == '\\'
+            && !within(&code, at)
             && chars
                 .peek()
                 .is_some_and(|next| next.is_ascii_punctuation())
@@ -758,8 +867,12 @@ fn restore_single_tildes(source: &str) -> String {
 fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
     let mut out = String::with_capacity(source.len());
     let mut spans = Vec::new();
+    let literal = if source.contains(['$', '\\']) {
+        literal_ranges(source)
+    } else {
+        Vec::new()
+    };
     let mut i = 0;
-    let mut fence: Option<(char, usize)> = None;
     while i < source.len() {
         let line_end = source[i..]
             .find('\n')
@@ -767,23 +880,10 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
         let line = &source[i..line_end];
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        let run = trimmed
-            .chars()
-            .take_while(|c| *c == '`' || *c == '~')
-            .count();
-        if run >= 3 {
-            let ch = trimmed.chars().next().unwrap();
-            match fence {
-                Some((open, len)) if open == ch && run >= len => fence = None,
-                None => fence = Some((ch, run)),
-                _ => {}
-            }
-            out.push_str(line);
-        } else if fence.is_some() {
-            out.push_str(line);
-        } else if indent <= 3
+        if indent <= 3
             && (trimmed.starts_with("$$") || trimmed.starts_with("\\["))
             && !is_escaped(source, i + indent)
+            && !within(&literal, i + indent)
         {
             let close = if trimmed.starts_with("$$") { "$$" } else { "\\]" };
             let content_start = i + indent + 2;
@@ -805,7 +905,12 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
                     });
                     out.push_str(&placeholder(index));
                     // Text after the closing delimiter is ordinary line content.
-                    out.push_str(&inline_math(&source[close_end..close_line_end], &mut spans));
+                    out.push_str(&inline_math(
+                        &source[close_end..close_line_end],
+                        close_end,
+                        &literal,
+                        &mut spans,
+                    ));
                     i = close_line_end;
                 } else {
                     out.push_str(line);
@@ -829,7 +934,7 @@ fn extract_math(source: &str) -> (String, Vec<MathSpan>) {
                 }
             }
         } else {
-            out.push_str(&inline_math(line, &mut spans));
+            out.push_str(&inline_math(line, i, &literal, &mut spans));
         }
         if i <= line_end {
             i = line_end;
@@ -881,47 +986,21 @@ fn autolink_bare_urls(src: &str) -> String {
         return src.to_owned();
     }
     let mut out = String::with_capacity(src.len());
-    let mut fence: Option<(char, usize)> = None;
-    for (index, line) in src.split('\n').enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        let trimmed = line.trim_start();
-        let run = trimmed.chars().take_while(|c| *c == '`' || *c == '~').count();
-        if run >= 3 {
-            let ch = trimmed.chars().next().unwrap();
-            match fence {
-                Some((open, len)) if open == ch && run >= len => fence = None,
-                None => fence = Some((ch, run)),
-                _ => {}
-            }
-            out.push_str(line);
-            continue;
-        }
-        if fence.is_some() {
-            out.push_str(line);
-            continue;
-        }
-        out.push_str(&autolink_line(line));
+    let mut done = 0;
+    for code in code_ranges(src) {
+        out.push_str(&autolink_lines(&src[done..code.start]));
+        out.push_str(&src[code.clone()]);
+        done = code.end;
     }
+    out.push_str(&autolink_lines(&src[done..]));
     out
 }
 
-fn autolink_line(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(backtick) = rest.find('`') {
-        out.push_str(&autolink_text(&rest[..backtick]));
-        let run = rest[backtick..].chars().take_while(|c| *c == '`').count();
-        let end = rest[backtick + run..]
-            .find(&"`".repeat(run))
-            .map(|i| backtick + run + i + run)
-            .unwrap_or(rest.len());
-        out.push_str(&rest[backtick..end]);
-        rest = &rest[end..];
-    }
-    out.push_str(&autolink_text(rest));
-    out
+fn autolink_lines(text: &str) -> String {
+    text.split('\n')
+        .map(autolink_text)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn autolink_text(text: &str) -> String {
@@ -936,21 +1015,18 @@ fn autolink_text(text: &str) -> String {
                 continue;
             }
         }
-        if (tail.starts_with("http://") || tail.starts_with("https://"))
-            && (i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())
-        {
-            let end = tail
-                .char_indices()
-                .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-                .map_or(tail.len(), |(j, _)| j);
-            let mut url = &tail[..end];
-            while url.ends_with(['.', ',', ';', ':', '!', '?', ')', ']', '}']) {
-                url = &url[..url.len() - 1];
-            }
+        if starts_url(text, i) {
+            let url = &tail[..url_length(tail)];
+            // A link's own destination is already a link.
             if url.len() > "https://".len() {
-                out.push('<');
+                let bare = !text[..i].ends_with("](");
+                if bare {
+                    out.push('<');
+                }
                 out.push_str(url);
-                out.push('>');
+                if bare {
+                    out.push('>');
+                }
                 i += url.len();
                 continue;
             }
@@ -960,10 +1036,12 @@ fn autolink_text(text: &str) -> String {
         if email_char(first) && first != '@' && !text[..i].ends_with("mailto:")
             && !text[..i].chars().next_back().is_some_and(email_char)
         {
-            let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
-                .unwrap_or(tail.len());
+            // Stop at the first other character: looking further for the end
+            // of the word is quadratic in a long run without spaces.
+            let end = tail.find(|c: char| !email_char(c)).unwrap_or(tail.len());
             let word = &tail[..end];
-            if word.contains('@') && word.chars().all(email_char)
+            if tail[end..].chars().next().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '"'))
+                && word.contains('@')
                 && word.rsplit_once('.').is_some_and(|(_, tld)| {
                     (2..=12).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic())
                 })
@@ -1084,6 +1162,15 @@ impl<'a> Document<'a> {
         }
         self.space = false;
     }
+    /// Quote bars to draw and list columns to indent. Both stop growing part
+    /// way across the window: prefixes that deepen without end make output
+    /// that grows with the square of the source and leaves no room for text.
+    fn nesting(&self) -> (usize, usize) {
+        (
+            self.quotes.min((self.width / 4).max(1)),
+            (self.items.len().saturating_sub(1) * 4).min(self.width / 2),
+        )
+    }
     fn flush(&mut self) {
         if self.line.is_empty() || self.line == self.base_style {
             return;
@@ -1094,8 +1181,9 @@ impl<'a> Document<'a> {
     /// when it is blank.
     fn push_line(&mut self) {
         self.begin();
-        let quote = self.painted("QuoteBorder", "│ ").repeat(self.quotes);
-        let indent = " ".repeat(self.items.len().saturating_sub(1) * 4);
+        let (quotes, indent) = self.nesting();
+        let quote = self.painted("QuoteBorder", "│ ").repeat(quotes);
+        let indent = " ".repeat(indent);
         let (first, width) = self
             .items
             .last()
@@ -1114,7 +1202,7 @@ impl<'a> Document<'a> {
         let continuation = " ".repeat(width);
         let available = self
             .width
-            .saturating_sub(2 * self.quotes + indent.len() + width)
+            .saturating_sub(2 * quotes + indent.len() + width)
             .max(1);
         let next_seed = if self.quotes == 0 {
             self.base_style.clone()
@@ -1188,9 +1276,9 @@ impl<'a> Document<'a> {
                 }
                 Event::End(TagEnd::Table) => {
                     let table = self.table.take().unwrap();
-                    let indent = self.items.len().saturating_sub(1) * 4
-                        + self.items.last().map_or(0, |item| item.1)
-                        + self.quotes * 2;
+                    let (quotes, indent) = self.nesting();
+                    let indent =
+                        indent + self.items.last().map_or(0, |item| item.1) + quotes * 2;
                     self.line = table.render(
                         self.width.saturating_sub(indent),
                         self.theme.styled,
@@ -1459,6 +1547,81 @@ fn list_marker(source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn visible(text: &str) -> String {
+        crate::interactive::strip_ansi_and_controls(text, true)
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn code_is_never_rewritten_as_math_or_links() {
+        let theme = Markdown::with_styles(false);
+        let line = "cp $a/$b http://x.io";
+        for source in [
+            format!("    {line}"),
+            format!("- step:\n\n      {line}\n"),
+            format!("> ```\n> {line}\n> ```"),
+            format!("```ls``` lists files.\n\n```sh\n{line}\n```"),
+            format!("```md\n```python\n{line}\n```"),
+        ] {
+            let out = visible(&theme.render(&source, 80, "assistant", false));
+            assert!(out.contains(line), "{source:?} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_dollar_before_code_or_a_url_with_one_leaves_the_line_formatted() {
+        let theme = Markdown::with_styles(false);
+        for source in ["Unlike $HOME, `$XDG_CONFIG_HOME` is **optional**.", "Costs $5 (see `$PRICE`) **now**", "Pay $5 (at http://x.io/a_$b) **now**"] {
+            let out = visible(&theme.render(source, 100, "assistant", false));
+            assert!(!out.contains(['`', '*']), "{source:?} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn code_in_your_own_message_keeps_single_backslashes() {
+        let mut theme = Markdown::with_styles(false);
+        theme.preserve_backslash_escapes = true;
+        for source in ["```\ngrep 'a\\.b' x\n```", "run `grep 'a\\.b' x` now", "    grep 'a\\.b' x"] {
+            let out = visible(&theme.render(source, 80, "user", false));
+            assert!(out.contains("grep 'a\\.b' x"), "{source:?} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_url_with_dollars_or_brackets_is_left_whole() {
+        let theme = Markdown::with_styles(false);
+        for url in [
+            "https://host/odata?$filter=x&$top=5",
+            "https://en.wikipedia.org/wiki/Foo_(bar)",
+        ] {
+            let out = visible(&theme.render(&format!("GET {url} only."), 200, "assistant", false));
+            assert_eq!(out.trim(), format!("GET {url} only."));
+            let linked = theme.render(&format!("[w]({url})"), 200, "assistant", false);
+            assert!(visible(&linked).contains(&format!("({url})")), "{linked:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_unbroken_run_is_scanned_once() {
+        let text = format!("@{}", "a/".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert_eq!(autolink_bare_urls(&text), text);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn deep_lists_and_quotes_stay_inside_the_window() {
+        let theme = Markdown::with_styles(false);
+        for source in [format!("{}a", "- ".repeat(2000)), format!("{}a", "> ".repeat(2000))] {
+            let out = theme.render(&source, 40, "assistant", false);
+            assert!(out.len() < 200_000, "{}", out.len());
+            assert!(out.lines().all(|line| crate::width::visible_width(line) <= 40));
+        }
+    }
 
     #[test]
     fn math_placeholders_are_substituted_in_one_pass() {

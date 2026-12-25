@@ -709,6 +709,8 @@ impl Viewport {
     /// `Shift+Tab` from stacking duplicate status lines in the transcript.
     /// Take back a status line that no longer holds.
     pub fn drop_status(&mut self, marker: &str) {
+        // First, so a reply still streaming is never taken for the status line.
+        self.clear_live_tail();
         let Some(index) = self
             .messages
             .iter()
@@ -716,7 +718,6 @@ impl Viewport {
         else {
             return;
         };
-        self.clear_live_tail();
         // Emptied rather than removed: rows and notes refer to messages by index.
         self.messages[index].1.clear();
         for (_, note) in &mut self.notes {
@@ -2502,6 +2503,16 @@ mod help_reflow_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dropping_a_status_ignores_the_same_words_still_streaming() {
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.draw(60, 10, None, &mut Vec::new()).unwrap();
+        viewport.append("Press Esc again to stop");
+        viewport.set_live_tail("The footer says Press Esc again to stop");
+        viewport.drop_status("Press Esc again to stop");
+        assert!(viewport.messages.iter().all(|(_, text)| !text.contains("Press Esc")));
+    }
+
     #[test]
     fn notes_return_to_their_turn_after_a_reload() {
         let messages = vec![

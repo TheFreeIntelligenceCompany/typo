@@ -301,7 +301,7 @@ impl Field<'_> {
                         value.remove(start);
                     }
                 }
-                Key::Delete if after > 0 => {
+                Key::Delete | Key::Edit(crate::terminal::EditKey::DeleteForward) if after > 0 => {
                     value.remove(byte_at(value, after));
                     after -= 1;
                 }

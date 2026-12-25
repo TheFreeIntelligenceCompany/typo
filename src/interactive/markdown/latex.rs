@@ -6,6 +6,7 @@ use unicode_width::UnicodeWidthStr;
 const NEGATIVE_SPACE: char = '\u{0}';
 const OPERATOR_END: &str = "\u{f0005}";
 const MARKER_START: char = '\u{f0000}';
+const MAX_MATRIX_CELLS: usize = 4096;
 const MARKER_END: char = '\u{f0001}';
 const PROTECTED_SPACE: char = '\u{f0002}';
 /// Recursion limit for groups, commands and environments. It also bounds how
@@ -847,21 +848,25 @@ fn node_layout(node: &Node, nodes: &[Node]) -> Layout {
             lower,
             upper,
         } => {
-            let content = visible_width(operator)
-                .max(lower.as_deref().map_or(0, visible_width))
-                .max(upper.as_deref().map_or(0, visible_width));
-            let mut lines = Vec::new();
-            if let Some(upper) = upper {
-                lines.push(format!("{} ", pad_line(upper, content, true)));
-            }
-            lines.push(format!("{} ", pad_line(operator, content, true)));
-            if let Some(lower) = lower {
-                lines.push(format!("{} ", pad_line(lower, content, true)));
-            }
+            // A limit may hold its own script or matrix.
+            let upper = upper.as_deref().map(|value| render_layout(value, nodes));
+            let lower = lower.as_deref().map(|value| render_layout(value, nodes));
+            let content = upper
+                .iter()
+                .chain(&lower)
+                .map(|part| part.width)
+                .fold(visible_width(operator), usize::max);
+            let mut lines = upper.map(|layout| layout.lines).unwrap_or_default();
+            let baseline = lines.len();
+            lines.push(operator.clone());
+            lines.extend(lower.into_iter().flat_map(|layout| layout.lines));
             Layout {
-                lines,
+                lines: lines
+                    .iter()
+                    .map(|line| format!("{} ", pad_line(line, content, true)))
+                    .collect(),
                 width: content + 1,
-                baseline: usize::from(upper.is_some()),
+                baseline,
             }
         }
         Node::Script { lower, upper } => {
@@ -1755,6 +1760,12 @@ impl<'a> Parser<'a> {
             .filter(|row| row.iter().any(|cell| !cell.is_empty()))
             .collect();
         let columns = matrix.iter().map(Vec::len).max().unwrap_or(0);
+        // Every row is padded to every column, so one long row and many short
+        // ones would grow with the square of the source. Show such a source as is.
+        if matrix.len().saturating_mul(columns) > MAX_MATRIX_CELLS {
+            self.supported = false;
+            return String::new();
+        }
         let widths: Vec<usize> = (0..columns)
             .map(|column| {
                 matrix
@@ -1862,6 +1873,31 @@ pub(super) fn render(source: &str, display: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_script_or_matrix_inside_an_operator_limit_is_laid_out() {
+        for source in [
+            "\\sum_{x^{y_q}} x",
+            "\\sum_{\\begin{matrix}a\\\\b\\end{matrix}} x",
+            "\\lim_{n \\to \\infty_{y_q}} x",
+        ] {
+            let out = super::render(source, true).unwrap();
+            assert!(
+                !out.contains(|c| ('\u{f0000}'..='\u{f0005}').contains(&c)),
+                "{source:?} -> {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_matrix_that_would_pad_out_to_millions_of_cells_is_left_as_source() {
+        let source = format!(
+            "\\begin{{matrix}}{}{}\\end{{matrix}}",
+            "&".repeat(2000),
+            "a\\\\".repeat(2000)
+        );
+        assert_eq!(super::render(&source, true), None);
+    }
+
     #[test]
     fn matches_pinned_public_latex_calls() {
         let report = json::parse(include_str!(

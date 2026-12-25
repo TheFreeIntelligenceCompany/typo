@@ -51,6 +51,17 @@
 - One bad entry under `packages` in `settings.json` no longer stops `typo update --extensions`; `typo remove` can take it out.
 - `typo list` and `typo update` say when `packages` is not a list.
 - `typo install` refuses a file that cannot be an extension, after which Typo would not have started.
+- With `showHardwareCursor` on, typing `!` switches to the shell box border at once.
+- A file saved by the external editor with a byte that is not UTF-8 keeps your text instead of discarding it.
+- The Delete key works in one-line fields such as Rename session.
+- Text from extensions and provider errors can no longer slip title, clipboard or screen-clear sequences to the terminal.
+- Withdrawing the Esc hint while a reply that quotes it is streaming no longer crashes.
+- A commit from `/panel` no longer changes how git hooks read path patterns, so a `*.js` check in a pre-commit hook runs again.
+- A subscript or matrix inside the limits of a displayed `\sum` or `\lim` is drawn, not shown as unprintable characters.
+- A huge or very uneven LaTeX matrix is shown as source, and deeply nested lists and quotes stop indenting part way across the window.
+- Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.
+- URLs containing `$` or ending in a bracket are shown and linked whole.
+- A very long line without spaces next to a URL no longer stalls the screen.
 
 ## 0.1.39
 

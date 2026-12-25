@@ -380,8 +380,12 @@ fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Durat
     for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         cmd.env_remove(key);
     }
-    // A path is a name, never a pattern, and nothing may ask on the terminal.
-    cmd.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
+    // A path is a name, never a pattern, and nothing may ask on the terminal. Only where there
+    // are paths: hooks inherit this, and a commit hook's own `*.js` must stay a pattern.
+    if !paths.is_empty() {
+        cmd.env("GIT_LITERAL_PATHSPECS", "1");
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let out = crate::proc::capture(cmd, stdin, timeout, 64 * 1024).map_err(|e| format!("git {e}"))?;
@@ -520,6 +524,26 @@ mod tests {
         stage("one.txt", true);
         commit(&dir, "merge", true).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_hook_keeps_its_own_path_patterns() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("hook-glob");
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&dir).args(args).status().unwrap().success());
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "a@example.com"]);
+        git(&["config", "user.name", "A"]);
+        let hook = dir.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nif git diff --cached --name-only -- '*.js' | grep -q .; then echo no js >&2; exit 1; fi\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("a.js"), "x\n").unwrap();
+        git(&["add", "a.js"]);
+        let refused = commit(&dir, "m", true);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.unwrap_err().to_string().contains("no js"));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

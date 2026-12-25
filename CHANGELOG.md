@@ -1,9 +1,14 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.43
 
 - `/model` and `/thinking` say `Ctrl+S make default` instead of `Ctrl+S default`: Enter uses your choice now, Ctrl+S also starts Typo with it every time.
 - Signing in over SSH, or on Linux without a desktop, no longer tries to open a browser there. The address is shown to open yourself.
+- `/panel` has a **Usage** section with cost by model, tokens, messages and FreePi credits, with bars. `/usage` and `/cost` open it. `/session` still prints its text.
+- Every `/panel` section has the same search row under the tabs: `/` starts it, words match in any order, the arrows move while you type, and `Esc` shows everything again.
+- In `/panel`, `N` asks Typo to do something: say what to schedule, which service to connect, what a new skill or agent should do, or what to do with your changes. Asked during a reply, it starts when the reply ends.
+- `/panel` Skills groups skills whose names start alike, headings show how many rows they have, Changes lists new files apart from edited ones, and the notes beside rows line up.
+- A model you added yourself gets its price from models.dev when Pi's catalog does not list it, so a new Fireworks model no longer says `no price`.
 
 ## 0.1.42
 

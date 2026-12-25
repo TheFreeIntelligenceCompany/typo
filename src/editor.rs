@@ -3162,7 +3162,10 @@ impl Editor {
             }
             let last_raw = self.term.take_last_raw();
             let raw = self.term.editor_input.take();
-            if key == Key::Eof && self.turn.as_ref().is_some_and(|turn| turn.finished()) {
+            // Also for a request made in the panel: it is sent first, and the draft stays.
+            if key == Key::Eof
+                && (self.turn.as_ref().is_some_and(|turn| turn.finished()) || self.turn.is_none() && crate::interactive::panel::asked())
+            {
                 self.release_turn_frame(&frame)?;
                 self.continued_input = Some(EditingState {
                     before,

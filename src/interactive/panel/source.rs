@@ -20,16 +20,31 @@ pub(crate) struct Skill {
 /// The one Cost line for everything the chat's own model did not spend.
 pub(crate) const AGENTS: &str = "agents, tools and summaries";
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Cost {
     pub total: f64,
     /// Model, tokens, dollars; the most expensive first.
     pub models: Vec<(String, u64, f64)>,
+    /// What `/session` counts.
+    pub stats: json::JsonValue,
+    pub name: Option<String>,
+    pub misses: usize,
+    pub missed_tokens: u64,
+    pub missed_cost: f64,
+}
+
+impl Default for Cost {
+    fn default() -> Self {
+        Self { total: 0.0, models: Vec::new(), stats: json::JsonValue::Null, name: None, misses: 0, missed_tokens: 0, missed_cost: 0.0 }
+    }
 }
 
 impl Cost {
-    pub(crate) fn of(entries: &[json::JsonValue]) -> Self {
-        let report = crate::usage::Report::from_entries(entries, |_, _| 0.0);
+    pub(crate) fn of(session: &crate::session::Session, cache_read_price: impl Fn(&str, &str) -> f64) -> Self {
+        let file = session.path.to_string_lossy();
+        let stats = crate::session::stats(&session.header["id"], (!file.is_empty()).then_some(&file), &session.transcript);
+        let report = crate::usage::Report::from_entries(&session.transcript, cache_read_price);
+        let (misses, missed_tokens, missed_cost) = (report.misses, report.missed_tokens, report.missed_cost);
         let mut models: Vec<(String, u64, f64)> = Vec::new();
         // What agents spent is recorded in two places; a person reads one line.
         let mut agents = (AGENTS.to_owned(), 0, 0.0);
@@ -44,7 +59,7 @@ impl Cost {
         if agents.1 > 0 || agents.2 > 0.0 {
             models.push(agents);
         }
-        Self { total: models.iter().map(|m| m.2).sum(), models }
+        Self { total: models.iter().map(|m| m.2).sum(), models, stats, name: session.name().map(str::to_owned), misses, missed_tokens, missed_cost }
     }
 }
 
@@ -62,6 +77,8 @@ pub(crate) struct Source {
     pub policy: PermissionPolicy,
     pub trusted: bool,
     pub cost: Cost,
+    /// The chat runs on FreePi, so its credits are shown.
+    pub freepi: bool,
     /// Set while a turn runs; true once it ended.
     pub turn: Option<Arc<AtomicBool>>,
     /// The chat holds an unsent message, which a due `/loop` prompt waits for.
@@ -89,6 +106,7 @@ impl Source {
             policy: agent.permissions.clone(),
             trusted: agent.prompt_resources.trusted,
             cost: Cost::default(),
+            freepi: agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
             turn: None,
             drafting: false,
         }

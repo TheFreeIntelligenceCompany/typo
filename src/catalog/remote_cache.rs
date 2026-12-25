@@ -7,6 +7,7 @@ use std::collections::HashMap;
 const LOCAL_GENERATED_AT: u64 = 1_790_881_031_882;
 
 pub(super) fn restore(store: &Value, config: &mut Value) {
+    super::prices::restore(store, config);
     for (provider, entry) in store.entries() {
         if !entry["lastModified"]
             .as_u64()

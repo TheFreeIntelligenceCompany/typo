@@ -36,7 +36,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         Action::new("C", &what, Act::AskCommit)
     });
     let mut files: Vec<&File> = status.files.iter().collect();
-    files.sort_by_key(|f| !f.staged());
+    files.sort_by_key(|f| (!f.staged(), f.index == '?'));
     let mut items: Vec<Item> = files
         .into_iter()
         .map(|f| {
@@ -52,7 +52,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             actions.extend(commit.clone());
             Item {
                 id: row_id(f, &status.files),
-                group: if f.staged() { "In the next commit" } else { "Changed" },
+                group: if f.staged() { "In the next commit" } else if f.index == '?' { "New" } else { "Changed" }.into(),
                 mark: if f.staged() { (Tone::Good, "✓") } else { (Tone::Dim, "·") },
                 title: f.path.clone(),
                 note: (tone, format!("{word}{part}{lines}")),
@@ -62,7 +62,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         .collect();
     items.extend(status.commits.iter().map(|(id, subject, age)| Item {
         id: format!("commit:{id}"),
-        group: "Recent commits",
+        group: "Recent commits".into(),
         mark: (Tone::Dim, "○"),
         title: subject.clone(),
         note: (Tone::Dim, age.clone()),

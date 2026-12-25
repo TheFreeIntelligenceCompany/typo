@@ -9,10 +9,6 @@ fn switch(on: bool, act: impl Fn(bool) -> Act) -> Action {
     Action::new("Space", if on { "pause" } else { "resume" }, act(!on))
 }
 
-fn add() -> Action {
-    Action::new("N", "new", Act::Draft("/loop ".into()))
-}
-
 /// What a `/loop` job is called: its name, or the first line of its prompt.
 pub(crate) fn title(job: &crate::tasks_loop::CronJob) -> String {
     job.name.clone().unwrap_or_else(|| super::now::first(&job.prompt))
@@ -36,14 +32,13 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             let title = title(&job);
             Item {
                 id: format!("loop:{}", job.id),
-                group: "While this session is open",
+                group: "While this session is open".into(),
                 mark: mark(job.enabled),
                 note: note(job.enabled, job.next_fire_ms, &job.schedule_raw),
                 actions: vec![
                     Action::open("open"),
                     switch(job.enabled, |on| Act::Loop(job.id.clone(), on)),
                     delete(Act::DropLoop(job.id.clone()), &title),
-                    add(),
                 ],
                 title,
             }
@@ -54,7 +49,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             let failed = job.last.as_ref().is_some_and(|l| l.status != "ok");
             Item {
                 id: format!("cron:{}", job.id),
-                group: "Always, on this computer",
+                group: "Always, on this computer".into(),
                 mark: if failed { (Tone::Bad, "!") } else { mark(job.enabled) },
                 title: job.name.clone(),
                 note: note(job.enabled, job.next_fire_ms, &job.schedule),
@@ -62,13 +57,12 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                     Action::open("open"),
                     switch(job.enabled, |on| Act::Job(job.id.clone(), on)),
                     delete(Act::DropJob(job.id.clone()), &job.name),
-                    add(),
                 ],
             }
         })),
         Err(e) => items.push(Item {
             id: "broken".into(),
-            group: "Always, on this computer",
+            group: "Always, on this computer".into(),
             mark: (Tone::Bad, "!"),
             title: "Scheduled jobs can't be read".into(),
             note: (Tone::Bad, e.clone()),
@@ -116,10 +110,12 @@ pub(super) fn empty() -> Vec<Line> {
     vec![
         plain("Nothing is scheduled."),
         plain(""),
+        dim("Press N and say what should run and when. Typo sets it up."),
+        plain(""),
+        dim("Or do it yourself."),
         dim("In the chat, while this session is open:"),
         plain("  /loop 30m check the build and tell me if it broke"),
-        plain(""),
-        dim("In a terminal, always:"),
+        dim("In a terminal, also when Typo is closed:"),
         plain("  typo cron add '0 9 * * 1-5' 'summarize new issues'"),
     ]
 }

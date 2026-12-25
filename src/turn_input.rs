@@ -651,8 +651,8 @@ impl LiveTurn {
     /// `/session` and `/name` only need the live session, not the worker's
     /// `Agent`, so they can answer at the moment they are submitted.
     fn local(&self, text: &str) -> bool {
-        if text == "/session" || text == "/status" || text == "/usage" {
-            self.write_session_info(text == "/usage");
+        if text == "/session" || text == "/status" {
+            self.write_session_info(false);
             true
         } else if text == "/name" || text.starts_with("/name ") {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
@@ -1021,7 +1021,7 @@ fn open_panel(
     let cost = {
         let active = live.active.lock().unwrap();
         let session = active.journal.writer.lock().unwrap();
-        crate::interactive::panel::Cost::of(&session.transcript)
+        crate::interactive::panel::Cost::of(&session, |provider, model| active.cache_read_price(provider, model))
     };
     // One total: the footer's. The panel adds the running agents back itself.
     let mut cost = cost;

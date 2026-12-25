@@ -8,7 +8,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let mut items = Vec::new();
     let src = ctx.src;
     let mut need = |id: &str, title: String, note: (Tone, String), actions: Vec<Action>| {
-        items.push(Item { id: id.to_owned(), group: "Needs you", mark: (Tone::Warn, "●"), title, note, actions });
+        items.push(Item { id: id.to_owned(), group: "Needs you".into(), mark: (Tone::Warn, "●"), title, note, actions });
     };
     for (id, question) in &ctx.waiting {
         need(&format!("ask:{id}"), question.clone(), (Tone::Warn, "waiting".into()), vec![Action::new("Enter", "answer", Act::Answer)]);
@@ -26,7 +26,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     }
 
     let mut running = |id: String, mark: (Tone, &'static str), title: String, note: (Tone, String), actions: Vec<Action>| {
-        items.push(Item { id, group: "Running", mark, title, note, actions });
+        items.push(Item { id, group: "Running".into(), mark, title, note, actions });
     };
     if let Some(goal) = src.goal.lock().unwrap().as_ref() {
         running(
@@ -76,7 +76,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     for shell in crate::background_shells::manager().list().into_iter().filter(|s| !s.status.is_running()) {
         items.push(Item {
             id: format!("shell:{}", shell.id),
-            group: "Ended",
+            group: "Ended".into(),
             mark: (Tone::Dim, "$"),
             title: first(&shell.command),
             note: (Tone::Dim, shell.status.label()),
@@ -89,7 +89,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         let at = items.iter().position(|i| i.group == "Ended").unwrap_or(items.len());
         items.insert(at, Item {
             id: "idle".into(),
-            group: "Running",
+            group: "Running".into(),
             mark: if src.busy() { (Tone::Good, "●") } else { (Tone::Dim, "○") },
             title: title.into(),
             ..Item::default()
@@ -97,7 +97,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     }
 
     let mut here = |id: &str, title: &str, note: (Tone, String), action: Action| {
-        items.push(Item { id: id.into(), group: "This session", mark: (Tone::Dim, "·"), title: title.into(), note, actions: vec![action] });
+        items.push(Item { id: id.into(), group: "This session".into(), mark: (Tone::Dim, "·"), title: title.into(), note, actions: vec![action] });
     };
     let changes = match &ctx.git.status {
         Some(Ok(s)) if s.files.is_empty() => (Tone::Dim, "no changes".to_owned()),
@@ -115,7 +115,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         (Tone::Plain, src.policy.mode.name().to_owned()),
         Action::go("open", Section::Permissions, src.policy.mode.as_str()),
     );
-    here("cost", "Cost", (Tone::Plain, dollars(src.cost.total + agents_cost(ctx))), Action::open("open"));
+    here("cost", "Cost", (Tone::Plain, super::usage::total(ctx)), Action::go("open", Section::Usage, "cost"));
     items
 }
 
@@ -155,6 +155,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         ("agents", _) => vec![plain("Watch what each agent does, send it a message, or stop it.")],
         ("idle", _) if src.busy() => vec![plain("Its answer appears in the chat.")],
         ("idle", _) => vec![plain("Ask for something in the chat. Agents, background commands and goals show up here while they run.")],
+        ("cost", _) => super::usage::detail(ctx, "cost"),
         ("changes", _) => match &ctx.git.status {
             Some(Ok(s)) => {
                 let mut lines = vec![dim(s.branch.clone())];
@@ -165,40 +166,15 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
             None => vec![dim("Reading…")],
         },
         ("permissions", _) => vec![plain("What Typo may do without asking you first.")],
-        ("cost", _) => {
-            let mut models = src.cost.models.clone();
-            let agents = agents_cost(ctx);
-            if agents > 0.0 {
-                match models.iter_mut().find(|m| m.0 == super::source::AGENTS) {
-                    Some(line) => line.2 += agents,
-                    None => models.push((super::source::AGENTS.to_owned(), 0, agents)),
-                }
-            }
-            let mut lines: Vec<Line> = models
-                .iter()
-                .map(|(name, tokens, cost)| {
-                    let tokens = if *tokens > 0 { format!("  {} tokens", crate::usage::format_tokens(*tokens)) } else { String::new() };
-                    plain(format!("{}  {name}{tokens}", dollars(*cost)))
-                })
-                .collect();
-            if lines.is_empty() {
-                lines.push(dim("Nothing spent yet."));
-            }
-            lines
-        }
         _ => Vec::new(),
     }
 }
 
 /// Spent by agents and not yet written to the session.
-fn agents_cost(ctx: &Ctx) -> f64 {
+pub(super) fn agents_cost(ctx: &Ctx) -> f64 {
     ctx.src.subagents.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0)
 }
 
 pub(super) fn first(text: &str) -> String {
     text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_owned()
-}
-
-fn dollars(cost: f64) -> String {
-    crate::usage::money(cost)
 }

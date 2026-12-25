@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Denying access in the browser ends a ChatGPT or Codex sign-in and says so.
+- Typed sign-in text with a stray quote or bracket stays, with a message, instead of vanishing on Enter.
 - A failed GitHub Copilot sign-in no longer prints the server's whole web page.
 - `/login llama.cpp` accepts `localhost:8080`, and a wrong or unreachable address stays in the field instead of closing the sign-in.
 - On a short terminal the key and address fields keep their error message and shorten the explanation instead.

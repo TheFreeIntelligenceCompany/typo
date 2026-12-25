@@ -180,6 +180,9 @@ mod interactive {
                                     |url| manual(url.as_str(), &state, &redirect).is_ok(),
                                 ) {
                                     Ok(Some(callback)) => {
+                                        if crate::interactive::sign_in::declined(callback.as_str(), &state, &redirect) {
+                                            return Err(crate::interactive::sign_in::DECLINED.into());
+                                        }
                                         match manual(callback.as_str(), &state, &redirect) {
                                             Ok(code) => break code,
                                             Err(_) => prompt.notice(
@@ -204,7 +207,13 @@ mod interactive {
                 }
                 prompt.tick(term)?;
                 if let Some(key) = term.wait_key(Duration::from_millis(20))? {
-                    match prompt.key(term, key, |input| manual(input, &state, &redirect))? {
+                    let parse = |input: &str| {
+                        if crate::interactive::sign_in::declined(input, &state, &redirect) {
+                            return Err(crate::interactive::sign_in::DECLINED.into());
+                        }
+                        manual(input, &state, &redirect)
+                    };
+                    match prompt.key(term, key, parse)? {
                         crate::interactive::sign_in::Decision::Continue => {}
                         crate::interactive::sign_in::Decision::Accepted(code) => break code,
                         crate::interactive::sign_in::Decision::Cancelled => {

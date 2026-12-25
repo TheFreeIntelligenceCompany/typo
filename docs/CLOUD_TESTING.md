@@ -4,7 +4,7 @@ Claude Code cloud sessions test Typo without using anyone's computer. Two schedu
 
 | Task | Starts | Does |
 | --- | --- | --- |
-| Release check | when a `freepi-v*` release is published | installs the published copy, runs all tests, then fuzzes and reviews what changed since the release before |
+| Release check | every night at 2:00 New York time, for a release not checked yet | installs the published copy, runs all tests, then fuzzes and reviews what changed since the last release that was checked |
 | Weekly fuzz | Sundays, 3:00 New York time | fuzzes and reviews one part of the code, a different one each week |
 
 Both push fixes to a `claude/…` branch and open a draft pull request. They never merge or release.
@@ -38,6 +38,8 @@ bash scripts/cloud/run.sh cargo test --locked --lib
 bash scripts/cloud/run.sh bash scripts/test_suite.sh < /dev/null
 ```
 
+The two tasks need no connectors: when you create or edit one, remove them all.
+
 To start a task by hand, open it at [claude.ai/code/routines](https://claude.ai/code/routines) and choose **Run now**.
 
 ## Instructions for every cloud run
@@ -46,8 +48,8 @@ Nobody will answer questions, so decide yourself. State only what you ran and sa
 
 1. Run `bash scripts/cloud/setup.sh` first; it is quick when the machine is ready. If it fails, find out why, report it, and stop.
 2. Fetch the full history and tags. Read AGENTS.md and follow it, except that you must not release anything.
-3. Check that you can push: create your branch from `origin/main` and push it. Stop with a clear message if that fails.
-4. Read the newest reports in `docs/reviews/` and do not repeat what they covered.
+3. For a release check, first see whether there is anything to do (below). Then check that you can push: create your branch from `origin/main` and push it. If your branch is already there from a run that broke off, continue on it. Stop with a clear message if you cannot push.
+4. Read the newest reports in `docs/reviews/`, on `origin/main` and on the `origin/claude/release-check-*` and `origin/claude/weekly-*` branches, and do not repeat what they covered.
 
 **Method.** Use a workflow with at most 8 agents in all. *Fuzzers* run the real code and the built program on large amounts of generated input, from a small seeded generator that prints its seed on failure: start from valid input in the tests and docs, then cut, repeat, reorder, nest and corrupt it. *Readers* look for bugs with a concrete way to trigger them. *Refuters*, who are different agents, try to disprove every finding; drop what does not survive. Look for panics, hangs, unbounded memory or time, lost or changed user files, broken terminal output, and errors that are silent or do not say what to do next.
 
@@ -55,7 +57,7 @@ Nobody will answer questions, so decide yourself. State only what you ran and sa
 
 **Limits.**
 
-- Run builds, tests and Typo only through `scripts/cloud/run.sh`, with a new empty `HOME` for each run of Typo. Generated input goes only to Typo, never to an outside service. Use no connector and no outside account.
+- Run builds, tests and Typo only through `scripts/cloud/run.sh`, with a new empty `HOME` for each run of Typo: `bash scripts/cloud/run.sh sh -c 'HOME=$(mktemp -d) exec "$@"' sh <typo> --version`. Only `git`, `npm install` and fetching crates run outside it, because they need the network. Generated input goes only to Typo, never to an outside service. Use no connector and no outside account.
 - No mock model providers, no unsafe code, no new dependencies, never `cargo fmt`.
 - Never let fuzzing run random shell commands. Touch only this repository and throwaway folders you made. Never use this checkout as an undo target, and never use `/share`, `/bug` or an upload.
 - Do not test ways around the protection of saved keys (`auth.json`, `secrets.json`).
@@ -66,11 +68,11 @@ Nobody will answer questions, so decide yourself. State only what you ran and sa
 
 ## Release check
 
-Branch `claude/release-check-<version>`, report `docs/reviews/release-<version>.md`. The version is that of the newest published `freepi-v*` release. If that branch already exists on GitHub, stop: this release was checked.
+Branch `claude/release-check-<version>`, report `docs/reviews/release-<version>.md`. The version is that of the newest published `freepi-v*` release. If that report is already on that branch or on `main`, stop at once and say that nothing is new.
 
-1. Install the published copy as a user would, outside the repository: `npm install --prefix <new folder> free-typo-code@<version>` (npm can lag the release by some minutes). Through `run.sh`, check that it starts, that `--version` gives this version, and that the first screens work in tmux at 100x30 and 60x18.
-2. Run the full suite on the release tag.
-3. Fuzz and review `git diff <release before> <this release> -- src vendor`: faults the changes introduced, and the code around them.
+1. Install the published copy as a user would, outside the repository: `npm install --prefix <new folder> free-typo-code@<version>` (npm can lag the release by some minutes), then `chmod -R a+rX <new folder>`. Through `run.sh`, check that it starts, that `--version` gives this version, and that the first screens work in tmux at 100x30 and 60x18.
+2. Run the full suite on the release tag, in its own folder: `git worktree add /opt/typo-release <tag>`, `CARGO_HOME=/opt/typo-cargo cargo fetch --locked` there, `chown -R typo: /opt/typo-cargo /opt/typo-release`, then start the main checkout's `scripts/cloud/run.sh` by its full path from that folder.
+3. Fuzz and review `git diff <last release with a report, else the one before> <this release> -- src vendor`: faults the changes introduced, and the code around them.
 
 ## Weekly fuzz
 

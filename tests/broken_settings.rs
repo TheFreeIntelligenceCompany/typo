@@ -89,6 +89,26 @@ fn a_broken_models_file_is_named_in_print_mode() {
 }
 
 #[test]
+fn saving_leaves_a_settings_file_that_is_not_utf8_as_it_was() {
+    let root = std::env::temp_dir().join(format!("typo-latin1-settings-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("package/prompts")).unwrap();
+    let before = b"{\"shellCommandPrefix\":\"caf\xe9\"}";
+    std::fs::write(root.join("settings.json"), before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["install", "./package"])
+        .current_dir(&root)
+        .env("TYPO_AGENT_DIR", &root)
+        .env("PI_CODING_AGENT_DIR", &root)
+        .env("HOME", &root)
+        .output()
+        .unwrap();
+    assert_eq!(std::fs::read(root.join("settings.json")).unwrap(), before);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && said.contains("settings.json is not UTF-8"), "{said}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_flag_or_a_good_file_is_unchanged() {
     let (ran, stderr) = write_runs("{broken", "{}", &["--permission-mode", "unrestricted"], "flag");
     assert!(ran && !stderr.contains(SAID), "{stderr}");

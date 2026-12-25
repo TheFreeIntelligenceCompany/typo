@@ -7,6 +7,7 @@
 - Deeply nested YAML frontmatter in a skill, prompt or agent file is refused with a message. It used to crash Typo with a stack overflow.
 - Control characters in an MCP server's messages, a package file's name, a prompt's file name or a theme setting are no longer written to the terminal by `typo mcp list`, `typo config` and startup.
 - `/import` lists a history that begins with a large record, such as a pasted screenshot, instead of leaving it out.
+- Saving a setting or installing a package no longer replaces bytes that are not UTF-8 in `settings.json`. Nothing is saved and the file is named.
 
 ## 0.1.39
 

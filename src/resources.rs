@@ -949,6 +949,11 @@ pub(crate) fn update_json_with_indent_locked(
     if !update(&mut settings)? {
         return Ok(settings);
     }
+    // Settings are read with other encodings' bytes replaced, so that Typo still starts.
+    // Writing that back would lose them.
+    if name == "settings.json" && fs::read(path).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_err()) {
+        return Err(format!("{} is not UTF-8 text. Nothing was saved; save it as UTF-8 and try again.", path.display()).into());
+    }
 
     let mut nonce = [0; 16];
     getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;

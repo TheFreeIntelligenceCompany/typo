@@ -966,7 +966,10 @@ pub fn load_run(agent_dir: &Path, run_id: &str) -> Result<WorkflowRun, Error> {
     let text = fs::read_to_string(&path)
         .map_err(|_| format!("Workflow run \"{run_id}\" not found"))?;
     let val = json::parse(&text)?;
-    WorkflowRun::from_json(&val)
+    let mut run = WorkflowRun::from_json(&val)?;
+    // The file's name is the run: it is what gets locked, and where progress is saved.
+    run.run_id = run_id.to_owned();
+    Ok(run)
 }
 
 pub fn list_runs(agent_dir: &Path, limit: usize) -> Vec<WorkflowRun> {
@@ -981,8 +984,10 @@ pub fn list_runs(agent_dir: &Path, limit: usize) -> Vec<WorkflowRun> {
         }
         if let Ok(text) = fs::read_to_string(&path)
             && let Ok(val) = json::parse(&text)
-            && let Ok(run) = WorkflowRun::from_json(&val)
+            && let Ok(mut run) = WorkflowRun::from_json(&val)
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
+            run.run_id = stem.to_owned();
             runs.push(run);
         }
     }
@@ -1742,6 +1747,16 @@ mod tests {
         let run = execute_workflow(&spec, &BTreeMap::new(), None, &dir, &manager, &Default::default(), &[], &provider, &Cancellation::default()).unwrap();
         let states: Vec<&str> = run.steps.iter().map(|s| s.status.as_str()).collect();
         assert_eq!(states, ["failed", "skipped", "failed"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+#[test]
+    fn a_run_is_saved_to_the_file_it_was_read_from() {
+        let dir = temp("run-id");
+        fs::create_dir_all(runs_dir(&dir)).unwrap();
+        fs::write(runs_dir(&dir).join("copy.json"), r#"{"runId":"../../escaped","workflow":"w","steps":[]}"#).unwrap();
+        assert_eq!(load_run(&dir, "copy").unwrap().run_id, "copy");
+        assert_eq!(list_runs(&dir, 5)[0].run_id, "copy");
         let _ = fs::remove_dir_all(&dir);
     }
 

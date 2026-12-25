@@ -341,6 +341,8 @@ pub(crate) fn parse_codex_event(
             }
         }
         Some("turn.completed") => {
+            // An `error` before this was one Codex recovered from, such as a reconnect.
+            *turn_error = None;
             let u = &ev["usage"];
             if u.is_object() {
                 let input = u["input_tokens"].as_u64().unwrap_or(0);

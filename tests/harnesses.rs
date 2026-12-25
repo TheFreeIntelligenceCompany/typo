@@ -822,3 +822,15 @@ fn a_process_that_left_the_group_with_the_output_does_not_outlast_the_run() {
         assert_eq!(failed, failed_as_expected, "{text}");
     }
 }
+
+#[test]
+fn a_codex_error_followed_by_a_completed_turn_is_not_a_failure() {
+    let script = concat!(
+        "#!/bin/sh\ncat >/dev/null\n",
+        "echo '{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}'\n",
+        "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"1\",\"type\":\"agent_message\",\"text\":\"DONE\"}}'\n",
+        "echo '{\"type\":\"turn.completed\"}'\n",
+    );
+    let (failed, text) = run_program("codex-reconnect", "codex", "codex-exec-json", script, 20);
+    assert!(!failed && text.contains("DONE"), "{text}");
+}

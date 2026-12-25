@@ -172,6 +172,26 @@ pub struct JournalSummary {
 }
 
 impl JournalSummary {
+    /// Every piece of text here was written by a model or read from a file, and is printed.
+    fn without_controls(mut self) -> Self {
+        let clean = |text: &mut String| *text = crate::interactive::strip_ansi_and_controls(text, false);
+        clean(&mut self.window_label);
+        clean(&mut self.model_used);
+        clean(&mut self.headline);
+        for list in [
+            &mut self.completed,
+            &mut self.in_progress,
+            &mut self.next_steps,
+            &mut self.waiting_on_user,
+            &mut self.notable_decisions,
+            &mut self.stats.files,
+            &mut self.stats.projects,
+        ] {
+            list.iter_mut().for_each(clean);
+        }
+        self
+    }
+
     pub fn to_json(&self) -> Value {
         let mut tools = Value::new_object();
         for (k, v) in &self.stats.tools {
@@ -244,7 +264,7 @@ impl JournalSummary {
                 transcript_excerpt: String::new(),
                 latest_ts_ms: val["generatedAtMs"].as_u64().unwrap_or(0),
             },
-        })
+        }.without_controls())
     }
 }
 
@@ -790,6 +810,7 @@ fn parse_summary_reply(
         notable_decisions: list("notable_decisions"),
         stats,
     }
+    .without_controls()
 }
 
 /// Deterministic fallback when no model is authenticated or there are zero turns.
@@ -833,6 +854,7 @@ fn deterministic_summary(window_label: &str, stats: ActivityStats) -> JournalSum
         notable_decisions: Vec::new(),
         stats,
     }
+    .without_controls()
 }
 
 /// Run a full journal summarization, persist to `~/.typo/agent/journal/`, and return the summary.
@@ -1406,6 +1428,21 @@ mod tests {
         assert_eq!(parse_window("all").unwrap(), (None, "all".into()));
         assert!(parse_window("0m").is_err());
         assert!(parse_window("bad").is_err());
+    }
+
+    #[test]
+    fn a_summary_prints_no_control_codes() {
+        let bad = "a\u{1b}]0;title\u{7}\u{1b}[2Jb";
+        let stats = ActivityStats { turns: 1, sessions: 1, files: vec![bad.into()], ..ActivityStats::default() };
+        let raw = object! { headline: bad, completed: [bad] }.dump();
+        for summary in [
+            parse_summary_reply(&raw, bad, "15m", stats.clone()),
+            deterministic_summary("15m", stats),
+            JournalSummary::from_json(&object! { headline: bad, nextSteps: [bad] }).unwrap(),
+        ] {
+            let saved = summary.to_json().dump();
+            assert!(!saved.contains("title") && !saved.contains("u001b") && !saved.contains("u0007"), "{saved}");
+        }
     }
 
     #[test]

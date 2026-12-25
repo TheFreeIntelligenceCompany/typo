@@ -18,6 +18,7 @@
 - Background output no longer keeps pieces of escape sequences such as the `(B` that `tput sgr0` prints.
 - A background command killed by a signal shows its exit code, such as 137, not -1.
 - A background command in a deleted folder says the folder does not exist.
+- The journal card, its saved files and its notice no longer print control codes from a session or a model.
 
 ## 0.1.39
 

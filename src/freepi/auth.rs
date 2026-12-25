@@ -325,7 +325,7 @@ pub(crate) fn run_device_login(
             return Err("Login cancelled".into());
         }
         if Instant::now() >= deadline {
-            return Err("Device login timed out. Run /login to try again.".into());
+            return Err("FreePi sign-in timed out. Run /login to try again.".into());
         }
         crate::oauth_http::wait(interval, &mut cancel)?;
         match api::poll_device_token(

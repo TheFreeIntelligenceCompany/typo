@@ -1121,42 +1121,48 @@ fn login_with_method(
                             println!("{}", printable(message));
                         }
                         Ok(())
-                    })?
+                    })
+                    .map_err(crate::oauth_http::with_next_step)?
             } else if p.id == "free-pi" {
                 freepi_login(&dir, args.device_login)?.map(|token| {
                     pre_persisted_freepi = true;
                     crate::freepi::credentials::account_record(&token, &crate::freepi::base_url())
                 })
-            } else if p.id == "openrouter" {
-                crate::openrouter_oauth::login()?
-            } else if p.id == "openai" {
-                let client = (auth["openai"]["type"] == "oauth")
-                    .then(|| auth["openai"]["clientId"].as_str())
-                    .flatten();
-                crate::chatgpt_oauth::login(client)?
-            } else if p.id == "github-copilot" {
-                match super::provider_setup::prompt_field_validated(
-                    "next",
-                    "Connect GitHub Copilot",
-                    "Press Enter to use github.com, or type your company's GitHub address.",
-                    "github.com",
-                    false,
-                    true,
-                    |_| Ok(()),
-                )? {
-                    Some(domain) => crate::copilot_oauth::login(&domain)?,
-                    None => None,
-                }
-            } else if p.id == "xai" {
-                crate::xai_oauth::login()?
-            } else if p.id == "meta" {
-                crate::meta_oauth::login()?
-            } else if p.id == "kimi-coding" {
-                crate::kimi_oauth::login()?
-            } else if let Some(gateway) = &p.radius_gateway {
-                crate::radius_oauth::login(&p.name, gateway)?
             } else {
-                crate::codex_oauth::login()?
+                (|| -> Result<_, Error> {
+                    Ok(if p.id == "openrouter" {
+                        crate::openrouter_oauth::login()?
+                    } else if p.id == "openai" {
+                        let client = (auth["openai"]["type"] == "oauth")
+                            .then(|| auth["openai"]["clientId"].as_str())
+                            .flatten();
+                        crate::chatgpt_oauth::login(client)?
+                    } else if p.id == "github-copilot" {
+                        match super::provider_setup::prompt_field_validated(
+                            "next",
+                            "Connect GitHub Copilot",
+                            "Press Enter to use github.com, or type your company's GitHub address.",
+                            "github.com",
+                            false,
+                            true,
+                            |_| Ok(()),
+                        )? {
+                            Some(domain) => crate::copilot_oauth::login(&domain)?,
+                            None => None,
+                        }
+                    } else if p.id == "xai" {
+                        crate::xai_oauth::login()?
+                    } else if p.id == "meta" {
+                        crate::meta_oauth::login()?
+                    } else if p.id == "kimi-coding" {
+                        crate::kimi_oauth::login()?
+                    } else if let Some(gateway) = &p.radius_gateway {
+                        crate::radius_oauth::login(&p.name, gateway)?
+                    } else {
+                        crate::codex_oauth::login()?
+                    })
+                })()
+                .map_err(crate::oauth_http::with_next_step)?
             }
         } else if p.id == "free-pi" {
             freepi_token(&dir, resources::offline(args.offline))?

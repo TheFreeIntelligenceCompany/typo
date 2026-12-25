@@ -276,7 +276,7 @@ Inside Typo, `/mcp add <name> <command or URL>` adds a server to the global `mcp
 
 Inside Typo, `/panel mcp` lists every server with its state, tools and errors, and can sign in, reconnect or turn a server on and off (`/mcp enable docs`, `/mcp disable docs`).
 
-Signing in from inside Typo (`/mcp login docs`) opens the browser and shows the sign-in link in a box. **Tab** copies the whole link. If the browser cannot reach this machine, paste the address it was redirected to and press **Enter**. **Esc** cancels.
+Signing in from inside Typo (`/mcp login docs`) opens the browser and shows the sign-in link in a box. **Tab** copies the whole link. If the browser cannot reach this machine, paste the address it was redirected to and press **Enter**. If that is not the address of this sign-in, the box says so and keeps the text to correct. **Esc** cancels. A sign-in that runs out of time says so and names the command to try again.
 
 Exposure modes:
 - `direct` — declared in the model tool list at startup

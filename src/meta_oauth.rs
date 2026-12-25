@@ -117,7 +117,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 prompt.cancelled(&mut term)
             })?;
             if start.elapsed() >= ttl {
-                return Err(oauth_http::device_timeout(slowed));
+                return Err(oauth_http::device_timeout("Meta", slowed));
             }
             let (status, body) = oauth_http::request(
                 &Url::parse(TOKEN)?,
@@ -144,7 +144,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 }
                 Some("access_denied") => return Err("Meta login was denied.".into()),
                 Some("expired_token") => {
-                    return Err("Meta device authorization expired. Please restart login.".into());
+                    return Err(oauth_http::device_timeout("Meta", slowed));
                 }
                 _ => {
                     return Err(format!(

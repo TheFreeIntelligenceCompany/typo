@@ -171,6 +171,31 @@ fn bounded_text(text: &str) -> String {
     format!("{}{MARKER}", &text[..end])
 }
 
+/// `/drive ls`: one file per line from the CLI's JSON. Output that is not that JSON is shown as it came.
+fn listing_text(output: &[u8], prefix: bool) -> String {
+    let raw = String::from_utf8_lossy(output);
+    let Some(listing) = json::parse(&raw).ok().filter(|v| v["items"].is_array()) else {
+        return bounded_text(&raw);
+    };
+    let clean = |v: &V| crate::interactive::strip_ansi_and_controls(v.as_str().unwrap_or(""), false);
+    let lines: Vec<String> = listing["items"]
+        .members()
+        .map(|item| (clean(&item["path"]), clean(&item["description"])))
+        // The key check is Typo's own file, not one of the user's.
+        .filter(|(path, _)| !path.is_empty() && !path.starts_with("/.freepi/"))
+        .map(|(path, about)| if about.is_empty() { path } else { format!("{path}  {about}") })
+        .collect();
+    let mut text = match (lines.is_empty(), prefix) {
+        (false, _) => bounded_text(&lines.join("\n")),
+        (true, true) => "No files match that prefix. Run /drive ls to list them all.".into(),
+        (true, false) => "No files yet. Ask Typo to save a file to Agent Drive.".into(),
+    };
+    if listing["nextCursor"].is_string() {
+        text.push_str("\nMore files exist. Narrow the list with /drive ls <prefix>.");
+    }
+    text
+}
+
 fn local_relative_path(raw: &str) -> Result<PathBuf, crate::Error> {
     if raw.is_empty()
         || raw.len() > 1024
@@ -1196,10 +1221,9 @@ pub(crate) fn command(
     }
     match sub.as_str() {
         "help" => Ok("/drive [status|ls [prefix]|backup <file>|import <file>|setup|delete|help]".into()),
-        "status" | "" => Ok(format!(
-            "Agent Drive is set up for this FreePi account (drive {}). Back up its key with /drive backup <file>.",
-            s.drive
-        )),
+        "status" | "" => Ok(
+            "Agent Drive is set up. List your files with /drive ls, or back up its key with /drive backup <file>.".into(),
+        ),
         "ls" | "list" => {
             let rest = arg
                 .split_once(char::is_whitespace)
@@ -1218,7 +1242,7 @@ pub(crate) fn command(
                 command.extend(["--prefix".into(), remote(rest)?]);
             }
             let output = cli(&command, cwd, &s, cancel, None)?;
-            Ok(bounded_text(&String::from_utf8_lossy(&output)))
+            Ok(listing_text(&output, !rest.is_empty()))
         }
         "backup" => {
             let dest = arg
@@ -1374,6 +1398,17 @@ mod tests {
     fn cli_output_finalization_rejects_late_overflow_and_reader_errors() {
         assert!(finish_cli_output(Vec::new(), true, false).is_err());
         assert!(finish_cli_output(Vec::new(), false, true).is_err());
+    }
+
+    #[test]
+    fn drive_ls_lists_one_path_per_line_without_ids() {
+        let text = listing_text(
+            br#"{"items":[{"fileId":"f-1","path":"/.freepi/key-check"},{"fileId":"f-2","path":"/a\u001b[2Jb.md","description":"notes","ciphertextSize":9}],"nextCursor":"c-1"}"#,
+            false,
+        );
+        assert_eq!(text, "/ab.md  notes\nMore files exist. Narrow the list with /drive ls <prefix>.");
+        assert!(listing_text(br#"{"items":[],"nextCursor":null}"#, false).starts_with("No files yet."));
+        assert_eq!(listing_text(b"not json", false), "not json");
     }
 
     #[test]

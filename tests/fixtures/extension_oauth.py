@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     agent = root / "agent"
     agent.mkdir()
-    env = {"PI_OFFLINE":"1","HOME":tmp,"PI_CODING_AGENT_DIR":str(agent),"TERM":"xterm","PATH":tmp+os.pathsep+os.environ["PATH"]}
+    env = {"PI_OFFLINE":"1","HOME":tmp,"PI_CODING_AGENT_DIR":str(agent),"TERM":"xterm","PATH":tmp+os.pathsep+os.environ["PATH"],"PYTHONDONTWRITEBYTECODE":"1"}
     curl = root / "curl"
     curl.write_text("""#!/bin/sh
 cat > "request-$$"
@@ -67,13 +67,13 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture reply"},"finish_
     auth=agent/"auth.json"
     saved=json.loads(auth.read_text())["oauth-fixture"]
     assert saved["type"]=="oauth" and saved["refresh"]=="refresh-secret" and saved["tenant"]=="tenant-id"
-    listing=subprocess.run([*flags,"--list-models","oauth-fixture"],cwd=root,env=env,capture_output=True,text=True,timeout=30,check=True)
+    listing=subprocess.run([*flags,"--list-models","oauth-fixture"],cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=30,check=True)
     assert "private-small" in listing.stdout
     command=[*flags,"-p","--provider","oauth-fixture","--model","private-small","hello"]
-    failed=subprocess.run(command,cwd=root,env={**env,"FAIL_OAUTH_REFRESH":"1"},capture_output=True,text=True,timeout=30)
+    failed=subprocess.run(command,cwd=root,env={**env,"FAIL_OAUTH_REFRESH":"1"},stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=30)
     assert "fixture refresh failure" in failed.stderr+failed.stdout
     assert json.loads(auth.read_text())["oauth-fixture"]==saved
-    clients=[subprocess.Popen(command,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
+    clients=[subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
     for client in clients:
         stdout,stderr=client.communicate(timeout=30)
         assert client.returncode==0 and stdout.strip()=="fixture reply",(stdout,stderr)

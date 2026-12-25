@@ -157,7 +157,7 @@ fn redeem(code: &str, verifier: &str, term: &mut Terminal) -> Result<Value, Erro
                 )
         });
         if timed_out {
-            return Err("OpenRouter OAuth token exchange timed out".into());
+            return Err(crate::oauth_http::timed_out("OpenRouter", "/login").into());
         }
         r
     })
@@ -189,7 +189,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
         crate::mcp::open_browser(&url);
         loop {
             if started.elapsed() >= Duration::from_secs(300) {
-                return Err("OpenRouter sign-in timed out".into());
+                return Err(crate::oauth_http::timed_out("OpenRouter", "/login").into());
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {

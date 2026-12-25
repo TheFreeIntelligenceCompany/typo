@@ -23,6 +23,16 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// Nobody finished in the browser in time. Kept apart from a sign-in the user left.
+#[derive(Debug)]
+pub(super) struct TimedOut(String);
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::oauth_http::timed_out(&self.0, "/mcp"))
+    }
+}
+impl std::error::Error for TimedOut {}
+
 fn secure(value: &str) -> Result<Url, Error> {
     let url = http::server_url(value)?;
     if !http::secure_endpoint(&url) || !url.username().is_empty() || url.password().is_some() {
@@ -177,8 +187,9 @@ fn draw_sign_in(
     let shown = crate::session_picker::tail_ellipsis(&crate::session_list::clean(input), room);
     let field = format!("{}{shown}\x1b[7m \x1b[27m", crate::canvas::accent("URL: "));
     let mut link = modal::text(url.as_str(), w, crate::canvas::accent);
+    let status = modal::text(status, w, crate::canvas::muted);
     // The field stays on screen: the link is cut first, and Tab still copies all of it.
-    let spare = layout.rows.saturating_sub(3);
+    let spare = layout.rows.saturating_sub(2 + status.len().max(1));
     let explain = spare > guidance.len();
     let spare = spare - if explain { guidance.len() } else { 0 };
     if link.len() > spare {
@@ -189,7 +200,7 @@ fn draw_sign_in(
     rows.extend(link);
     rows.push(String::new());
     rows.push(field);
-    rows.push(crate::canvas::muted(status));
+    rows.extend(status);
     let cancel = term.key_label(crate::terminal::Key::Cancel, "Esc").to_owned();
     let hint = [
         format!("Enter save   Tab copy link   {cancel} cancel"),
@@ -237,10 +248,10 @@ fn wait(
     #[cfg(any(unix, windows))]
     let mut input = String::new();
     #[cfg(any(unix, windows))]
-    let mut status = "";
+    let mut status = String::new();
     #[cfg(any(unix, windows))]
     if let Some(term) = &mut terminal {
-        draw_sign_in(term, name, sign_in_url, &input, status)?;
+        draw_sign_in(term, name, sign_in_url, &input, &status)?;
     }
     let start = Instant::now();
     while start.elapsed() < timeout && !cancel.is_some_and(crate::provider::Cancellation::aborted) {
@@ -250,13 +261,12 @@ fn wait(
             let key = term.poll_key()?;
             let received = key.is_some();
             match key {
-                Some(Key::Cancel | Key::Interrupt | Key::Eof) => break,
-                Some(Key::Enter) if !input.trim().is_empty() => {
-                    let url = Url::parse(input.trim()).map_err(
-                        |_| "Expected the full redirect URL from the browser address bar",
-                    )?;
-                    return authorization_response(&url, state);
-                }
+                Some(Key::Cancel | Key::Interrupt | Key::Eof) => return Err(Cancelled.into()),
+                Some(Key::Enter) if !input.trim().is_empty() => match pasted(input.trim(), state) {
+                    Pasted::Done(result) => return result,
+                    // The box and the text stay, to be corrected; the time keeps running.
+                    Pasted::Again(why) => status = why,
+                },
                 Some(Key::Text(c)) if !c.is_control() => input.push(c),
                 Some(Key::Erase) => {
                     input.pop();
@@ -270,11 +280,12 @@ fn wait(
                     } else {
                         "Could not copy. Select the link above."
                     }
+                    .into()
                 }
                 _ => {}
             }
             if received {
-                draw_sign_in(term, name, sign_in_url, &input, status)?;
+                draw_sign_in(term, name, sign_in_url, &input, &status)?;
             }
             received
         } else {
@@ -284,7 +295,7 @@ fn wait(
         let received_key = false;
         if let Ok(line) = rx.try_recv() {
             if line.trim().is_empty() {
-                break;
+                return Err(Cancelled.into());
             }
             return authorization_response(
                 &Url::parse(line.trim())
@@ -310,7 +321,32 @@ fn wait(
             Err(e) => return Err(e.into()),
         }
     }
-    Err(Cancelled.into())
+    if cancel.is_some_and(crate::provider::Cancellation::aborted) {
+        return Err(Cancelled.into());
+    }
+    Err(TimedOut(name.to_owned()).into())
+}
+
+/// What Enter does with a pasted address.
+#[cfg(any(unix, windows))]
+enum Pasted {
+    /// This sign-in's answer, or the server's refusal of it.
+    Done(Result<(String, Option<String>), Error>),
+    /// Not an answer to this sign-in: say why and wait for another.
+    Again(String),
+}
+
+#[cfg(any(unix, windows))]
+fn pasted(input: &str, state: &str) -> Pasted {
+    let Ok(url) = Url::parse(input) else {
+        return Pasted::Again("Paste the full address from the browser's address bar.".into());
+    };
+    let refused = unique_field(&url, "state").ok().flatten().as_deref() == Some(state)
+        && unique_field(&url, "error").is_ok_and(|error| error.is_some());
+    match authorization_response(&url, state) {
+        Err(error) if !refused => Pasted::Again(format!("{error}.")),
+        result => Pasted::Done(result),
+    }
 }
 
 pub(crate) fn open_browser(url: &Url) {
@@ -648,6 +684,27 @@ mod tests {
         assert_eq!(next["tokens"]["scope"], "offline_access read write");
         assert_eq!(next["clientInformation"]["client_id"], "registered");
         assert_eq!(next["discovery"], prior["discovery"]);
+    }
+
+    #[test]
+    fn a_wrong_paste_is_asked_again_and_a_refusal_ends_the_sign_in() {
+        for wrong in ["code=abc", "http://127.0.0.1/callback?state=other&code=abc", "http://127.0.0.1/callback?state=right"] {
+            let Pasted::Again(why) = pasted(wrong, "right") else { panic!("{wrong} ended the sign-in") };
+            assert!(!why.contains("abc"), "{why}");
+        }
+        assert!(matches!(pasted("http://127.0.0.1/callback?state=right&code=abc", "right"), Pasted::Done(Ok(_))));
+        assert!(matches!(pasted("http://127.0.0.1/callback?state=right&error=access_denied", "right"), Pasted::Done(Err(_))));
+    }
+
+    #[test]
+    fn a_sign_in_that_runs_out_of_time_is_not_reported_as_cancelled() {
+        let (listener, redirect) = callback(&object! {}, &Value::Null).unwrap();
+        let url = Url::parse("https://issuer.example/authorize").unwrap();
+        // Given a cancellation, so standard input is not read for a pasted address.
+        let cancel = crate::provider::Cancellation::default();
+        let error = wait(listener, &redirect, "right", Duration::from_millis(1), Some(&cancel), ("docs", &url), |_| Ok(())).unwrap_err();
+        assert!(error.is::<TimedOut>(), "{error}");
+        assert_eq!(error.to_string(), "docs sign-in timed out. Run /mcp to try again.");
     }
 
     #[test]

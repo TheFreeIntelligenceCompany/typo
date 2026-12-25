@@ -64,23 +64,11 @@ pub(crate) fn format_guest_bonus_box(claim_code: &str, credits: u64) -> Option<S
     {
         return None;
     }
-    let rows = [
-        format!("GUEST BONUS  *  code {claim_code}"),
-        format!(
-            "Connect GitHub with /login free-pi  ->  +{} credits",
-            crate::freepi::credits::format_number(credits as i64)
-        ),
-        "One time, on your first GitHub sign-in.".to_owned(),
-    ];
-    let inner = rows.iter().map(String::len).max()? + 4;
-    let edge = format!("+{}+", "-".repeat(inner));
-    let mut lines = vec![edge.clone()];
-    lines.extend(
-        rows.into_iter()
-            .map(|line| format!("|  {line:<width$}|", width = inner - 2)),
-    );
-    lines.push(edge);
-    Some(lines.join("\n"))
+    // Plain lines: the dialog wraps them to the terminal, which a drawn border would not survive.
+    Some(format!(
+        "GUEST BONUS  *  code {claim_code}\nConnect GitHub with /login free-pi  ->  +{} credits\nOne time, on your first GitHub sign-in.",
+        crate::freepi::credits::format_number(credits as i64)
+    ))
 }
 
 #[cfg(test)]
@@ -144,6 +132,8 @@ mod tests {
     #[test]
     fn guest_bonus_displays_only_a_bounded_safe_code_with_positive_credits() {
         let box_text = format_guest_bonus_box("FPI-1234-ABCD", 5000).unwrap();
+        // No drawn border, which wrapping at 60 columns broke apart.
+        assert!(box_text.lines().all(|line| !line.starts_with(['+', '|'])), "{box_text}");
         assert!(box_text.contains("FPI-1234-ABCD"));
         assert!(box_text.contains("+5,000 credits"));
         assert_eq!(format_guest_bonus_box("bad\u{1b}[2J", 5000), None);

@@ -39,6 +39,7 @@ They come from watching first-time users (December 2026). Check a new or changed
 12. **Results name the thing and end with a period.** `Removed Groq.` Titles use sentence case, with the
     subject after ` · `: `API key · Groq`. Switches read `on` and `off`.
     A command answers in the conversation: text printed past the full screen is painted over.
+    What a service returns is shown as lines of text, never as raw JSON or an internal id.
 13. **An approval shows all of what it allows,** with its indentation, wrapped for the terminal's
     size at every draw. What does not fit is read with PgUp and PgDn, and while a line of a
     command or edit is out of sight the dialog starts on *Deny*. A command that keeps running after

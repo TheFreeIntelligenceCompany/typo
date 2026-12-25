@@ -1,7 +1,19 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.39
 
+- `/model` shows what each FreePi model costs, also at 60 columns, instead of `no price`.
+- A `/mcp` sign-in that runs out of time says so, and a wrong pasted address keeps the box and the text so you can correct it.
+- The guest trial's GitHub bonus is shown as plain lines that wrap, not a box that breaks at 60 columns.
+- Sign-in boxes wrap a long status message instead of cutting it.
+- A failed sign-in names the next step, including timeouts and a busy Radius port.
+- The `/free` model picker's title fits at 60 columns, and a name that matches no model says to run `/free`.
+- `/drive ls` lists one file per line instead of raw JSON, says when there are more, and `/drive status` no longer shows an internal id.
+- When a FreePi command such as `/redeem`, `/invite` or `/usage` fails, it says what happened and what to do, not a raw HTTP or `curl` error.
+- `/hive` and `/remote` errors are full sentences that name the command to run.
+- Every FreePi limit message says what to do next.
+- In `/bug`, Esc goes back one step with your text kept, and offline you can still export the report.
+- `/whats-new` shows Typo's version and points to `/changelog`.
 - Private FreePi models use TIMP-E2EE-v2 and `timp.attest.v2`. v1 is refused. A cut or altered sealed answer is an error, and the enclave is verified again for every request. The quote must come from a TD and Intel TD quoting enclave that are not in debug mode. RTMR0, RTMR1 and RTMR2 can be pinned too. Sealed streaming works with `timp up`. Every part of a streamed answer must name the same answer. A request whose connection breaks before any output is repeated up to twice with the same sealed bytes. A private answer may take up to 15 minutes to start, also with a shorter `httpIdleTimeoutMs`. Pins set with `FREEPI_TIMP_*` replace the cached model with the same ID.
 
 ## 0.1.38

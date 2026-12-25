@@ -45,6 +45,14 @@ pub(crate) fn printable(text: &str) -> String {
         .collect()
 }
 
+/// The `/free` picker: its title, then the notes wrapped under it.
+const FREE_PICKER_TITLE: &str = "Choose a FreePi model\nSome models use paid credits. Sessions may be used for training.";
+
+/// The `/model` cost cell of a FreePi model: its badge without the route note.
+fn freepi_price(model: &json::JsonValue) -> String {
+    crate::freepi::credits::model_badge(model).replace(" · no route", "").trim_start_matches(" · ").to_owned()
+}
+
 /// Strip ANSI 7-bit (`ESC`) and 8-bit C1 (`0x9B`/`0x9D`/`0x90`...) CSI/OSC/DCS
 /// sequences, BiDi override/isolate controls, and all non-printable control characters
 /// (preserving `\n` when `keep_newlines` is true) so untrusted model/tool/bus
@@ -1297,7 +1305,7 @@ fn toggle_free_mode(
                     })
                     .collect();
                 crate::session_picker::select_provider(
-                    "Choose a FreePi model. Some models use paid credits. Sessions may be used for training.",
+                    FREE_PICKER_TITLE,
                     &labels,
                     "",
                 )?
@@ -1310,7 +1318,7 @@ fn toggle_free_mode(
         };
         let Some(target) = chosen else {
             if let Some(q) = model_query {
-                emit_notice(fullscreen, format!("No FreePi model matching \"{q}\"."));
+                emit_notice(fullscreen, format!("No FreePi model matching \"{q}\". Run /free to choose one."));
             }
             return Ok(());
         };
@@ -1564,7 +1572,8 @@ fn select_model(
                 } else if is_free_provider {
                     let is_unlimited = crate::freepi::credits::model_tier(m)
                         == crate::freepi::credits::ModelTier::Unlimited;
-                    let cost_tag = crate::freepi::credits::model_badge(m);
+                    // What it costs has its own column; the name keeps only whether it can be reached.
+                    let cost_tag = if m["freepiHealthy"] == false { " · no route" } else { "" };
                     let prefix = if is_unlimited { "🔥 " } else { "" };
                     let defense_prefix = if provider == crate::freepi::DEFENSE_PROVIDER_ID {
                         "defense/"
@@ -1588,9 +1597,8 @@ fn select_model(
                     search_name,
                     display_id,
                     display_name,
-                    // FreePi says what a model costs in credits, in its badge.
                     price: if is_free_provider {
-                        String::new()
+                        freepi_price(m)
                     } else if provider == crate::claude_code::PROVIDER {
                         "your subscription".to_owned()
                     } else { crate::session_picker::price_label(id, &m["cost"]) },
@@ -3160,7 +3168,7 @@ fn command(
                     Err(e) => emit_notice(
                         fullscreen,
                         crate::canvas::warning(&format!(
-                            "FreePi credits unavailable: {}. Session usage:",
+                            "FreePi credits unavailable. {} Session usage:",
                             printable(&e.to_string())
                         )),
                     ),
@@ -4587,7 +4595,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/invite", "Your referral code");
     row(&mut out, "/referrals", "Referral counts and bonuses");
     row(&mut out, "/gift", "Gift codes");
-    row(&mut out, "/whats-new", "Release notes");
+    row(&mut out, "/whats-new", "Typo's version and notices");
     row(&mut out, "/update", "Install the latest version (--check only looks)");
     row(&mut out, "/feedback", "Send feedback");
     row(&mut out, "/close-other-session", "Release another active FreePi session");
@@ -6949,6 +6957,22 @@ mod command_words_tests {
             assert_eq!(missing_attachment(text, &dir), Some(dir.join(path).to_string_lossy().into_owned()));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod freepi_picker_tests {
+    #[test]
+    fn a_freepi_model_has_its_cost_in_the_price_cell() {
+        let price = |model| super::freepi_price(&model);
+        assert_eq!(price(json::object! { freepiTier: "free_unlimited" }), "Free Unlimited");
+        assert_eq!(price(json::object! { freepiTier: "premium", freepiUsageX: 3, freepiHealthy: false }), "Credit-only · ~3x");
+    }
+
+    #[test]
+    fn the_free_picker_title_fits_the_border_at_60_columns() {
+        let (title, notes) = super::FREE_PICKER_TITLE.split_once('\n').unwrap();
+        assert!(title.len() <= 48 && notes.contains("training"), "{title}");
     }
 }
 

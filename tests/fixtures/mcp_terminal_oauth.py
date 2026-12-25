@@ -102,6 +102,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Peer) as server, tempfile
                 with urllib.request.urlopen(redirect, timeout=5) as callback:
                     assert callback.status == 200
             else:
+                # A wrong paste keeps the box open, with the text there to correct.
+                os.write(master, b'nonsense\r')
+                expect(b'Paste the full address')
+                expect('\u256f'.encode())
+                os.write(master, b'\x15')
                 # Identity providers can include lengthy state or auxiliary fields.
                 os.write(master, redirect.encode() + b'&scope=' + b'x' * 640 + b'\r')
             expect(b'Signed in to MCP server "docs" (1 tools).')

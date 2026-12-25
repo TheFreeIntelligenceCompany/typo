@@ -712,7 +712,9 @@ impl ExtensionSelector {
                 w,
             )
         } else {
-            self.term.selection_hint("choose", true)
+            let hint = self.term.selection_hint("choose", true);
+            // A later step of a form: Esc returns to the step before.
+            if self.request["back"] == true { hint.replace(" cancel", " back") } else { hint }
         };
         modal.draw(&mut self.term)?;
         Ok(())
@@ -1335,7 +1337,11 @@ fn price_parts(price: &str) -> Option<(&str, &str)> {
 
 /// `$0.05/$0.40` for a `price_label` with both halves, for narrow terminals.
 fn brief_price(price: &str) -> String {
-    price_parts(price).map_or_else(|| price.to_owned(), |(input, output)| format!("{input}/{output}"))
+    price_parts(price).map_or_else(
+        // FreePi says what a model costs in credits.
+        || price.replace("Free Unlimited", "Free").replace("Free Daily Allowance", "Free daily").replace("Credit-only", "Credits").replace(" · ", " "),
+        |(input, output)| format!("{input}/{output}"),
+    )
 }
 
 fn align_price(price: &str, (input_w, output_w): (usize, usize)) -> String {
@@ -1729,11 +1735,16 @@ pub fn select_model(
             let mark_w = if current.is_some() { 2 } else { 0 };
             let room = inner_w.saturating_sub(2 + mark_w);
             let width_of = |text: &str| crate::width::visible_width(text);
-            let provider_w = if on_all && room >= 40 {
+            let mut provider_w = if on_all && room >= 40 {
                 shown().map(|item| width_of(&item.provider_label)).max().unwrap_or(0).min(20)
             } else {
                 0
             };
+            // A FreePi row always says what it costs: the provider column goes before that does.
+            let cost_w = shown().filter(|item| item.provider_key == "free-pi").map(|item| width_of(&brief_price(&item.price))).max().unwrap_or(0);
+            if cost_w > 0 && provider_w > 0 && room < provider_w + 2 + 16 + 2 + cost_w {
+                provider_w = 0;
+            }
             // Amounts are right-aligned, so `in` and `out` stand in one column each.
             let amounts = shown().fold((0, 0), |(a, b), item| {
                 price_parts(&item.price).map_or((a, b), |(i, o)| (a.max(width_of(i)), b.max(width_of(o))))
@@ -1744,12 +1755,14 @@ pub fn select_model(
             };
             // Asked of the whole list: a search that finds unpriced models keeps the column.
             let priced = items.iter().any(|item| !item.price.is_empty());
+            // FreePi rows are never "no price": one with no tier given leaves the cell empty.
+            let unpriced = |item: &ModelPickerItem| if item.provider_key == "free-pi" { String::new() } else { "no price".to_owned() };
             let full = |item: &ModelPickerItem| match item.price.as_str() {
-                "" => "no price".to_owned(),
+                "" => unpriced(item),
                 price => align_price(price, amounts),
             };
             let brief = |item: &ModelPickerItem| match item.price.as_str() {
-                "" => "no price".to_owned(),
+                "" => unpriced(item),
                 price => brief_price(price),
             };
             let widest_price = |label: &dyn Fn(&ModelPickerItem) -> String| {
@@ -1784,9 +1797,11 @@ pub fn select_model(
             let mut name_w = id_room.saturating_sub(id_w + 2);
             if price_w > 0 {
                 name_w = name_w.saturating_sub(price_w + 2);
-                // Said once, above the list, not on every row.
+                // Said once, above the list, not on every row, and only of prices per token.
                 // The short form drops `in` and `out` from the rows, so the title says them.
-                modal.title = if is_brief { "Select model · in/out per million tokens" } else { "Select model · prices per million tokens" }.into();
+                if shown().any(|item| price_parts(&item.price).is_some()) {
+                    modal.title = if is_brief { "Select model · in/out per million tokens" } else { "Select model · prices per million tokens" }.into();
+                }
             }
             let cell = |text: &str, width: usize| {
                 let text = clipped_ellipsis(text, width);
@@ -3288,6 +3303,10 @@ mod tests {
         assert_eq!(price_label("a", &json::JsonValue::Null), "");
         assert_eq!(brief_price(&price("a", 0.05, 0.4)), "$0.05/$0.40");
         assert_eq!(brief_price("free"), "free");
+        // FreePi's costs are credits, and still fit a 60 column row.
+        assert_eq!(brief_price("Free Unlimited"), "Free");
+        assert_eq!(brief_price("Free Daily Allowance · ~2x"), "Free daily ~2x");
+        assert_eq!(brief_price("Credit-only · ~3x"), "Credits ~3x");
         // Both columns line up whatever the amounts.
         assert_eq!(align_price(&price("a", 5.0, 25.0), (6, 6)), " $5.00 in  $25.00 out");
         assert_eq!(align_price("free", (6, 6)), "free");

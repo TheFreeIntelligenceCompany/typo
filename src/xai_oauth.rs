@@ -137,7 +137,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
-                return Err(oauth_http::device_timeout(slowed));
+                return Err(oauth_http::device_timeout("xAI", slowed));
             }
             let (status, body) = request(
                 TOKEN,
@@ -160,7 +160,7 @@ pub(crate) fn login() -> Result<Option<Value>, Error> {
                 Some("authorization_denied" | "access_denied") => {
                     return Err("xAI device authorization was denied".into());
                 }
-                Some("expired_token") => return Err("xAI device code expired".into()),
+                Some("expired_token") => return Err(oauth_http::device_timeout("xAI", slowed)),
                 _ => return Err(failure("device token polling", status, &body)),
             }
         }

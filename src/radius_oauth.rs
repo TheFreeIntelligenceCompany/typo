@@ -191,11 +191,29 @@ mod interactive {
         Ok((authorize, verifier, state))
     }
 
+    /// The browser returns to one fixed port, so a busy one needs the other way in.
+    fn listener_failed(kind: std::io::ErrorKind) -> Error {
+        if kind == std::io::ErrorKind::AddrInUse {
+            "Radius sign-in needs port 1456, which another program is using. Run /login and choose the code option.".into()
+        } else {
+            "Could not start the Radius callback listener. Run /login to try again.".into()
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_busy_callback_port_is_said_in_words() {
+        let message = listener_failed(std::io::ErrorKind::AddrInUse).to_string();
+        assert!(message.contains("port 1456") && message.contains("/login") && !message.contains("os error"));
+    }
+
     fn browser(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
         let discovery = checked(request(gateway, "", &[], || cancelled(term))?)?;
         let (authorize, verifier, state) =
             authorization_url(required(&discovery, "authorizationEndpoint")?)?;
-        let listener = TcpListener::bind(("127.0.0.1", 1456))?;
+        let listener = TcpListener::bind(("127.0.0.1", 1456)).map_err(|error| {
+            listener_failed(error.kind())
+        })?;
         listener.set_nonblocking(true)?;
         let mut prompt = crate::interactive::sign_in::Prompt::link(
             "Radius",
@@ -375,7 +393,7 @@ mod interactive {
                     interval = interval.saturating_add(Duration::from_secs(5));
                     slowed = true;
                 }
-                Some("expired_token") => return Err("Device authorization expired.".into()),
+                Some("expired_token") => return Err(crate::oauth_http::device_timeout("Radius", slowed)),
                 Some("access_denied") => return Err("Device authorization was denied.".into()),
                 _ => return credential((status, reply)),
             }
@@ -384,7 +402,7 @@ mod interactive {
                 || prompt.cancelled(term),
             )?;
         }
-        Err(crate::oauth_http::device_timeout(slowed))
+        Err(crate::oauth_http::device_timeout("Radius", slowed))
     }
 
     pub(crate) fn login(name: &str, gateway: &str) -> Result<Option<Value>, Error> {

@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
     curl=d/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{d}/errors"\n')
     curl.chmod(0o700)
-    env=dict(HOME=temp,PI_CODING_AGENT_DIR=temp,PATH=temp+":/bin:/usr/bin",TERM="xterm")
+    env=dict(HOME=temp,PI_CODING_AGENT_DIR=temp,PATH=temp+":/bin:/usr/bin",TERM="xterm",PYTHONDONTWRITEBYTECODE="1")
     m,s=pty.openpty()
     p=subprocess.Popen([exe,"--offline","--no-session","--tui-mode","regular"],cwd=d,env=env,stdin=s,stdout=s,stderr=s)
     os.close(s)
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert creds["refresh"]=="identity-secret-fixture" and creds["access"]=="first-secret-fixture"
     assert 23.9*3600 < creds["expires"]/1000-time.time() <= 24*3600
     def run(*args):
-        return subprocess.run([exe,*args],env=env,cwd=d,capture_output=True,timeout=60)
+        return subprocess.run([exe,*args],env=env,cwd=d,stdin=subprocess.DEVNULL,capture_output=True,timeout=60)
     records=json.loads(auth.read_text())
     records["meta"]["expires"]=0
     auth.write_text(json.dumps(records))

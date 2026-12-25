@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as folder:
         opener=root/name
         opener.write_text("#!/bin/sh\nexit 0\n")
         opener.chmod(0o700)
-    env={"HOME":folder,"PI_CODING_AGENT_DIR":folder,"PATH":folder+":/bin:/usr/bin","TERM":"xterm"}
+    env={"HOME":folder,"PI_CODING_AGENT_DIR":folder,"PATH":folder+":/bin:/usr/bin","TERM":"xterm","PYTHONDONTWRITEBYTECODE":"1"}
     master, slave=pty.openpty()
     proc=subprocess.Popen([sys.argv[1],"--no-session","--tui-mode","regular"],cwd=root,env=env,stdin=slave,stdout=slave,stderr=slave)
     os.close(slave)

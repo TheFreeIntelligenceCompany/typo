@@ -138,9 +138,9 @@ pub fn format_limit_notice(fields: &LimitNoticeFields) -> String {
     match fields.limit.as_str() {
         "guest_allowance" => {
             if fields.remaining_credits_today > 0 {
-                "Guest access is busy right now.".to_owned()
+                "Guest access is busy right now. Try again soon, or run /login free-pi to sign in.".to_owned()
             } else {
-                "Your guest trial is used up.".to_owned()
+                "Your guest trial is used up. Run /login free-pi to keep going.".to_owned()
             }
         }
         "daily_cap" => match when {
@@ -149,28 +149,27 @@ pub fn format_limit_notice(fields: &LimitNoticeFields) -> String {
             ),
             None => "You've used today's free credits. Keep going with /buy-credits.".to_owned(),
         },
+        // Bought credits do not lift this limit; FreePi's free models are not subject to it.
         "rolling_cap" => match when {
-            Some(w) => format!("You've reached your usage limit for now. Back {w}."),
-            None => "You've reached your usage limit for now.".to_owned(),
+            Some(w) => format!("You've reached your usage limit for now. Back {w}, or switch to a free FreePi model with /model."),
+            None => "You've reached your usage limit for now. Try again later, or switch to a free FreePi model with /model.".to_owned(),
         },
         "queue_wait" => match when {
             Some(w) => format!(
-                "free-pi is busy right now. Try again {w}, or keep going with /buy-credits."
+                "FreePi is busy right now. Try again {w}, or keep going with /buy-credits."
             ),
-            None => "free-pi is busy right now. Try again soon, or keep going with /buy-credits."
+            None => "FreePi is busy right now. Try again soon, or keep going with /buy-credits."
                 .to_owned(),
         },
-        "global_cap" => match when {
-            Some(w) => format!(
-                "free-pi has reached its shared daily limit; this isn't your limit. Back {w}."
-            ),
-            None => "free-pi has reached its shared daily limit; this isn't your limit.".to_owned(),
-        },
+        "global_cap" => {
+            let back = when.map_or("Try again later".to_owned(), |w| format!("Back {w}"));
+            format!("FreePi has reached its shared daily limit; this isn't your limit. {back}, or switch to another provider with /model.")
+        }
         other => {
             let label = match other {
-                "hourly_ceiling" => "hourly limit".to_owned(),
-                "concurrent" => "one request at a time".to_owned(),
-                "concurrent_session" => "another session is active".to_owned(),
+                "hourly_ceiling" => "Hourly limit reached".to_owned(),
+                "concurrent" => "One request at a time".to_owned(),
+                "concurrent_session" => "Another session is active".to_owned(),
                 _ => other.replace('_', " "),
             };
             let mut bits = vec![label];
@@ -181,7 +180,12 @@ pub fn format_limit_notice(fields: &LimitNoticeFields) -> String {
                 "{} credits left today",
                 format_number(fields.remaining_credits_today)
             ));
-            bits.join(", ")
+            let step = match other {
+                "concurrent" => "Wait for the other reply to finish, then try again.",
+                "concurrent_session" => "Run /close-other-session, then try again.",
+                _ => "Try again later, or switch to another provider with /model.",
+            };
+            format!("{}. {step}", bits.join(", "))
         }
     }
 }
@@ -646,6 +650,20 @@ fn weekday(days_since_epoch: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_message_names_a_step_that_lifts_that_limit() {
+        let notice = |limit: &str| {
+            format_limit_notice(&LimitNoticeFields { limit: limit.into(), retry_after_seconds: None, remaining_credits_today: 0, lane: None, hourly_ceiling: None })
+        };
+        // The server applies these whatever was bought.
+        for limit in ["rolling_cap", "global_cap", "hourly_ceiling", "concurrent", "concurrent_session"] {
+            assert!(!notice(limit).contains("/buy-credits"), "{limit}");
+        }
+        assert!(notice("rolling_cap").ends_with("switch to a free FreePi model with /model."));
+        assert!(notice("concurrent_session").contains("/close-other-session"));
+        assert!(notice("daily_cap").contains("/buy-credits"));
+    }
 
     #[test]
     fn model_switch_explains_resending_history_only_for_costly_models() {

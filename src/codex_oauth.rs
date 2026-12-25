@@ -263,7 +263,7 @@ mod interactive {
                     std::thread::sleep(Duration::from_millis(40));
                 }
                 if Instant::now() >= expires {
-                    return Err("OpenAI Codex device code expired".into());
+                    return Err(crate::oauth_http::timed_out("OpenAI Codex", "/login").into());
                 }
                 let (status, reply) = post(
                     "https://auth.openai.com/api/accounts/deviceauth/token",

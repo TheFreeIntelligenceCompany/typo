@@ -6,6 +6,7 @@
 //! directly on Typo's authenticated Tree Bus.
 
 use super::process::{
+    ErrorOutput, next_line, unfinished,
     PrivateTempFile, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
@@ -16,9 +17,8 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
@@ -228,35 +228,26 @@ pub(crate) fn run(
     }
 
     let stdout = child.stdout.take().ok_or("missing claude stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
     let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(watchdog.output(stdout));
     let mut line = String::new();
     let mut streamed_text = String::new();
     let mut final_result_text = String::new();
     let mut turn_error: Option<String> = None;
 
+    let mut read_error = None;
+    let mut completed = false;
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match next_line(&mut reader, &mut line) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                read_error = Some(error);
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -265,6 +256,7 @@ pub(crate) fn run(
         let Ok(ev) = json::parse(trimmed) else {
             continue;
         };
+        completed |= ev["type"] == "result";
         parse_claude_event(
             &ev,
             &mut streamed_text,
@@ -275,7 +267,7 @@ pub(crate) fn run(
     }
 
     let timed_out = watchdog.finish();
-    finish_harness_child(&mut child, pid, stderr_thread);
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
     drop(mcp_file);
 
     if cancel.aborted() {
@@ -284,9 +276,15 @@ pub(crate) fn run(
     if timed_out {
         return Err(format!("Claude Code harness timed out after {}s", ctx.spec.timeout_secs).into());
     }
+    if let Some(error) = read_error {
+        return Err(format!("Could not read the output of the Claude Code harness (`{}`): {error}. Run the task again.", spec.command).into());
+    }
     if let Some(err) = turn_error {
         let env_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.is_empty());
         return Err(explain_error(err, env_key).into());
+    }
+    if !completed {
+        return Err(unfinished("Claude Code", status, &errors.text(), &streamed_text).into());
     }
     let output = if !final_result_text.is_empty() {
         final_result_text
@@ -294,7 +292,7 @@ pub(crate) fn run(
         streamed_text
     };
     if output.is_empty() {
-        let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+        let stderr = errors.text();
         if !stderr.is_empty() {
             return Err(format!("Claude Code exited without output: {stderr}").into());
         }

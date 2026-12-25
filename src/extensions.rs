@@ -841,7 +841,7 @@ fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Resu
 }
 
 /// The program that runs the extensions has ended, as after Esc stopped one that hung.
-const EXITED: &str = "Extension host exited. Run /reload to start the extensions again.";
+const EXITED: &str = "Extension host exited. To start the extensions again, run /reload in the terminal; over RPC or ACP, restart Typo.";
 
 pub(crate) struct Host {
     child: Mutex<Child>,
@@ -870,6 +870,17 @@ const LOAD_LIMIT: Duration = Duration::from_secs(30);
 impl Drop for Host {
     fn drop(&mut self) {
         let child = self.child.get_mut().unwrap();
+        // Ask first, so that the host can end the programs `pi.exec` started.
+        #[cfg(unix)]
+        if matches!(child.try_wait(), Ok(None))
+            && let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -1236,8 +1247,9 @@ eval(source.toString('utf8'));"#,
                     }
                     continue;
                 }
+                // A frame nothing here reads must not end the host for every extension.
                 let Some(id) = frame["requestId"].as_u64() else {
-                    break;
+                    continue;
                 };
                 let target = reader
                     .lock()

@@ -57,7 +57,7 @@ Project-local overrides live in `<project>/.pi/` (gated by project trust unless 
 
 The trust prompt marks settings that run code, including `packages`, `extensions` and `externalEditor`. A settings file must be a regular file under 64 MiB. Typo renames a legacy `.pi/commands/` to `.pi/prompts/` at startup, unless either path is a symlink.
 
-Package commands (`typo list`, `typo remove`) keep working when a configured package cannot be installed. A local package whose folder was moved or deleted is named in a warning at start and marked `(missing)` by `typo list`. A git package whose first install was interrupted is cloned again. Passwords and tokens in HTTP package URLs are hidden in Typo's messages, though git still receives them, so prefer a credential helper. Package git commands ignore `GIT_DIR` and related variables.
+Typo does not start while a configured npm or git package cannot be installed; the error says to start with `--offline` to skip it or to run `typo remove`. Package commands (`typo list`, `typo remove`) keep working then. A local package whose folder was moved or deleted is named in a warning at start, with the `typo remove` command that drops its entry, and marked `(missing)` by `typo list`. A git package whose first install was interrupted is cloned again. A git source may be pinned with `@` to a branch, a tag or a commit id, short or full. Passwords and tokens in HTTP package URLs are hidden in Typo's messages, though git still receives them, so prefer a credential helper. Package git commands ignore `GIT_DIR` and related variables.
 
 Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values, or that nests more than 100 levels deep, is rejected.
 
@@ -286,7 +286,15 @@ Exposure modes:
 - `codemode` — exposed inside Code Mode scripts (default)
 - `hidden` — disabled from model exposure
 
-Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
+When a stdio server is closed, its whole process group gets SIGTERM and, shortly after, SIGKILL, so helper programs do not outlive it.
+
+A stdio message over 16 MB, or one cut short, ends the connection; the error names the server and the next call restarts it.
+
+An HTTP server's event stream that ends within a second is reopened after at least half a second, whatever `retry` the server sends.
+
+A tool result passes PNG, JPEG, GIF and WebP images to the model. An SVG image is read as text; any other image, or one without valid base64 data, becomes a note that names the server.
+
+Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second. A tool name a server lists twice is used once, and when two servers would still give a tool the same name the first keeps it; both are warned about.
 
 A script should `await` every tool call. Calls still running when it returns are cancelled, and its output then names them, as it names any `edit` or `write` that failed.
 
@@ -348,7 +356,7 @@ Scheduled runs set `TYPO_AUTOMATION=1` and `TYPO_AUTO_UPDATE=off`, and do not in
 
 ## Hooks (`hooks`)
 
-Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. Commands for an event run in parallel, time out after 60 seconds by default, are killed when you stop the turn with Esc or Ctrl+C (`SessionEnd` hooks still run), and cannot override the hard safety floor or a `deny` rule. Their output passes through private (0600), randomly named temporary files that are removed at once. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. Direct tool calls made to `typo mcp serve` are checked by the permission rules but do not run these hooks. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
+Shell commands that run at fixed points of a session, in Claude Code's format. Add a `hooks` object to `settings.json` (a trusted project's `.pi/settings.json` adds to the global list). Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`. Each command receives one JSON object on standard input and answers with its exit code (0 continue, 2 block with standard error as the reason) and optionally a JSON object on standard output (`decision`, `hookSpecificOutput.permissionDecision` / `updatedInput` / `additionalContext`, `systemMessage`). `matcher` is a case-insensitive regular expression over the whole tool name. A setting in the wrong shape (an event that is not an array of groups, a group without a `hooks` array, a `matcher` that is not a string, a `timeout` that is not a positive number) is reported as a warning. Hook warnings are shown at start, after `/reload` and in `/hooks`. Commands for an event run in parallel, time out after 60 seconds by default, are killed when you stop the turn with Esc or Ctrl+C (`SessionEnd` hooks still run), and cannot override the hard safety floor or a `deny` rule. Their output passes through private (0600), randomly named temporary files that are removed at once. See `typo guide hooks` for the full reference and `/hooks` to list what is loaded. Direct tool calls made to `typo mcp serve` are checked by the permission rules but do not run these hooks. These are separate from JavaScript extension events (`pi.on("tool_call", ...)`), which keep working.
 
 ## Auto-update (`autoUpdate`)
 
@@ -497,6 +505,8 @@ Manage harnesses, launch official CLI login (`claude auth login`, `codex login`,
   }
 }
 ```
+
+An agent whose program ends before saying its answer is complete (Claude Code's `result` event, Codex's `turn.completed`, an ACP prompt response, or exit status 0 for `opencode run`) is reported as failed, with the exit status, the end of its error output and the text so far.
 
 See [docs/architecture/multi-harness-bus-bridge.md](architecture/multi-harness-bus-bridge.md) for the full architecture and adversarial review examples.
 

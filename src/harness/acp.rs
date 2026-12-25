@@ -10,6 +10,7 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
+    ErrorOutput, Output, next_line, stop_reading,
     configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
@@ -20,7 +21,7 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -135,25 +136,13 @@ pub(crate) fn run(
 
     let stdin = Arc::new(Mutex::new(child.stdin.take()));
     let stdout = child.stdout.take().ok_or("missing ACP stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
     let session_id_holder: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let done_flag = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let wd_stopped = stopped.clone();
     let wd_done = done_flag.clone();
     let wd_timed_out = timed_out.clone();
     let wd_cancel = cancel.clone();
@@ -209,10 +198,11 @@ pub(crate) fn run(
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
+            stop_reading(&wd_done, &wd_stopped);
         })
         .ok();
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(Output::new(stdout, stopped));
     let run_result = drive_acp_protocol(
         spec,
         ctx,
@@ -238,7 +228,7 @@ pub(crate) fn run(
     match run_result {
         Ok(text) => {
             if text.is_empty() {
-                let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+                let stderr = errors.text();
                 if !stderr.is_empty() {
                     return Err(format!("ACP harness `{}` exited without output: {stderr}", spec.id).into());
                 }
@@ -246,7 +236,7 @@ pub(crate) fn run(
             Ok(text)
         }
         Err(e) => {
-            let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+            let stderr = errors.text();
             if stderr.is_empty() {
                 Err(e)
             } else {
@@ -270,7 +260,7 @@ fn drive_acp_protocol(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     session_id_holder: &Arc<Mutex<Option<String>>>,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<String, Error> {
@@ -410,15 +400,13 @@ fn read_until_id(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     streamed_text: &mut String,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<Value, Error> {
     let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+        if !next_line(reader, &mut line)? {
             return Err("ACP server closed stdout unexpectedly".into());
         }
         let trimmed = line.trim();
@@ -446,6 +434,16 @@ fn read_until_id(
         }
 
         // Match response by JSON-RPC `id`
+        // Any other request is answered too, or an agent that waits for the reply would hang.
+        if !msg["method"].is_null() {
+            if !msg["id"].is_null() {
+                let error = object! { code: -32601, message: "Method not found" };
+                let _ = send_acp(stdin, &object! { jsonrpc: "2.0", id: msg["id"].clone(), error: error });
+            }
+            continue;
+        }
+
+        // The agent numbers its own requests, so one may carry the same id: it has a `method`.
         if msg["id"].as_u64() == Some(target_id) {
             if !msg["error"].is_null() {
                 let err_msg = msg["error"]["message"]

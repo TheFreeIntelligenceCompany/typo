@@ -52,13 +52,13 @@ impl Preparation {
                     eprintln!("Warning: Could not install package: {error}");
                     None
                 }
-                result => result?,
+                result => result.map_err(|error| next_step(error, scope, &source))?,
             };
             if installed.is_none() {
                 if scope != "temporary"
                     && let Some(path) = crate::packages::missing_local(&resources.agent, &resources.cwd, scope, &source)
                 {
-                    warn_missing(&path, &source);
+                    warn_missing(&path, scope);
                 }
                 resources
                     .unavailable_packages
@@ -71,15 +71,45 @@ impl Preparation {
     }
 }
 
+/// Starting needs every package, so the error says how to start without this one.
+fn next_step(error: Error, scope: &str, source: &str) -> Error {
+    let source = crate::packages::redact(source);
+    let way = match scope {
+        "temporary" => format!("leave out -e {source}"),
+        "project" => format!("run: typo remove {source} -l"),
+        _ => format!("run: typo remove {source}"),
+    };
+    format!("{error}\nStart with --offline to skip the package, or {way}").into()
+}
+
 /// Say once that a configured package folder is gone: its tools and commands are too.
-fn warn_missing(path: &std::path::Path, source: &str) {
-    static SAID: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+fn warn_missing(path: &std::path::Path, scope: &str) {
+    // `typo remove` reads a relative path from the current folder, not from the settings file.
+    let mut folder = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                folder.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => folder.push(part),
+        }
+    }
+    let local = if scope == "project" { " -l" } else { "" };
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap();
-    if !said.iter().any(|told| told == path) {
-        said.push(path.to_owned());
-        eprintln!(
-            "Warning: Package folder not found: {}. Restore it, or run: typo remove {source}",
-            path.display()
-        );
+    let shown = folder.display().to_string();
+    let plain = shown
+        .chars()
+        .all(|c| c.is_alphanumeric() || "_-./\\:@~".contains(c));
+    let argument = if plain {
+        shown.clone()
+    } else {
+        format!("'{}'", shown.replace('\'', "'\\''"))
+    };
+    let command = format!("typo remove {argument}{local}");
+    if !said.contains(&command) {
+        eprintln!("Warning: Package folder not found: {shown}. Restore it, or run: {command}");
+        said.push(command);
     }
 }

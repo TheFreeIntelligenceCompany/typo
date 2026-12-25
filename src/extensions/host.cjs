@@ -4,7 +4,6 @@ const { readFileSync, statSync } = require("node:fs");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { EventEmitter } = require("node:events");
-const { createInterface } = require("node:readline");
 const { isDeepStrictEqual, stripVTControlCharacters } = require("node:util");
 const plain = text => stripVTControlCharacters(String(text)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 // Child processes and `fs.writeSync(1, …)` share this pipe. Every protocol frame
@@ -1826,11 +1825,16 @@ export default exports_value;
     });
 }
 
+// Programs that `pi.exec` started and that are still running: they end with the host.
+const execChildren = new Set();
+
 function execCommand(workspace, command, args, {cwd = workspace, signal, timeout} = {}) {
     return new Promise(resolve => {
         const child = require("node:child_process").spawn(command, args, {
             cwd, shell:false, stdio:["ignore", "pipe", "pipe"]
         });
+        execChildren.add(child);
+        child.once("error", () => execChildren.delete(child)).once("exit", () => execChildren.delete(child));
         let stdout = "", stderr = "", killed = false, settled = false, exited = false;
         let deadline, forceKill, idle;
         const finish = code => {
@@ -3838,8 +3842,8 @@ function buildCommandContext(data, signal, update, terminalDialog) {
                 setHiddenThinkingLabel:label=>write(JSON.stringify({hiddenThinkingLabel:label ?? null})+"\n"),
                 getToolsExpanded:()=>toolsExpanded,
                 setToolsExpanded:expanded=>{
-                    updateToolsExpanded(expanded);
-                    write(JSON.stringify({toolsExpanded:expanded})+"\n");
+                    updateToolsExpanded(!!expanded);
+                    write(JSON.stringify({toolsExpanded:!!expanded})+"\n");
                 },
                 getAllThemes:themeApi.getAllThemes,
                 getTheme:themeApi.getTheme,
@@ -4882,7 +4886,7 @@ async function handle(request) {
                 let replacement;
                 for (const {path,handler} of [...(hooks.get(event.type) ?? [])]) {
                     try {
-                        const result = await handler({...event},ctx);
+                        const result = await finishedInTime(event.type, handler({...event},ctx));
                         if ((event.type === "session_before_switch" || event.type === "session_before_fork" || event.type === "session_before_tree" || event.type === "session_before_compact") && result) {
                             replacement = result;
                             if (result.cancel) break;
@@ -5033,6 +5037,23 @@ async function handle(request) {
     }
 }
 
+// Nothing else runs until a `session_start` handler returns, and Typo cannot quit until a
+// `session_shutdown` one does, so both have a time limit. A question to the user stops the clock.
+const HANDLER_SECONDS = {session_start:30, session_shutdown:10};
+function finishedInTime(event, pending) {
+    const seconds = HANDLER_SECONDS[event];
+    if (!seconds || typeof pending?.then !== "function") return pending;
+    return new Promise((resolve, reject) => {
+        let left = seconds * 4;
+        const timer = setInterval(() => {
+            if (uiPromptDepth > 0 || --left > 0) return;
+            clearInterval(timer);
+            reject(Error(`the ${event} handler did not finish in ${seconds} seconds, so Typo went on without it`));
+        }, 250);
+        pending.then(value => { clearInterval(timer); resolve(value); }, error => { clearInterval(timer); reject(error); });
+    });
+}
+
 // A timer or watcher that throws must not take every other extension with it.
 // Rejections from `handle` itself arrive here too.
 function logUncaught(error) {
@@ -5040,7 +5061,35 @@ function logUncaught(error) {
 }
 process.on("uncaughtException", logUncaught);
 process.on("unhandledRejection", logUncaught);
-createInterface({input:process.stdin, crlfDelay:Infinity})
-    .on("line", line => extensionContext.run({},()=>handle(JSON.parse(line))))
-    // Typo closed the pipe or died; a live timer would otherwise keep Node running.
-    .on("close", () => process.exit(0));
+// Frames end at "\n" only. `readline` also splits at U+2028 and U+2029, which
+// JSON carries unescaped inside strings.
+const partialLine = [];
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => {
+    let start = 0;
+    for (let end; (end = chunk.indexOf("\n", start)) >= 0; start = end + 1) {
+        partialLine.push(chunk.slice(start, end));
+        const line = partialLine.splice(0).join("");
+        try { extensionContext.run({},()=>handle(JSON.parse(line))); }
+        catch (error) { logUncaught(error); }
+    }
+    if (start < chunk.length) partialLine.push(chunk.slice(start));
+});
+// Typo is done with the host: it closed the pipe, died or sent SIGTERM. A live timer would
+// otherwise keep Node running.
+let stopping = false;
+function stopHost(leave) {
+    if (stopping) return;
+    stopping = true;
+    if (execChildren.size === 0) leave();
+    for (const child of execChildren) child.kill("SIGTERM");
+    setTimeout(() => {
+        for (const child of execChildren) child.kill("SIGKILL");
+        leave();
+    }, 500);
+}
+// Answer SIGTERM by dying of SIGKILL: a Node that exits by itself first puts the terminal back as
+// it found it, which would take Typo's screen out of raw mode under it.
+process.on("SIGTERM", () => stopHost(() => process.kill(process.pid, "SIGKILL")));
+const inputClosed = () => stopHost(() => process.exit(0));
+process.stdin.on("end", inputClosed).on("close", inputClosed);

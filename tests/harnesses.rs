@@ -708,3 +708,129 @@ time.sleep(60)
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Runs `script` as the program of the built-in harness `id` and returns whether the agent
+/// failed and what it said.
+fn run_program(label: &str, id: &str, protocol: &str, script: &str, seconds: u64) -> (bool, String) {
+    let dir = make_temp_dir(label);
+    fs::create_dir_all(dir.join(".pi")).unwrap();
+    let program = dir.join("harness");
+    write_executable(&program, script);
+    let spec = object! { protocol: protocol, command: program.to_string_lossy().into_owned(), args: [] };
+    let mut harnesses = object! {};
+    harnesses[id] = spec;
+    fs::write(dir.join(".pi/harnesses.json"), object! { harnesses: harnesses }.dump()).unwrap();
+    let result = make_manager(&dir).execute_subagent(
+        &object! { harness: id, handle: "faulty", task: "Answer", timeout_secs: seconds },
+        &["read", "bash", "edit", "write"].map(str::to_owned),
+        &dummy_inherited(),
+        &Cancellation::default(),
+        |_| {},
+    );
+    let _ = fs::remove_dir_all(&dir);
+    match result {
+        Ok(reply) => (
+            reply["isError"] == true,
+            reply["content"][0]["text"].as_str().unwrap_or_default().to_owned(),
+        ),
+        Err(error) => (true, error.to_string()),
+    }
+}
+
+#[test]
+fn bytes_that_are_not_utf8_on_stderr_do_not_lose_the_answer() {
+    let script = "#!/bin/sh\nprintf 'caf\\351\\n' >&2\nsleep 0.5\necho log >&2\necho '{\"type\":\"result\",\"result\":\"ANSWER\"}'\n";
+    let (failed, text) = run_program("stderr-bytes", "claude", "claude-stream-json", script, 20);
+    assert!(!failed && text.contains("ANSWER"), "{text}");
+}
+
+#[test]
+fn a_huge_stderr_line_gives_a_short_error() {
+    let script = "#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\0' x >&2\necho boom >&2\nexit 1\n";
+    let (failed, text) = run_program("stderr-huge", "claude", "claude-stream-json", script, 20);
+    assert!(failed && text.len() < 20_000 && text.contains("boom"), "{} bytes", text.len());
+}
+
+#[test]
+fn a_line_that_is_not_utf8_is_skipped_and_the_run_goes_on() {
+    let script = "#!/bin/sh\nprintf '\\377\\n'\nsleep 0.3\necho '{\"type\":\"result\",\"result\":\"ANSWER\"}'\n";
+    let (failed, text) = run_program("stdout-bytes", "claude", "claude-stream-json", script, 20);
+    assert!(!failed && text.contains("ANSWER"), "{text}");
+}
+
+#[test]
+fn a_harness_that_dies_part_way_is_reported_as_failed() {
+    let delta = r#"echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"half an ans"}}}'"#;
+    let message = r#"echo '{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"I will now"}}'"#;
+    let text_line = r#"echo '{"type":"text","part":{"text":"half"}}'"#;
+    for (id, protocol, body, partial) in [
+        ("claude", "claude-stream-json", format!("{delta}\nkill -9 $$"), "half an ans"),
+        ("codex", "codex-exec-json", format!("{message}\nexit 1"), "I will now"),
+        ("claude", "claude-stream-json", "exit 3".to_owned(), "exit status: 3"),
+        ("opencode-run", "opencode-jsonl", format!("{text_line}\nexit 1"), "half"),
+    ] {
+        let script = format!("#!/bin/sh\ncat >/dev/null\n{body}\n");
+        let (failed, text) = run_program("dies", id, protocol, &script, 20);
+        assert!(failed && text.contains("ended before finishing") && text.contains(partial), "{id}: {text}");
+    }
+}
+
+/// An ACP agent that runs `on_prompt` for the prompt, then finishes the turn.
+fn acp_agent(on_prompt: &str) -> String {
+    format!(
+        r#"#!/usr/bin/env python3
+import json, sys
+def send(m): print(json.dumps(dict(jsonrpc="2.0", **m)), flush=True)
+def say(text): send(dict(method="session/update", params=dict(sessionId="s", update=dict(sessionUpdate="agent_message_chunk", content=dict(type="text", text=text)))))
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize": send(dict(id=m["id"], result=dict(protocolVersion=1)))
+    elif m.get("method") == "session/new": send(dict(id=m["id"], result=dict(sessionId="s")))
+    elif m.get("method") == "session/prompt":
+{on_prompt}
+        send(dict(id=m["id"], result=dict(stopReason="end_turn")))
+"#
+    )
+}
+
+#[test]
+fn an_agent_request_with_the_prompt_id_does_not_end_the_prompt() {
+    let script = acp_agent(
+        "        send(dict(id=m['id'], method='fs/read_text_file', params={}))\n        say('REAL')",
+    );
+    let (failed, text) = run_program("acp-id", "gemini", "acp", &script, 20);
+    assert!(!failed && text.contains("REAL"), "{text}");
+}
+
+#[test]
+fn an_unsupported_agent_request_is_answered_with_an_error() {
+    let script = acp_agent(
+        "        send(dict(id=100, method='fs/read_text_file', params={}))\n        say('code %s' % json.loads(sys.stdin.readline())['error']['code'])",
+    );
+    let (failed, text) = run_program("acp-unsupported", "gemini", "acp", &script, 6);
+    assert!(!failed && text.contains("code -32601"), "{text}");
+}
+
+#[test]
+fn a_process_that_left_the_group_with_the_output_does_not_outlast_the_run() {
+    let answer = r#"echo '{"type":"result","result":"ANSWER"}'"#;
+    for (body, failed_as_expected) in [(answer.to_owned(), false), ("sleep 30".to_owned(), true)] {
+        let script = format!("#!/bin/sh\ncat >/dev/null\nsetsid sleep 9 &\n{body}\n");
+        let started = Instant::now();
+        let (failed, text) = run_program("escaped", "claude", "claude-stream-json", &script, 2);
+        assert!(started.elapsed() < Duration::from_secs(7), "{:?}: {text}", started.elapsed());
+        assert_eq!(failed, failed_as_expected, "{text}");
+    }
+}
+
+#[test]
+fn a_codex_error_followed_by_a_completed_turn_is_not_a_failure() {
+    let script = concat!(
+        "#!/bin/sh\ncat >/dev/null\n",
+        "echo '{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}'\n",
+        "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"1\",\"type\":\"agent_message\",\"text\":\"DONE\"}}'\n",
+        "echo '{\"type\":\"turn.completed\"}'\n",
+    );
+    let (failed, text) = run_program("codex-reconnect", "codex", "codex-exec-json", script, 20);
+    assert!(!failed && text.contains("DONE"), "{text}");
+}

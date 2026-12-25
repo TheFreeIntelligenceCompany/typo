@@ -9,7 +9,7 @@ use crate::subagent::{
     ENV_SUBAGENT_CUSTOM_MODEL, ENV_SUBAGENT_CUSTOM_PROVIDER,
 };
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -122,30 +122,149 @@ pub fn terminate_process_group(pid: u32, _grace: Duration) {
 }
 
 /// Reap a child process, escalating to process-group termination if it lingers.
-pub fn reap_harness_child(child: &mut Child, pid: u32) {
+/// Returns how the child ended by itself, or `None` when it had to be stopped.
+pub fn reap_harness_child(child: &mut Child, pid: u32) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + Duration::from_millis(600);
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return,
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() >= deadline => {
                 terminate_process_group(pid, Duration::from_millis(300));
                 let _ = child.kill();
                 let _ = child.wait();
-                return;
+                return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(_) => {
-                let _ = child.wait();
-                return;
+            Err(_) => return child.wait().ok(),
+        }
+    }
+}
+
+/// The error for a harness that ended without saying that its answer was complete.
+pub(crate) fn unfinished(name: &str, status: Option<std::process::ExitStatus>, errors: &str, partial: &str) -> String {
+    let status = status.map_or_else(|| "Typo had to stop it".to_owned(), |status| status.to_string());
+    let mut message = format!(
+        "{name} ended before finishing its answer ({status}). Run the task again, or check the program with `typo harnesses check`."
+    );
+    if !errors.is_empty() {
+        message.push_str(&format!("\nIts error output: {errors}"));
+    }
+    let skipped = partial.chars().count().saturating_sub(2000);
+    if !partial.is_empty() {
+        message.push_str("\nText so far: ");
+        message.extend(partial.chars().skip(skipped));
+    }
+    message
+}
+
+/// How much of a harness's error output is kept, from the end.
+const ERROR_TAIL: usize = 8192;
+
+/// Reads a harness's error output to the last byte on its own thread, so that the harness never
+/// writes into a closed or full pipe, and keeps the end of it. The bytes need not be UTF-8.
+pub(crate) struct ErrorOutput {
+    tail: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl ErrorOutput {
+    pub(crate) fn drain(pipe: Option<std::process::ChildStderr>) -> (Self, Option<std::thread::JoinHandle<()>>) {
+        let tail = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = tail.clone();
+        let thread = pipe.map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut chunk = [0; 4096];
+                loop {
+                    let n = match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    let mut tail = kept.lock().unwrap();
+                    tail.extend_from_slice(&chunk[..n]);
+                    let over = tail.len().saturating_sub(ERROR_TAIL);
+                    tail.drain(..over);
+                }
+            })
+        });
+        (Self { tail }, thread)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8_lossy(&self.tail.lock().unwrap()).trim().to_owned()
+    }
+}
+
+/// The longest output line read from a harness. A longer one is skipped.
+const LINE_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// The next line a harness wrote, whatever its bytes are. False when its output has ended.
+pub(crate) fn next_line(reader: &mut impl BufRead, line: &mut String) -> std::io::Result<bool> {
+    let mut bytes = Vec::new();
+    if reader.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut bytes)? == 0 {
+        return Ok(false);
+    }
+    line.clear();
+    if bytes.len() as u64 == LINE_LIMIT && bytes.last() != Some(&b'\n') {
+        reader.skip_until(b'\n')?;
+    } else {
+        line.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    Ok(true)
+}
+
+/// A harness's output pipe that stops being read once the harness has been stopped. A process
+/// that left the harness's process group survives that and can hold the pipe open for ever.
+pub(crate) struct Output<R> {
+    pipe: R,
+    stopped: Arc<AtomicBool>,
+}
+
+impl<R> Output<R> {
+    pub(crate) fn new(pipe: R, stopped: Arc<AtomicBool>) -> Self {
+        Self { pipe, stopped }
+    }
+}
+
+#[cfg(unix)]
+impl<R: Read + std::os::fd::AsFd> Read for Output<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let pause = Timespec { tv_sec: 0, tv_nsec: 50_000_000 };
+        loop {
+            if self.stopped.load(Ordering::Relaxed) {
+                return Ok(0);
+            }
+            match poll(&mut [PollFd::new(&self.pipe, PollFlags::IN)], Some(&pause)) {
+                Ok(0) | Err(rustix::io::Errno::INTR) => {}
+                Ok(_) => return self.pipe.read(buf),
+                Err(error) => return Err(error.into()),
             }
         }
     }
+}
+
+#[cfg(not(unix))]
+impl<R: Read> Read for Output<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.pipe.read(buf)
+    }
+}
+
+/// Give the reader of a stopped harness a moment to take what is left, then end its output.
+pub(crate) fn stop_reading(done: &AtomicBool, stopped: &AtomicBool) {
+    let grace = Instant::now() + Duration::from_millis(500);
+    while !done.load(Ordering::Relaxed) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    stopped.store(true, Ordering::Relaxed);
 }
 
 /// Stops a harness that is cancelled or out of time while the caller reads its output.
 pub(crate) struct Watchdog {
     done: Arc<AtomicBool>,
     timed_out: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -154,6 +273,8 @@ impl Watchdog {
         let done = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let (wd_done, wd_timed_out, wd_cancel) = (done.clone(), timed_out.clone(), cancel.clone());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let wd_stopped = stopped.clone();
         let deadline = Instant::now() + timeout;
         let thread = std::thread::Builder::new()
             .name(format!("typo-harness-wd-{pid}"))
@@ -173,9 +294,15 @@ impl Watchdog {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
+                stop_reading(&wd_done, &wd_stopped);
             })
             .ok();
-        Self { done, timed_out, thread }
+        Self { done, timed_out, stopped, thread }
+    }
+
+    /// The harness's output, which ends once the harness has been stopped.
+    pub(crate) fn output<R>(&self, pipe: R) -> Output<R> {
+        Output::new(pipe, self.stopped.clone())
     }
 
     /// Call once the output has ended and before reaping. True when the time ran out.
@@ -222,8 +349,8 @@ fn kill_leftovers(pid: u32) {
 
 /// Reap a harness whose output has ended, stop whatever it left behind, and let its error reader
 /// finish. A process that left the group can still hold the pipe, so the wait is bounded.
-pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<std::thread::JoinHandle<()>>) {
-    reap_harness_child(child, pid);
+pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<std::thread::JoinHandle<()>>) -> Option<std::process::ExitStatus> {
+    let status = reap_harness_child(child, pid);
     kill_leftovers(pid);
     if let Some(thread) = stderr {
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -234,6 +361,7 @@ pub(crate) fn finish_harness_child(child: &mut Child, pid: u32, stderr: Option<s
             let _ = thread.join();
         }
     }
+    status
 }
 
 /// Write the task to the harness and close its input, from its own thread: a harness that is slow
@@ -279,8 +407,9 @@ pub fn run_bounded_probe(
         .map_err(|e| format!("failed to spawn `{command}`: {e}"))?;
     let pid = child.id();
 
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stdout_pipe = child.stdout.take().map(|pipe| Output::new(pipe, stopped.clone()));
+    let stderr_pipe = child.stderr.take().map(|pipe| Output::new(pipe, stopped.clone()));
     let out_thread = stdout_pipe.map(|p| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -312,6 +441,14 @@ pub fn run_bounded_probe(
             Err(_) => break None,
         }
     };
+
+    // Whatever the command left running still holds its output open.
+    kill_leftovers(pid);
+    let grace = Instant::now() + Duration::from_millis(500);
+    while [&out_thread, &err_thread].into_iter().flatten().any(|t| !t.is_finished()) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    stopped.store(true, Ordering::Relaxed);
 
     let stdout = out_thread
         .and_then(|h| h.join().ok())
@@ -388,6 +525,17 @@ mod tests {
             finish_harness_child(&mut child, pid, Some(errors));
             assert_eq!(output, "done\n", "{script}");
             assert!(!timed_out && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_probe_does_not_wait_for_what_the_command_left_running() {
+        for script in ["sleep 9 & echo v1.0", "setsid sleep 9 & echo v1.0"] {
+            let started = Instant::now();
+            let args = ["-c".to_owned(), script.to_owned()];
+            let out = run_bounded_probe("sh", &args, Duration::from_millis(2500)).unwrap();
+            assert_eq!(out.stdout, "v1.0", "{script}");
+            assert!(out.success() && started.elapsed() < Duration::from_secs(5), "{script}: {:?}", started.elapsed());
         }
     }
 

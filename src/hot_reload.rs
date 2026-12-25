@@ -621,9 +621,16 @@ pub fn write_capability(
             ));
         }
     };
-    let raw_content = args["content"].as_str().unwrap_or("");
+    let mut raw_content = args["content"].as_str().unwrap_or("");
     if raw_content.trim().is_empty() {
         return Err("Capability `content` cannot be empty".to_owned());
+    }
+    // Frontmatter the author wrote is kept: a second block in front would turn theirs, and a
+    // limit such as `mode: read_only`, into text. It may follow a byte order mark or use CRLF.
+    let unmarked = raw_content.trim_start_matches('\u{feff}').trim_start();
+    let has_frontmatter = unmarked.starts_with("---\n") || unmarked.starts_with("---\r");
+    if has_frontmatter {
+        raw_content = unmarked;
     }
     let description = args["description"].as_str().unwrap_or("").trim();
     let base_root = if scope == "user" {
@@ -636,7 +643,7 @@ pub fn write_capability(
         "skill" => {
             let fname = sanitize_filename(args["filename"].as_str().unwrap_or("SKILL.md"))?;
             let path = base_root.join("skills").join(&name).join(fname);
-            let content = if raw_content.trim_start().starts_with("---\n")
+            let content = if has_frontmatter
                 || !path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -649,7 +656,7 @@ pub fn write_capability(
                 } else {
                     description.to_owned()
                 };
-                format!("---\nname: {name}\ndescription: {desc}\n---\n\n{raw_content}")
+                format!("---\nname: {name}\ndescription: {}\n---\n\n{raw_content}", quoted(&desc))
             };
             (
                 path,
@@ -669,7 +676,7 @@ pub fn write_capability(
         }
         "agent" => {
             let path = base_root.join("agents").join(format!("{name}.md"));
-            let content = if raw_content.trim_start().starts_with("---\n") {
+            let content = if has_frontmatter {
                 raw_content.to_owned()
             } else {
                 let desc = if description.is_empty() {
@@ -691,11 +698,11 @@ pub fn write_capability(
         }
         "prompt" => {
             let path = base_root.join("prompts").join(format!("{name}.md"));
-            let content = if raw_content.trim_start().starts_with("---\n") || description.is_empty()
+            let content = if has_frontmatter || description.is_empty()
             {
                 raw_content.to_owned()
             } else {
-                format!("---\ndescription: {description}\n---\n\n{raw_content}")
+                format!("---\ndescription: {}\n---\n\n{raw_content}", quoted(description))
             };
             (
                 path,
@@ -728,6 +735,12 @@ pub fn write_capability(
         bytes: final_content.len(),
         note,
     })
+}
+
+/// A description as a YAML string, so that one containing `: ` or `#` still loads. A JSON
+/// string is a YAML one.
+fn quoted(text: &str) -> String {
+    json::JsonValue::from(text).dump()
 }
 
 fn sanitize_filename(name: &str) -> Result<String, String> {
@@ -857,6 +870,37 @@ mod tests {
         assert!(bad.unwrap_err().contains("invalid `mode: bogus_mode`"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_description_with_a_colon_is_saved_so_that_it_loads() {
+        let dir = std::env::temp_dir().join(format!("typo_cap_colon_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for kind in ["skill", "prompt"] {
+            let said = "Profile: \"hot\" loops # fast";
+            let args = object! { kind: kind, name: "colon", scope: "user", description: said, content: "Do the steps." };
+            let saved = write_capability(&args, &dir, &dir).unwrap();
+            let (fields, _) = crate::resources::read_frontmatter(&saved.path).unwrap();
+            assert_eq!(fields["description"].as_str(), Some(said), "{kind}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frontmatter_with_crlf_or_a_byte_order_mark_is_kept() {
+        let dir = std::env::temp_dir().join(format!("typo_cap_crlf_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for content in [
+            "---\r\nname: ro\r\nmode: read_only\r\n---\r\nbody",
+            "\u{feff}---\nname: ro\nmode: read_only\n---\nbody",
+        ] {
+            let args = object! { kind: "agent", name: "ro", scope: "user", content: content };
+            let saved = write_capability(&args, &dir, &dir).unwrap();
+            let raw = fs::read_to_string(&saved.path).unwrap();
+            let mode = crate::agents_mode::parse_agent_markdown(&raw, "ro", &saved.path, "user").unwrap();
+            assert_eq!(mode.read_only, Some(true), "{raw:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

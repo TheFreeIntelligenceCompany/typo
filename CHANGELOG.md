@@ -45,6 +45,32 @@
 - Code Mode scripts that look up the model catalog many times at once no longer use gigabytes of memory.
 - Math after a URL is rendered again in Chinese and Japanese text and before `\)`.
 - A formula with one very wide matrix cell and thousands of rows is shown as source instead of padding to megabytes; many URLs written without spaces no longer slow the screen; quotes nested with lists no longer run one column past the window.
+- A git package pinned to a short commit id no longer makes `typo update --extensions` fail.
+- When a package cannot be fetched at start, the error now says to start with `--offline` or names the `typo remove` command.
+- The `typo remove` command suggested for a package folder that is gone now works: it names the full folder, with `-l` for a project package.
+- An HTTP MCP server that says `retry: 0` and closes at once no longer makes Typo start curl over and over without pause.
+- After a message over 16 MB or cut short, an MCP server is restarted on the next call instead of that call failing too, and the error names the server.
+- A tool an MCP server lists twice, or two servers that would give a tool the same name, no longer declare it twice to the model; a warning names the server and tool.
+- A helper program that ignores SIGTERM is no longer left running after its MCP server stops.
+- An image from an MCP server that a model cannot take (SVG, another type, no data) no longer goes into the history, where it could make the provider refuse every later turn: SVG is read as text and the rest is named.
+- A U+2028 or U+2029 in a message, tool result or description no longer splits a frame to the extension host and leaves Typo waiting.
+- An agent run by Claude Code, Codex or another harness no longer comes back empty when the harness writes bytes that are not UTF-8 to its error output, and a huge error line no longer becomes a huge error message.
+- A line a harness writes that is not UTF-8 is skipped instead of ending the run with an unnamed error and leaving the harness running; a line over 32 MB is skipped too.
+- An agent whose harness crashes or exits with an error before finishing is reported as failed, with the exit status and the text so far, not as a success with part of the answer.
+- An ACP agent whose own request carries the same id as Typo's prompt no longer ends the run early with an empty answer.
+- An ACP agent that asks for something Typo does not offer is told so, instead of waiting until the run times out.
+- A process a harness leaves outside its process group no longer makes an agent ignore its time limit or cancel.
+- `typo harnesses list` and `/agents` no longer wait for a background program the probed command left running.
+- A Codex agent that reports an error, recovers and completes its turn is no longer marked failed.
+- Hook settings in the wrong shape now warn instead of being dropped or changed silently.
+- Problems in hook settings are now shown at start and after `/reload`, not only in `/hooks`.
+- `/reload` names a `settings.json` it cannot read and says the previous settings are still in force.
+- A skill or prompt saved by `save_capability` with `: ` in its description now loads.
+- `save_capability` no longer puts a second frontmatter in front of one written with CRLF or a byte order mark, which dropped an agent's `mode: read_only`.
+- `ctx.ui.setToolsExpanded()` without a boolean no longer stops every extension with "Extension host exited".
+- An extension whose `session_start` or `session_shutdown` handler never returns no longer leaves Typo unusable or unable to quit: after 30 or 10 seconds the extension is named and Typo goes on.
+- When the extension host ends, the message no longer sends an RPC or ACP client to `/reload`, which only the terminal has.
+- A program an extension started with `pi.exec` no longer keeps running after Typo quits.
 
 ## 0.1.41
 

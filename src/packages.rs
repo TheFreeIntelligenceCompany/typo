@@ -11,6 +11,7 @@ pub(crate) use self_update::update_npm;
 mod source;
 mod transport;
 pub(crate) use source::relative;
+pub(crate) use transport::redact;
 #[cfg(test)]
 pub(crate) use source::{
     upstream_git_path, upstream_identity, upstream_npm_path, upstream_npm_root, upstream_parse,

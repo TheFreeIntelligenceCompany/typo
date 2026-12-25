@@ -174,7 +174,7 @@ A tool whose `description` is not a string, or whose `parameters` cannot be turn
 | `pi.appendEntry(customType, data)` | save data in the session; the model does not see it. Throws if the data cannot be turned into JSON. |
 | `pi.setSessionName(name)`, `pi.getSessionName()` | the session's title |
 | `pi.setLabel(entryId, label)` | label an entry, as shown in `/tree` |
-| `pi.exec(command, args, {cwd, signal, timeout})` | run a program without a shell; returns `{stdout, stderr, code, killed}`. `timeout` is in milliseconds; there is none by default. |
+| `pi.exec(command, args, {cwd, signal, timeout})` | run a program without a shell; returns `{stdout, stderr, code, killed}`. `timeout` is in milliseconds; there is none by default. A program still running when Typo quits is ended. |
 | `pi.getActiveTools()`, `pi.setActiveTools(names)`, `pi.getAllTools()` | tool selection |
 | `pi.getCommands()` | extension commands, prompt templates and skills |
 | `pi.setModel(model)` | returns `false` when the model cannot be used |
@@ -521,7 +521,7 @@ Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or l
 - **A handler does nothing:** `typo extension check` warns about an event name that does not exist, a tool without `execute` and a command name that cannot be typed. A `tool_call` handler that returns something without `block` is reported the first time.
 - **Work after the handler returned** (a timer, a promise you did not wait for): `notify`, `setStatus`, `setWidget`, `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` still work in the terminal. Dialogs do not open and return as if cancelled, and `setEditorText` does nothing. Keep the handler running for those.
 - **Two dialogs at once:** the second cancels the first. `await` one before opening the next.
-- **A handler or tool never returns:** there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process; in RPC mode `abort` does this too. Run `/reload` in the terminal to start it again. If a file no longer loads, `/reload` says so and the extensions from before keep running.
+- **A handler or tool never returns:** a `session_start` handler has 30 seconds and a `session_shutdown` handler 10, not counting time a dialog waits for you; after that Typo reports the extension and goes on. Elsewhere there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process; in RPC mode `abort` does this too. Run `/reload` in the terminal to start it again. `/reload` is for the terminal only: an RPC or ACP client restarts Typo. If a file no longer loads, `/reload` says so and the extensions from before keep running.
 - **Node.js is missing or older than 24:** `typo extension list` and `check` say that 24 or newer is needed, as does a session that finds no `node` at all. Install it, or use `typo -ne`. If a session fails to load extensions in some other way, check `node --version`.
 - **`console.log`** and `console.error` write to standard error. So does `process.stdout`: ending or destroying it leaves Typo's connection open. Use `ctx.ui.notify` for messages to the user.
 

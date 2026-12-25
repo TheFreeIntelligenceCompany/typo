@@ -313,3 +313,110 @@ fn abort_ends_a_command_that_blocks_the_host() {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn a_line_separator_inside_a_frame_does_not_split_it() {
+    let mut c = Client::new(
+        "u2028",
+        r#"pi.registerCommand("say", {handler: async (args, ctx) => ctx.ui.notify("[" + args + "]")});"#,
+    );
+    c.send(object! {type:"prompt",id:"say",message:"/say a\u{2028}b\u{2029}c"});
+    c.until("echo", |f| f["message"] == "[a\u{2028}b\u{2029}c]");
+    c.ping();
+}
+
+/// `ctx.ui.setToolsExpanded` reaches Typo only from the terminal.
+#[test]
+fn set_tools_expanded_without_a_boolean_leaves_the_extensions_running() {
+    const SCRIPT: &str = r##"
+import os, pathlib, pty, re, select, subprocess, sys, tempfile, time
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp)
+    (root / "e.js").write_text('''export default pi => {
+  pi.registerCommand("expand", {handler: async (_a, ctx) => { ctx.ui.setToolsExpanded(); ctx.ui.notify("expanded-done"); }});
+  pi.registerCommand("second", {handler: async (_a, ctx) => ctx.ui.notify("still-" + "running")});
+};''')
+    env = {"PATH": os.environ["PATH"], "HOME": temp, "TYPO_AGENT_DIR": temp, "TYPO_SKIP_ONBOARDING": "1", "PI_OFFLINE": "1", "TERM": "xterm-256color"}
+    m, s = pty.openpty()
+    p = subprocess.Popen([sys.argv[1], "--no-session", "-ne", "-e", "e.js"], stdin=s, stdout=s, stderr=s, env=env, cwd=temp, preexec_fn=os.setsid)
+    os.close(s)
+    buf = bytearray()
+    def wait(needle):
+        end = time.monotonic() + 20
+        while needle not in re.sub(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))", "", buf.decode("utf8", "replace")):
+            assert time.monotonic() < end, buf[-3000:]
+            if select.select([m], [], [], 0.05)[0]: buf.extend(os.read(m, 65536))
+    try:
+        wait("/help commands")
+        os.write(m, b"/expand\r")
+        wait("expanded-done")
+        os.write(m, b"/second\r")
+        wait("still-running")
+    finally:
+        p.kill(); p.wait(); os.close(m)
+"##;
+    let output = Command::new("python3").args(["-I", "-c", SCRIPT, env!("CARGO_BIN_EXE_typo")]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_session_shutdown_handler_that_never_returns_does_not_keep_typo_running() {
+    let mut c = Client::new(
+        "shutdown-hang",
+        r#"pi.on("session_shutdown", () => new Promise(() => {}));"#,
+    );
+    c.ping();
+    drop(c.child.stdin.take());
+    c.until("the error naming the extension", |f| {
+        f["type"] == "extension_error"
+            && f["extensionPath"].as_str().is_some_and(|path| path.ends_with("ext.js"))
+            && f["error"].as_str().is_some_and(|error| error.contains("did not finish"))
+    });
+    let deadline = Instant::now() + WAIT;
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Typo did not exit");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_ended_host_tells_an_rpc_client_what_it_can_do() {
+    let mut c = Client::new("exited", r#"pi.registerCommand("die", {handler: async () => process.exit(3)});"#);
+    assert_eq!(c.command("die")["success"], false);
+    let again = c.command("ping");
+    assert!(again["error"].as_str().is_some_and(|error| error.contains("over RPC or ACP, restart Typo")), "{}", again.dump());
+}
+
+#[test]
+fn a_program_started_with_pi_exec_ends_with_typo() {
+    let mut c = Client::new(
+        "exec",
+        r#"pi.registerCommand("run", {handler: async () => { await pi.exec("sh", ["-c", "echo $$ > pid; exec sleep 30"]); }});"#,
+    );
+    c.send(object! {type:"prompt",id:"run",message:"/run"});
+    let file = c.dir.join("pid");
+    let deadline = Instant::now() + WAIT;
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&file).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the program did not start");
+        thread::sleep(Duration::from_millis(20));
+    };
+    drop(c.child.stdin.take());
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Typo did not exit");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Gone, or ended and not yet collected by its new parent.
+    let running = || fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
+    while cfg!(target_os = "linux") && running() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let left = cfg!(target_os = "linux") && running();
+    if left {
+        // It is the `sleep` this test started.
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    assert!(!left, "{pid} is still running");
+}

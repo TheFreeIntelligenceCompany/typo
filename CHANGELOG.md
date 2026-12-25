@@ -24,6 +24,7 @@
 - A journal summary that is cut off or empty is reported, not saved with raw text as its headline.
 - Resuming a scheduled job that has used all its `--max-runs` says so instead of running it again.
 - `typo cron logs 2024` finds the job named 2024.
+- `typo cron show` no longer sends control codes from a job's prompt to the terminal.
 
 ## 0.1.39
 

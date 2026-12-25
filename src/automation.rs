@@ -785,12 +785,13 @@ fn show_text(key: &str) -> Result<String, Error> {
     let job = &store.jobs[store.find(key)?];
     let now = crate::session::millis();
     let next = if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() };
-    Ok(format!(
+    // The model can write a job, so none of it reaches the terminal as control codes.
+    Ok(crate::interactive::strip_ansi_and_controls(&format!(
         "{}  {}\n  schedule   {}{}\n  next run   {next}\n  directory  {}\n  model      {}\n  mode       {}\n  timeout    {}s\n  runs       {}{}\n  last       {}\n  prompt     {}",
         job.id, job.name, job.schedule, if job.enabled { "" } else { "  (paused)" }, job.cwd.display(),
         job.model.as_deref().unwrap_or("default"), job.permission_mode, job.timeout_secs, job.runs,
         job.max_runs.map_or_else(String::new, |m| format!(" of {m}")), last_summary(job, now), job.prompt
-    ))
+    ), true))
 }
 
 fn run_now(key: &str) -> Result<ExitCode, Error> {
@@ -1430,6 +1431,18 @@ mod tests {
             let (key, list, last) = log_arguments(&args).unwrap();
             assert_eq!((key.as_str(), list, last), expected);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shown_job_holds_no_control_codes() {
+        if !in_own_agent_dir("a_shown_job_holds_no_control_codes") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "x \u{1b}]0;T\u{7}\u{1b}[2J\ny", name: "e" }, &cwd, "auto").unwrap();
+        let shown = show_text("e").unwrap();
+        assert!(!shown.contains('\u{1b}') && !shown.contains('\u{7}') && shown.contains("\ny"), "{shown:?}");
     }
 
     #[test]

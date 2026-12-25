@@ -6014,8 +6014,9 @@ export default pi=>{
             }catch(e){out.after="threw: "+e.message;}
             writeFileSync("late-result",JSON.stringify(out));
         });
-        // setImmediate runs after /wait has sent its result: nothing is running.
-        idle.then(()=>setImmediate(()=>pi.appendEntry("late-check",{when:"idle"})));
+        // After /wait has sent its result, so nothing is running, but in the same turn of the event
+        // loop: with setImmediate, Node could handle the shutdown request first.
+        idle.then(async()=>{for(let i=0;i<100;i++)await null;pi.appendEntry("late-check",{when:"idle"});});
     });
     pi.registerCommand("wait",{handler:async(_args,ctx)=>{
         releaseLive();

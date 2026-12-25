@@ -73,8 +73,15 @@ def run(exe, mode, server, check_error):
                 log.write_text("stale log")
                 offset = len(term.raw)
                 os.write(term.master, keys)
-                until(term, lambda: b"Debug log written" in term.raw[offset:]
-                      and log.read_text() != "stale log", "debug confirmation")
+                last = ""
+
+                def written():
+                    # Whole once it has its last section and has stopped growing.
+                    nonlocal last
+                    before, last = last, log.read_text()
+                    return (b"Debug log written" in term.raw[offset:]
+                            and "\n=== Agent messages (JSONL) ===\n" in last and last == before)
+                until(term, written, "debug confirmation")
                 return snapshot(log)
 
             _, history = trigger(b"/debug\r")

@@ -527,6 +527,8 @@ mod tests {
             let result = receive.recv_timeout(std::time::Duration::from_secs(5));
             assert_eq!(result.expect("still waiting for the lock"), Err("Operation aborted".into()), "{tool}");
         }
+        // On Windows nobody else can read the file until the lock is gone.
+        drop(holder);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
         std::fs::remove_file(path).unwrap();
     }

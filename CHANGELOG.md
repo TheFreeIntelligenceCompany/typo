@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A byte that is not UTF-8 in a streamed reply becomes `\ufffd` instead of failing the whole reply.
 - Denying access in the browser ends a ChatGPT or Codex sign-in and says so.
 - Typed sign-in text with a stray quote or bracket stays, with a message, instead of vanishing on Enter.
 - A failed GitHub Copilot sign-in no longer prints the server's whole web page.

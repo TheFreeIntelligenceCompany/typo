@@ -1071,7 +1071,9 @@ pub fn read(
     let mut event_name = String::new();
     loop {
         let eof = !event_line(&mut input, &mut line, &mut after_cr)?;
-        let value = std::str::from_utf8(&line)?;
+        // A stray byte costs one replacement character, not the whole reply.
+        let value = String::from_utf8_lossy(&line);
+        let value: &str = &value;
         let value = if std::mem::take(&mut first) {
             value.strip_prefix('\u{feff}').unwrap_or(value)
         } else {
@@ -1267,6 +1269,21 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(api: &str, body: &[u8]) -> Result<(), String> {
+        let model = json::object! {provider:"p", id:"m", api:api};
+        let mut stream = Stream::default();
+        let input = std::io::BufReader::with_capacity(1, body);
+        read(&mut stream, input, &model, &Events::new(false), None, None, false, None)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_stray_byte_does_not_lose_the_reply() {
+        let body = b": ping \xc3\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\xffb\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        assert_eq!(run("openai-completions", body), Ok(()));
+    }
 
     #[test]
     fn a_freepi_cache_report_is_kept_with_the_message_and_ignored_elsewhere() {

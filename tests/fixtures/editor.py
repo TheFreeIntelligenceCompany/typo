@@ -168,7 +168,7 @@ sys.exit(int(text == "retain"))
                 os.write(master, b"/thinking LOW\x01\r")
                 until(b"Thinking level: low")
                 os.write(master, b"/thinking\r")
-                screen = until(b"Ctrl+S default")
+                screen = until(b"Ctrl+S make default")
                 assert "✓ low".encode() in screen and b"medium" in screen and b"default" in screen
                 os.write(master, b"\x1b")
                 until(PROMPT)

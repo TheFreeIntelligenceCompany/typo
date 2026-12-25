@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- The `/model` footer says `Ctrl+S make default` instead of `Ctrl+S default`: Enter uses the model now, Ctrl+S also starts Typo with it every time.
+
 ## 0.1.42
 
 - A Codex reply over WebSocket that the server or network cuts off is tried again, and the close code is shown.

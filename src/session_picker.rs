@@ -1505,7 +1505,7 @@ fn model_picker_hint(cancel_key: &str, inner_width: usize, connect: bool) -> Str
     let items: &[&str] = if connect {
         &["←→ provider", "Enter open", cancel.as_str()]
     } else {
-        &["↑↓ move", "←→ provider", "Enter choose", "Ctrl+S default", cancel.as_str()]
+        &["↑↓ move", "←→ provider", "Enter choose", "Ctrl+S make default", cancel.as_str()]
     };
     // Whole items go when narrow, the move keys first; Esc is last.
     let keep: &[&[usize]] = if connect { &[&[0, 1, 2], &[1, 2], &[2]] } else { &[&[0, 1, 2, 3, 4], &[0, 2, 3, 4], &[2, 3, 4], &[2, 4], &[4]] };
@@ -3329,7 +3329,7 @@ mod tests {
     fn the_model_footer_has_one_wording_at_every_width() {
         for width in [52, 92, 200] {
             let hint = model_picker_hint("Esc", width, false);
-            assert!(hint.ends_with("Enter choose   Ctrl+S default   Esc cancel"), "{hint}");
+            assert!(hint.ends_with("Enter choose   Ctrl+S make default   Esc cancel"), "{hint}");
             assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter open   Esc cancel");
         }
     }

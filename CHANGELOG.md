@@ -11,6 +11,7 @@
 - Resuming a copied or edited run file saves to that file, whatever `runId` it holds.
 - A literal `{{` in a workflow prompt no longer leaves the next placeholder unfilled or changes other braces.
 - An apostrophe inside a word, as in `q=what's`, is kept and no longer swallows the arguments after it.
+- `typo workflow` no longer sends control codes from workflow files or step output to the terminal.
 
 ## 0.1.39
 

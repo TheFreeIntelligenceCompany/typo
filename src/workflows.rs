@@ -1542,6 +1542,11 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Workflow files and step outputs are not ours, so their control codes never reach the terminal.
+fn print_clean(text: &str) {
+    println!("{}", crate::interactive::strip_ansi_and_controls(text, true));
+}
+
 /// CLI handler for `typo workflow <list|show|runs|status|delete|help>`.
 pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
     let agent_dir = resources::agent_dir()?;
@@ -1558,7 +1563,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             } else {
                 for wf in items {
                     let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
-                    println!(
+                    print_clean(&format!(
                         "{} [{}] — {} ({} steps: {})",
                         wf.spec.name,
                         wf.scope,
@@ -1569,7 +1574,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                         },
                         wf.spec.steps.len(),
                         step_ids.join(" → ")
-                    );
+                    ));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -1579,8 +1584,8 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 .get(1)
                 .ok_or("Usage: typo workflow show <name>")?;
             let wf = load_workflow(name, &agent_dir, &cwd, true)?;
-            println!("{}", wf.spec.format_summary());
-            println!("  File: {}", wf.path.display());
+            print_clean(&wf.spec.format_summary());
+            print_clean(&format!("  File: {}", wf.path.display()));
             Ok(ExitCode::SUCCESS)
         }
         "runs" => {
@@ -1589,7 +1594,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 println!("No workflow runs recorded yet.");
             } else {
                 for r in runs {
-                    println!("{}", r.format_report());
+                    print_clean(&r.format_report());
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -1599,10 +1604,10 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
                 .get(1)
                 .ok_or("Usage: typo workflow status <run-id>")?;
             let run = load_run(&agent_dir, run_id)?;
-            println!("{}", run.format_report());
+            print_clean(&run.format_report());
             for s in &run.steps {
                 if !s.output.is_empty() {
-                    println!("\n--- {} ---\n{}", s.id, s.output);
+                    print_clean(&format!("\n--- {} ---\n{}", s.id, s.output));
                 }
             }
             Ok(ExitCode::SUCCESS)

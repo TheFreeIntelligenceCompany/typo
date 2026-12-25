@@ -91,6 +91,32 @@ fn prompt_step(
     Ok(matches!(prompt.read(value, validate)?, Answer::Submit))
 }
 
+/// Checks a key field before anything is sent.
+pub(super) fn valid_key(text: &str) -> Result<(), String> {
+    setup::valid_key(text)
+}
+
+/// The key in the text of a key field.
+pub(super) fn clean_key(raw: &str) -> Result<String, Error> {
+    Ok(endpoint::api_key(raw)?)
+}
+
+/// A field that is shown again after a failure: `value` keeps what was typed and `note`
+/// says what went wrong. `false` on Esc.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retry_field(
+    action: &str,
+    title: &str,
+    subtitle: &str,
+    secret: bool,
+    value: &mut String,
+    note: &str,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<bool, Error> {
+    let field = Field { title, subtitle, placeholder: "", secret, allow_blank: true, action, options: false };
+    Ok(matches!(field.read_with_note(value, validate, note)?, Answer::Submit))
+}
+
 /// A model ID as typed or pasted, without the quotes and spaces around it.
 fn bare_id(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || "\"'`\u{201c}\u{201d}\u{2018}\u{2019}".contains(c))

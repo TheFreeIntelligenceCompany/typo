@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/login llama.cpp` accepts `localhost:8080`, and a wrong or unreachable address stays in the field instead of closing the sign-in.
 - On a short terminal the key and address fields keep their error message and shorten the explanation instead.
 - Zero-width characters are removed from a pasted key, and other non-ASCII characters, such as the … of a shortened copy, are refused.
 - Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.

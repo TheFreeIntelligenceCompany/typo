@@ -363,11 +363,13 @@ pub(crate) fn restrict_project_settings(agent_dir: &Path, user: &Value, project:
         }
     };
     if project.has_key("permissionMode") {
-        let chosen = user["permissionMode"]
-            .as_str()
-            .or_else(|| global["mode"].as_str())
-            .and_then(PermissionMode::parse)
-            .unwrap_or(PermissionMode::Unrestricted);
+        let parsed = |value: &Value| value.as_str().and_then(PermissionMode::parse).unwrap_or(PermissionMode::Unrestricted);
+        let chosen = if user["permissionMode"].is_string() {
+            parsed(&user["permissionMode"])
+        } else {
+            // The second is the wrong key, obeyed when it restricts: see `wrong_mode_key`.
+            parsed(&global["mode"]).stricter(parsed(&global["permissionMode"]))
+        };
         // Text that is no mode stays, and refuses every tool like any other typo. Anything but
         // text would read as "not set", so it must not replace the user's choice.
         let loosens = project["permissionMode"].as_str().is_none_or(|text| {
@@ -1826,7 +1828,7 @@ impl PermissionPolicy {
                 policy.mode = m;
                 policy.mode_configured = true;
             }
-            if let Some(m) = policy.wrong_mode_key(&agent_dir.join("permissions.json"), &global)
+            if let Some(m) = policy.wrong_mode_key(&agent_dir.join("permissions.json"), &global, settings_mode.is_some())
                 && settings_mode.is_none()
             {
                 policy.mode = policy.mode.stricter(m);
@@ -1883,7 +1885,7 @@ impl PermissionPolicy {
                 if let Some(m) = project["mode"].as_str().and_then(PermissionMode::parse) {
                     policy.require_project_mode(m);
                 }
-                if let Some(m) = policy.wrong_mode_key(&project_path, &project) {
+                if let Some(m) = policy.wrong_mode_key(&project_path, &project, false) {
                     policy.require_project_mode(m);
                 }
                 for rule in project["deny"].members().filter_map(PermissionRule::from_json) {
@@ -1913,10 +1915,11 @@ impl PermissionPolicy {
 
     /// `permissionMode` is the key in `settings.json`; a rules file calls it `mode`. A
     /// mode that restricts is still obeyed, so that the slip never loosens anything.
-    fn wrong_mode_key(&mut self, path: &Path, value: &Value) -> Option<PermissionMode> {
+    fn wrong_mode_key(&mut self, path: &Path, value: &Value, settings_win: bool) -> Option<PermissionMode> {
         let mode = PermissionMode::parse(value["permissionMode"].as_str()?)?;
         let strict = (mode != PermissionMode::Unrestricted).then_some(mode);
         let effect = match strict {
+            _ if settings_win => "It has no effect, because the mode in settings.json comes first.".to_owned(),
             Some(mode) => format!("It is read as {} until you rename the key.", mode.as_str()),
             None => "It is ignored until you rename the key.".to_owned(),
         };
@@ -3382,6 +3385,15 @@ mod tests {
             assert!(policy.broken.is_none(), "{text}");
             assert!(policy.warnings[0].contains("the key is \"mode\""), "{:?}", policy.warnings);
         }
+        // A project cannot loosen it, and the warning is true when settings.json comes first.
+        std::fs::write(dir.join("permissions.json"), r#"{"permissionMode":"read-only"}"#).unwrap();
+        let project = object! { permissionMode: "unrestricted" };
+        let mut merged = project.clone();
+        restrict_project_settings(&dir, &object! {}, &project, &mut merged);
+        assert_eq!(merged, object! {});
+        let policy = PermissionPolicy::load(&dir, &dir, false, Some("ask"), None, None);
+        assert_eq!(policy.mode, PermissionMode::Ask);
+        assert!(policy.warnings[0].contains("no effect"), "{:?}", policy.warnings);
         std::fs::write(dir.join("permissions.json"), r#"{"permissionMode":"readonly!"}"#).unwrap();
         assert!(PermissionPolicy::load(&dir, &dir, false, None, None, None).broken.is_some());
         let _ = std::fs::remove_dir_all(&dir);

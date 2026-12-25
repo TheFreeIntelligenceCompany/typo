@@ -1170,7 +1170,8 @@ impl Agent {
         let startup_preference = resources.user_settings["freeModeAtStartup"].as_bool();
         // A project's settings do not choose Claude Code for the user.
         let default_provider = resources.setting("defaultProvider").as_str()
-            .filter(|p| !crate::claude_code::is(p) || resources.user_settings["defaultProvider"] == *p)
+            .filter(|p| !crate::claude_code::is(p))
+            .or_else(|| resources.user_settings["defaultProvider"].as_str())
             .map(str::to_owned);
         let default_provider = default_provider.as_deref();
         let private_default = default_provider == Some(crate::freepi::PRIVATE_PROVIDER_ID);

@@ -4868,7 +4868,7 @@ impl SubagentManager {
         if over_limit {
             return Err(STOPPED_AT_LIMIT.into());
         }
-        if let Some(error) = stopped_at_turns(cut_off, turn_error.is_some() || wanted_tool) {
+        if let Some(error) = stopped_at_turns(cut_off, turn_error.is_some()) {
             return Err(error.into());
         }
         if let Some(err) = turn_error {

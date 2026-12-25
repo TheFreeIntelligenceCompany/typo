@@ -709,7 +709,7 @@ fn create_session(
     let user_chose = args.permission_mode.is_some()
         || crate::resources::runtime_settings(&home).has_key("permissionMode")
         || crate::resources::config(&home, "permissions.json")
-            .is_ok_and(|c| c["mode"].is_string() || c["permissionMode"].is_string());
+            .is_ok_and(|c| c["mode"].is_string());
     agent.permissions.mode_configured &= user_chose;
     agent
         .permissions

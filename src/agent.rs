@@ -2506,7 +2506,10 @@ impl Agent {
     ) -> Result<(), Error> {
         // The conversation being left keeps what its agents did and it has not read yet. Reopening
         // the same file has already read it, so nothing may be added there.
-        let reopened = next.session.as_ref().map(|s| &s.path) == self.session.as_ref().map(|s| &s.path);
+        let reopened = match (&next.session, &self.session) {
+            (Some(next), Some(old)) => session::same_file(&next.path, &old.path),
+            (next, old) => next.is_none() && old.is_none(),
+        };
         let unread = if reopened { None } else { self.subagents.stopped_at_close(None) };
         // A copy of the conversation that includes an agent's launch needs its result too.
         if reason == "fork"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reopening the current session through a link no longer leaves it refusing every later save.
+- A session missing its last newline opens from a file that cannot be written.
 - `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
 - "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent`.
 

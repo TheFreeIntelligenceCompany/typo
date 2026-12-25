@@ -574,7 +574,7 @@ impl Server {
         self.finish_outgoing_bash()?;
         // As in the terminal: reopening the same file may add nothing to it, or the
         // replacement, already loaded, would refuse every later write.
-        let reopened = self.idle()?.session.as_ref().is_some_and(|old| old.path == session.path);
+        let reopened = self.idle()?.session.as_ref().is_some_and(|old| crate::session::same_file(&old.path, &session.path));
         if reason == "resume" {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }

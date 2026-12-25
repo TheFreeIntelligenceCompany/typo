@@ -917,7 +917,7 @@ impl Session {
         }
     }
     pub(crate) fn accept_reopen_appends(&mut self, outgoing: &Self) {
-        if self.path == outgoing.path
+        if same_file(&self.path, &outgoing.path)
             && self.header == outgoing.header
             && self.size < outgoing.size
             && outgoing.transcript.starts_with(&self.transcript)
@@ -1493,7 +1493,9 @@ impl Session {
         let Some(upgraded) = upgraded else {
             let mut session = Self::from_raw(path, &raw)?;
             if !session.pending.is_empty() {
-                session.flush()?;
+                // A file that cannot be written still opens for reading. The missing newline
+                // stays queued, and the next save reports why it cannot be written.
+                let _ = session.flush();
             }
             return Ok(session);
         };
@@ -1936,6 +1938,11 @@ impl Session {
         self.size += added.len() as u64;
         Ok(())
     }
+}
+
+/// Whether two paths name one file, however each was spelled.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]
@@ -2964,6 +2971,38 @@ mod write_tests {
         assert!(raw.ends_with('\n'));
         assert_eq!(raw.lines().count(), lines, "{raw}");
         assert!(raw.lines().all(|line| json::parse(line).is_ok()), "{raw}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_reopened_through_a_link_takes_in_what_was_appended_meanwhile() {
+        let dir = dir("reopen-link");
+        fs::create_dir_all(dir.join("real")).unwrap();
+        let _ = fs::remove_file(dir.join("link"));
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let mut outgoing =
+            Session::fresh(None, &dir, None, Some(dir.join("real/s.jsonl"))).unwrap();
+        outgoing.record(&user("first")).unwrap();
+        let mut next = Session::load(dir.join("link/s.jsonl")).unwrap();
+        // The outgoing run records its cancelled command after the replacement was loaded.
+        outgoing.record(&user("second")).unwrap();
+        next.accept_reopen_appends(&outgoing);
+        next.record(&user("third")).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Root can write any file, so this shows the fault only as another user.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_written_still_opens_when_its_last_newline_is_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = dir("unterminated-read-only");
+        let path = dir.join("s.jsonl");
+        let _ = fs::remove_file(&path);
+        fs::write(&path, format!("{}", memory_header(None).unwrap())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(Session::load(path).is_ok());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// The file size limit is per process, so the body runs in a child test process.

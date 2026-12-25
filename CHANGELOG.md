@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On a short terminal the key and address fields keep their error message and shorten the explanation instead.
 - Zero-width characters are removed from a pasted key, and other non-ASCII characters, such as the … of a shortened copy, are refused.
 - Adding `http://[::]:8000/v1` no longer creates a provider with an empty name.
 - `--list-models` strips control characters from model and provider IDs.

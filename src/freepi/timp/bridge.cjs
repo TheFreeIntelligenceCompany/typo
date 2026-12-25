@@ -89,17 +89,15 @@ function validate(input) {
   const upstream = safeUrl(input.url, "url", true);
   const enclave = safeUrl(input.target?.enclaveUrl, "enclaveUrl", false);
   const target = input.target;
+  const isPins = (pins) => Array.isArray(pins) && pins.length > 0 &&
+    pins.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, "")));
+  const optionalPins = ["expectedRtmr0", "expectedRtmr1", "expectedRtmr2"].filter((key) => target?.[key] !== undefined);
   if (
     !target ||
     typeof target.modelId !== "string" ||
     !target.modelId ||
     target.modelId.length > 256 ||
-    !Array.isArray(target.expectedMrtd) ||
-    target.expectedMrtd.length === 0 ||
-    !target.expectedMrtd.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, ""))) ||
-    !Array.isArray(target.expectedRtmr3) ||
-    target.expectedRtmr3.length === 0 ||
-    !target.expectedRtmr3.every((value) => typeof value === "string" && /^[0-9a-fA-F]{96}$/.test(value.replace(/^0x/i, ""))) ||
+    !["expectedMrtd", "expectedRtmr3", ...optionalPins].every((key) => isPins(target[key])) ||
     typeof target.streamSupported !== "boolean"
   ) {
     throw new Error("INPUT_POLICY");
@@ -132,6 +130,7 @@ function validate(input) {
       enclaveUrl: enclave.href.replace(/\/$/, ""),
       expectedMrtd: target.expectedMrtd,
       expectedRtmr3: target.expectedRtmr3,
+      ...Object.fromEntries(optionalPins.map((key) => [key, target[key]])),
       streamSupported: target.streamSupported,
     },
     token: input.token,
@@ -156,15 +155,13 @@ async function main() {
     const timer = setTimeout(() => abort.abort(), 15 * 60 * 1000);
     let response;
     try {
-      response = await fetch(`${helper.baseUrl}/chat/completions`, {
-        method: "POST",
+      response = await post(`${helper.baseUrl}/chat/completions`, {
         headers: {
           Authorization: `Bearer ${helper.localToken}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(input.request),
         signal: abort.signal,
-        redirect: "error",
       });
     } finally {
       clearTimeout(timer);
@@ -177,6 +174,8 @@ async function main() {
         const upstreamCode = errorBody?.error?.code;
         if (upstreamCode === "timp_attestation_failed") code = "E_ATTESTATION";
         else if (upstreamCode === "timp_e2ee_unencrypted_response") code = "E_UNENCRYPTED";
+        else if (upstreamCode === "timp_e2ee_invalid_response") code = "E_E2EE";
+        else if (upstreamCode === "timp_e2ee_incomplete") code = "E_INCOMPLETE";
         else if (response.status >= 400 && response.status < 500) code = "E_UPSTREAM";
       } catch {}
       throw new Error(code);

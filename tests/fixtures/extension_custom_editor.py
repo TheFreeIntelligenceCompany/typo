@@ -89,8 +89,16 @@ for mode in ["regular","fullscreen"]:
             wait(lambda:b"plain-draft[]" in screen)
             os.write(master,b"ab\r")
             wait(lambda:(root/"answer").read_text()=="plain-AB")
-            os.write(master,b"\x1b")
-            wait(lambda:(root/"plain-closed").exists())
+            # While /probe still ends, Escape stops it and does not reach the editor: press it again.
+            pressed=float("-inf")
+            def closed():
+                global pressed
+                if (root/"plain-closed").exists():return True
+                if time.monotonic()-pressed>2:
+                    os.write(master,b"\x1b")
+                    pressed=time.monotonic()
+                return False
+            wait(closed)
             os.write(master,b"/quit\r")
             assert drain_wait(proc, 30, master) == 0
         finally:

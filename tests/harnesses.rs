@@ -585,7 +585,7 @@ for line in sys.stdin:
 
     // Await all 3 heterogeneous subagents!
     let waited = mgr
-        .execute_wait_subagent(&object! { action: "wait", timeout_secs: 25 }, &cancel)
+        .execute_wait_subagent(&object! { action: "wait_all", timeout_secs: 25 }, &cancel)
         .expect("wait_subagent");
     let combined: String = waited["content"].members().filter_map(|c| c["text"].as_str()).collect();
     assert!(

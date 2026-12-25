@@ -8,12 +8,25 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 
+
+# GitHub allows 60 anonymous API calls an hour per address, and hosted runners share addresses.
+# The token goes only to the API. A failed call is logged, since Typo's tools do not say why.
+CURL = """#!/bin/sh
+api=
+for arg; do case "$arg" in https://api.github.com/*) api=1; url=$arg;; http*) url=$arg;; esac; done
+if [ -n "$api" ] && [ -n "$GITHUB_TOKEN" ]; then set -- "$@" --header "Authorization: Bearer $GITHUB_TOKEN"; fi
+%s "$@"
+status=$?
+[ $status = 0 ] || echo "curl exit $status: $url" >> "$HOME/curl.log"
+exit $status
+"""
 
 CALLS = [("grep", {"pattern": "needle", "path": "sample.txt"}),
          ("find", {"pattern": "*.txt"})]
@@ -47,13 +60,18 @@ def verify(binary, port, root):
         directory.mkdir()
     for tool in (() if os.name == "nt" else ("curl", "tar", "gzip", "sh", "bash", "git", "node")):
         if source := shutil.which(tool):
-            (path / tool).symlink_to(source)
+            if tool == "curl":
+                (path / tool).write_text(CURL % shlex.quote(source))
+                (path / tool).chmod(0o755)
+            else:
+                (path / tool).symlink_to(source)
     (project / "sample.txt").write_text("needle\n")
     provider = {"api": "openai-completions", "baseUrl": f"http://127.0.0.1:{port}/v1",
                 "apiKey": "fixture", "models": [{"id": "test", "contextWindow": 100000, "maxTokens": 1024}]}
     (agent / "models.json").write_text(json.dumps({"providers": {"local": provider}}))
     env = {"HOME": str(root), "PATH": str(path), "PI_CODING_AGENT_DIR": str(agent),
-           "PI_SKIP_VERSION_CHECK": "1", "NO_PROXY": "127.0.0.1"}
+           "PI_SKIP_VERSION_CHECK": "1", "NO_PROXY": "127.0.0.1",
+           "GITHUB_TOKEN": os.environ.get("GITHUB_TOKEN", "")}
     if os.name == "nt":
         for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"):
             if key in os.environ:
@@ -76,7 +94,8 @@ def verify(binary, port, root):
                 results[msg["toolName"]] = (msg["isError"], msg["content"][0]["text"])
         expected = ({k: (True, v) for k, v in expected_errors.items()} if phase == "offline-empty"
                     else {"grep": (False, "sample.txt:1: needle"), "find": (False, "sample.txt")})
-        assert results == expected, (binary, phase, results, run.stderr)
+        log = root / "curl.log"
+        assert results == expected, (binary, phase, results, run.stderr, log.read_text() if log.exists() else "")
         installed = [agent / "bin" / (tool + (".exe" if os.name == "nt" else "")) for tool in ("rg", "fd")]
         assert all(os.access(p, os.X_OK) == (phase != "offline-empty") for p in installed)
         if phase == "download":

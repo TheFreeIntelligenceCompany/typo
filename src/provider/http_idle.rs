@@ -56,7 +56,13 @@ impl Timeouts {
         })
     }
     pub(crate) fn for_provider(mut self, provider: &str) -> Self {
-        if crate::freepi::is_freepi_provider(provider) && self.idle == DEFAULT {
+        if provider == crate::freepi::PRIVATE_PROVIDER_ID {
+            // A one-piece answer is silent until it is finished, and the request is paid then.
+            if self.idle != 0 {
+                self.idle = self.idle.max(900_000);
+            }
+            self.provider = self.provider.map(|ms| ms.max(900_000));
+        } else if crate::freepi::is_freepi_provider(provider) && self.idle == DEFAULT {
             // Freepi CLI 0.6.33: 15-minute idle timeout so multi-million-token Savant 1.4
             // prompts do not time out waiting for their first token.
             self.idle = 900_000;
@@ -422,6 +428,19 @@ mod tests {
             assert_eq!(idle(crate::timp::ID, ms), expected);
         }
         assert_eq!((idle("openai", 30_000), idle(crate::freepi::PROVIDER_ID, DEFAULT)), (30_000, 900_000));
+    }
+
+    #[test]
+    fn a_private_answer_gets_fifteen_minutes() {
+        let private = |idle, provider| {
+            let limits =
+                Timeouts { idle, provider }.for_provider(crate::freepi::PRIVATE_PROVIDER_ID);
+            (limits.idle, limits.request_ms())
+        };
+        assert_eq!(private(30_000, None), (900_000, 900_000));
+        assert_eq!(private(30_000, Some(500)), (900_000, 900_000));
+        assert_eq!(private(1_200_000, Some(1_800_000)), (1_200_000, 1_800_000));
+        assert_eq!(private(0, None), (0, 2147483647));
     }
 
     #[test]

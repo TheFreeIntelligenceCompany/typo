@@ -1952,7 +1952,12 @@ impl Agent {
                     } else {
                         format!("Available agents: {}", available.join(", "))
                     };
-                    return Err(format!("Agent mode `{target}` not found. {hint}").into());
+                    // A file of that name that could not be read says why.
+                    let why = self.prompt_resources.agents.diagnostics.iter()
+                        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
+                        .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
+                        .collect::<String>();
+                    return Err(format!("Agent mode `{target}` not found.{why} {hint}").into());
                 };
                 Some(found)
             }

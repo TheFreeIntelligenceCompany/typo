@@ -8,7 +8,7 @@ mod changelog;
 mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
-mod provider_setup;
+pub(crate) mod provider_setup;
 pub(crate) use provider_setup::{crosses_internet_in_clear, is_local_host};
 #[cfg(any(unix, windows))]
 pub(crate) mod sign_in;

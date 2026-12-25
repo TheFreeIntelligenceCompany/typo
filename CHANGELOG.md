@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.35
+
+- Pasting a key while Typo still asks how to connect no longer shows it as a search with no matches. The key stays hidden, and Typo says where to paste it.
+
 ## 0.1.34
 
 - The resume command shown when you quit now holds the full session id. The short one could open another session started within the same minute.

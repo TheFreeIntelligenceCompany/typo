@@ -332,7 +332,7 @@ pub(super) fn is_address_or_key(text: &str) -> bool {
 }
 
 /// Text that must not stay on a screen that shows what was typed.
-pub(super) fn is_key(text: &str) -> bool {
+pub(crate) fn is_key(text: &str) -> bool {
     endpoint::looks_like_key(text)
 }
 

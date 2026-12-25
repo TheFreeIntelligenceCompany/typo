@@ -2192,6 +2192,8 @@ fn is_address(text: &str) -> bool {
         })
 }
 
+use crate::interactive::provider_setup::is_key;
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -2209,6 +2211,8 @@ fn select_preference(
     let mut highlight_current = true;
     let mut cursor = 0;
     let mut retain_selection = None;
+    // The row that takes a key, after a key was pasted here instead.
+    let mut key_row: Option<usize> = None;
     loop {
         // Not for `new`: there a miss is an address to add, taken as typed.
         let meant = if new { query.to_owned() } else { crate::fuzzy::forgive(query, search.iter().map(String::as_str)) };
@@ -2285,7 +2289,14 @@ fn select_preference(
         // A handful of choices needs no search box, but typing still filters them.
         if labels.len() > 8 || !query.is_empty() {
             let hint = if new { "type a name or paste an address" } else { "type to filter" };
-            modal.rows.push(modal::search_with(query, hint, w));
+            // A key must not stay readable on the screen.
+            let shown = if new && is_key(typed) { "•".repeat(typed.chars().count()) } else { query.to_owned() };
+            modal.rows.push(modal::search_with(&shown, hint, w));
+        }
+        if let Some(row) = key_row {
+            let label = labels[row].split('\t').next().unwrap_or_default();
+            let note = format!("That looks like a key. Press Enter for \"{label}\", then paste it there.");
+            modal.rows.extend(modal::text(&note, w, crate::canvas::warning));
         }
         if has_scope {
             modal.rows.push(crate::canvas::muted(&format!(
@@ -2310,7 +2321,7 @@ fn select_preference(
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
             let label = labels[i].split('\t').next().unwrap_or_default();
             let add = unknown.then(|| {
-                if typed.contains(['.', ':', '/']) {
+                if typed.contains(['.', ':', '/']) && !is_key(typed) {
                     format!("+ Add {typed}")
                 } else {
                     "+ Not in the list? Add it by address".to_owned()
@@ -2375,8 +2386,15 @@ fn select_preference(
                 if thinking {
                     retain_selection = rows.get(cursor).map(|r| r.0);
                 }
-                query.push_str(&term.paste_line()?);
-                cursor = 0;
+                let pasted = term.paste_line()?;
+                key_row = if new || !is_key(&pasted) { None } else { labels.iter().position(|label| label.contains(" key")) };
+                if key_row.is_some() {
+                    query.clear();
+                    retain_selection = key_row;
+                } else {
+                    query.push_str(&pasted);
+                    cursor = 0;
+                }
             }
             _ => {}
         }

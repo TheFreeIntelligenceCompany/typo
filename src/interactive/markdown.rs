@@ -1159,6 +1159,15 @@ impl<'a> Document<'a> {
         }
         self.space = false;
     }
+    /// Quote bars to draw and list columns to indent. Both stop growing part
+    /// way across the window: prefixes that deepen without end make output
+    /// that grows with the square of the source and leaves no room for text.
+    fn nesting(&self) -> (usize, usize) {
+        (
+            self.quotes.min((self.width / 4).max(1)),
+            (self.items.len().saturating_sub(1) * 4).min(self.width / 2),
+        )
+    }
     fn flush(&mut self) {
         if self.line.is_empty() || self.line == self.base_style {
             return;
@@ -1169,8 +1178,9 @@ impl<'a> Document<'a> {
     /// when it is blank.
     fn push_line(&mut self) {
         self.begin();
-        let quote = self.painted("QuoteBorder", "│ ").repeat(self.quotes);
-        let indent = " ".repeat(self.items.len().saturating_sub(1) * 4);
+        let (quotes, indent) = self.nesting();
+        let quote = self.painted("QuoteBorder", "│ ").repeat(quotes);
+        let indent = " ".repeat(indent);
         let (first, width) = self
             .items
             .last()
@@ -1189,7 +1199,7 @@ impl<'a> Document<'a> {
         let continuation = " ".repeat(width);
         let available = self
             .width
-            .saturating_sub(2 * self.quotes + indent.len() + width)
+            .saturating_sub(2 * quotes + indent.len() + width)
             .max(1);
         let next_seed = if self.quotes == 0 {
             self.base_style.clone()
@@ -1263,9 +1273,9 @@ impl<'a> Document<'a> {
                 }
                 Event::End(TagEnd::Table) => {
                     let table = self.table.take().unwrap();
-                    let indent = self.items.len().saturating_sub(1) * 4
-                        + self.items.last().map_or(0, |item| item.1)
-                        + self.quotes * 2;
+                    let (quotes, indent) = self.nesting();
+                    let indent =
+                        indent + self.items.last().map_or(0, |item| item.1) + quotes * 2;
                     self.line = table.render(
                         self.width.saturating_sub(indent),
                         self.theme.styled,
@@ -1589,6 +1599,16 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(autolink_bare_urls(&text), text);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn deep_lists_and_quotes_stay_inside_the_window() {
+        let theme = Markdown::with_styles(false);
+        for source in [format!("{}a", "- ".repeat(2000)), format!("{}a", "> ".repeat(2000))] {
+            let out = theme.render(&source, 40, "assistant", false);
+            assert!(out.len() < 200_000, "{}", out.len());
+            assert!(out.lines().all(|line| crate::width::visible_width(line) <= 40));
+        }
     }
 
     #[test]

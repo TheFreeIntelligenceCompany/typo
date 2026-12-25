@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A subscript or matrix inside the limits of a displayed `\sum` or `\lim` is drawn, not shown as unprintable characters.
+- A huge or very uneven LaTeX matrix is shown as source, and deeply nested lists and quotes stop indenting part way across the window.
 - Code in replies and your own messages is shown as written: `$`, backslashes and URLs in indented, listed, quoted or fenced code are no longer rewritten as maths or links.
 - URLs containing `$` or ending in a bracket are shown and linked whole.
 - A very long line without spaces next to a URL no longer stalls the screen.

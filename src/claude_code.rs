@@ -347,7 +347,7 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
     })
     // ponytail: the newest message always goes, whatever its size; cut it if Claude ever refuses one.
     .count().max(1);
-    let mut text = "Typo, the program you run in, passes on the part of this session that you do not have yet: what the user said, and what the assistant answered and did, perhaps as another model. It really happened. Go on from it.\n\n<conversation>\n".to_owned();
+    let mut text = "Typo, the program you run in, passes on the part of this session that you do not have yet: what the user said, and what the assistant answered and did, perhaps as another model. It really happened: a call with a result has finished, so do not make it again. Go on from there.\n\n<conversation>\n".to_owned();
     if kept < earlier.len() {
         text.push_str("[The beginning is left out because of its length.]\n\n");
     }
@@ -460,7 +460,9 @@ impl Host {
         let said: Vec<Value> = new.iter().flat_map(|m| m["content"].members()).filter(|b| !is_result(b)).cloned().collect();
         let only_user = new.iter().all(|m| m["role"] == "user");
         let fits = start.is_some() && only_user && self.claude.as_mut().is_some_and(|claude| {
-            claude.alive() && claude.args == args && claude.prompt == prompt
+            // A new thinking level waits for the end of a turn whose calls are open: a restart
+            // would leave them without a result.
+            claude.alive() && claude.prompt == prompt && (claude.args == args || !claude.open.is_empty() && claude.model == conn.model)
                 && results.len() == claude.open.len() && claude.open.iter().all(|id| results.contains_key(id))
         });
         if fits && let Some(claude) = &mut self.claude {
@@ -473,11 +475,14 @@ impl Host {
             return claude.settle_calls(results);
         }
         self.claude = None;
-        if start.is_none() {
+        // A resumed conversation says that a call without a result was interrupted, and Claude runs
+        // it again. Typo's own record has the call and its result.
+        if start.is_none() || !results.is_empty() {
             self.known = None;
         }
+        let new = if self.known.is_none() { messages } else { new };
         let resume = self.known.as_ref().map(|known| known.session.as_str());
-        let mut claude = Claude::start(&self.cwd, args, prompt, tools, resume)?;
+        let mut claude = Claude::start(&self.cwd, &conn.model, args, prompt, tools, resume)?;
         claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
@@ -662,6 +667,7 @@ struct Claude {
     stderr: Arc<Mutex<String>>,
     stderr_thread: Option<std::thread::JoinHandle<()>>,
     requests: usize,
+    model: String,
     args: Vec<String>,
     prompt: String,
     tools: Value,
@@ -676,7 +682,7 @@ struct Claude {
 }
 
 impl Claude {
-    fn start(cwd: &Path, args: Vec<String>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
+    fn start(cwd: &Path, model: &str, args: Vec<String>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
         let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
         let mut command = Command::new(program);
@@ -722,7 +728,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, args, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, prompt, tools,
             listed: 0, session: None, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };

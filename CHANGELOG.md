@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Claude through Claude Code: when it is signed in with an API key instead of a subscription, Typo now stops before anything is sent. A project's settings can no longer make it the start model. After `claude` ends in the middle of a reply, the last message is no longer given to it twice.
+- Claude through Claude Code no longer repeats a command when the thinking level changes, or when `claude` ends, while that command runs. A new thinking level starts with your next message.
 
 ## 0.1.32
 

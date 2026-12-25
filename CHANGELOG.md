@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A message to an agent that has left is reported as not delivered.
+- Two terminals on one session can both send to other sessions.
+- A workspace message that was sent but not acknowledged is reported as unconfirmed, not as "peer not found".
 - Reopening the current session through a link no longer leaves it refusing every later save.
 - A session missing its last newline opens from a file that cannot be written.
 - `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.

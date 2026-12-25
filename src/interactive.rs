@@ -2154,11 +2154,18 @@ fn reload_notice(agent: &Agent) -> String {
         .and_then(|dir| crate::keybinding_config::load(&dir))
         .err()
         .map(|error| printable(&format!("keybindings.json error (using defaults): {error}")) + "\n");
+    let project = agent.settings.shell.cwd.join(".pi");
+    let settings_errors = [crate::resources::agent_dir().ok(), agent.prompt_resources.project_files_trusted.then_some(project)]
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| crate::resources::config(&dir, "settings.json").err())
+        .map(|error| printable(&format!("settings.json error (kept the previous settings): {error}")) + "\nFix it and run /reload again.\n");
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(keys_error)
+        .chain(settings_errors)
         .chain(models_error)
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| printable(&format!("hooks: {warning}")) + "\n"))
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))

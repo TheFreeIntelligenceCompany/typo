@@ -378,3 +378,11 @@ fn a_session_shutdown_handler_that_never_returns_does_not_keep_typo_running() {
         thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn an_ended_host_tells_an_rpc_client_what_it_can_do() {
+    let mut c = Client::new("exited", r#"pi.registerCommand("die", {handler: async () => process.exit(3)});"#);
+    assert_eq!(c.command("die")["success"], false);
+    let again = c.command("ping");
+    assert!(again["error"].as_str().is_some_and(|error| error.contains("over RPC or ACP, restart Typo")), "{}", again.dump());
+}

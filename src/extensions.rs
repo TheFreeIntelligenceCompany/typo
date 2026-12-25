@@ -841,7 +841,7 @@ fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Resu
 }
 
 /// The program that runs the extensions has ended, as after Esc stopped one that hung.
-const EXITED: &str = "Extension host exited. Run /reload to start the extensions again.";
+const EXITED: &str = "Extension host exited. To start the extensions again, run /reload in the terminal; over RPC or ACP, restart Typo.";
 
 pub(crate) struct Host {
     child: Mutex<Child>,

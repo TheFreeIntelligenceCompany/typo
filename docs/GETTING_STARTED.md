@@ -99,7 +99,7 @@ Then choose a Claude Code model in `/model` (`Shift+Tab` there sets its thinking
 typo --model claude-code/opus
 ```
 
-Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
+Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount (`Claude API key` or `Claude cloud account` when Claude Code is signed in that way). Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
 
 ## 3. Configure a Model Provider via CLI / Environment
 

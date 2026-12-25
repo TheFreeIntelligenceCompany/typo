@@ -36,11 +36,10 @@ const ABORTED: &str = "Request aborted";
 const CACHE: &str = "claude-code.json";
 /// Shown until Claude Code has run once and named its own models.
 const FIRST_MODELS: [(&str, &str); 3] = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
-/// An API key, another server or a cloud account would replace the subscription; the rest say that a program runs
-/// inside another Claude Code session.
+/// These say that a program runs inside another Claude Code session. How Claude Code signs in is
+/// its own business: a product that runs it may not restrict that, so keys, servers and cloud
+/// accounts are passed on (https://code.claude.com/docs/en/legal-and-compliance).
 const REMOVED_ENV: &[&str] = &[
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
     "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_CODE_MESSAGING_SOCKET",
@@ -400,6 +399,9 @@ pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
     {
         return SIGN_IN.to_owned();
     }
+    if lower.contains("invalid api key") {
+        return format!("Claude Code used an API key that Anthropic refused. Correct the key, or set `\"{USE_KEY}\": false` in Typo's settings.json to use your Claude Code sign-in.");
+    }
     if limit["status"] == "rejected" || lower.contains("usage limit") || lower.contains("hit your limit") || lower.contains("limit reached") {
         let which = match limit["rateLimitType"].as_str() {
             Some("five_hour") => "5-hour ",
@@ -536,10 +538,71 @@ pub(crate) fn complete(
     }
 }
 
-fn subscription_only(key_source: &Value) -> Result<(), Error> {
-    let Some(source) = key_source.as_str().filter(|source| *source != "none") else { return Ok(()) };
-    let source = crate::interactive::strip_ansi_and_controls(source, false);
-    Err(format!("Claude Code is set to use an API key ({source}), not a Claude subscription, so Typo stopped it. Run `claude auth login` and sign in with your subscription. To use an API key, connect it with /login anthropic.").into())
+/// The user's answer to [`choose_sign_in`]: `true` for the key in the environment.
+const USE_KEY: &str = "claudeCodeUseApiKey";
+const KEY_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+fn key_in_env() -> Option<&'static str> {
+    KEY_ENV.into_iter().find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+fn use_key() -> Option<bool> {
+    crate::resources::config(&crate::resources::agent_dir().ok()?, "settings.json").ok()?[USE_KEY].as_bool()
+}
+
+/// Claude Code asks this in its own terminal and not when a program starts it: there a key in
+/// the environment always pays. Asked once, before the first message. `false`: do not send.
+pub(crate) fn choose_sign_in() -> Result<bool, Error> {
+    let Some(name) = key_in_env().filter(|_| use_key().is_none()) else { return Ok(true) };
+    let options = ["My Claude Code sign-in", "The API key"];
+    let answer = crate::session_picker::ask_over_chat(
+        "What should pay for Claude Code?",
+        Some(&format!("This terminal has an API key ({name}). Claude Code can use it, billed per use, or the account you signed in to with `claude auth login`.")),
+        &options, 0,
+    )?;
+    let Some(answer) = answer else { return Ok(false) };
+    crate::resources::update_global_settings(|settings| {
+        settings[USE_KEY] = (answer == options[1]).into();
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+/// Who pays for Claude Code, as it said itself the last time it ran in this process.
+static PAYER: Mutex<Option<Payer>> = Mutex::new(None);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Payer { Subscription, ApiKey, Cloud }
+
+impl Payer {
+    /// From the `account` of its first answer, or from its `init` line. A key in the environment
+    /// proves nothing: Claude Code may stay with the subscription.
+    fn of(account: &Value) -> Option<Self> {
+        let named = |key: &str| account[key].as_str().filter(|value| !value.is_empty() && *value != "none");
+        if named("apiProvider").is_some_and(|provider| provider != "firstParty") {
+            Some(Self::Cloud)
+        } else if named("apiKeySource").is_some() || named("tokenSource") == Some("ANTHROPIC_AUTH_TOKEN") {
+            Some(Self::ApiKey)
+        } else {
+            named("subscriptionType").or(named("tokenSource")).map(|_| Self::Subscription)
+        }
+    }
+
+    fn note(account: &Value) {
+        if let Some(payer) = Self::of(account) {
+            *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some(payer);
+        }
+    }
+}
+
+/// Who pays, for the footer and for the price column of `/model`.
+pub(crate) fn paid_by() -> (&'static str, &'static str) {
+    match *PAYER.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(Payer::Subscription) => ("Claude subscription", "your subscription"),
+        Some(Payer::ApiKey) => ("Claude API key", "your API key"),
+        Some(Payer::Cloud) => ("Claude cloud account", "your cloud account"),
+        None => ("Claude Code sign-in", "your Claude sign-in"),
+    }
 }
 
 /// Stream one reply: up to its tool calls, or to the end of the turn.
@@ -646,7 +709,7 @@ fn follow(
             Some("rate_limit_event") => limit = line["rate_limit_info"].clone(),
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
-                subscription_only(&line["apiKeySource"])?;
+                Payer::note(&line);
             }
             _ => claude.serve(&line)?,
         }
@@ -697,6 +760,12 @@ impl Claude {
         for name in REMOVED_ENV {
             command.env_remove(name);
         }
+        if use_key() == Some(false) {
+            // With the address, or the sign-in would go to the server the key is for.
+            for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
+                command.env_remove(name);
+            }
+        }
         command.envs(loadout().1.iter().copied());
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
@@ -746,7 +815,8 @@ impl Claude {
                 Ok(line) => {
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
-                        return subscription_only(&line["response"]["response"]["account"]["apiKeySource"]);
+                        Payer::note(&line["response"]["response"]["account"]);
+                        return Ok(());
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -978,6 +1048,7 @@ mod tests {
     #[test]
     fn errors_say_what_to_do() {
         assert_eq!(plain_error("Not logged in · Please run /login", &Value::Null), SIGN_IN);
+        assert!(plain_error("Invalid API key · Fix external API key", &Value::Null).contains("claudeCodeUseApiKey"));
         let later = crate::session::millis() / 1000 + 3 * 3600;
         let limit = object! {status:"rejected",resetsAt:later,rateLimitType:"seven_day"};
         let said = plain_error("You've hit your limit", &limit);
@@ -997,10 +1068,23 @@ mod tests {
         let servers = json::parse(after("--mcp-config").unwrap()).unwrap();
         assert_eq!(servers, object! {mcpServers:{typo:{"type":"sdk",name:"typo"}}});
         assert!(env.contains(&("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")));
-        for kept in ["HOME", "USER", "PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        for kept in ["HOME", "USER", "PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
-        assert!(REMOVED_ENV.contains(&"ANTHROPIC_API_KEY") && REMOVED_ENV.contains(&"CLAUDECODE"));
+        assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn claude_code_says_who_pays() {
+        // The first three as Claude Code 2.1.358 reported them.
+        assert_eq!(Payer::of(&object! {subscriptionType:"Claude Ultra",apiProvider:"firstParty"}), Some(Payer::Subscription));
+        assert_eq!(Payer::of(&object! {tokenSource:"ANTHROPIC_AUTH_TOKEN",apiProvider:"firstParty"}), Some(Payer::ApiKey));
+        assert_eq!(Payer::of(&object! {apiProvider:"bedrock"}), Some(Payer::Cloud));
+        // A key pays even when a subscription is signed in as well.
+        assert_eq!(Payer::of(&object! {subscriptionType:"Claude Pro",apiKeySource:"ANTHROPIC_API_KEY"}), Some(Payer::ApiKey));
+        // `none` in the `init` line does not undo what the first answer said.
+        assert_eq!(Payer::of(&object! {apiKeySource:"none"}), None);
     }
 
     #[test]

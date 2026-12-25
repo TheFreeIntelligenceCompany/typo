@@ -1618,7 +1618,7 @@ fn select_model(
                     price: if is_free_provider {
                         freepi_price(m)
                     } else if provider == crate::claude_code::PROVIDER {
-                        "your subscription".to_owned()
+                        crate::claude_code::paid_by().1.to_owned()
                     } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                     thinking: level_of(m),
@@ -6545,6 +6545,11 @@ pub fn run(
                 if let Some(h) = &herdr { h.blocked(); }
                 let mut prepared = None;
                 let decision = (|| {
+                    if agent.connection.as_ref().is_some_and(|c| c.provider == crate::claude_code::PROVIDER)
+                        && !crate::claude_code::choose_sign_in()?
+                    {
+                        return Ok(Some(false));
+                    }
                     if freepi::active(&agent) && !crate::resources::offline(args.offline) {
                         prepared = agent.prepare_interactive_prompt((line.clone(), images.clone()), &mut sink)?;
                         if prepared.is_none() {

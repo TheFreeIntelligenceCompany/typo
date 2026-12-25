@@ -716,7 +716,7 @@ impl Footer {
             if totals.cost != 0. {
                 stats.push(crate::usage::money(totals.cost));
             }
-            stats.push("Claude subscription".to_owned());
+            stats.push(crate::claude_code::paid_by().0.to_owned());
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {

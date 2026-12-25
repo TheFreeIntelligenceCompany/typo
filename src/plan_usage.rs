@@ -27,6 +27,7 @@ pub(crate) struct Plan {
 }
 
 static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
+static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 /// When Codex was asked, and for which account.
 static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
@@ -89,55 +90,67 @@ fn codex_plan(body: &Value) -> Plan {
     Plan { windows, reset_credits: body["rate_limit_reset_credits"]["available_count"].as_u64().unwrap_or(0) }
 }
 
-fn read_codex(registry: &crate::catalog::ProviderRegistrations, wanted: &str) -> Result<(), Error> {
-    let dir = crate::resources::agent_dir()?;
-    let cancel = Cancellation::default();
-    let credential = crate::extensions::oauth::credential_with_validity(
-        CODEX, registry, &dir, &cancel, crate::extensions::oauth::Validity::new(0),
-    )?;
-    let token = credential["access"].as_str().ok_or("Codex is not signed in")?;
-    let account = crate::codex_responses::account_id(token).ok_or("Failed to extract accountId from token")?;
-    if account != wanted {
-        return Err("Another account signed in meanwhile".into());
-    }
+fn read_codex(token: &str, account: &str, cancel: &Cancellation) -> Result<(), Error> {
     let headers = [
         format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {account}"), "originator: pi".to_owned(),
         format!("User-Agent: {}", crate::connection::user_agent()), "Accept: application/json".to_owned(),
     ];
-    let (status, body) = crate::catalog::fetch_endpoint(CODEX_URL, &headers, &cancel)?;
+    let (status, body) = crate::catalog::fetch_endpoint(CODEX_URL, &headers, cancel)?;
     if status != 200 {
         return Err(format!("Codex answered {status}").into());
     }
     let plan = codex_plan(&json::parse(&body)?);
     let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.as_ref().is_some_and(|(_, account)| account == wanted) {
+    if asked.as_ref().is_some_and(|(_, now)| now == account) {
         plans().insert(CODEX, plan);
     }
     Ok(())
 }
 
 /// Ask Codex in the background, when its subscription is signed in. What was known stays when it fails.
+/// The sign-in is used as it is: renewing it here could be cut off by the end of Typo and lose it.
 pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, offline: bool) {
     // An extension's own Codex sign-in is not for ChatGPT's address.
-    let account = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
+    let signed_in = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
         .then(|| crate::resources::usable_auth_config(&crate::resources::agent_dir().ok()?).ok())
         .flatten()
-        .and_then(|auth| crate::codex_responses::account_id(auth[CODEX]["access"].as_str()?));
+        .and_then(|auth| {
+            let token = auth[CODEX]["access"].as_str()?.to_owned();
+            Some((crate::codex_responses::account_id(&token)?, token, auth[CODEX]["expires"].as_u64().unwrap_or(0)))
+        });
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.as_ref().map(|(_, account)| account) != account.as_ref() {
+    if asked.as_ref().map(|(_, account)| account) != signed_in.as_ref().map(|(account, ..)| account) {
         // Signed out, or another account.
         *asked = None;
         forget(CODEX);
     }
-    let Some(account) = account else { return };
-    if crate::resources::offline(offline) || asked.as_ref().is_some_and(|(at, _)| at.elapsed() < EVERY) {
+    let Some((account, token, expires)) = signed_in else { return };
+    if crate::resources::offline(offline) || expires <= crate::session::millis()
+        || asked.as_ref().is_some_and(|(at, _)| at.elapsed() < EVERY)
+    {
         return;
     }
     *asked = Some((Instant::now(), account.clone()));
-    let registry = registry.clone();
-    std::thread::spawn(move || {
-        let _ = read_codex(&registry, &account);
+    drop(asked);
+    let cancel = Cancellation::default();
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || {
+        let _ = read_codex(&token, &account, &cancel);
     });
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some((stop, thread));
+}
+
+/// Held while the chat is open. A request still running then ends with it.
+pub(crate) struct Open;
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((stop, thread)) = running {
+            stop.abort();
+            let _ = thread.join();
+        }
+    }
 }
 
 /// `3h`, `6d`, or none when it is over or unknown.

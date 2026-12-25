@@ -5100,6 +5100,7 @@ pub fn run(
 ) -> Result<(), Error> {
     #[cfg(windows)]
     let _console = crate::windows_console::VirtualTerminalOutput::enable();
+    let _usage = crate::plan_usage::Open;
     if io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) {
         crate::claude_code::user_can_answer();
     }

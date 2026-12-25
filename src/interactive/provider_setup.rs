@@ -1213,12 +1213,14 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
             None => return Ok(false),
             Some(index) if index < saved.len() => {
                 let provider = &saved[index];
-                let done = provider_menu(agent, args, sink, provider, String::new())?;
+                // It may be renamed in there before it is removed.
+                let mut name = String::new();
+                let done = provider_menu(agent, args, sink, provider, String::new(), &mut name)?;
                 if !done && !saved_providers(agent)?.iter().any(|p| p.id == provider.id) {
                     note = if crate::freepi::is_freepi_provider(&provider.id) {
-                        format!("Signed out of {}.", provider.name)
+                        format!("Signed out of {name}.")
                     } else {
-                        format!("Removed {}.", provider.name)
+                        format!("Removed {name}.")
                     };
                 }
                 done
@@ -1350,7 +1352,10 @@ fn provider_menu(
     provider: &SavedProvider,
     // What just happened on a screen below this one.
     mut note: String,
+    // The name it had last.
+    name: &mut String,
 ) -> Result<bool, Error> {
+    name.clone_from(&provider.name);
     #[derive(Clone, Copy)]
     enum Do {
         Models,
@@ -1445,7 +1450,7 @@ fn provider_menu(
     }
     // Esc goes back one screen: to this provider, with what is now true of it.
     match saved_providers(agent)?.iter().find(|p| p.id == provider.id) {
-        Some(provider) => provider_menu(agent, args, sink, provider, note),
+        Some(provider) => provider_menu(agent, args, sink, provider, note, name),
         None => Ok(false),
     }
 }

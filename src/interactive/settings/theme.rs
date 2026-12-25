@@ -748,7 +748,7 @@ pub(super) fn onboarding_picker(
 /// pressing `c` still shows what it changed; then its state goes. Esc is last.
 fn first_run_hint(enter: &str, cancel: &str, color_blind: bool, width: usize) -> String {
     let choose = format!("{enter} choose");
-    let esc = format!("{cancel} cancel");
+    let esc = format!("{cancel} skip");
     let state = format!("c color-blind: {}", if color_blind { "on" } else { "off" });
     let all = ["↑↓ preview", choose.as_str(), state.as_str(), esc.as_str(), "c color-blind"];
     [&[0, 1, 2, 3][..], &[1, 2, 3], &[2, 3], &[1, 4, 3], &[1, 3]]
@@ -763,7 +763,7 @@ mod first_run_hint_tests {
     #[test]
     fn the_color_blind_key_is_shown_at_sixty_columns() {
         let hint = super::first_run_hint("Enter", "Esc", false, 52);
-        assert_eq!(hint, "Enter choose   c color-blind: off   Esc cancel");
+        assert_eq!(hint, "Enter choose   c color-blind: off   Esc skip");
         assert!(super::first_run_hint("Enter", "Esc", true, 52).contains("c color-blind: on"));
         assert!(super::first_run_hint("Enter", "Esc", false, 92).contains("c color-blind: off"));
     }

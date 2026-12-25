@@ -7,7 +7,8 @@ They come from watching first-time users (December 2026). Check a new or changed
    first, then a plain verb. No `·`, no "to". `Modal::draw` checks this in debug builds.
 2. **Esc tells the truth.** `Esc back` when the previous screen returns, `Esc cancel` when it drops a
    question or an edit, `Esc close` when it leaves a screen that only shows things (or whose changes
-   are already saved), `Esc deny` on approvals. No other word.
+   are already saved), `Esc deny` on approvals, `Esc skip` on the first-start questions, which go on to
+   the next one. No other word.
    An approval also names `Ctrl+C stop the reply`, for a user who has changed their mind about all of it.
    **Enter** is `choose` in a list, `open` when it leads to another screen, `next` in a form with more
    steps, `save` on the last step, and otherwise the exact verb (`delete`, `exit`, `allow`, `undo`).

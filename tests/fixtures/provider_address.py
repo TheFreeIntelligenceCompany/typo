@@ -122,6 +122,19 @@ with tempfile.TemporaryDirectory() as folder:
         send("\x1b")
         expect(b"Provider options")
         assert json.loads(models.read_text())["providers"]["vault"]["baseUrl"].startswith("https:")
+
+        # Renamed and removed without leaving its screen: the message has the new name.
+        send("name\r")
+        expect(b"Name \xc2\xb7 Vault")
+        send("\r")
+        expect(b"Enter")
+        send("\x15Safe\r")
+        expect(b"Renamed Vault to Safe.")
+        send("remove\r")
+        expect(b"Remove Safe?")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
+        send("\r")
+        expect(b"Removed Safe.")
     finally:
         proc.terminate()
         drain_wait(proc, 10, master)

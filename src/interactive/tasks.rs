@@ -538,7 +538,8 @@ pub(crate) fn visible_entries(snap: &SubagentSnapshot, filter: TaskFilter) -> Ve
         .filter(|r| match filter {
             TaskFilter::All => true,
             TaskFilter::Running => is_working(r.status),
-            TaskFilter::Done => r.status == SubagentStatus::Completed,
+            // Stopped and failed ones too, so the tabs add up to All.
+            TaskFilter::Done => !is_working(r.status),
             TaskFilter::Peers => false,
         })
         .collect();
@@ -1548,6 +1549,18 @@ mod tests {
         assert_eq!(Counts { failed: 1, ..all }.summary().0, "3 finished · 1 stopped · 1 failed");
         assert_eq!(Counts { done: 0, ..all }.summary().0, "1 stopped");
         assert_eq!(Counts { working: 3, waiting: 2, ..Counts::default() }.summary().0, "1 working · 2 waiting");
+    }
+
+    #[test]
+    fn working_and_finished_add_up_to_all() {
+        let mut snap = sample_snapshot();
+        for status in [SubagentStatus::Aborted, SubagentStatus::Failed] {
+            let mut record = snap.records[0].clone();
+            (record.id, record.status) = (format!("{status:?}"), status);
+            snap.records.push(record);
+        }
+        let [running, done] = [TaskFilter::Running, TaskFilter::Done].map(|tab| visible_entries(&snap, tab).len());
+        assert_eq!(running + done, snap.records.len());
     }
 
     #[test]

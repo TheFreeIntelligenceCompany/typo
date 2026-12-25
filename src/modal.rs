@@ -50,7 +50,7 @@ fn footer_follows_the_rule(hint: &str) -> bool {
             && !item.split(' ').any(|word| word == "to")
     };
     let esc_last = items.iter().enumerate().all(|(i, item)| match item.strip_prefix("Esc ") {
-        Some(word) => i + 1 == items.len() && ["back", "cancel", "close", "deny"].contains(&word),
+        Some(word) => i + 1 == items.len() && ["back", "cancel", "close", "deny", "skip"].contains(&word),
         None => true,
     });
     items.iter().all(plain) && esc_last
@@ -425,7 +425,7 @@ mod tests {
             "← to go back   Esc close",
             "Enter stop   Esc go back",
             "Enter stop   Esc keep working",
-            "Enter save   Esc skip",
+            "Enter save   Esc leave",
             "Esc cancel   Enter save",
         ] {
             assert!(!footer_follows_the_rule(bad), "{bad}");

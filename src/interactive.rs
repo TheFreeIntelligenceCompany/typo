@@ -359,8 +359,9 @@ fn ask_how_to_work(agent: &mut Agent, reloaded: bool) -> Result<(), Error> {
     }
     const ASK: &str = "Ask me first";
     const FREE: &str = "Run freely";
+    let _esc = crate::modal::esc_says("skip");
     let choice = crate::session_picker::select_dialog_with_message(
-        "How should Typo work?",
+        "What may Typo do without asking?",
         Some("Ask me first: Typo asks before it edits files or runs commands.\nRun freely: it does both without asking.\nChange this any time in /permissions.\nUntil you choose, Typo asks first and shows this again next start."),
         &[ASK, FREE],
         None,
@@ -2754,7 +2755,7 @@ fn command(
                     .collect();
                 let current = modes.iter().position(|mode| *mode == agent.permissions.mode);
                 let Some(index) = crate::session_picker::select_provider_at(
-                    "What may Typo do without asking?",
+                    "What may Typo do without asking?\nThis choice lasts until you exit. To keep one, choose it in /settings.",
                     &labels,
                     "",
                     current,
@@ -4383,15 +4384,6 @@ fn slash_help_text() -> String {
             let _ = writeln!(out, "{hang}{}", crate::canvas::muted(cont));
         }
     };
-    section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider", "Your providers: models, keys, add or remove");
-    row(&mut out, "/login", "Connect a provider");
-    row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
-    row(&mut out, "/model", "Choose or add a model");
-    row(&mut out, "/favourites", "Choose the models Ctrl+P switches between");
-    row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
-    row(&mut out, "/settings", "Open the settings menu");
-    row(&mut out, "/trust", "Manage trust for this project folder");
     section(&mut out, "Sessions, Agents & Peers");
     row(&mut out, "/new", "Start a fresh conversation");
     row(&mut out, "/resume", "Search and reopen saved sessions");
@@ -4415,7 +4407,6 @@ fn slash_help_text() -> String {
     row(&mut out, "/tasks", "Agents at work now: watch, message, stop");
     row(&mut out, "/workflow", "Manage and run saved workflows");
     row(&mut out, "/shells", "Inspect or stop background commands");
-    row(&mut out, "/jobs", "Inspect or stop background jobs");
     row(&mut out, "/peers [on|off|ui]", "Message other Typo sessions in this folder");
     row(&mut out, "/fast", "Change the speed tier");
     row(&mut out, "/freehand", "Minimal mode: bash only, editable context");
@@ -4479,6 +4470,15 @@ fn slash_help_text() -> String {
     row(&mut out, "/tos", "Terms of Service");
     row(&mut out, "/privacy-policy", "Privacy Policy");
     // Last, because a full screen opens at the end of this.
+    section(&mut out, "Quick Start & Appearance");
+    row(&mut out, "/provider", "Your providers: models, keys, add or remove");
+    row(&mut out, "/login", "Connect a provider");
+    row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
+    row(&mut out, "/model", "Choose or add a model");
+    row(&mut out, "/favourites", "Choose the models Ctrl+P switches between");
+    row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/settings", "Open the settings menu");
+    row(&mut out, "/trust", "Manage trust for this project folder");
     let scroll = "More above: scroll up with the mouse wheel, or PgUp in full screen.";
     for line in crate::session_picker::wrap_with_hang(scroll, "", "", max_w) {
         let _ = writeln!(out, "{}", crate::canvas::muted(&line));

@@ -93,7 +93,7 @@ npm i -g @anthropic-ai/claude-code
 claude auth login
 ```
 
-Then choose a Claude Code model in `/model`, or start with it:
+Then choose a Claude Code model in `/model` (`Shift+Tab` there sets its thinking level), or start with it:
 
 ```sh
 typo --model claude-code/opus

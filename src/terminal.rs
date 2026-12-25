@@ -1662,7 +1662,7 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         ] if csi => Key::Release,
         b"M" if csi => Key::Ignore,
         b"M" => Key::Enter,
-        b"Z" if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
+        b"Z" if !mode.is_selector() || mode == Mode::ModelSelector => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
         b"1;3A" if mode == Mode::ScopedModels => Key::ModelReorder(true),
         b"1;3B" if mode == Mode::ScopedModels => Key::ModelReorder(false),
         b"1;3A" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
@@ -1963,7 +1963,7 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
     {
         return Some(Key::Edit(EditKey::App(EditorEvent::Debug)));
     }
-    if !mode.is_selector() && modifiers == 1 && code == 9 {
+    if (!mode.is_selector() || mode == Mode::ModelSelector) && modifiers == 1 && code == 9 {
         return Some(Key::Edit(EditKey::App(EditorEvent::CycleThinking)));
     }
     if !mode.is_selector() && modifiers == 5 && matches!(code, 80 | 112) {

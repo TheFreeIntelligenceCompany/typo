@@ -1,6 +1,6 @@
 //! Terminal session selection shared by startup and /resume.
 use crate::modal::{self, Layout, Modal, Tone};
-use crate::terminal::{EditKey, Key, Terminal};
+use crate::terminal::{EditKey, EditorEvent, Key, Terminal};
 use crate::{
     Error,
     session::Session,
@@ -1310,6 +1310,9 @@ pub struct ModelPickerItem {
     /// `$0.60 in  $2.50 out` per million tokens, `free`, or empty when unknown.
     pub price: String,
     pub scoped: bool,
+    /// The level the model would be used with, and those it can be set to.
+    pub thinking: &'static str,
+    pub thinking_levels: Vec<&'static str>,
 }
 
 /// The price column of `/model`, from a catalog `cost` (dollars per million tokens).
@@ -1352,7 +1355,13 @@ fn align_price(price: &str, (input_w, output_w): (usize, usize)) -> String {
 
 /// Outcome of the `/model` modal picker.
 pub enum ModelPick {
-    Selected { index: usize, persist: bool },
+    Selected {
+        index: usize,
+        persist: bool,
+        /// The level the picker showed, and whether the user changed it there.
+        thinking: &'static str,
+        thinking_changed: bool,
+    },
     AddProvider,
 }
 
@@ -1515,6 +1524,19 @@ fn model_picker_hint(cancel_key: &str, inner_width: usize, connect: bool) -> Str
         .unwrap_or(cancel)
 }
 
+/// The `/model` row with the highlighted model's thinking level and the key that changes it.
+fn thinking_row(levels: &[&str], current: &str, key: &str, width: usize) -> String {
+    if levels.len() < 2 {
+        return "Thinking: no levels for this model".to_owned();
+    }
+    let all = levels.iter().map(|&level| if level == current { format!("[{level}]") } else { level.to_owned() })
+        .collect::<Vec<_>>().join(" ");
+    let long = format!("Thinking: {all}   {key} change");
+    let short = format!("Thinking: {current}   {key} change");
+    [long, short].into_iter().find(|row| crate::width::visible_width(row) <= width)
+        .unwrap_or_else(|| format!("{key}: {current}"))
+}
+
 /// An id without the maker's prefix that nearly every Claude model carries elsewhere.
 fn short_model_id(id: &str) -> &str {
     id.strip_prefix("anthropic/").unwrap_or(id)
@@ -1598,6 +1620,7 @@ pub fn select_model(
     let mut filter = model_query(&query, items);
     let mut highlight_current = true;
     let mut cursor: usize = 0;
+    let mut thinking: Vec<&'static str> = items.iter().map(|item| item.thinking).collect();
 
     loop {
         let is_add_tab = tabs
@@ -1636,7 +1659,9 @@ pub fn select_model(
         let head = 2 + usize::from(has_scope);
         // On a very short terminal the models matter more than the blank row and the tabs.
         let spaced = layout.rows > head + 1;
-        let list_h = layout.rows.saturating_sub(head + usize::from(spaced)).max(1);
+        // The thinking row and the blank one above it, once a few models fit as well.
+        let thinking_h = if layout.rows >= head + 7 { 2 } else { 0 };
+        let list_h = layout.rows.saturating_sub(head + usize::from(spaced) + thinking_h).max(1);
         let start = cursor
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
@@ -1833,6 +1858,12 @@ pub fn select_model(
                     format!("  {mark}{id}{}", crate::canvas::muted(rest))
                 });
             }
+            if thinking_h > 0 && let Some(&(i, _)) = rows.get(cursor) {
+                // Always the last row, however short the list is.
+                modal.rows.resize(layout.rows - 1, String::new());
+                let key = term.key_label(Key::Edit(EditKey::App(EditorEvent::CycleThinking)), "Shift+Tab");
+                modal.rows.push(crate::canvas::muted(&thinking_row(&items[i].thinking_levels, thinking[i], key, inner_w)));
+            }
         }
         modal.hint = hint;
         modal.draw(&mut term)?;
@@ -1859,7 +1890,19 @@ pub fn select_model(
                     return Ok(Some(ModelPick::Selected {
                         index: i,
                         persist: key == Key::Sort,
+                        thinking: thinking[i],
+                        thinking_changed: thinking[i] != items[i].thinking,
                     }));
+                }
+            }
+            // Not while the row that would show the change is hidden.
+            Key::Edit(EditKey::App(EditorEvent::CycleThinking)) if thinking_h > 0 => {
+                if let Some(&(i, _)) = rows.get(cursor) {
+                    let levels = &items[i].thinking_levels;
+                    let at = levels.iter().position(|level| *level == thinking[i]);
+                    if let Some(level) = levels.get(at.map_or(0, |at| (at + 1) % levels.len())) {
+                        thinking[i] = level;
+                    }
                 }
             }
             Key::Up if !rows.is_empty() => cursor = (cursor + rows.len() - 1) % rows.len(),
@@ -3137,6 +3180,8 @@ mod tests {
             display_name: name.into(),
             price: String::new(),
             scoped: true,
+            thinking: "off",
+            thinking_levels: vec!["off"],
         }
     }
 
@@ -3332,6 +3377,15 @@ mod tests {
             assert!(hint.ends_with("Enter choose   Ctrl+S make default   Esc cancel"), "{hint}");
             assert_eq!(model_picker_hint("Esc", width, true), "←→ provider   Enter open   Esc cancel");
         }
+    }
+
+    #[test]
+    fn the_model_picker_says_which_thinking_level_applies_at_every_width() {
+        let levels = ["low", "medium", "high"];
+        assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 88), "Thinking: low medium [high]   Shift+Tab change");
+        assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 36), "Thinking: high   Shift+Tab change");
+        assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 20), "Shift+Tab: high");
+        assert_eq!(thinking_row(&["off"], "off", "Shift+Tab", 88), "Thinking: no levels for this model");
     }
 
     #[test]

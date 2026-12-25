@@ -1205,7 +1205,7 @@ impl Terminal {
         hint.push_str(&format!("{confirm} {verb}   "));
         if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
             let save = self.bindings.label(Key::Sort, "Ctrl+S");
-            hint.push_str(&format!("{save} default   "));
+            hint.push_str(&format!("{save} make default   "));
         }
         hint.push_str(&format!("{cancel} cancel"));
         let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);

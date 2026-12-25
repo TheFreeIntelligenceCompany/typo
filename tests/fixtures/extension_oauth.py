@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     agent = root / "agent"
     agent.mkdir()
-    env = {"PI_OFFLINE":"1","HOME":tmp,"PI_CODING_AGENT_DIR":str(agent),"TERM":"xterm","PATH":tmp+os.pathsep+os.environ["PATH"],"PYTHONDONTWRITEBYTECODE":"1"}
+    env = {"SSH_CONNECTION": "test", "PI_OFFLINE":"1","HOME":tmp,"PI_CODING_AGENT_DIR":str(agent),"TERM":"xterm","PATH":tmp+os.pathsep+os.environ["PATH"],"PYTHONDONTWRITEBYTECODE":"1"}
     curl = root / "curl"
     curl.write_text("""#!/bin/sh
 cat > "request-$$"

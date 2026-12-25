@@ -123,18 +123,22 @@ pub fn prompt_consent(reprompt: bool) -> Result<bool, Error> {
     Ok(parse_consent_answer(&line))
 }
 
+/// Whether a browser started here would open where nobody sees it.
+pub(crate) fn headless() -> bool {
+    std::env::var_os("SSH_CONNECTION").is_some()
+        || std::env::var_os("SSH_CLIENT").is_some()
+        || std::env::var_os("SSH_TTY").is_some()
+        || (cfg!(target_os = "linux")
+            && std::env::var_os("DISPLAY").is_none()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none())
+}
+
 /// Best-effort browser opener (never fails if headless/SSH).
 pub fn open_browser(url: &str) -> bool {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return false;
     }
-    let headless = std::env::var_os("SSH_CONNECTION").is_some()
-        || std::env::var_os("SSH_CLIENT").is_some()
-        || std::env::var_os("SSH_TTY").is_some()
-        || (cfg!(target_os = "linux")
-            && std::env::var_os("DISPLAY").is_none()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none());
-    if headless {
+    if headless() {
         return false;
     }
     #[cfg(target_os = "macos")]

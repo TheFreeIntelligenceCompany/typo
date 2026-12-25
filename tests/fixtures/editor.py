@@ -177,7 +177,7 @@ sys.exit(int(text == "retain"))
                 picker_keys["app.thinking.save"] = "f8"
                 bindings.write_text(json.dumps(picker_keys))
                 os.write(master, b"/thinking\r")
-                until(b"f8 default")
+                until(b"f8 make default")
                 os.write(master, b"light\x1b[19~")
                 until(b"Default thinking level: low")
                 os.write(master, b"/thinking high\x01\r")

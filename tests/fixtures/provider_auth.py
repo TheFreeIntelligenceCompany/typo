@@ -14,7 +14,7 @@ import time
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
-    env = {"HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": folder + ":/usr/bin:/bin", "TERM": "xterm", "FIXTURE_API_KEY":"unbound-fixture-key"}
+    env = {"SSH_CONNECTION": "test", "HOME": folder, "PI_CODING_AGENT_DIR": folder, "PATH": folder + ":/usr/bin:/bin", "TERM": "xterm", "FIXTURE_API_KEY":"unbound-fixture-key"}
     (root / "models.json").write_text(json.dumps({"providers":{"fixture":{"name":"Fixture Cloud","baseUrl":"http://fixture.invalid","models":[{"id":"test"}]}}}))
     curl = root / "curl"
     curl.write_text("""#!/bin/sh

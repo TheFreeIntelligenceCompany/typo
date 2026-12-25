@@ -21,6 +21,7 @@
 - The journal card, its saved files and its notice no longer print control codes from a session or a model.
 - `typo journal` no longer leaves out a whole session because of one broken byte.
 - Journal runs at the same time no longer leave `latest.json` unreadable.
+- A journal summary that is cut off or empty is reported, not saved with raw text as its headline.
 
 ## 0.1.39
 

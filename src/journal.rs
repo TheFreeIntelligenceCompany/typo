@@ -737,7 +737,7 @@ Be factual, plain-English, specific about files/features, and concise. Use empty
         sdk_hooks: None,
         request_metadata: None,
     };
-    let (reply, _reason) = provider::complete(
+    let (reply, reason) = provider::complete(
         conn,
         &messages,
         &Value::new_array(),
@@ -746,12 +746,30 @@ Be factual, plain-English, specific about files/features, and concise. Use empty
         &mut events,
     )?;
     let raw_text = extract_content_text(&reply["content"]);
+    check_reply(&raw_text, &reason)?;
     Ok(parse_summary_reply(
         &raw_text,
         model_label,
         window_label,
         stats,
     ))
+}
+
+/// A reply that is empty or was cut off is not a summary, so it is not saved as one.
+fn check_reply(raw: &str, reason: &str) -> Result<(), Error> {
+    let text = raw.trim();
+    let text = text.strip_prefix("```json").or_else(|| text.strip_prefix("```")).unwrap_or(text);
+    let text = text.trim_end_matches("```").trim();
+    let problem = if reason == "length" {
+        "stopped at its output limit before finishing"
+    } else if text.is_empty() {
+        "returned no text"
+    } else if text.starts_with('{') && text.rfind('}').is_none_or(|end| json::parse(&text[..=end]).is_err()) {
+        "returned a summary that cannot be read"
+    } else {
+        return Ok(());
+    };
+    Err(format!("the model {problem}. Try again, or choose another model with --model.").into())
 }
 
 fn parse_summary_reply(
@@ -1451,6 +1469,16 @@ mod tests {
         let stats = collect_from_files(vec![path], None, None);
         assert_eq!((stats.sessions, stats.turns), (1, 1));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_or_empty_summary_reply_is_an_error() {
+        for (raw, reason) in [("", "stop"), ("```json\n```", "stop"), ("{\"headline\": \"Shi", "stop"), ("{\"headline\":\"x\"}", "length")] {
+            assert!(check_reply(raw, reason).is_err(), "{raw:?} {reason}");
+        }
+        for raw in ["```json\n{\"headline\":\"x\"}\n```", "{\"headline\":\"x\"}", "Work went well."] {
+            assert!(check_reply(raw, "stop").is_ok(), "{raw:?}");
+        }
     }
 
     #[test]

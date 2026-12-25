@@ -1612,6 +1612,32 @@ mod tests {
     }
 
     #[test]
+    fn random_pieces_of_markdown_and_math_render_at_every_width() {
+        const PIECES: &[&str] = &[
+            "$", "$$", "\\(", "\\)", "\\[", "\\]", "\\", "`", "```", "~~~", "    ", "> ", "- ", "\n",
+            "\n\n", " ", "http://", "a.b/", "@", "(", ")", "[", "]", "](", "<", ">", "|", "-|", "_",
+            "^", "{", "}", "\\sum", "\\begin{matrix}", "\\end{matrix}", "&", "x", "é", "漢", "👍",
+            "\u{301}", "\u{200d}", "\t", "\r", "\x1b[2J", "\x07", "\u{e100}", "\u{e200}",
+        ];
+        let mut theme = Markdown::with_styles(false);
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for case in 0..600 {
+            let source: String = (0..next(40)).map(|_| PIECES[next(PIECES.len())]).collect();
+            theme.preserve_backslash_escapes = case % 2 == 0;
+            let width = [0, 1, 2, 7, 40][next(5)];
+            let kind = if case % 3 == 0 { "user" } else { "assistant" };
+            let out = theme.render(&source, width, kind, false);
+            assert!(!out.contains(['\x07', '\r']) && !out.contains("\x1b[2J"), "case {case}: {source:?}");
+        }
+    }
+
+    #[test]
     fn math_placeholders_are_substituted_in_one_pass() {
         let math: Vec<(String, String)> = (0..50_000)
             .map(|i| (placeholder(i), format!("m{i};")))

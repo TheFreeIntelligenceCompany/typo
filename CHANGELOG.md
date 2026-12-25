@@ -15,6 +15,7 @@
 - Problems in hook settings are now shown at start and after `/reload`, not only in `/hooks`.
 - `/reload` names a `settings.json` it cannot read and says the previous settings are still in force.
 - A skill or prompt saved by `save_capability` with `: ` in its description now loads.
+- `save_capability` no longer puts a second frontmatter in front of one written with CRLF or a byte order mark, which dropped an agent's `mode: read_only`.
 
 ## 0.1.41
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/reload-app` and other hot restarts keep `/loop` and `cron_*` jobs.
 - RPC: after `new_session`, `switch_session`, `fork` or `clone`, the peer bus, `abort` and the agent commands act on the new session.
 - The HTML export of a long session no longer opens empty.
 - Idle compaction no longer doubles the escapes of the previous checkpoint until they push out the history.

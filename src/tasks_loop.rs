@@ -1108,6 +1108,47 @@ impl CronScheduler {
         }
     }
 
+    /// The jobs, for the process that takes over at a hot restart.
+    pub(crate) fn to_handoff(&self) -> Value {
+        let mut jobs = array![];
+        for job in self.jobs.values() {
+            let mut entry = job.to_json(0);
+            entry["createdMs"] = job.created_ms.into();
+            let _ = jobs.push(entry);
+        }
+        object! { nextSeq: self.next_seq, jobs: jobs }
+    }
+
+    pub(crate) fn from_handoff(saved: &Value) -> Self {
+        let mut jobs = BTreeMap::new();
+        for entry in saved["jobs"].members() {
+            let (Some(id), Some(schedule), Some(prompt), Some(next_fire_ms)) = (
+                entry["id"].as_str(),
+                entry["schedule"].as_str(),
+                entry["prompt"].as_str(),
+                entry["nextFireMs"].as_u64(),
+            ) else {
+                continue;
+            };
+            let Ok(spec) = ScheduleSpec::parse(schedule) else {
+                continue;
+            };
+            jobs.insert(id.to_owned(), CronJob {
+                id: id.to_owned(),
+                name: entry["name"].as_str().map(str::to_owned),
+                schedule_raw: schedule.to_owned(),
+                spec,
+                prompt: prompt.to_owned(),
+                enabled: entry["enabled"] == true,
+                runs: entry["runs"].as_usize().unwrap_or(0),
+                max_runs: entry["maxRuns"].as_usize(),
+                next_fire_ms,
+                created_ms: entry["createdMs"].as_u64().unwrap_or(0),
+            });
+        }
+        Self { jobs, next_seq: saved["nextSeq"].as_usize().unwrap_or(0) }
+    }
+
     pub fn list(&self) -> Vec<CronJob> {
         self.jobs.values().cloned().collect()
     }

@@ -1358,8 +1358,9 @@ pub enum ModelPick {
     Selected {
         index: usize,
         persist: bool,
-        /// Set when the user changed the level in the picker.
-        thinking: Option<&'static str>,
+        /// The level the picker showed, and whether the user changed it there.
+        thinking: &'static str,
+        thinking_changed: bool,
     },
     AddProvider,
 }
@@ -1531,7 +1532,9 @@ fn thinking_row(levels: &[&str], current: &str, key: &str, width: usize) -> Stri
     let all = levels.iter().map(|&level| if level == current { format!("[{level}]") } else { level.to_owned() })
         .collect::<Vec<_>>().join(" ");
     let long = format!("Thinking: {all}   {key} change");
-    if crate::width::visible_width(&long) <= width { long } else { format!("Thinking: {current}   {key} change") }
+    let short = format!("Thinking: {current}   {key} change");
+    [long, short].into_iter().find(|row| crate::width::visible_width(row) <= width)
+        .unwrap_or_else(|| format!("{key}: {current}"))
 }
 
 /// An id without the maker's prefix that nearly every Claude model carries elsewhere.
@@ -1887,7 +1890,8 @@ pub fn select_model(
                     return Ok(Some(ModelPick::Selected {
                         index: i,
                         persist: key == Key::Sort,
-                        thinking: (thinking[i] != items[i].thinking).then_some(thinking[i]),
+                        thinking: thinking[i],
+                        thinking_changed: thinking[i] != items[i].thinking,
                     }));
                 }
             }
@@ -3380,6 +3384,7 @@ mod tests {
         let levels = ["low", "medium", "high"];
         assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 88), "Thinking: low medium [high]   Shift+Tab change");
         assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 36), "Thinking: high   Shift+Tab change");
+        assert_eq!(thinking_row(&levels, "high", "Shift+Tab", 20), "Shift+Tab: high");
         assert_eq!(thinking_row(&["off"], "off", "Shift+Tab", 88), "Thinking: no levels for this model");
     }
 

@@ -1547,7 +1547,7 @@ fn select_model(
             let tier = crate::freepi::credits::model_tier(model);
             (!is_free, tier, !is_default(model))
         });
-        // The level `switch_connection` would give each model, so the picker shows what will apply.
+        // What each model starts with, by the order in `switch_connection`. The level shown is the one applied.
         let saved_levels = resources.setting("modelThinkingLevels");
         let other_level = agent.connection.as_ref().and_then(|c| c.kept_thinking)
             .or(resources.setting("defaultThinkingLevel").as_str())
@@ -1635,8 +1635,8 @@ fn select_model(
             emit_notice(fullscreen, "Using the cached FreePi model list. Prices may have changed.");
         }
         match crate::session_picker::select_model(&picker_items, query, current)? {
-            Some(crate::session_picker::ModelPick::Selected { index, persist, thinking }) => {
-                picked_level = thinking;
+            Some(crate::session_picker::ModelPick::Selected { index, persist, thinking, thinking_changed }) => {
+                picked_level = Some((thinking, thinking_changed));
                 Some((&models[index], persist))
             }
             Some(crate::session_picker::ModelPick::AddProvider) => {
@@ -1672,14 +1672,19 @@ fn select_model(
                 return Ok(());
             }
         } else {
-            for event in agent.switch_model(model, None, "set")? {
+            for event in agent.switch_model(model, picked_level.map(|(level, _)| level), "set")? {
                 agent.session_event(event, sink)?;
             }
             crate::freepi::bump_ui_revision();
         }
-        if let Some(level) = picked_level {
-            select_thinking_level(agent, level, sink)?;
-            remember_thinking(agent)?;
+        if let Some((level, changed)) = picked_level {
+            // A fresh FreePi session has started with its own level.
+            if agent.thinking() != level {
+                select_thinking_level(agent, level, sink)?;
+            }
+            if changed {
+                remember_thinking(agent)?;
+            }
         }
         if first {
             persist_model_default(agent, model, false)?;

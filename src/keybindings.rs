@@ -411,6 +411,7 @@ impl Bindings {
         if mode == crate::terminal::Mode::ModelSelector {
             actions.push(("app.models.save", Key::Sort));
             actions.insert(0, ("tui.input.tab", Key::Scope));
+            actions.push(("app.thinking.cycle", Key::Edit(Edit::App(EditorEvent::CycleThinking))));
         }
         if mode == crate::terminal::Mode::ConfigSelector {
             actions.insert(0, ("tui.input.tab", Key::Scope));

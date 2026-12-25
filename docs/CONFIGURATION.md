@@ -288,6 +288,8 @@ Exposure modes:
 
 Code Mode needs Node.js (`node` on `PATH`). Without it, use `direct` or `deferred`; `typo mcp list` says so beside each codemode server. Server names that differ only by `-` and `_` would give tools the same names, so `typo mcp add` refuses the second.
 
+A script should `await` every tool call. Calls still running when it returns are cancelled, and its output then names them, as it names any `edit` or `write` that failed.
+
 ### Saved Code Mode tools
 
 A Code Mode script can save a function for later with `await saveTool({name, description, inputs, run, example, scope})`. Typo runs the function on `example` first and saves it only if that and the rest of the script succeed. Later scripts find it with `searchTools()` and call it as `tools.<name>(args)`. Saved tools can call each other. Up to 200 tools are kept; saving a new one past that is refused. A script may output 33,554,432 characters of text and images at most.
@@ -326,7 +328,7 @@ The interactive transcript uses [terminal image settings](terminal-image.md#sett
 
 `SSH_TTY`, `SSH_CONNECTION` or `SSH_CLIENT` disables open, play and desktop capture on the remote machine. Typo strips inherited credentials from the environment of external media helpers.
 
-The upload settings are separate. `images.autoResize` defaults to `true` and resizes image attachments for model input. `images.blockImages` defaults to `false` and controls image blocks sent to the model. A local preview needs no upload.
+The upload settings are separate. `images.autoResize` defaults to `true` and resizes image attachments for model input. `images.blockImages` defaults to `false` and controls image blocks sent to the model. A local preview needs no upload. An image of more than 128 megapixels, or a damaged one, is left out with a message saying why, whether or not resizing is on.
 
 For a Chrome installation outside the usual browser folders, set `TYPO_CHROME_PATH` to its absolute executable path. URL capture uses a temporary profile. The desktop viewport is 1440 × 900 and mobile is 390 × 844.
 
@@ -552,14 +554,15 @@ Use `read-only` or `ask` mode when these matter.
 - `edit` refuses a file that is not valid UTF-8 and leaves it untouched. Pi decodes such a file with replacement characters and writes them back, which corrupts it.
 - `edit` and `write` overwrite a regular file in place, so hard links and permissions are kept. On Linux, macOS and FreeBSD the space is reserved first, so a full disk, quota or file-size limit fails before the file changes. If a write still fails part way, the old content is put back where it can be read (`write` can do this on Linux only). This is best effort: it does not protect against the process being killed or power loss.
 - The diff that `edit` reports is computed up to 4,000 changed lines (removed plus added). Past that it shows the lines between the unchanged start and end as removed and then added, instead of spending time and memory that grow with the square of the change. Pi has no such cap.
-- `edit` ignores trailing whitespace when the exact `oldText` is not found. When that drops whitespace from the end of `oldText`, the match must end a line, so `foo ` does not replace the start of `foobar`. Pi accepts it mid-line. A final line holding only whitespace, with no newline, is kept (Pi fails such an edit).
+- `edit` ignores trailing whitespace when the exact `oldText` is not found. When that drops whitespace from the end of `oldText`, the match must end a line, so `foo ` does not replace the start of `foobar`. Pi accepts it mid-line. A final line holding only whitespace, with no newline, is kept (Pi fails such an edit). Spaces or tabs after the last line break of `oldText` are indentation, not trailing whitespace: the next line of the file must start with them unless it is blank, so `newText` is not indented twice (Pi drops them). An `oldText` of only whitespace must be in the file as written.
 - `edit` replaces only the text each `oldText` names, also when it matched after normalizing quotes, dashes, Unicode forms or trailing whitespace: every other byte stays as it was. Pi rewrites the whole of each touched line from the normalized text. An `oldText` that covers only part of a character such as a ligature is not found.
 - `edit` leaves each unchanged line with the ending it had, so a file with mixed endings stays mixed. New and changed lines get the file's ending (that of its first line feed). Pi rewrites every line with one ending. In a mixed file, an edit past the 4,000-line diff cap treats everything between the first and last changed lines as changed.
-- `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices, and fails at once for a named pipe that nothing is reading.
+- `read`, `edit` and `grep` refuse a named pipe, socket or device, which could block or never end. `/dev/null` reads as empty. `write` still writes to pipes and devices, and fails at once for a named pipe that nothing is reading. `edit` and `write` lock the file while they change it; if another program holds the lock they wait up to 30 seconds, or until you cancel.
 - `edit` and `read` refuse a file larger than 100 MiB; use a shell command for it.
 - `edit` and `write` check the opened file, so a path swapped for a link to a credential file after the permission check is refused.
 - `grep` shows at most 1000 context lines around a match, stops formatting once the 50 KB output is full, and shows only the matched line of a file larger than 100 MiB.
 - `grep` context lines are counted by line feeds, like its line numbers, and carriage returns are removed from them. Pi also breaks context at a lone carriage return, which shows the wrong lines around a match.
+- `grep` returns the matches it found when some path cannot be read, with a note naming it, and decodes UTF-16 files (with a byte order mark) for context lines too.
 - `grep` shows matches from files whose names are not UTF-8, with `U+FFFD` for the unreadable bytes. The credential-file and `deny` rule filters are applied to the real name first.
 
 ## Todos, `/goal`, and `/loop` (`cron_*`)

@@ -679,7 +679,10 @@ fn inline_math(
             // One that closes only inside code or a URL is not still being written.
             let unfinished = closer.is_none();
             while let Some(at) = closer
-                && within(literal, base + at)
+                // A URL also ends on the delimiter that follows it (`\)`, or `$` after a TeX
+                // command), so only one that goes on past the delimiter holds it.
+                && (runs_past(literal, base + at, close.len())
+                    || close == "$" && within(literal, base + at) && !line[content_start..at].contains('\\'))
             {
                 closer = find_unescaped(line, close, at + close.len());
             }
@@ -749,12 +752,32 @@ fn within(ranges: &[Range<usize>], index: usize) -> bool {
     after > 0 && index < ranges[after - 1].end
 }
 
+/// Whether the range holding `index` goes on after the `length` bytes from there.
+fn runs_past(ranges: &[Range<usize>], index: usize, length: usize) -> bool {
+    let after = ranges.partition_point(|range| range.start <= index);
+    after > 0 && index + length < ranges[after - 1].end
+}
+
 /// The length of the bare URL at the start of `tail`, without the punctuation
 /// that ends its sentence. A closing bracket stays when the URL opened it.
 fn url_length(tail: &str) -> usize {
+    // Chinese and Japanese text carries on after a URL with no space, so its sentence punctuation
+    // ends one too, as does a full-width bracket the URL did not open.
+    let mut open = 0usize;
     let end = tail
         .char_indices()
-        .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`'))
+        .find(|&(_, c)| {
+            if c == '\u{ff08}' {
+                open += 1;
+            } else if c == '\u{ff09}' {
+                if open == 0 {
+                    return true;
+                }
+                open -= 1;
+            }
+            c.is_whitespace()
+                || matches!(c, '<' | '>' | '"' | '\'' | '`' | '\u{3002}' | '\u{3001}' | '\u{ff0c}' | '\u{ff1b}' | '\u{ff1a}' | '\u{ff01}' | '\u{ff1f}')
+        })
         .map_or(tail.len(), |(j, _)| j);
     let mut url = &tail[..end];
     // How many more brackets of each kind close than open.
@@ -798,12 +821,14 @@ fn starts_url(text: &str, index: usize) -> bool {
 /// Code and URLs: the text in which `$` and `\(` are not math.
 fn literal_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = code_ranges(source);
-    ranges.extend(
-        source
-            .match_indices("http")
-            .filter(|(index, _)| starts_url(source, *index))
-            .map(|(index, _)| index..index + url_length(&source[index..])),
-    );
+    // A URL inside the one before adds nothing, and measuring each would take quadratic time.
+    let mut end = 0;
+    for (index, _) in source.match_indices("http") {
+        if index >= end && starts_url(source, index) {
+            end = index + url_length(&source[index..]);
+            ranges.push(index..end);
+        }
+    }
     ranges.sort_by_key(|range| range.start);
     ranges.dedup_by(|next, kept| {
         let overlaps = next.start < kept.end;
@@ -1184,7 +1209,6 @@ impl<'a> Document<'a> {
         self.begin();
         let (quotes, indent) = self.nesting();
         let quote = self.painted("QuoteBorder", "│ ").repeat(quotes);
-        let indent = " ".repeat(indent);
         let (first, width) = self
             .items
             .last()
@@ -1200,6 +1224,8 @@ impl<'a> Document<'a> {
             })
             .unwrap_or_default();
         let first = self.painted("ListBullet", &first);
+        // Quote bars and marker come first; the indent gets what is left, less a wide character.
+        let indent = " ".repeat(indent.min(self.width.saturating_sub(2 * quotes + width + 2)));
         let continuation = " ".repeat(width);
         let available = self
             .width
@@ -1612,6 +1638,40 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(autolink_bare_urls(&text), text);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_url_does_not_swallow_the_formula_after_it() {
+        let theme = Markdown::with_styles(false);
+        let shown = |source: &str| theme.render(source, 80, "assistant", false);
+        for source in [
+            "\u{89c1}http://a.com\u{ff0c}\u{516c}\u{5f0f}\u{662f}$x^2$\u{3002}",
+            "\u{ff08}\u{89c1}http://a.com\u{ff09}$x^2$",
+            "\\(f: http://x.io, x^2\\) and \\(x^2 http://x.io\\)",
+            "$\\text{see http://a.com}$ $x^2$",
+        ] {
+            assert!(!shown(source).contains('$') && !shown(source).contains("\\)"), "{source}: {}", shown(source));
+        }
+        // A price before a URL that ends in `$` is still text.
+        assert!(shown("$HOME is set, see http://h/?a=$").contains("$HOME"));
+    }
+
+    #[test]
+    fn many_urls_in_one_word_are_measured_once() {
+        let source = "http://a.io/p,".repeat(30_000);
+        let started = std::time::Instant::now();
+        assert_eq!(literal_ranges(&source).len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn quotes_and_lists_together_stay_inside_the_window() {
+        let theme = Markdown::with_styles(false);
+        let source = format!("{}{}hello world", "> ".repeat(20), "- ".repeat(12));
+        for (width, kind) in [(80, "assistant"), (40, "assistant"), (40, "user"), (12, "assistant")] {
+            let out = theme.render(&source, width, kind, false);
+            assert!(out.lines().all(|line| crate::width::visible_width(line) <= width), "{width} {kind}: {out}");
+        }
     }
 
     #[test]

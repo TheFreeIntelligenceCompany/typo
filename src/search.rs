@@ -484,7 +484,9 @@ fn grep_filtered(
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    if !limited && !status.success() && status.code() != Some(1) {
+    let failed = !limited && !status.success() && status.code() != Some(1);
+    // Status 2 is also how ripgrep says one path of many could not be read; its matches stand.
+    if failed && (status.code() != Some(2) || match_count == 0) {
         return Err(search_exit_error("ripgrep", status, &stderr));
     }
     if match_count == 0 {
@@ -559,7 +561,7 @@ fn grep_filtered(
                 }
                 // Count lines as ripgrep does: only `\n` ends one.
                 Some(Some(
-                    String::from_utf8_lossy(&bytes)
+                    decoded(&bytes)
                         .split('\n')
                         .map(|line| line.replace('\r', ""))
                         .collect::<Vec<_>>(),
@@ -591,6 +593,10 @@ fn grep_filtered(
     }
     let mut details = Value::new_object();
     let mut notices = Vec::new();
+    if failed {
+        let said = String::from_utf8_lossy(&stderr);
+        notices.push(format!("Some paths could not be searched: {}", said.lines().next().unwrap_or("unknown error")));
+    }
     if limited {
         details["matchLimitReached"] = limit.into();
         notices.push(format!(
@@ -602,6 +608,19 @@ fn grep_filtered(
         details["linesTruncated"] = true.into();
     }
     Ok(output(&lines, details, notices))
+}
+
+/// The text ripgrep searched: it reads a byte order mark and decodes UTF-16 itself.
+fn decoded(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -689,6 +708,35 @@ printf '%s/sub/match.txt\n%s/sub/directory.txt/\n' "${10}" "${10}"
         assert_eq!(long["details"]["truncation"]["outputLines"], 0);
         let full = output(&[exact], Value::new_object(), Vec::new());
         assert!(!full.has_key("details"));
+    }
+
+    #[test]
+    fn grep_context_reads_utf16_the_way_ripgrep_does() {
+        let dir = std::env::temp_dir().join(format!("typo-grep-utf16-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let text = "one\r\nneedle here\r\nthree\r\n";
+        for (name, unit) in [("le", u16::to_le_bytes as fn(u16) -> [u8; 2]), ("be", u16::to_be_bytes)] {
+            let bytes: Vec<u8> = std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(unit).collect();
+            fs::write(dir.join(name), bytes).unwrap();
+            let result = grep_with(&dir, &object! {pattern:"needle",path:name,context:1}, &Cancellation::default(), None).unwrap();
+            assert_eq!(result["content"][0]["text"], format!("{name}-1- one\n{name}:2: needle here\n{name}-3- three"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grep_keeps_its_matches_when_one_folder_cannot_be_read() {
+        let dir = std::env::temp_dir().join(format!("typo-grep-partial-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ok.txt"), "needle\n").unwrap();
+        // A folder whose path is too long to open, which not even root can read.
+        let deep = "n=$(printf 'd%.0s' $(seq 200)); for i in $(seq 25); do mkdir $n && cd -P $n || exit 1; done";
+        assert!(std::process::Command::new("sh").args(["-c", deep]).current_dir(&dir).status().unwrap().success());
+        let result = grep_with(&dir, &object! {pattern:"needle"}, &Cancellation::default(), None);
+        fs::remove_dir_all(&dir).unwrap();
+        let text = result.unwrap()["content"][0]["text"].to_string();
+        assert!(text.starts_with("ok.txt:1: needle") && text.contains("Some paths could not be searched"), "{text}");
     }
 
     #[test]

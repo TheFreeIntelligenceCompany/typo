@@ -123,7 +123,8 @@ pub(crate) fn cut_off(input: &str) -> bool {
     }
     let rest = input.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
     let mut parser = Parser { input: rest, rest, malformed_string: false, unclosed: false };
-    parser.value(0).is_none() || parser.unclosed
+    // A quote left over after the value closed means a brace inside a string closed it early.
+    parser.value(0).is_none() || parser.unclosed || parser.rest.contains('"')
 }
 
 fn normalize_numbers(value: &mut Value) {
@@ -367,7 +368,7 @@ mod tests {
         for whole in ["", " ", "{}", r#"{"a":"x"}"#, r#"{"a":"x",}"#, r#"{"a":"x"}}"#, "{\"a\":\"x\ty\\H\"}"] {
             assert!(!cut_off(whole), "{whole}");
         }
-        for cut in ["{", r#"{"path":"a","content":"1\n2"#, r#"{"path":"a""#, r#"{"a":["x"}"#, r#"{"command":"rm -rf build/"old cache" dist"}"#, r#"{"content":"import os\nprint("hello")"}"#, "ls"] {
+        for cut in ["{", r#"{"path":"a","content":"1\n2"#, r#"{"path":"a""#, r#"{"a":["x"}"#, r#"{"command":"rm -rf build/"old cache" dist"}"#, r#"{"content":"import os\nprint("hello")"}"#, "ls", r#"{"path":"a.py","content":"print("}")\nimport os\n"}"#, r#"{"command":"awk '{print "}"}' f && rm x"}"#] {
             assert!(cut_off(cut), "{cut}");
         }
     }

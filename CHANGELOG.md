@@ -32,6 +32,19 @@
 - A session missing its last newline opens from a file that cannot be written.
 - `/resume` into another folder applies that project's stricter permission mode. It used to keep the old session's mode, so a read-only project could run freely.
 - "Allow all ... until you exit" now holds across `/new`, `/resume`, `/fork`, `/clone` and `/agent`.
+- `edit` no longer doubles a line's indentation when `oldText` ends in spaces or tabs the file does not have; it says the text was not found. An `oldText` of only whitespace that is not in the file is no longer inserted at the start of a tiny file.
+- `edit` and `write` on a file another program has locked can now be cancelled with Esc, and give up after 30 seconds with a message, instead of waiting for ever.
+- An image of more than 128 megapixels is left out with a message, instead of taking gigabytes of memory and sometimes ending the program.
+- A very thin image (such as 5000x1) is scaled down instead of being refused.
+- With `images.autoResize` off, a damaged image is no longer sent to the model.
+- `grep` keeps the matches it found when one folder cannot be read, and says which; before, only the error came back.
+- `grep` with context lines reads UTF-16 files correctly.
+- A `.gitignore` line such as `build**` now hides files from skills, prompts and themes, as in git.
+- A tool call whose arguments break off at an unescaped quote followed by `}` is no longer run with half its content.
+- Code Mode says which tool calls were cancelled because the script did not await them, and which `edit` or `write` calls failed; a cancelled `write` no longer leaves a new file empty.
+- Code Mode scripts that look up the model catalog many times at once no longer use gigabytes of memory.
+- Math after a URL is rendered again in Chinese and Japanese text and before `\)`.
+- A formula with one very wide matrix cell and thousands of rows is shown as source instead of padding to megabytes; many URLs written without spaces no longer slow the screen; quotes nested with lists no longer run one column past the window.
 
 ## 0.1.41
 

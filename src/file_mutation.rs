@@ -144,6 +144,30 @@ pub(crate) fn open_readable(
     Ok(is_readable_to_end(&file.metadata()?).then_some(file))
 }
 
+/// Take the lock `edit` and `write` hold while they change a file. Another program may hold it
+/// for as long as it likes, so the wait ends on cancel and after half a minute.
+pub(crate) fn lock(
+    file: &std::fs::File,
+    name: &str,
+    cancel: &crate::provider::Cancellation,
+) -> Result<(), Error> {
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+        }
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        if started.elapsed() >= std::time::Duration::from_secs(30) {
+            return Err(format!("Did not change {name}: another program holds a lock on it. Stop that program or wait for it to finish, then try again.").into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Both built-ins keep their reservation through the last write and length update.
 ///
 /// A regular file (`truncate`) is overwritten in place, which keeps hard links, locks and

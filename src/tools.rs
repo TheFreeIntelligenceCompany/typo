@@ -364,6 +364,7 @@ pub(crate) fn execute_prepared(
             }
             // Readable when it can be, so a failed overwrite can put the old content back.
             // Not for a pipe: opening one for reading too would hide that nobody reads it.
+            let created = !path.exists();
             #[cfg(unix)]
             let pipe = fs::metadata(&path).is_ok_and(|m| {
                 use std::os::unix::fs::FileTypeExt as _;
@@ -414,9 +415,10 @@ pub(crate) fn execute_prepared(
                 return Err("Blocked by hard safety floor: direct access to a credential file".into());
             }
             if regular {
-                file.lock()?;
+                crate::file_mutation::lock(&file, name, cancel)?;
             }
-            if cancel.aborted() {
+            // Stopping here would leave the file this call has just made empty.
+            if !created && cancel.aborted() {
                 return Err("Operation aborted".into());
             }
             let content = crate::unicode::replace_lone(content);
@@ -447,6 +449,34 @@ mod tests {
         }
         // Not there as given: the mention mark and the pasted space are still read as before.
         assert_eq!(resolve_path(&dir, "@Only\u{202f}plain.txt").unwrap(), dir.join("Only plain.txt"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_write_never_leaves_a_new_file_empty() {
+        let dir = std::env::temp_dir().join(format!("typo-write-cancel-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut settings = crate::shell::Settings::default();
+        settings.cwd.clone_from(&dir);
+        for case in 0..600_u32 {
+            let cancel = crate::provider::Cancellation::default();
+            let name = case.to_string();
+            std::thread::scope(|threads| {
+                threads.spawn(|| {
+                    // Cancel at a different moment each time.
+                    let delay = std::time::Duration::from_micros(u64::from(case % 120));
+                    let started = std::time::Instant::now();
+                    while started.elapsed() < delay {
+                        std::hint::spin_loop();
+                    }
+                    cancel.abort();
+                });
+                let _ = execute("write", object! {path:name.as_str(),content:"all"}, &cancel, &JsonValue::Null, false, &settings);
+            });
+            if let Ok(left) = fs::read_to_string(dir.join(&name)) {
+                assert_eq!(left, "all", "case {case}");
+            }
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

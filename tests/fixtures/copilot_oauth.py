@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
     curl=root/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{root}/errors"\n')
     curl.chmod(0o700)
-    env=dict(HOME=directory,PI_CODING_AGENT_DIR=directory,PATH=directory+":/bin:/usr/bin",TERM="xterm")
+    env=dict(SSH_CONNECTION="test", HOME=directory,PI_CODING_AGENT_DIR=directory,PATH=directory+":/bin:/usr/bin",TERM="xterm")
     master,slave=pty.openpty()
     proc=subprocess.Popen([sys.argv[1],"--offline","--tui-mode","regular","--no-session"],cwd=root,env=env,stdin=slave,stdout=slave,stderr=slave)
     os.close(slave)

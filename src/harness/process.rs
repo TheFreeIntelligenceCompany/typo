@@ -9,7 +9,7 @@ use crate::subagent::{
     ENV_SUBAGENT_CUSTOM_MODEL, ENV_SUBAGENT_CUSTOM_PROVIDER,
 };
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -178,6 +178,24 @@ impl ErrorOutput {
     pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.tail.lock().unwrap()).trim().to_owned()
     }
+}
+
+/// The longest output line read from a harness. A longer one is skipped.
+const LINE_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// The next line a harness wrote, whatever its bytes are. False when its output has ended.
+pub(crate) fn next_line(reader: &mut impl BufRead, line: &mut String) -> std::io::Result<bool> {
+    let mut bytes = Vec::new();
+    if reader.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut bytes)? == 0 {
+        return Ok(false);
+    }
+    line.clear();
+    if bytes.len() as u64 == LINE_LIMIT && bytes.last() != Some(&b'\n') {
+        reader.skip_until(b'\n')?;
+    } else {
+        line.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    Ok(true)
 }
 
 /// Stops a harness that is cancelled or out of time while the caller reads its output.

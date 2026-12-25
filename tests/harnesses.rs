@@ -750,3 +750,10 @@ fn a_huge_stderr_line_gives_a_short_error() {
     let (failed, text) = run_program("stderr-huge", "claude", "claude-stream-json", script, 20);
     assert!(failed && text.len() < 20_000 && text.contains("boom"), "{} bytes", text.len());
 }
+
+#[test]
+fn a_line_that_is_not_utf8_is_skipped_and_the_run_goes_on() {
+    let script = "#!/bin/sh\nprintf '\\377\\n'\nsleep 0.3\necho '{\"type\":\"result\",\"result\":\"ANSWER\"}'\n";
+    let (failed, text) = run_program("stdout-bytes", "claude", "claude-stream-json", script, 20);
+    assert!(!failed && text.contains("ANSWER"), "{text}");
+}

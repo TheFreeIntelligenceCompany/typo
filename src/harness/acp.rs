@@ -10,7 +10,7 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
-    ErrorOutput,
+    ErrorOutput, next_line,
     configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
@@ -21,7 +21,7 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -403,9 +403,7 @@ fn read_until_id(
 ) -> Result<Value, Error> {
     let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+        if !next_line(reader, &mut line)? {
             return Err("ACP server closed stdout unexpectedly".into());
         }
         let trimmed = line.trim();

@@ -5,7 +5,7 @@
 //! so ZERO secrets appear in CLI argv and ZERO temp files are written to disk.
 
 use super::process::{
-    ErrorOutput,
+    ErrorOutput, next_line,
     apply_bus_bridge_env, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
     scrub_typo_secrets,
 };
@@ -15,7 +15,7 @@ use super::{
 use crate::Error;
 use crate::subagent::Cancellation;
 use json::JsonValue as Value;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -189,11 +189,15 @@ pub(crate) fn run(
     let mut final_text = String::new();
     let mut turn_error: Option<String> = None;
 
+    let mut read_error = None;
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match next_line(&mut reader, &mut line) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                read_error = Some(error);
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -213,6 +217,9 @@ pub(crate) fn run(
     }
     if timed_out {
         return Err(format!("OpenAI Codex harness timed out after {}s", ctx.spec.timeout_secs).into());
+    }
+    if let Some(error) = read_error {
+        return Err(format!("Could not read the output of the OpenAI Codex harness (`{}`): {error}. Run the task again.", spec.command).into());
     }
     if let Some(err) = turn_error {
         return Err(err.into());

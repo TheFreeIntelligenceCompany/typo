@@ -1,5 +1,13 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
+- A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
+- A project's `.pi/coordinators.json` needs the project to be trusted.
+- `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
+- `/coordinator` fits small terminals: its keys are listed below the list, long messages wrap, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
+
 ## 0.1.51
 
 - Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.

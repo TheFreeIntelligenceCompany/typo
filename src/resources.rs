@@ -1199,6 +1199,9 @@ fn summary(cwd: &Path, skills: bool) -> Vec<(bool, String)> {
             out.push((true, format!("{} to launch", plural(n, "external harness", "external harnesses"))));
         }
     }
+    if project.join("coordinators.json").exists() {
+        out.push((true, "coordinator profiles, which set instructions and models".to_owned()));
+    }
     if has_claude_settings(cwd) {
         out.push((true, "Claude Code settings, for Claude Code agents".to_owned()));
     }
@@ -1524,6 +1527,7 @@ impl Resources {
             "workflows",
             "skills",
             "agents",
+            "coordinators.json",
             "prompts",
             "themes",
             "SYSTEM.md",

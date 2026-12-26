@@ -1654,7 +1654,29 @@ impl Agent {
                 .restore_from_entries(branch.into_iter().rev());
         }
         if let Some(ref coord_name) = args.coordinator {
-            agent.set_active_coordinator(Some(coord_name), None)?;
+            // What was asked for on the command line, or by a spawn, beats the profile.
+            if let Some(found) = agent.prompt_resources.coordinators.find(coord_name) {
+                let mut profile = found.clone();
+                if args.model.is_some() || args.provider.is_some() {
+                    profile.coordinator.provider = None;
+                    profile.coordinator.model = None;
+                }
+                if args.thinking.is_some() {
+                    profile.coordinator.thinking = None;
+                }
+                let wanted = profile.coordinator.model_ref();
+                agent.set_active_coordinator_profile(Some(profile), None)?;
+                if let Some(wanted) = wanted
+                    && let Some(using) = agent.model_ref_unless(&wanted)
+                {
+                    eprintln!("The coordinator's model {wanted} is not available, so {using} is used. Connect its provider with /provider.");
+                }
+                for problem in agent.prompt_resources.coordinators.problems() {
+                    eprintln!("{problem}");
+                }
+            } else {
+                agent.set_active_coordinator(Some(coord_name), None)?;
+            }
         }
         Ok(agent)
     }
@@ -2117,7 +2139,8 @@ impl Agent {
                     } else {
                         format!("Available profiles: {}", available.join(", "))
                     };
-                    return Err(format!("Coordinator profile `{target}` not found. {hint}").into());
+                    let problems = self.prompt_resources.coordinators.problems().join(" ");
+                    return Err(format!("Coordinator profile `{target}` not found. {hint} {problems}").trim_end().to_owned().into());
                 };
                 Some(found)
             }
@@ -2214,6 +2237,20 @@ impl Agent {
         }
     }
 
+    /// The model in use, when it is not `wanted` (`provider/model` or a bare model id).
+    pub(crate) fn model_ref_unless(&self, wanted: &str) -> Option<String> {
+        let current = self.connection.as_ref()?;
+        let using = format!("{}/{}", current.provider, current.model);
+        (!using.eq_ignore_ascii_case(wanted) && !current.model.eq_ignore_ascii_case(wanted))
+            .then_some(using)
+    }
+
+    /// The model `/coordinator off` would put back.
+    pub(crate) fn model_before_coordinator(&self) -> Option<String> {
+        let (provider, model, _) = self.coordinator_saved.as_ref()?.model.as_ref()?;
+        Some(format!("{provider}/{model}"))
+    }
+
     fn apply_coordinator_tools(&mut self, allowed_builtins: &[String]) -> Result<(), Error> {
         let saved_defs = self
             .coordinator_saved
@@ -2231,14 +2268,26 @@ impl Agent {
             if !tools::NAMES.contains(&builtin_name.as_str()) {
                 continue;
             }
-            if let Some(def) = saved_defs
+            let had = saved_defs
                 .members()
                 .find(|d| d["function"]["name"].as_str() == Some(builtin_name.as_str()))
+                .cloned()
+                // grep, find and ls are not on by default. Reading already covers them.
+                .or_else(|| {
+                    let reads = saved_defs.members().any(|d| {
+                        matches!(d["function"]["name"].as_str(), Some("read" | "bash" | "powershell"))
+                    });
+                    self.search_tools_allowed
+                        .iter()
+                        .find(|name| reads && **name == builtin_name.as_str())
+                        .map(|name| tools::definitions(&[*name]).array_remove(0))
+                });
+            if let Some(def) = had
                 && !updated
                     .members()
                     .any(|d| d["function"]["name"].as_str() == Some(builtin_name.as_str()))
             {
-                updated.push(def.clone())?;
+                updated.push(def)?;
             }
         }
         let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
@@ -2462,11 +2511,19 @@ impl Agent {
         if let Some(saved) = &self.coordinator_saved
             && !self.subagents.config.read_only
         {
-            for t in saved.definitions.members() {
+            // Specialists get what the session had before, within an /agent mode's list.
+            for t in hosted_skills::scoped_tools(&saved.definitions, allowed).members() {
                 if let Some(name) = t["function"]["name"].as_str()
                     && !names.iter().any(|n| n == name)
                 {
                     names.push(name.to_owned());
+                }
+            }
+            if allowed.is_none() && names.iter().any(|n| matches!(n.as_str(), "read" | "bash" | "powershell")) {
+                for name in &self.search_tools_allowed {
+                    if !names.iter().any(|n| n == name) {
+                        names.push((*name).to_owned());
+                    }
                 }
             }
         }
@@ -2855,6 +2912,9 @@ impl Agent {
             Default::default()
         };
         let was_freehand = self.freehand.enabled;
+        // Coordinator Mode is the user's choice for the run, like the permission mode.
+        let coordinator = self.active_coordinator.take();
+        let before_coordinator = self.coordinator_saved.take().and_then(|saved| saved.model);
         *self = next;
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
             crate::freepi::set_session_id(id);
@@ -2869,6 +2929,18 @@ impl Agent {
         self.permission_prompter = prompter;
         self.binary_fingerprint = fingerprint;
         self.settings.fullscreen = fullscreen;
+        match coordinator {
+            Some(profile) => {
+                self.set_active_coordinator_profile(Some(profile), Some(sink))?;
+                if let Some(saved) = &mut self.coordinator_saved {
+                    saved.model = before_coordinator;
+                }
+            }
+            None if self.active_coordinator.is_some() => {
+                self.set_active_coordinator_profile(None, Some(sink))?;
+            }
+            None => {}
+        }
         self.sync_delegation_policy();
         if was_freehand && !self.freehand.enabled {
             let _ = self.set_freehand(true);
@@ -3021,6 +3093,22 @@ impl Agent {
         self.prepared_loadout = Value::Null;
         self.unfiltered_tool_section = None;
         self.sections_reloaded = true;
+        // The reloaded tools are the full set: restrict them to the coordinator's again.
+        if let Some(active) = self.active_coordinator.clone() {
+            let active = self
+                .prompt_resources
+                .coordinators
+                .find(&active.name)
+                .cloned()
+                .unwrap_or(active);
+            let definitions = self.definitions.clone();
+            if let Some(saved) = &mut self.coordinator_saved {
+                saved.definitions = definitions;
+            }
+            self.apply_coordinator_tools(&active.coordinator.effective_tools())?;
+            self.active_coordinator = Some(active);
+            self.apply_active_agent_prompt();
+        }
         self.sync_read_only_tools()?;
         self.scope = scope;
         self.settings = AgentSettings::load(&resources, args)?;
@@ -5008,9 +5096,10 @@ impl Agent {
                     if name == "subagent" {
                         self.subagents.set_role_limits(self.prompt_resources.agents.role_limits());
                     }
-                    if name == "subagent" {
-                        self.apply_agent_mode(&mut args);
-                    }
+                    let refused = match name == "subagent" {
+                        true => self.apply_agent_mode(&mut args).err().map(|e| e.to_string()),
+                        false => None,
+                    };
                     let name = name.clone();
                     let cancel = sink.cancel.clone();
                     let sender = sender.clone();
@@ -5025,6 +5114,9 @@ impl Agent {
                             return;
                         }
                         let outcome = match name.as_str() {
+                            "subagent" if refused.is_some() => {
+                                Err(refused.unwrap_or_default().into())
+                            }
                             "subagent" => {
                                 let update_sender = sender.clone();
                                 subagents.execute_subagent(
@@ -7447,10 +7539,23 @@ impl Agent {
     }
 
     /// Fill in what a named agent file sets and the call left empty.
-    fn apply_agent_mode(&self, args: &mut Value) {
+    fn apply_agent_mode(&self, args: &mut Value) -> Result<(), Error> {
         // Always strip untrusted internal routing fields before hydration.
         args.remove("_trusted_coordinator_profile");
         args.remove("_trusted_leaf_specialist");
+        // A group member would run without the specialist's model, tools and instructions.
+        if let Some(coord) = &self.active_coordinator
+            && let Some(spec) = ["tasks", "chain"]
+                .iter()
+                .flat_map(|key| args[*key].members())
+                .find_map(|member| coord.find_agent(member["agent"].as_str()?))
+        {
+            return Err(format!(
+                "`{name}` is a coordinator specialist and runs one at a time. Call subagent(agent: \"{name}\", task: \"...\") for each task.",
+                name = spec.name
+            )
+            .into());
+        }
         if let Some(agent_name) = args["agent"]
             .as_str()
             .map(str::trim)
@@ -7521,24 +7626,39 @@ impl Agent {
                 args["read_only"] = false.into();
             }
             // Enforce configured specialist tool allowlist (intersect any LLM-requested tools).
-            let allowed = spec.effective_tools();
-            if args["tools"].is_array() {
-                let mut narrowed = Value::new_array();
-                for req in args["tools"].members() {
-                    if let Some(t) = req.as_str()
-                        && allowed.iter().any(|a| a == t)
-                    {
-                        let _ = narrowed.push(t);
-                    }
-                }
-                args["tools"] = narrowed;
+            // Only what this session has: a specialist never widens its parent.
+            let parent = self.active_parent_tool_names();
+            let read_only = spec.read_only || args["read_only"] == true;
+            let reads = parent.iter().any(|t| t == "read");
+            let shell = parent.iter().any(|t| t == "bash" || t == "powershell");
+            let allowed: Vec<String> = spec
+                .effective_tools()
+                .into_iter()
+                .filter(|t| {
+                    parent.contains(t)
+                        || read_only && shell && self.search_tools_allowed.contains(&t.as_str())
+                })
+                .collect();
+            let mut chosen: Vec<String> = if args["tools"].is_array() {
+                args["tools"]
+                    .members()
+                    .filter_map(Value::as_str)
+                    .filter(|t| allowed.iter().any(|a| a == t))
+                    .map(str::to_owned)
+                    .collect()
             } else {
-                let mut arr = Value::new_array();
-                for t in &allowed {
-                    let _ = arr.push(t.as_str());
-                }
-                args["tools"] = arr;
-            }
+                // Without a shell this is how a reviewer sees what changed.
+                let git = (read_only && reads).then(|| "git_inspect".to_owned());
+                allowed.into_iter().chain(git).collect()
+            };
+            // Messaging, and delegation where the profile opted in, are not built-in
+            // tools the profile's list is about.
+            let delegates = spec.delegate_coordinator.is_some();
+            chosen.extend(parent.into_iter().filter(|t| {
+                crate::subagent::MESSAGING_ONLY_TOOL_NAMES.contains(&t.as_str())
+                    || delegates && crate::subagent::is_subagent_tool(t)
+            }));
+            args["tools"] = chosen.into_iter().map(Value::from).collect::<Vec<_>>().into();
             if !spec.instructions.trim().is_empty()
                 && let Some(task) = args["task"].as_str()
             {
@@ -7550,7 +7670,8 @@ impl Agent {
                 );
                 args["task"] = hydrated.into();
             }
-            return;
+            args.remove("agent");
+            return Ok(());
         }
         if let Some(agent_name) = args["agent"]
             .as_str()
@@ -7617,6 +7738,7 @@ impl Agent {
             // A named local mode takes precedence over built-in role defaults.
             args.remove("agent");
         }
+        Ok(())
     }
 
     /// What the external agents this call starts may do without asking, when this session
@@ -7626,7 +7748,9 @@ impl Agent {
             "subagent" => {
                 self.sync_delegation_policy();
                 let mut args = crate::subagent::tidy_arguments(arguments);
-                self.apply_agent_mode(&mut args);
+                if self.apply_agent_mode(&mut args).is_err() {
+                    return Vec::new();
+                }
                 self.subagents.unasked_sentence(&args, &self.active_parent_tool_names()).into_iter().collect()
             }
             "workflow_run" => {
@@ -8730,6 +8854,17 @@ impl Agent {
             }
             sections
         };
+        // The coordinator's block follows the profile, not the last resource reload.
+        if !options["sections"].is_object() {
+            match &self.active_coordinator {
+                Some(coord) if !self.freehand.enabled => {
+                    sections["coordinator_profile"] = coord.prompt_block().into();
+                }
+                _ => {
+                    sections.remove("coordinator_profile");
+                }
+            }
+        }
         let definitions = self.prompt_loadout(&options["selectedTools"]);
         if !update_sections && !options["sections"].is_object() && sections.has_key("tools") {
             let selected: Vec<_> = definitions
@@ -12749,5 +12884,134 @@ mod replacement_permission_tests {
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
         assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod coordinator_tests {
+    use super::*;
+    use crate::coordinator::{CoordinatorProfile, SpecialistAgent};
+
+    fn args() -> Args {
+        Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            no_session: true,
+            subagents: true,
+            provider: Some("openrouter".into()),
+            model: Some("openrouter/auto".into()),
+            api_key: Some("unused".into()),
+            permission_mode: Some("unrestricted".into()),
+            ..Args::default()
+        }
+    }
+    fn starter() -> CoordinatorProfile {
+        CoordinatorProfile::starter_default(None)
+    }
+    fn coordinating(profile: CoordinatorProfile) -> Agent {
+        let mut agent = Agent::load(&args(), None).unwrap();
+        agent.set_active_coordinator_profile(Some(profile), None).unwrap();
+        agent
+    }
+    fn tools(agent: &Agent) -> Vec<String> {
+        agent.definitions.members()
+            .filter_map(|d| d["function"]["name"].as_str().map(str::to_owned))
+            .collect()
+    }
+    fn call(agent: &Agent, mut args: Value) -> Value {
+        agent.apply_agent_mode(&mut args).unwrap();
+        args
+    }
+    fn names(value: &Value) -> Vec<&str> {
+        value.members().filter_map(Value::as_str).collect()
+    }
+
+    #[test]
+    fn the_model_is_told_about_the_profile_until_it_is_turned_off() {
+        let mut agent = coordinating(starter());
+        let sink = Events::new(false);
+        agent.prepare_prompt_options(&Value::Null, false, &sink).unwrap();
+        let system = agent.messages[0]["content"].as_str().unwrap().to_owned();
+        assert_eq!(system.matches("<coordinator_profile name=\"default\">").count(), 1, "{system}");
+        agent.set_active_coordinator_profile(None, None).unwrap();
+        agent.prepare_prompt_options(&Value::Null, false, &sink).unwrap();
+        assert!(!agent.messages[0]["content"].as_str().unwrap().contains("<coordinator_profile"));
+    }
+
+    #[test]
+    fn a_specialist_call_can_start() {
+        let agent = coordinating(starter());
+        let call_ = call(&agent, object! {agent: "implementor", task: "do it"});
+        assert!(call_["agent"].is_null(), "a left-over name is an unknown role: {call_}");
+        assert_eq!(call_["role"], "implementor");
+        let parent = agent.active_parent_tool_names();
+        for tool in names(&call_["tools"]) {
+            assert!(parent.iter().any(|p| p == tool), "{tool} is not the parent's to give");
+        }
+        for tool in ["grep", "bash", "send_message"] {
+            assert!(names(&call_["tools"]).contains(&tool), "{tool}: {call_}");
+        }
+        let reviewer = call(&agent, object! {agent: "reviewer", task: "look"});
+        assert!(names(&reviewer["tools"]).contains(&"git_inspect"), "{reviewer}");
+        assert!(!names(&reviewer["tools"]).contains(&"subagent"), "only an opted-in specialist delegates");
+    }
+
+    #[test]
+    fn a_nested_coordinator_keeps_delegation() {
+        let mut profile = starter();
+        profile.agents.push(SpecialistAgent {
+            name: "team".into(),
+            delegate_coordinator: Some("other".into()),
+            ..profile.agents[1].clone()
+        });
+        let agent = coordinating(profile);
+        let nested = call(&agent, object! {agent: "team", task: "go"});
+        assert!(names(&nested["tools"]).contains(&"subagent"), "{nested}");
+    }
+
+    #[test]
+    fn the_coordinator_can_search_and_a_group_call_cannot_skip_a_specialist() {
+        let agent = coordinating(starter());
+        for tool in ["read", "grep", "find", "ls"] {
+            assert!(tools(&agent).iter().any(|t| t == tool), "{tool}");
+        }
+        assert!(!tools(&agent).iter().any(|t| t == "bash"));
+        let mut group = object! {tasks: [{agent: "reviewer", task: "a"}]};
+        let refused = agent.apply_agent_mode(&mut group).unwrap_err();
+        assert!(refused.to_string().contains("runs one at a time"), "{refused}");
+    }
+
+    #[test]
+    fn reload_keeps_the_restriction() {
+        let mut agent = coordinating(starter());
+        agent.reload(&args(), &Events::new(false)).unwrap();
+        assert!(!tools(&agent).iter().any(|t| matches!(t.as_str(), "bash" | "edit" | "write")), "{:?}", tools(&agent));
+        agent.set_active_coordinator_profile(None, None).unwrap();
+        assert!(tools(&agent).iter().any(|t| t == "bash"));
+    }
+
+    #[test]
+    fn an_agent_mode_still_limits_specialists() {
+        let mut agent = Agent::load(&args(), None).unwrap();
+        let mut mode = crate::agents_mode::parse_agent_markdown(
+            include_str!("builtin_agents/coordinator.md"), "reader", std::path::Path::new("reader.md"), "project",
+        ).unwrap();
+        mode.tools = Some(vec!["read".into(), "subagent".into()]);
+        agent.active_agent = Some(mode);
+        agent.set_active_coordinator_profile(Some(starter()), None).unwrap();
+        let parent = agent.active_parent_tool_names();
+        assert!(!parent.iter().any(|t| matches!(t.as_str(), "bash" | "edit" | "write")), "{parent:?}");
+    }
+
+    #[test]
+    fn a_new_session_keeps_the_coordinator() {
+        let mut agent = coordinating(starter());
+        let next = Agent::load(&args(), None).unwrap();
+        agent.replace_session(next, "new", &Events::new(false)).unwrap();
+        assert_eq!(agent.active_coordinator.as_ref().unwrap().name, "default");
+        assert!(!tools(&agent).iter().any(|t| t == "bash"));
+        agent.set_active_coordinator_profile(None, None).unwrap();
+        assert!(tools(&agent).iter().any(|t| t == "bash"));
     }
 }

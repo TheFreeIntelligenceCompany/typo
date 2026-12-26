@@ -522,6 +522,12 @@ pub fn normalized_usage(usage: &Value, model: &Value) -> Value {
     if model["provider"] == "openrouter"
         && let Some(charged) = usage["cost"].as_f64().filter(|cost| cost.is_finite() && *cost >= 0.)
     {
+        // Keep the parts in proportion, so that they still add up.
+        let listed = result["cost"]["total"].as_f64().unwrap_or(0.);
+        for key in ["input", "output", "cacheRead", "cacheWrite"] {
+            let part = result["cost"][key].as_f64().unwrap_or(0.);
+            result["cost"][key] = if listed > 0. { part * charged / listed } else { 0. }.into();
+        }
         result["cost"]["total"] = charged.into();
     }
     result
@@ -688,7 +694,10 @@ mod tests {
         let usage = object! {prompt_tokens:9014,completion_tokens:4,cost:0.001128475,prompt_tokens_details:{cached_tokens:0,cache_write_tokens:9003}};
         let mut routed = model.clone();
         routed["provider"] = "openrouter".into();
-        assert_eq!(normalized_usage(&usage, &routed)["cost"]["total"], 0.001128475);
+        let cost = normalized_usage(&usage, &routed)["cost"].take();
+        assert_eq!(cost["total"], 0.001128475);
+        let parts: f64 = ["input", "output", "cacheRead", "cacheWrite"].iter().filter_map(|key| cost[*key].as_f64()).sum();
+        assert!((parts - 0.001128475).abs() < 1e-12);
         assert_ne!(normalized_usage(&usage, &model)["cost"]["total"], 0.001128475);
         for key in ["cached_tokens", "prompt_cache_hit_tokens"] {
             let mut usage = object! {prompt_tokens:60};

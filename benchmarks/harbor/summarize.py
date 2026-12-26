@@ -25,12 +25,14 @@ def sign_test(wins, losses):
 
 
 def load(jobs):
-    scores, spans, tokens = defaultdict(lambda: defaultdict(list)), defaultdict(list), defaultdict(list)
-    versions, left_out, errors = defaultdict(set), Counter(), defaultdict(Counter)
-    for path in (p for job in jobs for p in Path(job).glob("*/result.json")):
+    trials, versions, models = defaultdict(lambda: defaultdict(list)), defaultdict(set), set()
+    left_out, errors = Counter(), defaultdict(Counter)
+    for path in sorted(p for job in jobs for p in Path(job).glob("*/result.json")):
         trial = json.loads(path.read_text())
-        agent = trial["agent_info"]["name"]
-        versions[agent].add(trial["agent_info"]["version"])
+        info = trial["agent_info"]
+        agent = info["name"]
+        versions[agent].add(info["version"])
+        models.add((info.get("model_info") or {}).get("name"))
         error = (trial.get("exception_info") or {}).get("exception_type")
         if error:
             errors[agent][error] += 1
@@ -41,36 +43,44 @@ def load(jobs):
         if reward is None:
             left_out[agent] += 1
             continue
-        scores[agent][trial["task_name"]].append(float(reward))
-        if trial.get("agent_execution"):
-            spans[agent].append(seconds(trial["agent_execution"]))
         used = trial.get("agent_result") or {}
-        if used.get("n_input_tokens"):
-            tokens[agent].append((used["n_input_tokens"], used["n_output_tokens"] or 0))
-    return scores, spans, tokens, versions, left_out, errors
+        span = trial.get("agent_execution")
+        trials[agent][trial["task_name"]].append(
+            (float(reward), span and seconds(span), used.get("n_input_tokens"), used.get("n_output_tokens")))
+    if len(models) != 1:
+        sys.exit(f"These trials did not all use one model: {sorted(map(str, models))}")
+    if changed := [a for a in versions if len(versions[a]) > 1]:
+        sys.exit(f"More than one version of: {', '.join(changed)}")
+    return trials, versions, models.pop(), left_out, errors
 
 
 def main(jobs):
-    scores, spans, tokens, versions, left_out, errors = load(jobs)
+    trials, versions, model, left_out, errors = load(jobs)
     mean = lambda values: sum(values) / len(values)
-    # Only tasks that every harness was graded on, so that none gets an easier set.
-    shared = set.intersection(*(set(tasks) for tasks in scores.values()))
-    rate = {a: mean([mean(scores[a][t]) for t in shared]) if shared else 0 for a in scores}
-    print(f"{len(shared)} tasks graded for every harness\n")
+    # Only tasks that every harness was graded on, and equally often, so that none gets an easier set.
+    shared = set.intersection(*(set(trials[a]) for a in versions))
+    kept = {a: {t: trials[a][t][:min(len(trials[b][t]) for b in versions)] for t in shared} for a in versions}
+    scores = {a: {t: [trial[0] for trial in kept[a][t]] for t in shared} for a in versions}
+    rate = {a: mean([mean(scores[a][t]) for t in shared]) if shared else 0 for a in versions}
+
+    def middle(agent, column, unit=""):
+        values = [trial[column] for task in kept[agent].values() for trial in task if trial[column] is not None]
+        return f"{median(values):,.0f}{unit}" if values else "?"
+
+    print(f"{model}, {len(shared)} tasks graded for every harness\n")
     print("| Harness | Version | Solved | Median time | Median input tokens | Median output tokens | Left out | Errors |")
     print("|---|---|---:|---:|---:|---:|---:|---|")
-    for a in sorted(scores, key=lambda a: -rate[a]):
-        used = tokens[a] or [(0, 0)]
-        print(f"| {a} | {', '.join(sorted(versions[a]))} | {rate[a]:.0%} | {median(spans[a] or [0]):.0f} s "
-              f"| {median(i for i, _ in used):,.0f} | {median(o for _, o in used):,.0f} | {left_out[a]} "
+    for a in sorted(versions, key=lambda a: -rate[a]):
+        print(f"| {a} | {', '.join(versions[a])} | {f'{rate[a]:.0%}' if shared else '?'} | {middle(a, 1, ' s')} "
+              f"| {middle(a, 2)} | {middle(a, 3)} | {left_out[a]} "
               f"| {', '.join(f'{k} {n}' for k, n in errors[a].items()) or '-'} |")
-    if "typo" in scores:
+    if "typo" in versions and shared:
         print("\n| Typo against | Better on | Worse on | Same | Chance of this gap if equal |\n|---|---:|---:|---:|---:|")
         for a in sorted(set(scores) - {"typo"}):
             gaps = [mean(scores["typo"][t]) - mean(scores[a][t]) for t in shared]
             wins, losses = sum(g > 0 for g in gaps), sum(g < 0 for g in gaps)
             print(f"| {a} | {wins} | {losses} | {len(gaps) - wins - losses} | {sign_test(wins, losses):.0%} |")
-        print("\nTasks Typo failed and another harness solved:")
+        print("\nTasks another harness did better than Typo:")
         for t in sorted(shared):
             others = [a for a in sorted(scores) if a != "typo" and mean(scores[a][t]) > mean(scores["typo"][t])]
             if others:

@@ -516,7 +516,7 @@ impl Catalog {
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id.clone(), label: id, description: desc},
                 ),
-                "coordinator" if !prefix.is_empty() => ranked(
+                "coordinator" if !prefix.is_empty() && !prefix.contains(char::is_whitespace) => ranked(
                     [
                         ("off".to_owned(), "Exit Coordinator Mode and restore previous model".to_owned()),
                         ("check".to_owned(), "Audit active/named coordinator profile with default model".to_owned()),
@@ -525,7 +525,7 @@ impl Catalog {
                     .into_iter()
                     .chain(self.coordinators.iter().cloned()),
                     prefix,
-                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, _)| id.clone(),
                     |(id, desc)| object! {value: id.clone(), label: id, description: desc},
                 ),
                 "aside" if !prefix.is_empty() => ranked(
@@ -1640,4 +1640,16 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].as_str(), Some("gpt-5.5 openai-codex"));
     }
+
+    #[test]
+    fn a_coordinator_name_being_typed_is_not_rewritten() {
+        let mut catalog = Catalog::default();
+        catalog.limit = 5;
+        catalog.immediate.clear();
+        catalog.entries = vec![("coordinator".into(), String::new())];
+        let mut menu = Menu::default();
+        menu.update(&catalog, "/coordinator new default", "", false, &Value::Null, None).unwrap();
+        assert!(menu.result["items"].is_empty(), "{}", menu.result);
+    }
 }
+

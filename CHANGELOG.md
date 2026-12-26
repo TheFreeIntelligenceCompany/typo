@@ -6,6 +6,14 @@
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
 - `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.
 
+## Unreleased
+
+- Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
+- A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
+- A project's `.pi/coordinators.json` needs the project to be trusted.
+- `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
+- `/coordinator` fits small terminals: hints wrap, long lists scroll, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
+
 ## 0.1.46
 
 - `/coordinator` (`--coordinator <profile>`) switches Typo into Coordinator Mode with saved profiles (`~/.typo/agent/coordinators.json`, optional trusted `.pi/coordinators.json`). The starter profile pairs a top-level Coordinator (read/search tools by default) with `planner`, `implementor`, and `reviewer`, and lets you add custom specialists (such as `tester` or `doc-writer`), pick each agent's provider/model, customize per-agent tools in an **Advanced (Tools)** tab, polish descriptions or audit for conflicting instructions using your default model (`/coordinator check`), and opt into nested sub-coordinator delegation.

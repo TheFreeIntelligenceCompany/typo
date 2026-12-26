@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.45
+
+- With OpenRouter, the cost in the footer, `/usage` and the spending limit is what OpenRouter charged for each reply. Typo's own price list could be far too low for newer models.
+- A command that writes a file with `cat > file <<'EOF'` and also uses `chown -R`, `chmod -R` or `rm -r` is no longer refused as reaching the credential store because the text of the file holds a `/`, such as `location / {` in an nginx config.
+
 ## 0.1.44
 
 - A `/goal` with line breaks no longer repeats down the screen while Typo works.

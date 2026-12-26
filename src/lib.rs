@@ -67,6 +67,7 @@ mod connection;
 mod context;
 pub mod context_budget;
 pub mod coordinator;
+pub mod feedback;
 mod copilot_oauth;
 mod display_rows;
 mod edit;

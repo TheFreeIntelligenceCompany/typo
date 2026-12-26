@@ -210,7 +210,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("invite", "Show your FreePi referral code and share link"),
     ("referrals", "Show FreePi referral counts and active bonuses"),
     ("redeem", "<code> — Redeem a FreePi credit or promo code"),
-    ("feedback", "<message> — Send FreePi feedback"),
+    ("feedback", "[triage [focus]|send <message>] — Triage session issues into a shareable doc or prevention skill"),
     ("whats-new", "Show Typo's version and release notices"),
     ("update", "Install the latest Typo version"),
 ];

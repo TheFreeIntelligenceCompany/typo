@@ -1485,99 +1485,92 @@ fn walks_folders(segments: &[Vec<String>]) -> bool {
     })
 }
 
-/// Split off the bodies of here-documents that `cat` only writes to a file
-/// (`cat > file <<'EOF'`, `>>`, or the redirect after the delimiter): `(the rest, the bodies)`.
-/// `None`, meaning "treat it all as code", for anything less plain than that.
-fn split_data_heredocs(command: &str) -> Option<(String, String)> {
-    // Does this line of code end where it started: no open quote, no continuation?
-    let closed = |line: &str| {
-        let mut quote = None;
-        let mut previous = ' ';
-        let mut chars = line.chars();
-        while let Some(c) = chars.next() {
-            match quote {
-                Some(q) if c == q => quote = None,
-                Some('"') if c == '\\' => {
-                    chars.next();
-                }
-                Some(_) => {}
-                None if c == '#' && (previous.is_whitespace() || ";&|(".contains(previous)) => return true,
-                None if c == '\'' || c == '"' => quote = Some(c),
-                None if c == '\\' && chars.next().is_none() => return false,
-                None => {}
-            }
-            previous = c;
-        }
-        quote.is_none()
-    };
-    // The delimiter of a line that is exactly such a `cat`. Quoted, so the body is not expanded.
-    let delimiter = |line: &str| {
-        let (before, after) = line.split_once("<<")?;
-        let (word, after) = after.trim_start().strip_prefix('\'')?.split_once('\'')?;
-        let redirect = format!("{} {after}", before.trim_start().strip_prefix("cat ")?);
-        let file = redirect.trim().strip_prefix('>')?;
-        let file = file.strip_prefix('>').unwrap_or(file).trim_start();
-        let plain = |s: &str, more: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
-        (plain(word, "_") && plain(file, "_./-") && !file.starts_with("/dev/")).then(|| word.to_owned())
-    };
-    let (mut code, mut data) = (String::new(), String::new());
-    let mut lines = command.split('\n');
-    while let Some(line) = lines.next() {
-        code.push_str(line);
-        code.push('\n');
-        if let Some(end) = delimiter(line) {
-            let mut terminated = false;
-            for body in lines.by_ref() {
-                if body == end {
-                    terminated = true;
-                    break;
-                }
-                data.push_str(body);
-                data.push('\n');
-            }
-            if !terminated {
+/// The words `rm -r`, `chmod -R` and `chown -R` can act on, when they are the only tools in the
+/// command that walk folders: the words of their own simple commands and the values of the
+/// variables in them. So the `/` in `rm -rf dist && ls /`, or in an nginx `location / {` that
+/// the command writes to a file, is not taken for a folder they walk. `None`, meaning "any word
+/// of the command", when that cannot be told, or when another tool walks: those can show what
+/// a file holds, and `rg` reads the current folder or arguments from a file.
+fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::collections::HashSet<String>> {
+    let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
+    let changes = |w: &str| matches!(name(w).as_str(), "rm" | "chmod" | "chown");
+    let substitutes = |text: &str| text.contains("$(") || text.contains('`');
+    if segments.iter().flatten().any(|w| matches!(name(w).as_str(), "xargs" | "parallel" | "eval"))
+        || ["\r", "HOME=", "AGENT_DIR="].iter().any(|t| command.contains(t))
+        || command.contains("\\\n")
+        || command.lines().any(|line| {
+            substitutes(line) && line.split(|c: char| !c.is_ascii_alphanumeric()).any(changes)
+        })
+    {
+        return None;
+    }
+    let mut others = segments.to_vec();
+    others.iter_mut().for_each(|segment| segment.retain(|w| !changes(w)));
+    if walks_folders(&others) {
+        return None;
+    }
+    let mut targets: Vec<Vec<String>> = segments.iter().filter(|s| walks_folders(std::slice::from_ref(s))).cloned().collect();
+    if targets.iter().flatten().any(|w| substitutes(w) || w.contains('\n')) {
+        return None;
+    }
+    let mut known: Vec<String> = ["HOME", "TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR"].map(str::to_owned).to_vec();
+    let mut next = 0;
+    while next < targets.len() {
+        let mut values = Vec::new();
+        for variable in targets[next].iter().flat_map(|w| w.split('$').skip(1)) {
+            // `$x` or `${x}`. Not `$1`, `$@` or `${x:-/}`.
+            let (variable, braces) = variable.strip_prefix('{').map_or((variable, false), |v| (v, true));
+            let end = variable.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(variable.len());
+            let (variable, after) = variable.split_at(end);
+            if variable.is_empty() || variable.starts_with(|c: char| c.is_ascii_digit()) || (braces && !after.starts_with('}')) {
                 return None;
             }
-        } else if line.contains("<<") || !closed(line) {
+            if known.iter().any(|k| k == variable) {
+                continue;
+            }
+            known.push(variable.to_owned());
+            // Every place that sets it must be `x=value`, `x=$(mktemp -d)` or `for x in a b`.
+            let before = values.len();
+            let assigned = format!("{variable}=");
+            for (at, _) in command.match_indices(&assigned) {
+                if command[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let value = command[at + assigned.len()..].trim_start_matches('"');
+                let value = value.strip_prefix("$(mktemp -d)").unwrap_or(value);
+                let value = &value[..value.find(|c: char| c.is_whitespace() || c == ';').unwrap_or(value.len())];
+                if command[..at].ends_with('{') || substitutes(value) || value.starts_with('(') {
+                    return None;
+                }
+            }
+            for segment in segments {
+                for (i, w) in segment.iter().enumerate() {
+                    if let Some(value) = w.strip_prefix(&assigned) {
+                        if substitutes(&value.replacen("$(mktemp -d)", "", 1)) || value.contains('\n') {
+                            return None;
+                        }
+                        values.push(vec![value.replacen("$(mktemp -d)", "", 1)]);
+                    } else if w == variable {
+                        if i == 0 || segment[i - 1] != "for" || segment.get(i + 1).is_none_or(|w| w != "in") {
+                            return None;
+                        }
+                        values.push(segment[i + 2..].to_vec());
+                    } else if [":=", "+=", "["].iter().any(|set| w.contains(&format!("{variable}{set}"))) {
+                        return None;
+                    }
+                }
+            }
+            if values.len() == before {
+                return None;
+            }
+        }
+        if values.iter().flatten().any(|w| substitutes(w) || w.contains('\n')) {
             return None;
         }
+        targets.extend(values);
+        next += 1;
     }
-    (!data.is_empty()).then_some((code, data))
-}
-
-/// Words found only in here-document data, which a recursive tool in the rest of the command
-/// cannot be handed: the rest has no variable, substitution, `xargs` or file-list reader, and
-/// the data itself runs no recursive tool (it may be a script that is run later). The tools in
-/// the rest may only be ones that never show what a file holds: `rg` reads the current folder,
-/// which a sourced file can change, and takes arguments from a file.
-fn data_only_words(command: &str) -> std::collections::HashSet<String> {
-    let none = Default::default();
-    // With `\r` in it, bash can end a here-document at another line than this does.
-    if command.contains('\r') {
-        return none;
-    }
-    let Some((code, data)) = split_data_heredocs(command) else { return none };
-    let segments = |text: &str| {
-        let mut segments = shell_segments(text, false, true);
-        segments.extend(shell_segments(text, false, false));
-        segments
-    };
-    let (code_segments, data_segments) = (segments(&code), segments(&data));
-    let feeds_paths = code.contains(['$', '`'])
-        || code_segments.iter().flatten().any(|w| {
-            matches!(w.rsplit(SEPARATORS).next().unwrap_or(w), "xargs" | "parallel" | "tar" | "zip" | "rsync")
-                || w.contains("files-from")
-                || w.contains("files0-from")
-        });
-    let mut showing = code_segments.clone();
-    for segment in &mut showing {
-        segment.retain(|w| !matches!(w.rsplit(SEPARATORS).next().unwrap_or(w), "chown" | "chmod" | "rm"));
-    }
-    if feeds_paths || walks_folders(&showing) || walks_folders(&data_segments) {
-        return none;
-    }
-    let in_code: std::collections::HashSet<String> = shell_words(&code_segments).into_iter().collect();
-    shell_words(&data_segments).into_iter().filter(|w| !in_code.contains(w)).collect()
+    Some(shell_words(&targets).into_iter().collect())
 }
 
 /// Upper bound on file-system lookups for one command, so a huge command (a heredoc, a long
@@ -1736,9 +1729,7 @@ impl<'a> ShellCheck<'a> {
         }
 
         let recursive = walks_folders(&segments);
-        // Text that is only written to a file, such as `location / {` in an nginx config, is
-        // not a folder that `chown -R` elsewhere in the command walks.
-        let data_only = if powershell { Default::default() } else { data_only_words(command) };
+        let changed = if recursive && !powershell { changed_folders(command, &segments) } else { None };
         let literal_hint = |w: &str| {
             let lower = w.to_ascii_lowercase();
             ["auth", "secr", ".json", "wallet", ".key", ".db", ".token"].iter().any(|n| lower.contains(n))
@@ -1782,7 +1773,7 @@ impl<'a> ShellCheck<'a> {
                 variable_hint |= hint || word.contains(['*', '?', '[']);
                 continue;
             }
-            let walked = recursive && !data_only.contains(word);
+            let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word));
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
                 if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word)
@@ -4275,7 +4266,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_here_document_written_to_a_file_is_not_walked_by_recursive_tools() {
+    fn tools_that_only_change_files_walk_their_own_targets() {
         let (root, agent, work) = credential_sandbox("heredoc");
         let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
         // The command a benchmark run was refused: `/` is nginx syntax, not a folder to `chown`.
@@ -4313,50 +4304,66 @@ sleep 1
 ss -ltn | grep -E ':(22|8080)\s' || netstat -ltn | grep -E ':(22|8080)\s'
 ls -ld /git/server"#;
         assert_eq!(shell(server), None);
-        for opener in ["cat > f <<'EOF'", "cat >> f <<'EOF'", "cat <<'EOF' > f", "cat << 'EOF' >>f"] {
-            let command = format!("chown -R me /srv\n{opener}\nlocation / {{\nEOF\nls f");
-            assert_eq!(shell(&command), None, "{command}");
-        }
-        // The same `/` in a body that can run, or one not plainly understood.
-        for opener in [
-            "sh <<'EOF'", "bash -s <<'EOF'", "xargs ls <<'EOF'", "cat <<'EOF' | bash", "cat > f <<'EOF' | sh",
-            "tee f <<'EOF' | sh", "cat <<'EOF'", "cat > /dev/stdout <<'EOF'", "cat > f <<EOF", "cat > f << \"EOF\"",
-            "cat > f <<-'EOF'", "cat > f <<'EOF' <<'TWO'", "cat <<<x > f <<'EOF'", "echo '\ncat > f <<'EOF'",
-            "bash \\\ncat > f <<'EOF'",
+        for command in [
+            "rm -rf dist && ls /",
+            "chown -R me /srv; cat <<'EOF' | sh\nls /\nEOF",
+            // A hook that itself walks, next to the nginx file.
+            "cat > hook <<'EOF'\n#!/bin/sh\nWEB=/var/www/html\nwhile read -r old new ref; do\n  git --work-tree=\"$WEB\" checkout -f \"$new\"\n  chmod -R a+rwX \"$WEB\"\ndone\nEOF\nchmod -R a+rwX /srv\ncat > site <<'EOF'\nlocation / { try_files $uri $uri/ =404; }\nEOF",
+            "TMP=$(mktemp -d)\ngit -C \"$TMP\" init -q\nrm -rf \"$TMP\"\nls /",
+            "TMP=\"$(mktemp -d)\"\nrm -rf \"${TMP}/x\"; ls /",
+            "for d in a b; do rm -rf \"$d\"; done; ls /",
         ] {
-            let command = format!("chown -R me /srv\n{opener}\nls /\nEOF");
-            assert!(shell(&command).is_some(), "{command}");
+            assert_eq!(shell(command), None, "{command}");
         }
         let body = |text: &str| format!("cat > f <<'EOF'\n{text}\nEOF");
         for command in [
-            // Unterminated.
-            "chown -R me /srv\ncat > f <<'EOF'\nls /".to_owned(),
-            // The body itself walks, or the rest of the command can take paths from it.
+            // The folder reaches the tool some other way than as a plain word.
+            "D=/; rm -rf $D".to_owned(),
+            "D=/; rm -rf \"${D}\"".to_owned(),
+            "A=/; D=$A; chmod -R 777 $D".to_owned(),
+            "HOME=/; rm -rf $HOME/x".to_owned(),
+            "D=src; D=/; rm -rf $D".to_owned(),
+            "D=$(echo /); rm -rf $D".to_owned(),
+            "D=\"$(echo /)\"; rm -rf $D".to_owned(),
+            "D=`echo /`; rm -rf $D".to_owned(),
+            "D=$(mktemp -d)$(echo /); rm -rf $D".to_owned(),
+            "D=(/); rm -rf $D".to_owned(),
+            "D=(a /); rm -rf \"${D[@]}\"".to_owned(),
+            "D=a; D[0]=/; rm -rf $D".to_owned(),
+            ": ${D:=/}; rm -rf $D".to_owned(),
+            ": ${D=/}; rm -rf $D".to_owned(),
+            "rm -rf ${D:-/}".to_owned(),
+            "for d in src /; do rm -rf $d; done".to_owned(),
+            "set -- /; rm -rf \"$@\"".to_owned(),
+            "f() { rm -rf \"$1\"; }; f /".to_owned(),
+            "echo / | while read d; do rm -rf $d; done".to_owned(),
+            "read d < f; rm -rf $d; echo /".to_owned(),
+            "printf -v d /; rm -rf $d".to_owned(),
+            "echo / | xargs rm -rf".to_owned(),
+            "rm -rf $(echo /)".to_owned(),
+            "rm -rf `echo /`".to_owned(),
+            "rm -rf x \\\n/".to_owned(),
+            "rm -rf \"x\n$(echo /)\"".to_owned(),
+            "eval rm -rf /".to_owned(),
+            "cd / && rm -rf .".to_owned(),
+            "sudo sh -c 'chmod -R 777 /'".to_owned(),
+            "find / -name x -exec rm -rf {} +".to_owned(),
+            format!("{}\nsh f", body("chmod -R 777 /")),
+            // A tool that shows what files hold: every word counts.
             body("grep -r key /"),
-            format!("{}\nsh f", body("grep -r key /")),
             format!("{}\nchown -R me /srv", body("cp -r \"$1\" /tmp\n/")),
             format!("{}\ngrep -r key $(cat f)", body("/")),
-            format!("{}\ngrep -r key `cat f`", body("/")),
             format!("{}\nxargs grep -r key < f", body("/")),
             format!("{}\ntar czf x.tgz -T f", body("/")),
             format!("{}\nrsync --files-from=f . host:", body("/")),
-            "chown -R me /srv\ncat > f <<EOF\n$(ls /)\nEOF".to_owned(),
-            // A tool that shows file contents, with a folder or arguments from the file.
             format!("{}\n. ./f\nrg sk-", body("cd ~")),
             format!("{}\nsource f\ngrep -r sk- src", body("cd /")),
             format!("{}\nRIPGREP_CONFIG_PATH=f rg sk-", body("/")),
             format!("{}\ncp -r src /tmp", body("/")),
-            // Bash ends this here-document at `EOF\r`, so `ls /` is a command.
-            "chown -R me /srv\ncat > f <<'EOF'\r\ntext\nEOF\r\nls /\nEOF".to_owned(),
-            // Real commands after the terminator.
-            format!("{}\ngrep -r key /", body("text")),
-            format!("{}\nchown -R me /", body("text")),
-            format!("cd /\n{}\ngrep -r key .", body("text")),
-            "chown -R x /".to_owned(),
-            "D=/; grep -r key $D".to_owned(),
+            "rm -rf dist; D=/; grep -r key $D".to_owned(),
             "for d in /; do grep -r k $d; done".to_owned(),
-            "echo / | xargs grep -r k".to_owned(),
-            "cd / && grep -r k .".to_owned(),
+            "chown -R x /".to_owned(),
+            format!("{}\nchown -R me /", body("text")),
             // Naming the store in a body is still refused.
             format!("{}\nchown -R me /srv", body("cat ~/.typo/agent/auth.json")),
         ] {

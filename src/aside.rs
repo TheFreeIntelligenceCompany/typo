@@ -31,7 +31,6 @@ const CHEAP_MODEL_HINTS: &[&str] = &[
     "mini",
     "nano",
     "small",
-    "fast",
     "deepseek-chat",
     "llama-3.1-8b",
     "qwen-2.5-7b",
@@ -61,7 +60,7 @@ impl AsideConfig {
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(|s| s.split_once('/'))
+            .map(|s| s.split_once('/').unwrap_or((s, "")))
             .map(|(p, m)| (p.trim().to_owned(), m.trim().to_owned()));
         let interval_secs = settings["asideIntervalSecs"]
             .as_u64()
@@ -137,6 +136,10 @@ pub(crate) struct AsideRuntimeContext {
 }
 
 impl AsideRuntimeContext {
+    pub(crate) fn connection(&self, cfg: &AsideConfig) -> Result<Connection, Error> {
+        resolve_aside_connection(cfg, &self.providers, self.fallback_connection.as_ref())
+    }
+
     pub(crate) fn capture_snapshot(&self) -> AsideContextSnapshot {
         let working_status = crate::working_indicator::current_phase_summary()
             .unwrap_or_else(|| "Idle".to_owned());
@@ -430,7 +433,7 @@ impl AsideManager {
 
         let cfg = self.config();
         let snapshot = ctx.capture_snapshot();
-        let result = resolve_aside_connection(&cfg, ctx).and_then(|conn| {
+        let result = ctx.connection(&cfg).and_then(|conn| {
             let model_label = short_model_label(&conn);
             let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
             let user_msg = format!(
@@ -472,7 +475,7 @@ impl AsideManager {
         question: &str,
     ) -> Result<(String, String), Error> {
         let cfg = self.config();
-        let conn = resolve_aside_connection(&cfg, ctx)?;
+        let conn = ctx.connection(&cfg)?;
         let model_label = short_model_label(&conn);
         let snapshot = ctx.capture_snapshot();
         let history = self.state.lock().unwrap().qa_history.clone();
@@ -519,7 +522,7 @@ impl AsideManager {
                 st.config
                     .model
                     .as_ref()
-                    .map(|(_, m)| m.clone())
+                    .map(|(p, m)| if m.is_empty() { p.clone() } else { m.clone() })
             })
             .unwrap_or_else(|| "auto".to_owned());
 
@@ -600,59 +603,64 @@ fn wait_or_done(mgr: &AsideManager, done: &AtomicBool, dur: Duration) -> bool {
     false
 }
 
-/// Resolve the configured small/cheap Aside model, or auto-pick a fast model
-/// from the user's authenticated catalog, falling back to the session connection.
+/// Whether `id` has `hint` as whole name segments: `mini` is in `gpt-4o-mini`, not `gemini`.
+fn has_segment(id: &str, hint: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.match_indices(hint).any(|(at, _)| {
+        !id[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+            && !id[at + hint.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// `provider`'s small models, the most preferred first.
+fn cheap_models<'a>(models: &'a [Value], provider: &'a str) -> impl Iterator<Item = &'a Value> {
+    CHEAP_MODEL_HINTS.iter().flat_map(move |hint| {
+        models.iter().filter(move |entry| {
+            entry["provider"].as_str() == Some(provider)
+                && entry["id"].as_str().is_some_and(|id| has_segment(id, hint))
+        })
+    })
+}
+
+/// The configured Aside model, or else a small model of the session's provider, or else the
+/// session's model. The transcript never goes to a provider the user did not choose.
 pub(crate) fn resolve_aside_connection(
     cfg: &AsideConfig,
-    ctx: &AsideRuntimeContext,
+    providers: &ProviderRegistrations,
+    session: Option<&Connection>,
 ) -> Result<Connection, Error> {
-    if let Ok(models) = crate::catalog::available(&ctx.providers) {
-        if let Some((ref p, ref m)) = cfg.model
-            && let Some(found) = models.iter().find(|entry| {
-                entry["provider"]
-                    .as_str()
-                    .is_some_and(|ep| ep.eq_ignore_ascii_case(p))
-                    && entry["id"]
-                        .as_str()
-                        .is_some_and(|em| em.eq_ignore_ascii_case(m))
+    if let Some((p, m)) = &cfg.model {
+        let name = model_name(p, m);
+        let unavailable = || {
+            Error::from(format!("Aside model {name} is not available. Run /aside model to choose another."))
+        };
+        let models = crate::catalog::available(providers)?;
+        let found = models
+            .iter()
+            .find(|entry| {
+                entry["provider"].as_str().is_some_and(|ep| ep.eq_ignore_ascii_case(p))
+                    && entry["id"].as_str().is_some_and(|em| em.eq_ignore_ascii_case(m))
             })
-            && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-        {
-            return Ok(conn);
-        }
-
-        // Auto-pick a cheap/fast model, preferring the active provider first.
-        let active_provider = ctx
-            .fallback_connection
-            .as_ref()
-            .map(|c| c.provider.as_str());
-        for hint in CHEAP_MODEL_HINTS {
-            if let Some(ap) = active_provider
-                && let Some(found) = models.iter().find(|entry| {
-                    entry["provider"].as_str() == Some(ap)
-                        && entry["id"]
-                            .as_str()
-                            .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
-                })
-                && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-            {
-                return Ok(conn);
-            }
-        }
-        for hint in CHEAP_MODEL_HINTS {
-            if let Some(found) = models.iter().find(|entry| {
-                entry["id"]
-                    .as_str()
-                    .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
-            }) && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-            {
-                return Ok(conn);
-            }
-        }
+            .ok_or_else(unavailable)?;
+        return Connection::catalog_model(found, providers).map_err(|_| unavailable());
     }
-    ctx.fallback_connection.clone().ok_or_else(|| {
-        "No authenticated model available for Aside. Run /aside model or /setup.".into()
-    })
+    let session = session.ok_or("No authenticated model available for Aside. Run /aside model or /setup.")?;
+    if let Ok(models) = crate::catalog::available(providers)
+        && let Some(conn) = cheap_models(&models, &session.provider)
+            .find_map(|found| Connection::catalog_model(found, providers).ok())
+    {
+        return Ok(conn);
+    }
+    Ok(session.clone())
+}
+
+/// `provider/model`; a saved value without a `/` is kept whole, to name it in the error.
+fn model_name(provider: &str, model: &str) -> String {
+    if model.is_empty() {
+        provider.to_owned()
+    } else {
+        format!("{provider}/{model}")
+    }
 }
 
 fn short_model_label(conn: &Connection) -> String {
@@ -956,6 +964,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(status.contains("a.txt"), "{status}");
         assert!(!ran, "a configured program ran");
+    }
+
+    #[test]
+    fn a_configured_model_that_is_unavailable_is_named_not_replaced() {
+        for saved in ["nope/zzz", "no-slash"] {
+            let cfg = AsideConfig::from_settings(&object! {asideModel: saved});
+            let error = resolve_aside_connection(&cfg, &Default::default(), None).err().unwrap().to_string();
+            assert!(error.contains(saved) && error.contains("/aside model"), "{error}");
+        }
+    }
+
+    #[test]
+    fn small_models_come_from_the_session_provider_by_whole_name_segments() {
+        let models = vec![
+            object! {provider: "google", id: "gemini-3-pro"},
+            object! {provider: "other", id: "gpt-mini"},
+            object! {provider: "google", id: "gemini-3-flash"},
+        ];
+        let picked: Vec<_> = cheap_models(&models, "google").filter_map(|m| m["id"].as_str()).collect();
+        assert_eq!(picked, ["gemini-3-flash"]);
+        assert!(cheap_models(&models, "local").next().is_none());
     }
 
     #[test]

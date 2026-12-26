@@ -269,7 +269,7 @@ fn render_draft_image_thumbnails(
             .max(label.chars().count() + 2)
             .min(DRAFT_THUMB_COLS);
         let card_w = inner_w + 2;
-        let border = crate::canvas::border;
+        let border = crate::canvas::border_accent;
         let mut card = Vec::with_capacity(thumb.len() + 2);
         card.push(border(&format!("╭{}╮", "─".repeat(inner_w))));
         for row in &thumb {

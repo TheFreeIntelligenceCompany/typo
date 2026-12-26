@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The diff pane counts removed lines that start with `--`.
+- Opening a diff no longer runs programs named by the repository's git config (filters, hooks, fsmonitor).
+- A diff of a FIFO or device no longer freezes Typo, and a long diff says how many lines are not shown.
+- Below 80 columns, clicking a `Write` or `Edit` row says to widen the window, and a pane that no longer fits closes. A click on the scrollbar beside such a row scrolls.
 - Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
 - A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
 - A project's `.pi/coordinators.json` needs the project to be trusted.

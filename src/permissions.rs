@@ -1496,10 +1496,11 @@ fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::colle
     let changes = |w: &str| matches!(name(w).as_str(), "rm" | "chmod" | "chown");
     let substitutes = |text: &str| text.contains("$(") || text.contains('`');
     if segments.iter().flatten().any(|w| matches!(name(w).as_str(), "xargs" | "parallel" | "eval"))
-        || ["\r", "HOME=", "AGENT_DIR="].iter().any(|t| command.contains(t))
+        || ["\r", "HOME=", "AGENT_DIR=", "=-", "=\"-", "='-"].iter().any(|t| command.contains(t))
         || command.contains("\\\n")
         || command.lines().any(|line| {
-            substitutes(line) && line.split(|c: char| !c.is_ascii_alphanumeric()).any(changes)
+            let decides = |w: &str| changes(w) || matches!(w, "for" | "cd" | "pushd");
+            substitutes(line) && line.split(|c: char| !c.is_ascii_alphanumeric()).any(decides)
         })
     {
         return None;
@@ -1509,7 +1510,15 @@ fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::colle
     if walks_folders(&others) {
         return None;
     }
-    let mut targets: Vec<Vec<String>> = segments.iter().filter(|s| walks_folders(std::slice::from_ref(s))).cloned().collect();
+    // The `&` of `2>&1` and `&>` ends a segment, but not the command: `rm -r 2>&1 x`.
+    let redirects = command.contains(">&") || command.contains("&>");
+    let mut targets = Vec::new();
+    for (i, segment) in segments.iter().enumerate() {
+        if walks_folders(std::slice::from_ref(segment)) {
+            targets.push(segment.clone());
+            targets.extend(segments.get(i + 1).filter(|_| redirects).cloned());
+        }
+    }
     if targets.iter().flatten().any(|w| substitutes(w) || w.contains('\n')) {
         return None;
     }
@@ -1529,6 +1538,10 @@ fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::colle
                 continue;
             }
             known.push(variable.to_owned());
+            // Each variable reads the whole command.
+            if known.len() > 64 {
+                return None;
+            }
             // Every place that sets it must be `x=value`, `x=$(mktemp -d)` or `for x in a b`.
             let before = values.len();
             let assigned = format!("{variable}=");
@@ -1549,9 +1562,10 @@ fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::colle
                         if substitutes(&value.replacen("$(mktemp -d)", "", 1)) || value.contains('\n') {
                             return None;
                         }
-                        values.push(vec![value.replacen("$(mktemp -d)", "", 1)]);
+                        // Unquoted, `$x` gives the tool each word of the value.
+                        values.push(value.replacen("$(mktemp -d)", "", 1).split_whitespace().map(str::to_owned).collect());
                     } else if w == variable {
-                        if i == 0 || segment[i - 1] != "for" || segment.get(i + 1).is_none_or(|w| w != "in") {
+                        if i == 0 || segment[i - 1] != "for" || segment.get(i + 1).is_none_or(|w| w != "in") || segment.len() == i + 2 {
                             return None;
                         }
                         values.push(segment[i + 2..].to_vec());
@@ -1729,7 +1743,7 @@ impl<'a> ShellCheck<'a> {
         }
 
         let recursive = walks_folders(&segments);
-        let changed = if recursive && !powershell { changed_folders(command, &segments) } else { None };
+        let changed = if recursive && !powershell && !unknown_dir { changed_folders(command, &segments) } else { None };
         let literal_hint = |w: &str| {
             let lower = w.to_ascii_lowercase();
             ["auth", "secr", ".json", "wallet", ".key", ".db", ".token"].iter().any(|n| lower.contains(n))
@@ -4312,6 +4326,8 @@ ls -ld /git/server"#;
             "TMP=$(mktemp -d)\ngit -C \"$TMP\" init -q\nrm -rf \"$TMP\"\nls /",
             "TMP=\"$(mktemp -d)\"\nrm -rf \"${TMP}/x\"; ls /",
             "for d in a b; do rm -rf \"$d\"; done; ls /",
+            "rm -rf dist 2>&1; ls /",
+            "D=\"a b\"; rm -rf $D; ls /",
         ] {
             assert_eq!(shell(command), None, "{command}");
         }
@@ -4348,6 +4364,16 @@ ls -ld /git/server"#;
             "cd / && rm -rf .".to_owned(),
             "sudo sh -c 'chmod -R 777 /'".to_owned(),
             "find / -name x -exec rm -rf {} +".to_owned(),
+            "for d in $(ls -d /*); do\n  rm -rf \"$d\"\ndone; ls /".to_owned(),
+            "for d in $(\nls -d /\n); do\n  rm -rf \"$d\"\ndone".to_owned(),
+            "for d in `ls -d /`; do\n  chmod -R go-w \"$d\"\ndone".to_owned(),
+            "cd $(echo /)\nrm -rf .".to_owned(),
+            "D=/; cd \"$D\" && rm -rf home".to_owned(),
+            "D=/; cd $D; chmod -R 777 .".to_owned(),
+            "D=\"build /\"; rm -rf $D".to_owned(),
+            "chmod -R u+w 2>&1 /".to_owned(),
+            "chown -R me &>/dev/null /".to_owned(),
+            "rm -rf dist; F=-R; chmod $F 777 /".to_owned(),
             format!("{}\nsh f", body("chmod -R 777 /")),
             // A tool that shows what files hold: every word counts.
             body("grep -r key /"),

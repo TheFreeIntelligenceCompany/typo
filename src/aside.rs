@@ -14,7 +14,6 @@ use crate::{
 };
 use json::{JsonValue as Value, array, object};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -826,20 +825,14 @@ fn extract_content_preview(content: &Value, max_chars: usize) -> String {
     String::new()
 }
 
-fn capture_git_status(cwd: &PathBuf) -> String {
-    let Ok(out) = Command::new("git")
-        .args(["status", "--short"])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+fn capture_git_status(cwd: &std::path::Path) -> String {
+    // The hardened runner: the repository's config cannot make git run a program,
+    // and no optional lock gets in the way of the agent's own git commands.
+    let Ok(text) = crate::subagent::git_inspect::Git::open(cwd)
+        .and_then(|(git, _)| git.run(&["status", "--short", "--ignore-submodules=all"], 1 << 16))
     else {
         return String::new();
     };
-    if !out.status.success() {
-        return String::new();
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = text.lines().take(20).collect();
     if lines.is_empty() {
         "clean working tree".to_owned()
@@ -944,6 +937,25 @@ mod tests {
         let lines = mgr.render_panel_lines(80);
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn git_status_runs_no_program_from_the_repository_config() {
+        let dir = std::env::temp_dir().join(format!("typo-aside-git-{}-{}", std::process::id(), crate::session::millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").current_dir(&dir).args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        let marker = dir.join("ran");
+        git(&["config", "core.fsmonitor", &format!("touch '{}'; true", marker.display())]);
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        let status = capture_git_status(&dir);
+        let ran = marker.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(status.contains("a.txt"), "{status}");
+        assert!(!ran, "a configured program ran");
     }
 
     #[test]

@@ -200,6 +200,10 @@
             "type": "string",
             "description": "Shell command to execute"
           },
+          "description": {
+            "type": "string",
+            "description": "Short plain-English summary of why you are running this command (e.g. 'Run unit tests', 'Check git status')"
+          },
           "timeout": {
             "type": "number",
             "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
@@ -230,6 +234,10 @@
           "command": {
             "type": "string",
             "description": "Shell command to execute"
+          },
+          "description": {
+            "type": "string",
+            "description": "Short plain-English summary of why you are running this command (e.g. 'Run unit tests', 'Check git status')"
           },
           "timeout": {
             "type": "number",

@@ -656,6 +656,8 @@ pub struct SubagentRecord {
     pub(crate) sent: Option<(Instant, String)>,
     /// Its request waits for a free slot at the provider.
     pub(crate) in_line: bool,
+    /// Approximate streamed characters (thinking + text + tool args) for live token telemetry.
+    pub(crate) stream_chars: usize,
 }
 
 impl SubagentRecord {
@@ -1458,7 +1460,8 @@ impl SubagentManager {
                 .to_owned();
             let rec = SubagentRecord {
                 sent: None,
-            in_line: false,
+                in_line: false,
+                stream_chars: 0,
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -2111,6 +2114,7 @@ impl SubagentManager {
         SubagentRecord {
             sent: None,
             in_line: false,
+            stream_chars: 0,
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -3470,6 +3474,7 @@ impl SubagentManager {
         let record = SubagentRecord {
             sent: None,
             in_line: false,
+            stream_chars: 0,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -4792,22 +4797,52 @@ impl SubagentManager {
                     match delta_ev["type"].as_str() {
                         Some("text_delta") => {
                             if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
                                 self.update_record_and_emit(
                                     &spec.id,
                                     Some(delta),
-                                    |r| r.transcript.push_str(delta),
+                                    |r| {
+                                        r.transcript.push_str(delta);
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if r.active_tool.as_deref() == Some("thinking") {
+                                            r.active_tool = None;
+                                        }
+                                    },
                                     on_update,
                                 );
                             }
                         }
                         Some("thinking_delta") => {
                             if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
                                 self.update_record_and_emit(
                                     &spec.id,
                                     Some(""),
                                     |r| {
-                                        if r.active_tool.is_none() && !delta.trim().is_empty() {
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if (r.active_tool.is_none()
+                                            || r.active_tool.as_deref() == Some("preparing tool"))
+                                            && !delta.trim().is_empty()
+                                        {
                                             r.active_tool = Some("thinking".to_owned());
+                                        }
+                                    },
+                                    on_update,
+                                );
+                            }
+                        }
+                        Some("toolcall_delta") => {
+                            if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
+                                self.update_record_and_emit(
+                                    &spec.id,
+                                    Some(""),
+                                    |r| {
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if r.active_tool.is_none()
+                                            || r.active_tool.as_deref() == Some("thinking")
+                                        {
+                                            r.active_tool = Some("preparing tool".to_owned());
                                         }
                                     },
                                     on_update,
@@ -4881,7 +4916,10 @@ impl SubagentManager {
                     self.update_record_and_emit(
                         &spec.id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         on_update,
                     );
                     // Agents side by side share what is left: together they may not go past it.
@@ -5174,7 +5212,10 @@ impl SubagentManager {
                     mgr_ref.update_record_and_emit(
                         &spec_id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         &cb,
                     );
                 }

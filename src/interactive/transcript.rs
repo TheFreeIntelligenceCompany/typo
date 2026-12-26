@@ -399,7 +399,10 @@ fn response_stats_line_for_width(
     }
     let output_tokens = message["usage"]["output"].as_u64().unwrap_or(0);
     let mut parts = Vec::new();
+    let complete = message["stopReason"].as_str() == Some("stop");
     if let Some(ms) = duration_ms {
+        let dur = format_response_duration(ms);
+        parts.push(if complete { format!("✓ {dur}") } else { dur });
         if output_tokens > 0 && ms > 0 {
             let tps = (output_tokens as f64) / ((ms as f64) / 1000.0);
             if tps >= 100.0 {
@@ -408,7 +411,6 @@ fn response_stats_line_for_width(
                 parts.push(format!("{tps:.1} tok/s"));
             }
         }
-        parts.push(format_response_duration(ms));
     }
     if let Some(ts) = finished_at.or_else(|| message["timestamp"].as_u64()) {
         parts.push(crate::session::local_datetime(ts));
@@ -518,12 +520,23 @@ fn short_tool_label(name: &str, args: &Value) -> Option<String> {
             .map(|p| format!("\"{p}\"")),
         "find" => args["pattern"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
         "ls" => Some(args["path"].as_str().unwrap_or(".").to_owned()),
-        "bash" | "powershell" => args["command"]
-            .as_str()
-            .and_then(|c| c.lines().next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
+        "bash" | "powershell" => {
+            let cmd = args["command"]
+                .as_str()
+                .and_then(|c| c.lines().next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let desc = args["description"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (desc, cmd) {
+                (Some(d), Some(c)) => Some(format!("{d} · $ {c}")),
+                (Some(d), None) => Some(d.to_owned()),
+                (None, Some(c)) => Some(c.to_owned()),
+                (None, None) => None,
+            }
+        }
         _ => None,
     }?;
     let clean = super::strip_ansi_and_controls(&raw, false);
@@ -569,9 +582,23 @@ fn render_image_read_result(
         crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, max_w))
     );
     if images.show {
-        for line in images.rendered(result, identity, fullscreen, width) {
+        let rendered = images.rendered(
+            result,
+            identity,
+            fullscreen,
+            width.saturating_sub(3).max(16),
+        );
+        if !rendered.is_empty() {
+            for line in rendered {
+                out.push('\n');
+                if !line.is_empty() {
+                    out.push_str("   ");
+                    out.push_str(&line);
+                }
+            }
+            // One blank row underneath so the inline image never touches the
+            // working line or next transcript block.
             out.push('\n');
-            out.push_str(&line);
         }
     }
     out
@@ -1168,8 +1195,20 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             // Named like the other cards ("● Write"): the header shows before the command
             // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
             let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
+            let desc = args["description"]
+                .as_str()
+                .map(|s| super::strip_ansi_and_controls(s, false))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            // Keep both the plain-English description and the actual command on line 1
+            // so collapsed ToolRows, denied headers, and result headers always show what ran.
+            let combined = match (desc, detail.is_empty()) {
+                (Some(d), false) => format!("{d} · $ {detail}"),
+                (Some(d), true) => d,
+                (None, _) => detail,
+            };
             let clip = crate::session_picker::clipped_ellipsis(
-                &detail,
+                &combined,
                 max_w.saturating_sub(title.chars().count() + 3),
             );
             Some(format!(
@@ -4454,9 +4493,29 @@ mod renderer_text_tests {
             usage: { output: 125 }
         };
         let rendered = super::response_stats_line_for_width(&msg, &md, 80).expect("stats line");
+        assert!(rendered.contains("✓ 2.5s"), "{rendered:?}");
         assert!(rendered.contains("50.0 tok/s"), "{rendered:?}");
         assert!(rendered.contains("2.5s"), "{rendered:?}");
         assert!(rendered.contains("2026-11-29"), "{rendered:?}");
+
+        // Truncated `length` replies never display a `✓` completion check.
+        let mut trunc = msg.clone();
+        trunc["stopReason"] = "length".into();
+        let trunc_rendered = super::response_stats_line_for_width(&trunc, &md, 80).expect("trunc stats");
+        assert!(!trunc_rendered.contains('✓'), "{trunc_rendered:?}");
+        assert!(trunc_rendered.contains("2.5s"), "{trunc_rendered:?}");
+
+        // Intent-first bash description keeps both description and `$ command` on line 1
+        // so collapsed rows and one-line headers always show what executed.
+        let bash_hdr = super::render_bus_tool_call(
+            "bash",
+            &json::object! { command: "pytest -q", description: "Run unit tests" },
+            80,
+        )
+        .expect("bash header");
+        let plain_hdr = super::super::strip_ansi_and_controls(&bash_hdr, false);
+        assert_eq!(plain_hdr.lines().count(), 1, "{plain_hdr:?}");
+        assert!(plain_hdr.contains("● Bash Run unit tests · $ pytest -q"), "{plain_hdr:?}");
 
         // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
         assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());

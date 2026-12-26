@@ -482,6 +482,89 @@ pub struct Viewport {
     follow_suppressed_at_end: bool,
     search: SearchState,
     search_styles: SearchStyles,
+    diff_pane: Option<DiffPane>,
+}
+
+struct DiffPane {
+    path: std::path::PathBuf,
+    title: String,
+    stats: String,
+    lines: Vec<String>,
+    scroll: usize,
+}
+
+impl DiffPane {
+    fn load(path: std::path::PathBuf) -> Self {
+        let title = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+
+        // Try `git diff HEAD -- <path>` first, then `git diff -- <path>`.
+        let git_diff = std::process::Command::new("git")
+            .args(["diff", "--no-color", "HEAD", "--"])
+            .arg(&path)
+            .current_dir(parent)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success() && !o.stdout.is_empty())
+            .or_else(|| {
+                std::process::Command::new("git")
+                    .args(["diff", "--no-color", "--"])
+                    .arg(&path)
+                    .current_dir(parent)
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success() && !o.stdout.is_empty())
+            });
+
+        let raw_lines: Vec<String> = if let Some(out) = git_diff {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
+                .collect()
+        } else if let Ok(content) = std::fs::read_to_string(&path) {
+            // Newly created untracked file (or non-git file): show as added lines.
+            let mut v = vec![format!("@@ new file: {} @@", path.display())];
+            for (idx, line) in content.lines().take(1500).enumerate() {
+                v.push(format!(
+                    "+{:>4} {}",
+                    idx + 1,
+                    crate::interactive::strip_ansi_and_controls(line, false)
+                ));
+            }
+            v
+        } else {
+            vec![format!("(Could not read diff or file: {})", path.display())]
+        };
+
+        let added = raw_lines
+            .iter()
+            .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+            .count();
+        let removed = raw_lines
+            .iter()
+            .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+            .count();
+        let stats = format!("+{added} -{removed}");
+
+        Self {
+            path,
+            title,
+            stats,
+            lines: raw_lines,
+            scroll: 0,
+        }
+    }
 }
 
 impl Viewport {
@@ -521,6 +604,7 @@ impl Viewport {
             follow_suppressed_at_end: false,
             search: SearchState::default(),
             search_styles: SearchStyles::default(),
+            diff_pane: None,
             notes: Vec::new(),
             keep_notes: false,
         }
@@ -1657,6 +1741,179 @@ impl Viewport {
         Ok(self)
     }
 
+    pub fn diff_pane_open(&self) -> bool {
+        self.diff_pane.is_some()
+    }
+
+    pub fn close_diff_pane(&mut self) -> bool {
+        if self.diff_pane.take().is_some() {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn split_left_width(&self, total_width: usize) -> Option<usize> {
+        if self.diff_pane.is_some() && total_width >= 80 {
+            Some((total_width * 54 / 100).max(36))
+        } else {
+            None
+        }
+    }
+
+    /// Extract a clickable `● Write` / `● Edit` file path at `screen_row`.
+    fn write_file_at(&self, screen_row: usize) -> Option<std::path::PathBuf> {
+        if self.rows.is_empty() || screen_row >= self.height {
+            return None;
+        }
+        let content_row = self.content_row(screen_row);
+        let row = self.rows.get(content_row)?;
+        let msg = self.messages.get(row.message)?.1.as_str();
+        let row_text = row.content.text(msg);
+        let plain = crate::transcript_search::strip_terminal_sequences(row_text);
+        let trimmed = plain.trim_start();
+        if !trimmed.starts_with("● Write ") && !trimmed.starts_with("● Edit ") {
+            return None;
+        }
+        // Prefer embedded OSC 8 file:// URI for exact unclipped absolute path.
+        if let Some(pos) = row_text.find("\x1b]8;;file://") {
+            let start = pos + "\x1b]8;;".len();
+            if let Some(end) = row_text[start..].find('\x07')
+                && let Ok(url) = url::Url::parse(&row_text[start..start + end])
+                && let Ok(path) = url.to_file_path()
+            {
+                return Some(path);
+            }
+        }
+        // Fallback: parse path directly from the plain row.
+        let after = trimmed
+            .strip_prefix("● Write ")
+            .or_else(|| trimmed.strip_prefix("● Edit "))?;
+        let candidate = after.split(" · ").next().unwrap_or(after).trim();
+        if candidate.is_empty() {
+            return None;
+        }
+        let p = std::path::PathBuf::from(candidate);
+        if p.is_absolute() {
+            Some(p)
+        } else {
+            std::env::current_dir().ok().map(|cwd| cwd.join(p))
+        }
+    }
+
+    /// Handle mouse wheel and clicks for the right-side Diff Pane and clickable
+    /// `● Write` / `● Edit` rows. Returns `true` when the event was consumed.
+    pub fn diff_pane_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
+        let split_left = self.split_left_width(self.width);
+        // Wheel over the right diff pane scrolls the diff independently.
+        if let (Some(left_w), Some(direction)) = (split_left, mouse.wheel())
+            && mouse.x > left_w
+        {
+            if let Some(pane) = &mut self.diff_pane {
+                let max_scroll = pane
+                    .lines
+                    .len()
+                    .saturating_sub(self.height.saturating_sub(1).max(1));
+                let step = if mouse.alt() { 15isize } else { 3isize };
+                let next = (pane.scroll as isize + (direction as isize) * step)
+                    .clamp(0, max_scroll as isize) as usize;
+                if next != pane.scroll {
+                    pane.scroll = next;
+                    self.dirty = true;
+                }
+            }
+            return true;
+        }
+        if !mouse.left_press() || mouse.y >= self.height {
+            return false;
+        }
+        // Click on the right diff pane header `[×]` closes the pane.
+        if let Some(left_w) = split_left
+            && mouse.x > left_w
+        {
+            if mouse.y == 0 && mouse.x >= self.width.saturating_sub(6) {
+                self.close_diff_pane();
+            }
+            return true;
+        }
+        // Click on a `● Write` / `● Edit` row in the left transcript opens/toggles its diff.
+        if let Some(path) = self.write_file_at(mouse.y) {
+            if self
+                .diff_pane
+                .as_ref()
+                .is_some_and(|p| p.path == path)
+            {
+                self.diff_pane = None;
+            } else {
+                self.diff_pane = Some(DiffPane::load(path));
+            }
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    fn paint_diff_pane(
+        &self,
+        left_w: usize,
+        right_w: usize,
+        height: usize,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(pane) = &self.diff_pane else {
+            return Ok(());
+        };
+        if right_w < 12 || height == 0 {
+            return Ok(());
+        }
+        let sep_col = left_w + 1; // 1-indexed terminal column
+        let text_col = left_w + 2;
+        let inner_w = right_w.saturating_sub(1);
+        let sep = crate::canvas::border_accent("│");
+
+        // Header row (row 1)
+        let close_btn = "[×]";
+        let head_left = format!(" Diff: {} ({})", pane.title, pane.stats);
+        let clipped_head = crate::session_picker::clipped_ellipsis(
+            &head_left,
+            inner_w.saturating_sub(close_btn.len() + 1),
+        );
+        let gap = inner_w.saturating_sub(
+            crate::width::visible_width(&clipped_head) + close_btn.len(),
+        );
+        let header_line = format!("{clipped_head}{}{close_btn}", " ".repeat(gap));
+        write!(
+            out,
+            "\x1b[1;{sep_col}H{sep}\x1b[1;{text_col}H{}",
+            crate::canvas::selected_row(&header_line)
+        )?;
+
+        // Diff body rows (rows 2..=height)
+        for row_idx in 1..height {
+            let term_row = row_idx + 1;
+            let line_idx = pane.scroll + row_idx - 1;
+            let content = if let Some(raw) = pane.lines.get(line_idx) {
+                let clipped = crate::session_picker::clipped_ellipsis(raw, inner_w);
+                let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
+                let styled = if raw.starts_with("@@") {
+                    crate::canvas::accent(&clipped)
+                } else if raw.starts_with('+') && !raw.starts_with("+++") {
+                    crate::canvas::success(&clipped)
+                } else if raw.starts_with('-') && !raw.starts_with("---") {
+                    crate::canvas::error(&clipped)
+                } else {
+                    crate::canvas::muted(&clipped)
+                };
+                format!("{styled}{}", " ".repeat(pad))
+            } else {
+                " ".repeat(inner_w)
+            };
+            write!(out, "\x1b[{term_row};{sep_col}H{sep}\x1b[{term_row};{text_col}H{content}")?;
+        }
+        Ok(())
+    }
+
     pub fn draw(
         &mut self,
         width: usize,
@@ -1665,7 +1922,9 @@ impl Viewport {
         out: &mut impl Write,
     ) -> io::Result<bool> {
         let width = width.max(1);
-        let layout_width = self.scrollbar.content_width(width);
+        let pane_split = self.split_left_width(width);
+        let transcript_width = pane_split.unwrap_or(width);
+        let layout_width = self.scrollbar.content_width(transcript_width);
         if self.width == width
             && self.layout_width == layout_width
             && self.height == height
@@ -1837,7 +2096,11 @@ impl Viewport {
             self.paint_indicator(width, height, out)?;
         }
         if self.scrollbar_visible() {
-            self.paint_scrollbar(width, height, out)?;
+            self.paint_scrollbar(transcript_width, height, out)?;
+        }
+        if let Some(left_w) = pane_split {
+            let right_w = width.saturating_sub(left_w + 1);
+            self.paint_diff_pane(left_w, right_w, height, out)?;
         }
         self.paint_search(width, height, out)?;
         self.paint_flashes(width, out)?;

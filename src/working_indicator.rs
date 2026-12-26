@@ -228,6 +228,24 @@ fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
     }
     out.flush()
 }
+pub(crate) fn current_phase_summary() -> Option<String> {
+    let s = INDICATOR.0.lock().unwrap();
+    if !s.active {
+        return None;
+    }
+    if let Some(ref retry) = s.retry {
+        return Some(retry.message());
+    }
+    let elapsed = Instant::now().saturating_duration_since(s.since).as_secs();
+    let label = if s.thinking { "Thinking" } else { s.message.as_str() };
+    let dur = if elapsed < 60 {
+        format!("{elapsed}s")
+    } else {
+        format!("{}m {}s", elapsed / 60, elapsed % 60)
+    };
+    Some(format!("{label} · {dur}"))
+}
+
 fn animating(s: &State) -> bool {
     s.active && (s.retry.is_some() || (s.visible && frames(s).len() > 1))
 }

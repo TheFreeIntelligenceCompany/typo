@@ -38,6 +38,8 @@ pub(crate) struct Hooks {
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
+    aside: Option<Arc<crate::aside::AsideManager>>,
+    aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     /// What `/panel` shows while the turn runs.
     panel: Option<Arc<crate::interactive::panel::Source>>,
     hide_thinking: Arc<AtomicBool>,
@@ -63,6 +65,8 @@ impl Hooks {
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
+            aside: None,
+            aside_ctx: None,
             panel: None,
             hide_thinking: Arc::new(AtomicBool::new(false)),
             transcript_display: Default::default(),
@@ -106,6 +110,7 @@ impl Hooks {
             flush();
         }
         let streaming = crate::working_indicator::pending_output();
+        let aside_dirty = self.aside.as_ref().is_some_and(|a| a.take_dirty());
         let now = Instant::now();
         // Read `deferred` before taking `next_frame`: `write_output` holds
         // `deferred` while it takes `next_frame`, so the reverse order deadlocks.
@@ -113,7 +118,7 @@ impl Hooks {
             since.elapsed() >= std::time::Duration::from_secs(2)
         });
         let mut next = self.next_frame.lock().unwrap();
-        if streaming || overdue || now >= *next {
+        if streaming || aside_dirty || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
         }
@@ -142,6 +147,12 @@ impl Hooks {
         );
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
+        }
+        // Live Aside companion panel (streaming progress narrations + side Q&A).
+        if let Some(aside) = &self.aside {
+            for row in aside.render_panel_lines(width) {
+                rows.push(crate::editor_layout::status_line(&row, width));
+            }
         }
         // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
         // whenever subagents are actively running or recently completed during this turn.
@@ -915,6 +926,10 @@ pub(crate) fn run(
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
     let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
+    let aside_mgr = agent.aside.clone();
+    let aside_ctx = agent.aside_runtime_context(Some(Arc::clone(&active)));
+    hooks.aside = Some(Arc::clone(&aside_mgr));
+    hooks.aside_ctx = Some(aside_ctx.clone());
     let live = LiveTurn {
         active,
         commands: agent.extension_commands().clone(),
@@ -934,6 +949,7 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
+    aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
@@ -967,6 +983,7 @@ pub(crate) fn run(
     crate::editor::unpin_exit_notice();
     editor.set_turn(None);
     hooks.finish();
+    aside_mgr.notify_turn_end();
     // A turn that failed before it started never reports `agent_end`.
     crate::working_indicator::active(false)?;
     if let Some(message) = message {
@@ -1174,6 +1191,70 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     continue;
                 }
                 if !follow_up {
+                    // Non-interrupting Aside shorthand (`? <question>`) or `/aside ...`
+                    if let Some(question) = text.strip_prefix("? ").map(str::trim).filter(|q| !q.is_empty()) {
+                        if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
+                            aside.ask_async(ctx.clone(), question.to_owned());
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let (cmd_name, cmd_arg) =
+                        text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    if cmd_name.eq_ignore_ascii_case("/aside") {
+                        if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
+                            let arg = cmd_arg.trim();
+                            let mut parts = arg.splitn(2, char::is_whitespace);
+                            let sub = parts.next().unwrap_or("").to_ascii_lowercase();
+                            let rest = parts.next().unwrap_or("").trim();
+                            match sub.as_str() {
+                                "on" if rest.is_empty() => {
+                                    aside.set_enabled(true);
+                                    aside.narrate_async(ctx.clone());
+                                }
+                                "off" if rest.is_empty() => {
+                                    aside.set_enabled(false);
+                                }
+                                "clear" if rest.is_empty() => {
+                                    aside.clear();
+                                }
+                                "" | "status" if rest.is_empty() => {
+                                    aside.narrate_async(ctx.clone());
+                                }
+                                "interval" => {
+                                    if let Ok(secs) = rest.parse::<u64>() {
+                                        aside.set_interval_secs(secs);
+                                        editor.show_status(&format!(
+                                            "Aside update interval set to {}s.",
+                                            aside.config().interval_secs
+                                        ));
+                                    } else {
+                                        editor.show_turn_error(&crate::canvas::warning(
+                                            "Usage: /aside interval <seconds> (10..=120)",
+                                        ));
+                                    }
+                                }
+                                "model" => {
+                                    editor.show_status(
+                                        "Run `/aside model` once this turn finishes to open the model picker.",
+                                    );
+                                }
+                                _ => {
+                                    aside.ask_async(ctx.clone(), arg.to_owned());
+                                }
+                            }
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
                     if let Some(target) = crate::interactive::panel::parse(&text) {
                         editor.add_history(&text);
                         hooks.clear_draft();

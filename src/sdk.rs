@@ -345,6 +345,13 @@ impl AgentBuilder {
         self
     }
 
+    /// Activate a saved coordinator profile on startup (enables subagents).
+    pub fn coordinator(mut self, profile: impl Into<String>) -> Self {
+        self.args.coordinator = Some(profile.into());
+        self.args.subagents = true;
+        self
+    }
+
     /// Enable the authenticated same-folder workspace peer session bus.
     pub fn with_peer_bus(mut self, enabled: bool) -> Self {
         self.args.peer_bus = enabled;

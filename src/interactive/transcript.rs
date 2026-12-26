@@ -1180,38 +1180,53 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
-            let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(11));
-            let mut out = vec![format!(
-                " {} {}",
-                crate::canvas::accent("● Write"),
-                crate::canvas::muted(&clip)
-            )];
-            // Like Pi, preview what the write creates, not only the file name.
-            const PREVIEW: usize = 4;
             let content =
                 super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
-            let lines: Vec<&str> = content.trim_end().lines().collect();
-            for line in lines.iter().take(PREVIEW) {
-                let clipped = crate::session_picker::clipped_ellipsis(line, max_w.saturating_sub(5));
-                out.push(format!("     {}", crate::canvas::dim(&clipped)));
-            }
-            if lines.len() > PREVIEW {
-                out.push(crate::canvas::dim(&format!(
-                    "     … (+{} more {}, {} total)",
-                    lines.len() - PREVIEW,
-                    if lines.len() - PREVIEW == 1 { "line" } else { "lines" },
-                    lines.len()
-                )));
-            }
-            Some(out.join("\n"))
+            let line_count = content.trim_end().lines().count();
+            let noun = if line_count == 1 { "line" } else { "lines" };
+            let suffix = format!(" · {line_count} {noun} · click for diff");
+            let display_path = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| {
+                    std::path::Path::new(&path)
+                        .strip_prefix(&cwd)
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| path.clone());
+            let clip = crate::session_picker::clipped_ellipsis(
+                &display_path,
+                max_w.saturating_sub(11 + suffix.len()).max(16),
+            );
+            let linked = if !path.is_empty()
+                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
+            {
+                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
+            } else {
+                crate::canvas::muted(&clip)
+            };
+            Some(format!(
+                " {} {}{}",
+                crate::canvas::accent("● Write"),
+                linked,
+                crate::canvas::dim(&suffix)
+            ))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(10));
+            let linked = if !path.is_empty()
+                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
+            {
+                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
+            } else {
+                crate::canvas::muted(&clip)
+            };
             Some(format!(
                 " {} {}",
                 crate::canvas::accent("● Edit"),
-                crate::canvas::muted(&clip)
+                linked
             ))
         }
         "grep" => {

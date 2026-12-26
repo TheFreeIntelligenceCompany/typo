@@ -2086,6 +2086,15 @@ impl Agent {
             .as_ref()
             .map(|c| format!("{}/{}", c.provider, c.model))
             .unwrap_or_default();
+        let session_id = live_session
+            .as_ref()
+            .and_then(|active| {
+                let writer = active.lock().unwrap().journal.writer.clone();
+                let id = writer.lock().unwrap().header["id"].as_str().map(str::to_owned);
+                id
+            })
+            .or_else(|| self.session.as_ref().and_then(|s| s.header["id"].as_str()).map(str::to_owned))
+            .unwrap_or_default();
         crate::aside::AsideRuntimeContext {
             cwd: self.settings.shell.cwd.clone(),
             providers: self.prompt_resources.providers.clone(),
@@ -2097,6 +2106,9 @@ impl Agent {
             idle_transcript_tail,
             idle_token_summary,
             main_model_label,
+            session_id,
+            spend: self.aside_spend_gate(),
+            cancel: Default::default(),
         }
     }
 
@@ -8398,6 +8410,15 @@ impl Agent {
                 && session.append_entry(entry).is_ok()
             {
                 entries.push(session.transcript.last().unwrap().clone());
+            }
+        }
+        // Aside's requests carry no message either.
+        if let Some(session) = self.session.as_mut() {
+            let id = session.header["id"].as_str().unwrap_or_default().to_owned();
+            for entry in self.aside.take_usage(&id) {
+                if session.append_entry(entry).is_ok() {
+                    entries.push(session.transcript.last().unwrap().clone());
+                }
             }
         }
         // An agent that finished in the background has no tool result to put its cost on.

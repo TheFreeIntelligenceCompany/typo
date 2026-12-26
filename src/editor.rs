@@ -3002,6 +3002,8 @@ impl Editor {
                     && let Some(aside) = &editor.aside
                     && aside.take_dirty()
                 {
+                    // The footer counts Aside's cost too.
+                    editor.rebuild_widgets();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if editor.turn.is_none()

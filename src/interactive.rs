@@ -4931,7 +4931,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/gift", "Gift codes");
     row(&mut out, "/whats-new", "Typo's version and notices");
     row(&mut out, "/update", "Install the latest version (--check only looks)");
-    row(&mut out, "/feedback", "Send feedback");
+    row(&mut out, "/feedback", "Triage session issues into a shareable doc or prevention skill");
     row(&mut out, "/close-other-session", "Release another active FreePi session");
     row(&mut out, "/tos", "Terms of Service");
     row(&mut out, "/privacy-policy", "Privacy Policy");

@@ -497,20 +497,26 @@ fn open_manager(
         let check_unsaved = |dirty: &mut bool,
                              store: &mut CoordinatorStore,
                              agent: &mut Agent,
-                             idx: usize|
+                             idx: &mut usize|
          -> Result<bool, Error> {
-            if !*dirty || idx >= store.profiles.len() {
+            if !*dirty || *idx >= store.profiles.len() {
                 return Ok(true);
             }
-            match prompt_unsaved(&store.profiles[idx].name)? {
+            let current_name = store.profiles[*idx].name.clone();
+            match prompt_unsaved(&current_name)? {
                 UnsavedAction::Save => {
-                    CoordinatorStore::save_profile_user(&store.profiles[idx], false)?;
+                    CoordinatorStore::save_profile_user(&store.profiles[*idx], false)?;
                     agent.reload_coordinators();
                     *dirty = false;
                     Ok(true)
                 }
                 UnsavedAction::Discard => {
                     *store = agent.prompt_resources.coordinators.clone();
+                    *idx = store
+                        .profiles
+                        .iter()
+                        .position(|p| p.name.eq_ignore_ascii_case(&current_name))
+                        .unwrap_or(0);
                     *dirty = false;
                     Ok(true)
                 }
@@ -520,7 +526,7 @@ fn open_manager(
 
         match key {
             Key::Cancel | Key::Eof | Key::Interrupt | Key::Text('q') => {
-                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 return Ok(());
@@ -541,14 +547,14 @@ fn open_manager(
             Key::Home if !is_new_tab => cursor = 0,
             Key::End if !is_new_tab => cursor = row_count.saturating_sub(1),
             Key::Left => {
-                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 active_tab = (active_tab + tab_count - 1) % tab_count;
                 cursor = 0;
             }
             Key::Right | Key::Scope => {
-                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 active_tab = (active_tab + 1) % tab_count;
@@ -650,7 +656,7 @@ fn open_manager(
                 }
             }
             Key::Text('n') => {
-                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 match create_new_profile(agent, &store, "") {
@@ -669,7 +675,7 @@ fn open_manager(
                 }
             }
             Key::Text('d') if !is_new_tab => {
-                if !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 let source = store.profiles[active_tab].clone();
@@ -750,7 +756,7 @@ fn open_manager(
                 return Ok(());
             }
             Key::Text('o') => {
-                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, active_tab)? {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
                     continue;
                 }
                 agent.set_active_coordinator(None, Some(sink))?;

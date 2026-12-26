@@ -1,10 +1,10 @@
-//! Post-session `/feedback` triage & skill generator.
+//! Post-session `/feedback` triage & prevention skill generator.
 //!
-//! Analyzes the current session transcript using the active/default model to
-//! identify failures, wasted loops, user corrections, and friction points,
-//! writes a shareable Markdown triage report to `~/.typo/agent/feedback/`, and
-//! can turn the findings into a reusable `SKILL.md` so the same mistakes do
-//! not happen again.
+//! Analyzes the active session branch using the session's active model (never
+//! exfiltrating a local/private session to a different cloud provider), redacts
+//! secrets before sending and before saving, writes reports with owner-only
+//! permissions (`0600` on Unix), and drafts reusable `SKILL.md` files for user
+//! review before writing.
 
 use crate::{
     Error,
@@ -16,7 +16,7 @@ use crate::{
 };
 use json::{JsonValue as Value, array, object};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct TriageReport {
@@ -28,23 +28,42 @@ pub struct TriageReport {
     pub model_used: String,
 }
 
-/// Build a compact, token-bounded digest of the current session transcript
+#[derive(Clone, Debug)]
+pub struct DraftSkill {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+}
+
+/// Redact vault secrets and common API key/token patterns before truncation or
+/// persistence so secrets never leak to models, saved docs, or clipboard.
+pub fn redact_text(input: &str) -> String {
+    let after_vault = crate::secret_command::redact(input).unwrap_or_else(|| input.to_owned());
+    crate::freepi::ads::redact_secrets(&after_vault)
+}
+
+/// Build a compact, redacted, token-bounded digest of the current session branch
 /// emphasizing user messages, tool errors, retries, denials, and corrections.
-pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> String {
+pub(crate) fn build_session_digest<'a>(
+    entries: impl Iterator<Item = &'a Value>,
+    max_chars: usize,
+) -> (String, usize) {
     let mut lines: Vec<String> = Vec::new();
     let mut tool_calls = 0usize;
     let mut tool_errors = 0usize;
     let mut user_turns = 0usize;
+    let mut message_count = 0usize;
 
-    for entry in transcript {
+    for entry in entries {
         if entry["type"].as_str() != Some("message") {
             continue;
         }
+        message_count += 1;
         let msg = &entry["message"];
         match msg["role"].as_str() {
             Some("user") => {
                 user_turns += 1;
-                let text = preview_content(&msg["content"], 320);
+                let text = preview_content_redacted(&msg["content"], 320);
                 if !text.is_empty() {
                     lines.push(format!("[USER #{user_turns}] {text}"));
                 }
@@ -53,7 +72,8 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
                 let stop = msg["stopReason"].as_str().unwrap_or("");
                 let err_msg = msg["errorMessage"].as_str().unwrap_or("");
                 if !err_msg.is_empty() {
-                    lines.push(format!("[ASSISTANT ERROR stop={stop}] {}", truncate(err_msg, 240)));
+                    let red = redact_text(err_msg);
+                    lines.push(format!("[ASSISTANT ERROR stop={stop}] {}", truncate(&red, 240)));
                 }
                 if msg["content"].is_array() {
                     let mut calls = Vec::new();
@@ -71,12 +91,13 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
                                 if arg_hint.is_empty() {
                                     calls.push(name.to_owned());
                                 } else {
-                                    calls.push(format!("{name}({})", truncate(arg_hint, 80)));
+                                    let red = redact_text(arg_hint);
+                                    calls.push(format!("{name}({})", truncate(&red, 80)));
                                 }
                             }
                             Some("text") => {
                                 if let Some(t) = block["text"].as_str() {
-                                    let clean = collapse(t);
+                                    let clean = collapse(&redact_text(t));
                                     if !clean.is_empty() {
                                         text_parts.push(truncate(&clean, 240));
                                     }
@@ -92,7 +113,7 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
                         lines.push(format!("[ASSISTANT] {}", text_parts.join(" ")));
                     }
                 } else {
-                    let text = preview_content(&msg["content"], 240);
+                    let text = preview_content_redacted(&msg["content"], 240);
                     if !text.is_empty() {
                         lines.push(format!("[ASSISTANT] {text}"));
                     }
@@ -103,10 +124,10 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
                 let is_err = msg["isError"] == true;
                 if is_err {
                     tool_errors += 1;
-                    let text = preview_content(&msg["content"], 360);
+                    let text = preview_content_redacted(&msg["content"], 360);
                     lines.push(format!("[TOOL ERROR {name}] {text}"));
                 } else {
-                    let text = preview_content(&msg["content"], 120);
+                    let text = preview_content_redacted(&msg["content"], 120);
                     if !text.is_empty() {
                         lines.push(format!("[tool ok {name}] {text}"));
                     }
@@ -120,16 +141,15 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
         "Session stats: {user_turns} user turns, {tool_calls} tool calls, {tool_errors} tool errors.\n\n"
     );
     let mut out = header;
-    // Keep the tail if the digest exceeds `max_chars`, always preserving errors.
     let mut kept: Vec<String> = Vec::new();
     let mut used = out.len();
     for line in lines.into_iter().rev() {
         if used + line.len() + 1 > max_chars {
-            if line.starts_with("[TOOL ERROR") || line.starts_with("[ASSISTANT ERROR") {
-                if used + line.len() + 1 <= max_chars + 4000 {
-                    used += line.len() + 1;
-                    kept.push(line);
-                }
+            if (line.starts_with("[TOOL ERROR") || line.starts_with("[ASSISTANT ERROR"))
+                && used + line.len() + 1 <= max_chars + 4000
+            {
+                used += line.len() + 1;
+                kept.push(line);
             }
             continue;
         }
@@ -138,31 +158,43 @@ pub(crate) fn build_session_digest(transcript: &[Value], max_chars: usize) -> St
     }
     kept.reverse();
     out.push_str(&kept.join("\n"));
-    out
+    (out, message_count)
 }
 
-/// Run the model over the current session transcript to produce a structured
-/// postmortem / triage Markdown document and save it under `~/.typo/agent/feedback/`.
-pub(crate) fn triage_session(agent: &Agent, focus: &str) -> Result<TriageReport, Error> {
-    let transcript = agent
-        .session
-        .as_ref()
-        .map(|s| s.transcript.as_slice())
-        .unwrap_or(&[]);
-    if transcript.is_empty() {
+/// Use the session's active model connection so a local or private session is
+/// never unexpectedly sent to a different cloud provider.
+fn active_session_connection(agent: &Agent) -> Result<Connection, Error> {
+    agent.connection.clone().ok_or_else(|| {
+        "No active model in this session. Run /model to pick one first.".into()
+    })
+}
+
+/// Run the active model over the current session branch to produce a structured
+/// postmortem / triage Markdown document and save it (`0600`) under
+/// `~/.typo/agent/feedback/`.
+pub(crate) fn triage_session(
+    agent: &Agent,
+    focus: &str,
+    cancel: &crate::provider::Cancellation,
+) -> Result<TriageReport, Error> {
+    let Some(session) = agent.session.as_ref() else {
+        return Err("Current session has no messages to triage yet.".into());
+    };
+    let branch: Vec<&Value> = session.branch_entries().collect();
+    let (digest, message_count) = build_session_digest(branch.into_iter().rev(), 28_000);
+    if message_count == 0 {
         return Err("Current session has no messages to triage yet.".into());
     }
 
-    let conn = crate::coordinator::audit::resolve_default_connection(agent)?;
+    let conn = active_session_connection(agent)?;
     let model_used = format!("{}/{}", conn.provider, conn.model);
-    let digest = build_session_digest(transcript, 28_000);
     let focus_note = if focus.trim().is_empty() {
         String::new()
     } else {
-        format!("\nUser focus note: {}\n", focus.trim())
+        format!("\nUser focus note: {}\n", redact_text(focus.trim()))
     };
 
-    let system = "You are a senior engineering postmortem analyst reviewing an AI coding-agent session transcript from Typo. Identify concrete things that went wrong (tool failures, wasted loops, misunderstandings, UI/harness bugs, permission friction, wrong assumptions, or missed requirements). Respond ONLY with a valid JSON object matching:\n{\"title\": string, \"suggestedSkillName\": string, \"suggestedSkillDescription\": string, \"markdown\": string}\n- `suggestedSkillName` must be lowercase kebab-case (e.g. `verify-before-claiming`).\n- `markdown` must be a crisp, ready-to-share Markdown document with sections: `# <title>`, `## Summary`, `## What Went Wrong` (numbered, concrete with evidence from the transcript), `## Root Causes`, `## Recommended Fixes`, and `## Prevention Checklist`.";
+    let system = "You are a senior engineering postmortem analyst reviewing an AI coding-agent session transcript from Typo. Identify concrete things that went wrong (tool failures, wasted loops, misunderstandings, UI/harness bugs, permission friction, wrong assumptions, or missed requirements). Never include secrets or credentials. Respond ONLY with a valid JSON object matching:\n{\"title\": string, \"suggestedSkillName\": string, \"suggestedSkillDescription\": string, \"markdown\": string}\n- `suggestedSkillName` must be lowercase kebab-case (e.g. `verify-before-claiming`).\n- `markdown` must be a crisp, ready-to-share Markdown document with sections: `# <title>`, `## Summary`, `## What Went Wrong`, `## Root Causes`, `## Recommended Fixes`, and `## Prevention Checklist`.";
 
     let user_msg = format!(
         "Triage everything that went wrong in this Typo session and produce a shareable postmortem document.{focus_note}\n\
@@ -172,31 +204,33 @@ pub(crate) fn triage_session(agent: &Agent, focus: &str) -> Result<TriageReport,
         digest
     );
 
-    let raw = run_one_shot(&conn, system, &user_msg, 2800)?;
+    let raw = run_one_shot(&conn, system, &user_msg, 3500, cancel)?;
     let parsed = parse_json_object(&raw)?;
-    let title = parsed["title"]
+    let title = redact_text(
+        parsed["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Session feedback & triage"),
+    );
+    let raw_md = parsed["markdown"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("Session Feedback & Triage")
-        .to_owned();
-    let markdown = parsed["markdown"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("Model did not return a `markdown` triage document: {raw}"))?
-        .to_owned();
+        .ok_or("Model did not return a `markdown` triage document.")?;
+    let markdown = redact_text(raw_md);
     let suggested_skill_name = sanitize_skill_name(
         parsed["suggestedSkillName"]
             .as_str()
             .unwrap_or("session-lessons"),
     );
-    let suggested_skill_description = parsed["suggestedSkillDescription"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Prevent recurring issues identified during session triage.")
-        .to_owned();
+    let suggested_skill_description = redact_text(
+        parsed["suggestedSkillDescription"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Prevent recurring issues identified during session triage."),
+    );
 
     let saved_path = save_feedback_doc(&title, &markdown)?;
     Ok(TriageReport {
@@ -209,43 +243,98 @@ pub(crate) fn triage_session(agent: &Agent, focus: &str) -> Result<TriageReport,
     })
 }
 
-/// Generate a reusable `SKILL.md` from a triage report and write it to either
-/// user scope (`~/.typo/agent/skills/<name>/SKILL.md`) or project scope
-/// (`<cwd>/.pi/skills/<name>/SKILL.md`).
-pub(crate) fn create_prevention_skill(
+/// Draft a reusable `SKILL.md` in memory (with canonical code-generated YAML
+/// frontmatter) so the user can preview and approve it before writing to disk.
+pub(crate) fn draft_prevention_skill(
     agent: &Agent,
     report: &TriageReport,
     skill_name: &str,
-    project_scope: bool,
-) -> Result<PathBuf, Error> {
+    cancel: &crate::provider::Cancellation,
+) -> Result<DraftSkill, Error> {
     let clean_name = sanitize_skill_name(skill_name);
-    let conn = crate::coordinator::audit::resolve_default_connection(agent)?;
+    let conn = active_session_connection(agent)?;
 
-    let system = "You write concise, high-signal Typo `SKILL.md` files (YAML frontmatter with `name` and `description`, followed by crisp actionable Markdown rules and anti-patterns). Output ONLY the complete `SKILL.md` file starting with `---`.";
+    let system = "You write concise, high-signal Markdown skill instructions for Typo coding agents. Output ONLY the Markdown body (rules, checklist, and anti-patterns) with NO YAML frontmatter.";
     let user_msg = format!(
-        "Turn this session triage report into a reusable `SKILL.md` named `{clean_name}` so the coding agent avoids these mistakes in future sessions.\n\n\
-         Suggested description: {}\n\n\
+        "Turn this session triage report into reusable prevention instructions for skill `{clean_name}` so the coding agent avoids these mistakes in future sessions.\n\n\
+         Description: {}\n\n\
          Triage report:\n{}",
         report.suggested_skill_description, report.markdown
     );
 
-    let raw = run_one_shot(&conn, system, &user_msg, 1800)?;
-    let skill_md = normalize_skill_markdown(
-        &raw,
-        &clean_name,
-        &report.suggested_skill_description,
-    );
+    let raw = run_one_shot(&conn, system, &user_msg, 2000, cancel)?;
+    let body = strip_fences_and_frontmatter(&redact_text(&raw));
+    let safe_desc = report
+        .suggested_skill_description
+        .replace(['\r', '\n'], " ")
+        .replace('"', "'");
+    let content = format!("---\nname: {clean_name}\ndescription: \"{safe_desc}\"\n---\n\n{body}\n");
+    Ok(DraftSkill {
+        name: clean_name,
+        description: safe_desc,
+        content,
+    })
+}
 
+/// Resolve the destination path for a prevention skill, refusing untrusted
+/// projects and symlinked directories/files.
+pub(crate) fn resolve_skill_path(
+    agent: &Agent,
+    skill_name: &str,
+    project_scope: bool,
+) -> Result<PathBuf, Error> {
+    let clean_name = sanitize_skill_name(skill_name);
+    if project_scope && !agent.prompt_resources.trusted {
+        return Err(
+            "This project folder is not trusted. Run /trust first or save the skill to User scope."
+                .into(),
+        );
+    }
     let root = if project_scope {
         agent.settings.shell.cwd.join(".pi").join("skills")
     } else {
         crate::resources::agent_dir()?.join("skills")
     };
+    reject_symlink(&root)?;
     let dir = root.join(&clean_name);
-    fs::create_dir_all(&dir)?;
+    reject_symlink(&dir)?;
     let path = dir.join("SKILL.md");
-    fs::write(&path, skill_md)?;
+    reject_symlink(&path)?;
     Ok(path)
+}
+
+/// Write a previously previewed skill to disk (`overwrite` must be explicitly
+/// confirmed by the user when the file already exists).
+pub(crate) fn write_prevention_skill(
+    path: &Path,
+    content: &str,
+    overwrite: bool,
+) -> Result<(), Error> {
+    if let Some(parent) = path.parent() {
+        reject_symlink(parent)?;
+        fs::create_dir_all(parent)?;
+    }
+    reject_symlink(path)?;
+    if overwrite {
+        fs::write(path, content)?;
+    } else {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        f.write_all(content.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn reject_symlink(path: &Path) -> Result<(), Error> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!("Refusing to follow symlink at {}", path.display()).into());
+    }
+    Ok(())
 }
 
 fn save_feedback_doc(title: &str, markdown: &str) -> Result<PathBuf, Error> {
@@ -254,8 +343,28 @@ fn save_feedback_doc(title: &str, markdown: &str) -> Result<PathBuf, Error> {
     let ts = crate::session::millis();
     let slug = sanitize_skill_name(title);
     let path = dir.join(format!("feedback-{ts}-{slug}.md"));
-    fs::write(&path, markdown)?;
+    write_private_file(&path, markdown.as_bytes())?;
     Ok(path)
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(bytes)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, bytes)?;
+        Ok(())
+    }
 }
 
 pub fn sanitize_skill_name(raw: &str) -> String {
@@ -282,22 +391,25 @@ pub fn sanitize_skill_name(raw: &str) -> String {
     }
 }
 
-fn normalize_skill_markdown(raw: &str, name: &str, description: &str) -> String {
-    let trimmed = raw
-        .trim()
+fn strip_fences_and_frontmatter(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s
         .strip_prefix("```markdown")
-        .or_else(|| raw.trim().strip_prefix("```md"))
-        .or_else(|| raw.trim().strip_prefix("```"))
-        .map(str::trim_start)
-        .and_then(|s| s.strip_suffix("```"))
-        .map(str::trim)
-        .unwrap_or_else(|| raw.trim());
-    if trimmed.starts_with("---\n") {
-        format!("{trimmed}\n")
-    } else {
-        let safe_desc = description.replace('"', "'");
-        format!("---\nname: {name}\ndescription: \"{safe_desc}\"\n---\n\n{trimmed}\n")
+        .or_else(|| s.strip_prefix("```md"))
+        .or_else(|| s.strip_prefix("```"))
+    {
+        s = rest.trim_start();
+        if let Some(stripped) = s.strip_suffix("```") {
+            s = stripped.trim();
+        }
     }
+    // Strip any model-emitted YAML frontmatter so our code-generated frontmatter is authoritative.
+    if let Some(rest) = s.strip_prefix("---\n")
+        && let Some(end) = rest.find("\n---\n")
+    {
+        s = rest[end + 5..].trim();
+    }
+    s.to_owned()
 }
 
 fn run_one_shot(
@@ -305,6 +417,7 @@ fn run_one_shot(
     system: &str,
     user_prompt: &str,
     output_limit: u64,
+    cancel: &crate::provider::Cancellation,
 ) -> Result<String, Error> {
     let messages = array![
         object! { role: "system", content: system },
@@ -322,8 +435,12 @@ fn run_one_shot(
         request_metadata: None,
     };
     let mut stream = Stream::default();
-    let sink = Events::new(false);
+    let mut sink = Events::new(false);
+    sink.cancel = cancel.clone();
     let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    if reply["stopReason"].as_str() == Some("length") {
+        return Err("Model response was truncated at output limit; try narrowing the focus with `/feedback triage <topic>`.".into());
+    }
     let text = extract_text(&reply);
     if text.trim().is_empty() {
         return Err("Model returned an empty triage response.".into());
@@ -381,9 +498,9 @@ fn parse_json_object(raw: &str) -> Result<Value, Error> {
     Err("Could not parse JSON triage report from model response.".into())
 }
 
-fn preview_content(content: &Value, max_chars: usize) -> String {
+fn preview_content_redacted(content: &Value, max_chars: usize) -> String {
     if let Some(s) = content.as_str() {
-        return truncate(&collapse(s), max_chars);
+        return truncate(&collapse(&redact_text(s)), max_chars);
     }
     if content.is_array() {
         let mut buf = String::new();
@@ -395,7 +512,7 @@ fn preview_content(content: &Value, max_chars: usize) -> String {
                 buf.push_str(t);
             }
         }
-        return truncate(&collapse(&buf), max_chars);
+        return truncate(&collapse(&redact_text(&buf)), max_chars);
     }
     String::new()
 }
@@ -421,21 +538,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitizes_skill_names_and_normalizes_frontmatter() {
+    fn sanitizes_skill_names_and_strips_model_frontmatter() {
         assert_eq!(sanitize_skill_name("Fix Swift 6 @Sendable!"), "fix-swift-6-sendable");
         assert_eq!(sanitize_skill_name("   "), "session-lessons");
 
-        let md = normalize_skill_markdown("# Always run tests", "verify-tests", "Run tests first");
-        assert!(md.starts_with("---\nname: verify-tests\n"));
-        assert!(md.contains("# Always run tests"));
+        let stripped = strip_fences_and_frontmatter(
+            "```markdown\n---\nname: rogue\n---\n\n# Always verify\n```",
+        );
+        assert_eq!(stripped, "# Always verify");
     }
 
     #[test]
-    fn digest_captures_user_turns_and_tool_errors() {
+    fn digest_redacts_secrets_and_counts_messages() {
         let entries = vec![
+            object! { type: "model_change", model: "x" },
             object! {
                 type: "message",
-                message: { role: "user", content: "Fix the build" }
+                message: { role: "user", content: "Key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456" }
             },
             object! {
                 type: "message",
@@ -447,9 +566,26 @@ mod tests {
                 }
             },
         ];
-        let digest = build_session_digest(&entries, 4000);
-        assert!(digest.contains("1 user turns, 0 tool calls, 1 tool errors"));
-        assert!(digest.contains("[USER #1] Fix the build"));
+        let (digest, count) = build_session_digest(entries.iter(), 4000);
+        assert_eq!(count, 2);
+        assert!(!digest.contains("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"));
         assert!(digest.contains("[TOOL ERROR bash] error: cannot find value"));
+    }
+
+    #[test]
+    fn write_prevention_skill_refuses_overwrite_unless_confirmed() {
+        let dir = std::env::temp_dir().join(format!(
+            "typo-fb-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("demo").join("SKILL.md");
+        write_prevention_skill(&path, "first", false).unwrap();
+        assert!(write_prevention_skill(&path, "second", false).is_err());
+        write_prevention_skill(&path, "second", true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

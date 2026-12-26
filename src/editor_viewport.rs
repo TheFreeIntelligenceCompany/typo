@@ -505,25 +505,24 @@ impl DiffPane {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
 
-        // Try `git -c diff.external= diff --no-color HEAD -- <path>`, then unstaged `git diff`.
-        let git_diff = std::process::Command::new("git")
-            .args(["-c", "diff.external=", "diff", "--no-color", "HEAD", "--"])
-            .arg(&path)
-            .current_dir(parent)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
+        // Use `--no-ext-diff --no-textconv --no-color` (safe against malicious .gitattributes).
+        let run_git_diff = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .arg(&path)
+                .current_dir(parent)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+        };
+        let head_out = run_git_diff(&["diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"]);
+        let git_diff = head_out
+            .as_ref()
             .filter(|o| o.status.success() && !o.stdout.is_empty())
+            .cloned()
             .or_else(|| {
-                std::process::Command::new("git")
-                    .args(["-c", "diff.external=", "diff", "--no-color", "--"])
-                    .arg(&path)
-                    .current_dir(parent)
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                    .ok()
+                run_git_diff(&["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--"])
                     .filter(|o| o.status.success() && !o.stdout.is_empty())
             });
 
@@ -544,7 +543,11 @@ impl DiffPane {
                 .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
                 .collect()
         } else if is_tracked {
-            vec![format!("(No uncommitted changes in {})", path.display())]
+            if head_out.as_ref().is_some_and(|o| !o.status.success()) {
+                vec![format!("(git diff failed for {})", path.display())]
+            } else {
+                vec![format!("(No uncommitted changes in {})", path.display())]
+            }
         } else if let Ok(meta) = std::fs::metadata(&path)
             && meta.len() > 256 * 1024
         {

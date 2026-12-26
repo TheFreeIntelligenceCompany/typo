@@ -317,8 +317,10 @@ fn infer_reasoning(provider: &str, id: &str) -> bool {
                 || lower.contains("claude-5")
                 || lower.contains("claude-sonnet-4")
                 || lower.contains("claude-opus-4")
+                || lower.contains("claude-haiku-4")
                 || lower.contains("claude-sonnet-5")
                 || lower.contains("claude-opus-5")
+                || lower.contains("claude-haiku-5")
                 || lower.contains("claude-fable")
         }
         "google" => lower.contains("2.5") || lower.contains("3-") || lower.contains("thinking"),

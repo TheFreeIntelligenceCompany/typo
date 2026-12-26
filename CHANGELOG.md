@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- With OpenRouter, the cost in the footer, `/usage` and the spending limit is what OpenRouter charged for each reply. Typo's own price list could be far too low for newer models.
+
 ## 0.1.44
 
 - A `/goal` with line breaks no longer repeats down the screen while Typo works.

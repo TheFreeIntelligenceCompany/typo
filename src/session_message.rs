@@ -518,6 +518,12 @@ pub fn normalized_usage(usage: &Value, model: &Value) -> Value {
     reasoning:usage["completion_tokens_details"]["reasoning_tokens"].as_u64().unwrap_or(0),
     totalTokens:counted};
     price_usage(&mut result, &model["cost"]);
+    // OpenRouter says what it charged. Its prices change, and depend on who served the reply.
+    if model["provider"] == "openrouter"
+        && let Some(charged) = usage["cost"].as_f64().filter(|cost| cost.is_finite() && *cost >= 0.)
+    {
+        result["cost"]["total"] = charged.into();
+    }
     result
 }
 
@@ -678,6 +684,12 @@ mod tests {
         assert_eq!(result["reasoning"], 20);
         assert_eq!(result["totalTokens"], 125);
         assert!((result["cost"]["total"].as_f64().unwrap() - 0.00036).abs() < 1e-12);
+        // The usage of a real OpenRouter reply, which cost far more than the old price list said.
+        let usage = object! {prompt_tokens:9014,completion_tokens:4,cost:0.001128475,prompt_tokens_details:{cached_tokens:0,cache_write_tokens:9003}};
+        let mut routed = model.clone();
+        routed["provider"] = "openrouter".into();
+        assert_eq!(normalized_usage(&usage, &routed)["cost"]["total"], 0.001128475);
+        assert_ne!(normalized_usage(&usage, &model)["cost"]["total"], 0.001128475);
         for key in ["cached_tokens", "prompt_cache_hit_tokens"] {
             let mut usage = object! {prompt_tokens:60};
             usage[key] = 20.into();

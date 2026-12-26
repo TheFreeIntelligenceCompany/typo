@@ -12,17 +12,24 @@ const { version } = require("../package.json");
 const checksums = require("../checksums.json");
 const BASE = "https://github.com/TheFreeIntelligenceCompany/typo/releases/download";
 
-function target(platform = process.platform, arch = process.arch, musl = isMusl()) {
+function target(platform = process.platform, arch = process.arch, glibc = glibcVersion()) {
   const cpu = { arm64: "aarch64", x64: "x86_64" }[arch];
   if (platform === "darwin" && arch === "arm64") return "aarch64-apple-darwin";
-  if (platform === "linux" && cpu) return `${cpu}-unknown-linux-${musl ? "musl" : "gnu"}`;
+  if (platform === "linux" && cpu) return `${cpu}-unknown-linux-${runsGnuBuild(cpu, glibc) ? "gnu" : "musl"}`;
   if (platform === "win32" && arch === "x64") return "x86_64-pc-windows-msvc";
   throw new Error(`Typo has no release build for ${platform} ${arch}.`);
 }
 
-// glibc builds of Node report their runtime version; musl builds do not.
-function isMusl() {
-  return process.platform === "linux" && !process.report.getReport().header.glibcVersionRuntime;
+// glibc builds of Node report their runtime version, such as "2.36"; musl builds do not.
+function glibcVersion() {
+  return process.platform === "linux" ? process.report.getReport().header.glibcVersionRuntime : undefined;
+}
+
+// The gnu builds need the glibc of the machine they are built on (distribution.yml). The musl
+// builds need none, so older systems get those.
+function runsGnuBuild(cpu, glibc) {
+  const [major, minor] = (glibc || "0.0").split(".").map(Number);
+  return major === 2 && minor >= { x86_64: 35, aarch64: 39 }[cpu];
 }
 
 // Inside the package when it is writable, otherwise in the user's cache.

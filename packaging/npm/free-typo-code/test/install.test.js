@@ -11,11 +11,14 @@ const { writeShim } = require("../lib/postinstall.js");
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "typo-npm-"));
 
 test("picks the release build for the machine", () => {
-  assert.equal(target("darwin", "arm64", false), "aarch64-apple-darwin");
-  assert.equal(target("linux", "x64", false), "x86_64-unknown-linux-gnu");
-  assert.equal(target("linux", "arm64", true), "aarch64-unknown-linux-musl");
-  assert.equal(target("win32", "x64", false), "x86_64-pc-windows-msvc");
-  assert.throws(() => target("darwin", "x64", false), /no release build/);
+  assert.equal(target("darwin", "arm64"), "aarch64-apple-darwin");
+  assert.equal(target("linux", "x64", "2.35"), "x86_64-unknown-linux-gnu");
+  assert.equal(target("linux", "x64", "2.31"), "x86_64-unknown-linux-musl");
+  assert.equal(target("linux", "arm64", "2.39"), "aarch64-unknown-linux-gnu");
+  assert.equal(target("linux", "arm64", "2.36"), "aarch64-unknown-linux-musl");
+  assert.equal(target("linux", "arm64", null), "aarch64-unknown-linux-musl");
+  assert.equal(target("win32", "x64"), "x86_64-pc-windows-msvc");
+  assert.throws(() => target("darwin", "x64"), /no release build/);
 });
 
 test("refuses a download that does not match the checksum", async () => {

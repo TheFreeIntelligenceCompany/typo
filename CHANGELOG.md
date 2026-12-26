@@ -1,5 +1,11 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- `rm -r`, `chmod -R` and `chown -R` are no longer refused because of a `/` or `~` elsewhere in the command, as in `rm -rf dist && ls /` or a script that writes an nginx `location / {`.
+- Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
+- `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.
+
 ## 0.1.46
 
 - `/coordinator` (`--coordinator <profile>`) switches Typo into Coordinator Mode with saved profiles (`~/.typo/agent/coordinators.json`, optional trusted `.pi/coordinators.json`). The starter profile pairs a top-level Coordinator (read/search tools by default) with `planner`, `implementor`, and `reviewer`, and lets you add custom specialists (such as `tester` or `doc-writer`), pick each agent's provider/model, customize per-agent tools in an **Advanced (Tools)** tab, polish descriptions or audit for conflicting instructions using your default model (`/coordinator check`), and opt into nested sub-coordinator delegation.

@@ -33,8 +33,9 @@ def render_formula(manifest: dict, repo_url: str = DEFAULT_REPO) -> str:
 
     mac_arm = pick_artifact(artifacts, ["aarch64-apple-darwin"])
     mac_intel = pick_artifact(artifacts, ["x86_64-apple-darwin"])
-    linux_arm = pick_artifact(artifacts, ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"])
-    linux_x64 = pick_artifact(artifacts, ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"])
+    # The musl builds start on every Linux; the gnu ones need a recent glibc.
+    linux_arm = pick_artifact(artifacts, ["aarch64-unknown-linux-musl", "aarch64-unknown-linux-gnu"])
+    linux_x64 = pick_artifact(artifacts, ["x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu"])
 
     if not any([mac_arm, mac_intel, linux_arm, linux_x64]):
         raise SystemExit("manifest.json has no macOS or Linux artifacts for Homebrew")

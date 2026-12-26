@@ -20,6 +20,6 @@ python3 summarize.py "jobs/$(ls -t jobs | head -1)"
 
 Every harness keeps its own prompt, tools and thinking level, so this compares them as they are installed. `typo_agent.py` installs Typo from npm and lets Harbor's Pi agent run it, since Typo takes Pi's flags and events.
 
-The summary counts a crash or a timeout as a failure, unless the work already passed. It leaves out trials where the container, the grader or the model service failed, and compares only tasks that were graded for every harness. Token counts come from each harness; the bill is on the OpenRouter and Modal pages.
+The summary counts a crash or a timeout as a failure, unless the work already passed. It leaves out trials where the container, the installation, the grader or the model service failed, or the OpenRouter key ran out of money, and compares only tasks that were graded for every harness. Token counts come from each harness; the bill is on the OpenRouter and Modal pages.
 
-If Harbor is killed, its containers end after four hours at most. `modal container list` shows them.
+If Harbor is killed, its containers end after eight hours at most. `modal container list` shows them.

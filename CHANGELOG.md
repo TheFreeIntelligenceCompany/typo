@@ -5,6 +5,7 @@
 - Live subagent token counters & friendly render-only tool verbs: `╭─ Agents` reserves a right-aligned `↓tok` badge (`reported + current-turn delta`, reset cleanly on `message_end`) and renders human-friendly tool phrasing (`Reading <path>`, `Searching <pattern>`, `Running <cmd>`) while preserving raw `activeTool` values for RPC clients.
 - Intent-first `bash` / `powershell` descriptions: optional `description` parameter renders both the plain-English summary and `$ <command>` on line 1 (`● Bash Run unit tests · $ pytest -q`) so collapsed rows and one-line headers always show what executed, and preserves the description on the working line even during long commands.
 - Contextual wait tips & humanized completion stamps: shows quiet rotating `↳ Tip:` guidance only during genuine >=6s waits (hiding wide-only tips on narrow terminals), formats completed reply footers as `✓ <duration> · <tok/s> · <timestamp>` (omitting `✓` on `length`-truncated replies), and nudges the model to give brief heads-ups before spawning subagents or multi-file edit batches.
+- Inline image margins: `Read` image previews now align with a 3-cell left indent under the `✓ image/...` line and include a blank bottom spacer row so they never crowd the window border or the working line below.
 
 ## 0.1.48
 

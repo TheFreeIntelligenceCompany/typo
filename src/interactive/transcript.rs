@@ -582,9 +582,23 @@ fn render_image_read_result(
         crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, max_w))
     );
     if images.show {
-        for line in images.rendered(result, identity, fullscreen, width) {
+        let rendered = images.rendered(
+            result,
+            identity,
+            fullscreen,
+            width.saturating_sub(3).max(16),
+        );
+        if !rendered.is_empty() {
+            for line in rendered {
+                out.push('\n');
+                if !line.is_empty() {
+                    out.push_str("   ");
+                    out.push_str(&line);
+                }
+            }
+            // One blank row underneath so the inline image never touches the
+            // working line or next transcript block.
             out.push('\n');
-            out.push_str(&line);
         }
     }
     out

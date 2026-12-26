@@ -6,7 +6,7 @@ use std::{io::Write, path::Path, process::Stdio};
 const REFRESH_INTERVAL_MS: u64 = 4 * 60 * 60 * 1000;
 
 pub(super) fn is_fresh(entry: &Value, now: u64) -> bool {
-    entry["lastModified"].is_number()
+    entry["lastModified"].as_u64().is_some_and(|lm| lm > 0)
         && entry["checkedAt"]
             .as_u64()
             .is_some_and(|at| now.saturating_sub(at) < REFRESH_INTERVAL_MS)
@@ -116,7 +116,7 @@ fn request(
         // The price list is 7 MB.
         if url.ends_with("/api.json") { "30" } else { "4" },
         "--user-agent",
-        concat!("pi/", env!("CARGO_PKG_VERSION")),
+        concat!("typo/", env!("CARGO_PKG_VERSION")),
         "--header",
         "Accept: application/json",
         "--config",
@@ -177,6 +177,8 @@ fn updated_entry(
     }
     stored["checkedAt"] = checked_at.into();
     if status == 404 || status == 501 {
+        // Record lastModified = 0 (not treated as fresh by `is_fresh`) while
+        // preserving any previously cached `models` array.
         stored["lastModified"] = 0.into();
         stored.remove("etag");
     } else if (200..300).contains(&status) {
@@ -252,6 +254,7 @@ mod tests {
         let unsupported = updated_entry("groq", refreshed, 404, &Value::Null, b"", 30).unwrap();
         assert_eq!(unsupported["lastModified"], 0);
         assert!(!unsupported.has_key("etag"));
+        assert!(!is_fresh(&unsupported, 30));
         assert!(
             updated_entry(
                 "groq",

@@ -288,7 +288,12 @@ impl Field<'_> {
             let input = format!("{} {shown}", accent("›"));
             modal.rows = field_rows(modal::text(self.subtitle, width, muted), input, message, layout.rows);
             let options = if self.options { "   Tab options" } else { "" };
-            modal.hint = format!("Enter {}{options}   Esc cancel", self.action);
+            let clear = if !value.is_empty() && width >= 48 + usize::from(self.options) * 14 {
+                "   Ctrl+U clear"
+            } else {
+                ""
+            };
+            modal.hint = format!("Enter {}{clear}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
             match term.key()? {
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(Answer::Cancel),

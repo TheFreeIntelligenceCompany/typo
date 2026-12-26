@@ -400,10 +400,17 @@ impl AsideManager {
                         }
                     }
                     Err(err) => {
-                        st.last_error = Some(crate::interactive::strip_ansi_and_controls(
+                        let clean = crate::interactive::strip_ansi_and_controls(
                             &err.to_string(),
                             false,
-                        ));
+                        );
+                        st.last_error = Some(clean.clone());
+                        if let Some((ref cur_q, ref cur_a, _, _)) = st.latest_qa
+                            && cur_q == &q
+                            && cur_a == "Thinking..."
+                        {
+                            st.latest_qa = None;
+                        }
                     }
                 }
                 mgr.dirty.store(true, Ordering::SeqCst);

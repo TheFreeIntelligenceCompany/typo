@@ -7,6 +7,8 @@ mod changelog;
 #[cfg(any(unix, windows))]
 mod coordinator;
 #[cfg(any(unix, windows))]
+mod feedback;
+#[cfg(any(unix, windows))]
 mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
@@ -2467,7 +2469,6 @@ fn command(
         | "/invite"
         | "/referrals"
         | "/redeem"
-        | "/feedback"
         | "/gift"
         | "/whats-new"
         | "/update"
@@ -2714,6 +2715,18 @@ fn command(
         }
         "/aside" => {
             aside_command(agent, arg, fullscreen)?;
+        }
+        "/feedback" => {
+            #[cfg(any(unix, windows))]
+            feedback::run(agent, fullscreen, arg, sink)?;
+            #[cfg(not(any(unix, windows)))]
+            {
+                let _ = (arg, sink);
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::muted("Interactive /feedback triage is unavailable on this platform."),
+                );
+            }
         }
         "/card" => {
             if !crate::crew::show_next()? {
@@ -4918,7 +4931,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/gift", "Gift codes");
     row(&mut out, "/whats-new", "Typo's version and notices");
     row(&mut out, "/update", "Install the latest version (--check only looks)");
-    row(&mut out, "/feedback", "Send feedback");
+    row(&mut out, "/feedback", "Triage session issues into a shareable doc or prevention skill");
     row(&mut out, "/close-other-session", "Release another active FreePi session");
     row(&mut out, "/tos", "Terms of Service");
     row(&mut out, "/privacy-policy", "Privacy Policy");

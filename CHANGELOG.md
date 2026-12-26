@@ -1,7 +1,12 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.47
 
+- `/coordinator` now uses Typo's standard centered floating `Modal` layout with `/model`-style scrolling profile tabs, `[ General ]` / `[ Advanced (Tools) ]` tabs, full-width selection highlights, 60×18 list scrolling, 3-way unsaved-changes confirmation (`Save` / `Discard` / `Keep editing`), and clean `Esc` cancellation.
+- Model catalog refresh now sends `User-Agent: typo/<version>` to `pi.dev` so newly released models (including Claude Opus 5.6 and Sonnet 5.6) are discovered, stops caching 404 responses as fresh, and enables reasoning levels for Claude 5 / Haiku 4–5 / Fable models.
+- Added post-session `/feedback` triage (`~/.typo/agent/feedback/`, mode `0600`) that analyzes the active session branch with secret redaction and lets you copy/share the Markdown postmortem or preview and save a reusable prevention `SKILL.md` (`~/.typo/agent/skills/` or trusted `.pi/skills/`).
+- Text input modals now show `Ctrl+U clear` when pre-filled (dropping automatically on narrow terminals so `Esc cancel` always fits).
+- Fixed right-side diff pane to use `git diff --no-ext-diff --no-textconv --no-color`, distinguish unchanged tracked files from new files, cap large new-file previews, and center the transcript "Jump to latest" pill in the left pane.
 - `rm -r`, `chmod -R` and `chown -R` are no longer refused because of a `/` or `~` elsewhere in the command, as in `rm -rf dist && ls /` or a script that writes an nginx `location / {`.
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
 - `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.

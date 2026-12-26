@@ -1,11 +1,11 @@
 //! Interactive `/coordinator` TUI manager for configuring, auditing, saving,
 //! and activating Coordinator Mode profiles.
 //!
-//! Reuses Typo's existing modal pickers (`session_picker::select_model`,
-//! `select_thinking`, `select_dialog`, `confirm`), shared input prompt
-//! (`provider_setup::prompt_field_with_initial`), and `canvas::*` theme styling.
+//! Uses Typo's standard centered floating [`crate::modal::Modal`],
+//! [`crate::modal::Layout`], and [`crate::modal::choice`] primitives, matching
+//! `/model`, `/settings`, and `/panel`.
 
-use super::{Agent, Error, Events, emit_notice, provider_setup};
+use super::{Agent, Error, Events, emit_notice, provider_setup, strip_ansi_and_controls};
 use crate::{
     coordinator::{
         CONFIGURABLE_TOOLS, CoordinatorProfile, CoordinatorStore, DEFAULT_CODING_TOOLS,
@@ -13,12 +13,44 @@ use crate::{
         SpecialistAgent,
         audit::{AuditReport, audit_profile, improve_description},
     },
-    session_picker::{self, ModelPick, clipped_ellipsis, confirm, select_dialog, select_thinking},
+    modal::{self, Layout, Modal},
+    session_picker::{
+        self, ModelPick, clipped_ellipsis, column, confirm, position, select_dialog,
+        select_thinking,
+    },
     terminal::{Key, Mode, Terminal},
 };
-use std::io::Write;
 
-const THINKING_CHOICES: &[&str] = &["(inherit)", "off", "minimal", "low", "medium", "high", "xhigh"];
+const THINKING_CHOICES: &[&str] = &[
+    "(inherit)",
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnsavedAction {
+    Save,
+    Discard,
+    KeepEditing,
+}
+
+#[cfg(any(unix, windows))]
+fn prompt_unsaved(profile_name: &str) -> Result<UnsavedAction, Error> {
+    let clean = strip_ansi_and_controls(profile_name, false);
+    match select_dialog(
+        &format!("Unsaved changes in {clean}"),
+        &["Save", "Discard", "Keep editing"],
+    )? {
+        Some(choice) if choice == "Save" => Ok(UnsavedAction::Save),
+        Some(choice) if choice == "Discard" => Ok(UnsavedAction::Discard),
+        _ => Ok(UnsavedAction::KeepEditing),
+    }
+}
 
 pub(super) fn run(
     agent: &mut Agent,
@@ -74,7 +106,8 @@ pub(super) fn run(
                         .as_ref()
                         .is_some_and(|a| a.name.eq_ignore_ascii_case(&profile.name))
                     {
-                        let _ = agent.set_active_coordinator_profile(Some(profile.clone()), Some(sink));
+                        let _ =
+                            agent.set_active_coordinator_profile(Some(profile.clone()), Some(sink));
                     }
                     emit_notice(
                         fullscreen,
@@ -99,8 +132,8 @@ pub(super) fn run(
     if low == "new" {
         #[cfg(any(unix, windows))]
         {
-            let initial_name = rest;
-            let Some(new_profile) = create_new_profile(agent, initial_name)? else {
+            let store = agent.prompt_resources.coordinators.clone();
+            let Some(new_profile) = create_new_profile(agent, &store, rest)? else {
                 return Ok(());
             };
             CoordinatorStore::save_profile_user(&new_profile, false)?;
@@ -162,6 +195,83 @@ fn activation_notice(p: &CoordinatorProfile) -> String {
     ))
 }
 
+/// Render a horizontally scrolling `/model`-style tab bar using `bold_accent`
+/// for the active chip and `‹ ›` overflow markers so the active tab never
+/// disappears on narrow terminals.
+fn render_tab_bar(labels: &[String], active: usize, inner_w: usize) -> String {
+    let chip_for = |idx: usize, lbl: &str| {
+        let clean = strip_ansi_and_controls(lbl, false);
+        if idx == active {
+            format!("[ {} ]", clipped_ellipsis(&clean, inner_w.saturating_sub(8)))
+        } else {
+            format!(" {clean} ")
+        }
+    };
+    // Find earliest start index where `active` still fits inside `inner_w`.
+    let mut start = active;
+    for candidate in 0..=active {
+        let mut used = usize::from(candidate > 0) * 2;
+        let mut fits = false;
+        for (idx, lbl) in labels.iter().enumerate().skip(candidate) {
+            let cw = crate::width::visible_width(&chip_for(idx, lbl));
+            let reserve = if idx + 1 < labels.len() { 2 } else { 0 };
+            if used + cw + reserve > inner_w {
+                break;
+            }
+            used += cw + usize::from(used + cw < inner_w);
+            if idx == active {
+                fits = true;
+                break;
+            }
+        }
+        if fits {
+            start = candidate;
+            break;
+        }
+    }
+
+    let mut bar = String::new();
+    let mut used = 0usize;
+    if start > 0 {
+        bar.push_str(&crate::canvas::dim("‹ "));
+        used += 2;
+    }
+    let mut truncated_right = false;
+    for (idx, lbl) in labels.iter().enumerate().skip(start) {
+        let chip = chip_for(idx, lbl);
+        let cw = crate::width::visible_width(&chip);
+        let reserve = if idx + 1 < labels.len() { 2 } else { 0 };
+        if used > 0 && used + cw + reserve > inner_w {
+            truncated_right = true;
+            break;
+        }
+        if idx == active {
+            bar.push_str(&crate::canvas::bold_accent(&chip));
+        } else {
+            bar.push_str(&crate::canvas::muted(&chip));
+        }
+        used += cw;
+        if used + 1 < inner_w && idx + 1 < labels.len() {
+            bar.push(' ');
+            used += 1;
+        }
+    }
+    if truncated_right {
+        bar.push_str(&crate::canvas::dim(" ›"));
+    }
+    bar
+}
+
+fn scroll_window(cursor: usize, total: usize, visible: usize) -> usize {
+    if total <= visible {
+        0
+    } else {
+        cursor
+            .saturating_sub(visible / 2)
+            .min(total.saturating_sub(visible))
+    }
+}
+
 #[cfg(any(unix, windows))]
 fn open_manager(
     agent: &mut Agent,
@@ -180,7 +290,7 @@ fn open_manager(
             .push(CoordinatorProfile::starter_default(fallback));
     }
 
-    let mut profile_idx = initial_profile
+    let mut active_tab = initial_profile
         .and_then(|name| {
             store
                 .profiles
@@ -188,204 +298,300 @@ fn open_manager(
                 .position(|p| p.name.eq_ignore_ascii_case(name))
         })
         .unwrap_or(0);
-    let mut cursor: usize = 0; // 0 = coordinator, 1..=N = specialists, N+1 = "+ Add specialist"
+    let mut cursor: usize = 0; // 0 = Coordinator, 1..=N = specialists, N+1 = "+ Add specialist"
     let mut dirty = false;
     let mut status_msg: Option<(bool, String)> = None;
 
     loop {
-        profile_idx = profile_idx.min(store.profiles.len().saturating_sub(1));
-        let row_count = 1 + store.profiles[profile_idx].agents.len() + 1;
+        let tab_count = store.profiles.len() + 1; // last tab = "+ New profile"
+        active_tab = active_tab.min(tab_count.saturating_sub(1));
+        let is_new_tab = active_tab == store.profiles.len();
+        let row_count = if is_new_tab {
+            1
+        } else {
+            1 + store.profiles[active_tab].agents.len() + 1
+        };
         cursor = cursor.min(row_count.saturating_sub(1));
 
-        let key = {
-            let mut t = Terminal::open(Mode::ConfigSelector)?;
-            let w = t.width.max(24);
-            let prof = &store.profiles[profile_idx];
+        let (key, list_page) = {
+            let mut term = Terminal::open(Mode::ConfigSelector)?;
+            let layout = Layout::of(&term);
+            let inner_w = layout.width;
+
             let active_name = agent
                 .active_coordinator
                 .as_ref()
                 .map(|c| c.name.as_str());
 
-            let mut screen = crate::canvas::clear_screen_seq();
-            let mut push_line = |styled: String| {
-                screen.push_str(&crate::canvas::paint_line(&styled));
-                screen.push_str("\r\n");
+            let title = match active_name {
+                Some(name) => format!("Coordinator · active: {}", strip_ansi_and_controls(name, false)),
+                None => "Coordinator".to_owned(),
             };
 
-            let active_badge = match active_name {
-                Some(name) if name.eq_ignore_ascii_case(&prof.name) => " ● ACTIVE".to_owned(),
-                Some(name) => format!(" (active: {name})"),
-                None => " (inactive)".to_owned(),
+            let list_h = layout.rows.saturating_sub(6).max(3);
+            let start = scroll_window(cursor, row_count, list_h);
+
+            let mut modal = Modal {
+                title,
+                counter: if is_new_tab {
+                    String::new()
+                } else {
+                    position(cursor, row_count, list_h)
+                },
+                min_rows: layout.rows.min(16),
+                hint: if is_new_tab {
+                    "←→ profile   Enter create   Esc close".to_owned()
+                } else {
+                    fit_hint(
+                        &[
+                            "Enter edit",
+                            "Space use",
+                            "a add",
+                            "c check",
+                            "s save",
+                            "Esc close",
+                        ],
+                        inner_w,
+                    )
+                },
+                ..Modal::default()
             };
-            push_line(crate::canvas::bold_accent(&clipped_ellipsis(
-                &format!(
-                    "Coordinator Profiles ({}/{}) — {}{active_badge}",
-                    profile_idx + 1,
-                    store.profiles.len(),
-                    prof.name
-                ),
-                w,
-            )));
-            if !prof.description.is_empty() {
-                push_line(crate::canvas::muted(&clipped_ellipsis(&prof.description, w)));
-            }
-            push_line(String::new());
 
-            // Row 0: Top-level Coordinator
-            {
-                let mark = if cursor == 0 { "→ " } else { "  " };
-                let model = prof
-                    .coordinator
-                    .model_ref()
-                    .unwrap_or_else(|| "current model".to_owned());
-                let think = prof
-                    .coordinator
-                    .thinking
-                    .as_deref()
-                    .map(|th| format!(" · thinking:{th}"))
-                    .unwrap_or_default();
-                let tools = prof.coordinator.effective_tools().join(",");
-                let raw = clipped_ellipsis(
-                    &format!("{mark}Coordinator: {}  [{model}{think} · tools:{tools}]", prof.name),
-                    w,
-                );
-                if cursor == 0 {
-                    push_line(crate::canvas::selected_row(&raw));
-                } else {
-                    push_line(crate::canvas::bold_accent(&raw));
+            // Top profile tab bar (matches `/model` provider tabs).
+            let mut tab_labels: Vec<String> = store
+                .profiles
+                .iter()
+                .map(|p| {
+                    let clean = strip_ansi_and_controls(&p.name, false);
+                    if active_name.is_some_and(|a| a.eq_ignore_ascii_case(&p.name)) {
+                        format!("✓ {clean}")
+                    } else {
+                        clean
+                    }
+                })
+                .collect();
+            tab_labels.push("+ New profile".to_owned());
+            modal
+                .rows
+                .push(render_tab_bar(&tab_labels, active_tab, inner_w));
+            modal.rows.push(String::new());
+
+            if is_new_tab {
+                modal.rows.push(crate::canvas::muted(
+                    "Create a saved coordinator profile in ~/.typo/agent/coordinators.json.",
+                ));
+                modal.rows.push(String::new());
+                modal
+                    .rows
+                    .push(modal::choice("+ Create new coordinator profile", true, inner_w));
+            } else {
+                let prof = &store.profiles[active_tab];
+                // Compute aligned name column width (capped so model always has room).
+                let name_w = prof
+                    .agents
+                    .iter()
+                    .map(|a| crate::width::visible_width(&strip_ansi_and_controls(&a.name, false)))
+                    .max()
+                    .unwrap_or(11)
+                    .max(11)
+                    .min(18)
+                    + 2;
+
+                // Build all list rows, then slice by scroll window `[start..start + list_h]`.
+                let mut list_rows: Vec<String> = Vec::with_capacity(row_count);
+
+                // Row 0: Coordinator
+                {
+                    let model = strip_ansi_and_controls(
+                        &prof
+                            .coordinator
+                            .model_ref()
+                            .unwrap_or_else(|| "current model".to_owned()),
+                        false,
+                    );
+                    let think = prof
+                        .coordinator
+                        .thinking
+                        .as_deref()
+                        .map(|th| format!(" · {}", strip_ansi_and_controls(th, false)))
+                        .unwrap_or_default();
+                    let label = format!("{}{model}{think}", column("Coordinator", name_w));
+                    list_rows.push(modal::choice(&label, cursor == 0, inner_w));
                 }
-            }
 
-            // Rows 1..=N: Specialists
-            for (i, spec) in prof.agents.iter().enumerate() {
-                let row = i + 1;
-                let mark = if cursor == row { "→ " } else { "  " };
-                let branch = if i + 1 == prof.agents.len() { "├─" } else { "├─" };
-                let badge = if let Some(sub) = &spec.delegate_coordinator {
-                    format!("sub-coordinator → {sub}")
+                // Rows 1..=N: Specialist agents
+                for (i, spec) in prof.agents.iter().enumerate() {
+                    let row_idx = i + 1;
+                    let name_clean = strip_ansi_and_controls(&spec.name, false);
+                    let right = if let Some(sub) = &spec.delegate_coordinator {
+                        format!("sub-coordinator → {}", strip_ansi_and_controls(sub, false))
+                    } else {
+                        let m = strip_ansi_and_controls(
+                            &spec.model_ref().unwrap_or_else(|| "inherit".to_owned()),
+                            false,
+                        );
+                        let tag = if spec.read_only { " · read-only" } else { "" };
+                        format!("{m}{tag}")
+                    };
+                    let label = format!(
+                        "{}{right}",
+                        column(&clipped_ellipsis(&name_clean, name_w.saturating_sub(2)), name_w)
+                    );
+                    list_rows.push(modal::choice(&label, cursor == row_idx, inner_w));
+                }
+
+                // Last row: + Add specialist
+                let add_row = prof.agents.len() + 1;
+                list_rows.push(modal::choice(
+                    "+ Add specialist agent",
+                    cursor == add_row,
+                    inner_w,
+                ));
+
+                for row in list_rows.into_iter().skip(start).take(list_h) {
+                    modal.rows.push(row);
+                }
+
+                // Reserved detail + status area at the bottom of the box (always visible at 60x18).
+                modal.rows.push(String::new());
+                let detail = if cursor == 0 {
+                    let tools = prof.coordinator.effective_tools().join(", ");
+                    format!("Tools: {tools} (d duplicate · x remove · o off)")
+                } else if cursor <= prof.agents.len() {
+                    let spec = &prof.agents[cursor - 1];
+                    let when = strip_ansi_and_controls(&spec.when_to_use, false);
+                    if when.is_empty() {
+                        "When to use: (not set — press Enter to edit)".to_owned()
+                    } else {
+                        format!("When to use: {when}")
+                    }
                 } else {
-                    let m = spec
-                        .model_ref()
-                        .unwrap_or_else(|| "inherit".to_owned());
-                    let mode_tag = if spec.read_only { " · read-only" } else { "" };
-                    format!("{m}{mode_tag}")
+                    "Add a custom specialist (tester, doc-writer, security-auditor)".to_owned()
                 };
-                let desc = if spec.when_to_use.is_empty() {
-                    "(no when-to-use description)"
-                } else {
-                    spec.when_to_use.as_str()
-                };
-                let raw = clipped_ellipsis(
-                    &format!("{mark}  {branch} {}  [{badge}] — {desc}", spec.name),
-                    w,
-                );
-                if cursor == row {
-                    push_line(crate::canvas::selected_row(&raw));
-                } else {
-                    push_line(raw);
+                modal
+                    .rows
+                    .push(crate::canvas::muted(&clipped_ellipsis(&detail, inner_w)));
+
+                if let Some((is_err, msg)) = &status_msg {
+                    let clean = strip_ansi_and_controls(msg, false);
+                    modal.rows.push(if *is_err {
+                        crate::canvas::error(&clipped_ellipsis(&clean, inner_w))
+                    } else {
+                        crate::canvas::success(&clipped_ellipsis(&clean, inner_w))
+                    });
+                } else if dirty {
+                    modal.rows.push(crate::canvas::warning(&clipped_ellipsis(
+                        "Unsaved changes — press s to save",
+                        inner_w,
+                    )));
                 }
             }
 
-            // Last row: + Add specialist
-            let add_row = prof.agents.len() + 1;
-            {
-                let mark = if cursor == add_row { "→ " } else { "  " };
-                let raw = clipped_ellipsis(&format!("{mark}  └─ + Add specialist agent..."), w);
-                if cursor == add_row {
-                    push_line(crate::canvas::selected_row(&raw));
-                } else {
-                    push_line(crate::canvas::accent(&raw));
-                }
-            }
-
-            push_line(String::new());
-            if let Some((is_err, msg)) = &status_msg {
-                let line = clipped_ellipsis(msg, w);
-                push_line(if *is_err {
-                    crate::canvas::error(&line)
-                } else {
-                    crate::canvas::success(&line)
-                });
-            } else if dirty {
-                push_line(crate::canvas::warning(&clipped_ellipsis(
-                    "Unsaved changes — press s to save or Space to save & activate",
-                    w,
-                )));
-            }
-
-            push_line(crate::canvas::dim(&clipped_ellipsis(
-                "Enter edit (General/Advanced)   a add agent   x remove   c AI check setup",
-                w,
-            )));
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(
-                    "←/→ switch profile   n new   d duplicate   s save   Space activate   o off   Esc close",
-                    w,
-                ),
-            )));
-            t.output.write_all(screen.as_bytes())?;
-            t.output.flush()?;
-            t.key()?
+            modal.draw(&mut term)?;
+            (term.key()?, list_h)
         };
 
         status_msg = None;
 
+        // Guard helper for any action that would leave or replace a dirty profile.
+        let check_unsaved = |dirty: &mut bool,
+                             store: &mut CoordinatorStore,
+                             agent: &mut Agent,
+                             idx: &mut usize|
+         -> Result<bool, Error> {
+            if !*dirty || *idx >= store.profiles.len() {
+                return Ok(true);
+            }
+            let current_name = store.profiles[*idx].name.clone();
+            match prompt_unsaved(&current_name)? {
+                UnsavedAction::Save => {
+                    CoordinatorStore::save_profile_user(&store.profiles[*idx], false)?;
+                    agent.reload_coordinators();
+                    *dirty = false;
+                    Ok(true)
+                }
+                UnsavedAction::Discard => {
+                    *store = agent.prompt_resources.coordinators.clone();
+                    *idx = store
+                        .profiles
+                        .iter()
+                        .position(|p| p.name.eq_ignore_ascii_case(&current_name))
+                        .unwrap_or(0);
+                    *dirty = false;
+                    Ok(true)
+                }
+                UnsavedAction::KeepEditing => Ok(false),
+            }
+        };
+
         match key {
             Key::Cancel | Key::Eof | Key::Interrupt | Key::Text('q') => {
-                if dirty
-                    && confirm("Save unsaved coordinator profile changes before closing?")?
-                {
-                    let prof = &store.profiles[profile_idx];
-                    CoordinatorStore::save_profile_user(prof, false)?;
-                    agent.reload_coordinators();
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
                 }
                 return Ok(());
             }
             Key::Resize => continue,
-            Key::Up => {
+            Key::Up if !is_new_tab => {
                 cursor = (cursor + row_count - 1) % row_count;
             }
-            Key::Down => {
+            Key::Down if !is_new_tab => {
                 cursor = (cursor + 1) % row_count;
             }
-            Key::Left if store.profiles.len() > 1 => {
-                if dirty {
-                    if confirm("Save changes before switching profiles?")? {
-                        CoordinatorStore::save_profile_user(&store.profiles[profile_idx], false)?;
-                        agent.reload_coordinators();
-                    } else {
-                        store = agent.prompt_resources.coordinators.clone();
-                    }
-                    dirty = false;
+            Key::PageUp if !is_new_tab => {
+                cursor = cursor.saturating_sub(list_page);
+            }
+            Key::PageDown if !is_new_tab => {
+                cursor = (cursor + list_page).min(row_count.saturating_sub(1));
+            }
+            Key::Home if !is_new_tab => cursor = 0,
+            Key::End if !is_new_tab => cursor = row_count.saturating_sub(1),
+            Key::Left => {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
                 }
-                profile_idx = (profile_idx + store.profiles.len() - 1) % store.profiles.len();
+                active_tab = (active_tab + tab_count - 1) % tab_count;
                 cursor = 0;
             }
-            Key::Right if store.profiles.len() > 1 => {
-                if dirty {
-                    if confirm("Save changes before switching profiles?")? {
-                        CoordinatorStore::save_profile_user(&store.profiles[profile_idx], false)?;
-                        agent.reload_coordinators();
-                    } else {
-                        store = agent.prompt_resources.coordinators.clone();
-                    }
-                    dirty = false;
+            Key::Right | Key::Scope => {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
                 }
-                profile_idx = (profile_idx + 1) % store.profiles.len();
+                active_tab = (active_tab + 1) % tab_count;
                 cursor = 0;
             }
-            Key::Enter | Key::Text('e') => {
-                let add_row = store.profiles[profile_idx].agents.len() + 1;
+            Key::Enter if is_new_tab => match create_new_profile(agent, &store, "") {
+                Ok(Some(new_prof)) => {
+                    let pname = new_prof.name.clone();
+                    CoordinatorStore::save_profile_user(&new_prof, false)?;
+                    store.profiles.push(new_prof);
+                    active_tab = store.profiles.len() - 1;
+                    cursor = 0;
+                    dirty = false;
+                    agent.reload_coordinators();
+                    status_msg = Some((false, format!("Created profile `{pname}`.")));
+                }
+                Ok(None) => {}
+                Err(err) => status_msg = Some((true, format!("Could not create profile: {err}"))),
+            },
+            Key::Enter | Key::Text('e') if !is_new_tab => {
+                let add_row = store.profiles[active_tab].agents.len() + 1;
                 if cursor == 0 {
-                    if edit_coordinator_node(agent, &mut store.profiles[profile_idx])? {
-                        dirty = true;
+                    match edit_coordinator_node(agent, &mut store.profiles[active_tab]) {
+                        Ok(true) => dirty = true,
+                        Ok(false) => {}
+                        Err(err) => status_msg = Some((true, format!("Edit error: {err}"))),
                     }
                 } else if cursor == add_row {
-                    if let Some(new_spec) =
-                        add_specialist_wizard(agent, &store.profiles[profile_idx])?
-                    {
-                        store.profiles[profile_idx].agents.push(new_spec);
-                        dirty = true;
+                    match add_specialist_wizard(agent, &store.profiles[active_tab]) {
+                        Ok(Some(new_spec)) => {
+                            let sname = new_spec.name.clone();
+                            store.profiles[active_tab].agents.push(new_spec);
+                            dirty = true;
+                            status_msg = Some((false, format!("Added specialist `{sname}`.")));
+                        }
+                        Ok(None) => {}
+                        Err(err) => status_msg = Some((true, format!("Could not add agent: {err}"))),
                     }
                 } else {
                     let spec_idx = cursor - 1;
@@ -395,63 +601,87 @@ fn open_manager(
                         .iter()
                         .map(|p| p.name.clone())
                         .collect();
-                    let changed = edit_specialist_agent(
+                    match edit_specialist_agent(
                         agent,
                         &store_snapshot,
-                        &mut store.profiles[profile_idx],
+                        &mut store.profiles[active_tab],
                         spec_idx,
                         &all_profiles,
-                    )?;
-                    if changed {
-                        dirty = true;
+                    ) {
+                        Ok(true) => dirty = true,
+                        Ok(false) => {}
+                        Err(err) => status_msg = Some((true, format!("Edit error: {err}"))),
                     }
                 }
             }
-            Key::Text('a') => {
-                if let Some(new_spec) =
-                    add_specialist_wizard(agent, &store.profiles[profile_idx])?
-                {
-                    store.profiles[profile_idx].agents.push(new_spec);
-                    cursor = store.profiles[profile_idx].agents.len();
-                    dirty = true;
+            Key::Text('a') if !is_new_tab => {
+                match add_specialist_wizard(agent, &store.profiles[active_tab]) {
+                    Ok(Some(new_spec)) => {
+                        let sname = new_spec.name.clone();
+                        store.profiles[active_tab].agents.push(new_spec);
+                        cursor = store.profiles[active_tab].agents.len();
+                        dirty = true;
+                        status_msg = Some((false, format!("Added specialist `{sname}`.")));
+                    }
+                    Ok(None) => {}
+                    Err(err) => status_msg = Some((true, format!("Could not add agent: {err}"))),
                 }
             }
-            Key::Text('x') => {
-                let prof_len = store.profiles[profile_idx].agents.len();
+            Key::Text('x') if !is_new_tab => {
+                let prof_len = store.profiles[active_tab].agents.len();
                 if cursor >= 1 && cursor <= prof_len {
-                    let spec_name = store.profiles[profile_idx].agents[cursor - 1].name.clone();
-                    if confirm(&format!("Remove specialist `{spec_name}` from this profile?"))? {
-                        store.profiles[profile_idx].agents.remove(cursor - 1);
+                    let spec_name = store.profiles[active_tab].agents[cursor - 1].name.clone();
+                    if confirm(&format!("Remove specialist `{spec_name}`?"))? {
+                        store.profiles[active_tab].agents.remove(cursor - 1);
                         dirty = true;
                         status_msg = Some((false, format!("Removed specialist `{spec_name}`.")));
                     }
                 } else if cursor == 0 && store.profiles.len() > 1 {
-                    let pname = store.profiles[profile_idx].name.clone();
-                    if confirm(&format!("Delete coordinator profile `{pname}`?"))? {
-                        let _ = CoordinatorStore::delete_profile_user(&pname)?;
-                        store.profiles.remove(profile_idx);
-                        agent.reload_coordinators();
-                        dirty = false;
-                        status_msg = Some((false, format!("Deleted profile `{pname}`.")));
+                    let pname = store.profiles[active_tab].name.clone();
+                    if confirm(&format!("Remove coordinator profile `{pname}`?"))? {
+                        if CoordinatorStore::delete_profile_user(&pname)? {
+                            store.profiles.remove(active_tab);
+                            agent.reload_coordinators();
+                            dirty = false;
+                            status_msg = Some((false, format!("Removed profile `{pname}`.")));
+                        } else {
+                            status_msg = Some((
+                                true,
+                                format!(
+                                    "`{pname}` is defined in .pi/coordinators.json; edit that file to remove it."
+                                ),
+                            ));
+                        }
                     }
                 }
             }
             Key::Text('n') => {
-                if let Some(new_prof) = create_new_profile(agent, "")? {
-                    CoordinatorStore::save_profile_user(&new_prof, false)?;
-                    store.profiles.push(new_prof);
-                    profile_idx = store.profiles.len() - 1;
-                    cursor = 0;
-                    dirty = false;
-                    agent.reload_coordinators();
-                    status_msg = Some((false, "Created new coordinator profile.".to_owned()));
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
+                }
+                match create_new_profile(agent, &store, "") {
+                    Ok(Some(new_prof)) => {
+                        let pname = new_prof.name.clone();
+                        CoordinatorStore::save_profile_user(&new_prof, false)?;
+                        store.profiles.push(new_prof);
+                        active_tab = store.profiles.len() - 1;
+                        cursor = 0;
+                        dirty = false;
+                        agent.reload_coordinators();
+                        status_msg = Some((false, format!("Created profile `{pname}`.")));
+                    }
+                    Ok(None) => {}
+                    Err(err) => status_msg = Some((true, format!("Could not create profile: {err}"))),
                 }
             }
-            Key::Text('d') => {
-                let source = store.profiles[profile_idx].clone();
+            Key::Text('d') if !is_new_tab => {
+                if !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
+                }
+                let source = store.profiles[active_tab].clone();
                 let suggestion = format!("{}-copy", source.name);
                 if let Some(new_name) = provider_setup::prompt_field_with_initial(
-                    "Duplicate Coordinator Profile",
+                    "Duplicate coordinator profile",
                     &format!("Clone `{}` into a new saved profile", source.name),
                     "e.g. backend, frontend, release",
                     &suggestion,
@@ -468,39 +698,38 @@ fn open_manager(
                     },
                 )? {
                     let mut cloned = source;
-                    cloned.name = new_name;
+                    cloned.name = new_name.clone();
                     cloned.scope = "user".to_owned();
                     CoordinatorStore::save_profile_user(&cloned, false)?;
                     store.profiles.push(cloned);
-                    profile_idx = store.profiles.len() - 1;
+                    active_tab = store.profiles.len() - 1;
                     dirty = false;
                     agent.reload_coordinators();
-                    status_msg = Some((false, "Duplicated profile.".to_owned()));
+                    status_msg = Some((false, format!("Duplicated as `{new_name}`.")));
                 }
             }
-            Key::Text('c') => {
-                let prof = store.profiles[profile_idx].clone();
+            Key::Text('c') if !is_new_tab => {
+                let prof = store.profiles[active_tab].clone();
                 match audit_profile(agent, &store, &prof) {
                     Ok(report) => {
                         if show_audit_screen(&report, &prof.name)? {
-                            let applied =
-                                report.apply_rewrites(&mut store.profiles[profile_idx]);
+                            let applied = report.apply_rewrites(&mut store.profiles[active_tab]);
                             if applied > 0 {
                                 dirty = true;
                                 status_msg = Some((
                                     false,
-                                    format!("Applied {applied} suggested rewrite(s). Press s to save."),
+                                    format!("Applied {applied} rewrite(s). Press s to save."),
                                 ));
                             }
                         }
                     }
                     Err(err) => {
-                        status_msg = Some((true, format!("Audit failed: {err}")));
+                        status_msg = Some((true, format!("Audit failed: {err} (run /model to check provider)")));
                     }
                 }
             }
-            Key::Text('s') | Key::Sort => {
-                let prof = &mut store.profiles[profile_idx];
+            Key::Text('s') | Key::Sort if !is_new_tab => {
+                let prof = &mut store.profiles[active_tab];
                 prof.scope = "user".to_owned();
                 CoordinatorStore::save_profile_user(prof, false)?;
                 agent.reload_coordinators();
@@ -512,13 +741,10 @@ fn open_manager(
                 {
                     let _ = agent.set_active_coordinator_profile(Some(prof.clone()), Some(sink));
                 }
-                status_msg = Some((
-                    false,
-                    format!("Saved profile `{}` to ~/.typo/agent/coordinators.json.", prof.name),
-                ));
+                status_msg = Some((false, format!("Saved profile `{}`.", prof.name)));
             }
-            Key::Text(' ') | Key::Text('u') => {
-                let prof = store.profiles[profile_idx].clone();
+            Key::Text(' ') | Key::Text('u') if !is_new_tab => {
+                let prof = store.profiles[active_tab].clone();
                 if dirty {
                     CoordinatorStore::save_profile_user(&prof, false)?;
                     agent.reload_coordinators();
@@ -530,6 +756,9 @@ fn open_manager(
                 return Ok(());
             }
             Key::Text('o') => {
+                if !is_new_tab && !check_unsaved(&mut dirty, &mut store, agent, &mut active_tab)? {
+                    continue;
+                }
                 agent.set_active_coordinator(None, Some(sink))?;
                 emit_notice(
                     fullscreen,
@@ -543,9 +772,13 @@ fn open_manager(
 }
 
 #[cfg(any(unix, windows))]
-fn create_new_profile(agent: &Agent, initial_name: &str) -> Result<Option<CoordinatorProfile>, Error> {
+fn create_new_profile(
+    agent: &Agent,
+    store: &CoordinatorStore,
+    initial_name: &str,
+) -> Result<Option<CoordinatorProfile>, Error> {
     let Some(name) = provider_setup::prompt_field_with_initial(
-        "New Coordinator Profile",
+        "New coordinator profile",
         "Short profile name (saved in ~/.typo/agent/coordinators.json)",
         "e.g. backend, docs, release",
         initial_name,
@@ -553,16 +786,18 @@ fn create_new_profile(agent: &Agent, initial_name: &str) -> Result<Option<Coordi
         false,
         |v| {
             if v.chars().any(char::is_whitespace) {
-                Err("Profile name cannot contain spaces.".into())
-            } else {
-                Ok(())
+                return Err("Profile name cannot contain spaces.".into());
             }
+            if store.find(v).is_some() {
+                return Err(format!("Profile `{v}` already exists."));
+            }
+            Ok(())
         },
     )? else {
         return Ok(None);
     };
     let desc = provider_setup::prompt_field_with_initial(
-        "Profile Description",
+        "Profile description",
         "Optional short description of when you use this coordinator profile",
         "e.g. Full-stack feature delivery with tester",
         "",
@@ -591,7 +826,7 @@ fn add_specialist_wizard(
     profile: &CoordinatorProfile,
 ) -> Result<Option<SpecialistAgent>, Error> {
     let Some(name) = provider_setup::prompt_field_with_initial(
-        "Add Specialist Agent",
+        "Add specialist agent",
         "Short unique agent name (e.g. tester, doc-writer, security-auditor)",
         "tester",
         "",
@@ -610,16 +845,13 @@ fn add_specialist_wizard(
         return Ok(None);
     };
 
-    let (provider, model) = match pick_model_for_agent(agent, None, None)? {
-        Some((p, m)) => (Some(p), Some(m)),
-        None => (
-            profile.coordinator.provider.clone(),
-            profile.coordinator.model.clone(),
-        ),
+    // Esc cancels cleanly instead of silently falling through.
+    let Some((p, m)) = pick_model_for_agent(agent, None, None)? else {
+        return Ok(None);
     };
 
-    let Some(mut when_to_use) = provider_setup::prompt_field_with_initial(
-        &format!("When should Coordinator use `{name}`?"),
+    let Some(when_to_use) = provider_setup::prompt_field_with_initial(
+        &format!("When to use `{name}`"),
         "Describe the trigger, phase, or task type for delegating to this agent",
         "e.g. Use after implementation to write and run unit/integration tests.",
         "",
@@ -630,34 +862,29 @@ fn add_specialist_wizard(
         return Ok(None);
     };
 
-    let read_only = match select_dialog(
-        &format!("Tool Mode for `{name}`"),
+    // Esc cancels cleanly instead of granting write access.
+    let Some(mode_choice) = select_dialog(
+        &format!("Tool mode for `{name}`"),
         &[
-            "Coding (read, edit, write, bash, grep, find, ls)",
             "Read-only (read, grep, find, ls)",
+            "Coding (read, edit, write, bash, grep, find, ls)",
         ],
-    )? {
-        Some(choice) => choice.starts_with("Read-only"),
-        None => false,
+    )? else {
+        return Ok(None);
     };
+    let read_only = mode_choice.starts_with("Read-only");
 
     let tools = if read_only {
-        DEFAULT_READ_ONLY_TOOLS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect()
+        DEFAULT_READ_ONLY_TOOLS.iter().map(|s| (*s).to_owned()).collect()
     } else {
-        DEFAULT_CODING_TOOLS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect()
+        DEFAULT_CODING_TOOLS.iter().map(|s| (*s).to_owned()).collect()
     };
 
     let mut spec = SpecialistAgent {
         name: name.clone(),
-        when_to_use: when_to_use.clone(),
-        provider,
-        model,
+        when_to_use,
+        provider: Some(p),
+        model: Some(m),
         thinking: Some("medium".to_owned()),
         read_only,
         tools,
@@ -665,7 +892,6 @@ fn add_specialist_wizard(
         delegate_coordinator: None,
     };
 
-    // Offer instant AI polish on the description using the default model.
     if confirm("Use default model to polish this `when to use` description?")? {
         let mut temp_profile = profile.clone();
         temp_profile.agents.push(spec.clone());
@@ -675,8 +901,7 @@ fn add_specialist_wizard(
                 suggestion.improved, suggestion.rationale
             ))?
         {
-            when_to_use = suggestion.improved;
-            spec.when_to_use = when_to_use;
+            spec.when_to_use = suggestion.improved;
         }
     }
 
@@ -689,7 +914,7 @@ enum EditorTab {
     Advanced,
 }
 
-/// Tabbed editor for the top-level Coordinator node: `[General]` and `[Advanced]` (Tools).
+/// Tabbed floating modal editor for the top-level Coordinator node.
 #[cfg(any(unix, windows))]
 fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Result<bool, Error> {
     let mut tab = EditorTab::General;
@@ -697,111 +922,95 @@ fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Res
     let mut changed = false;
 
     loop {
-        let general_rows = 4usize; // Model, Thinking, Description, Instructions
-        let adv_rows = CONFIGURABLE_TOOLS.len() + 1; // tools + reset defaults
         let row_count = match tab {
-            EditorTab::General => general_rows,
-            EditorTab::Advanced => adv_rows,
+            EditorTab::General => 4,
+            EditorTab::Advanced => CONFIGURABLE_TOOLS.len() + 1,
         };
         cursor = cursor.min(row_count.saturating_sub(1));
 
-        let key = {
-            let mut t = Terminal::open(Mode::ConfigSelector)?;
-            let w = t.width.max(24);
-            let mut screen = crate::canvas::clear_screen_seq();
-            let mut push_line = |styled: String| {
-                screen.push_str(&crate::canvas::paint_line(&styled));
-                screen.push_str("\r\n");
+        let (key, list_page) = {
+            let mut term = Terminal::open(Mode::ConfigSelector)?;
+            let layout = Layout::of(&term);
+            let inner_w = layout.width;
+            let list_h = layout.rows.saturating_sub(4).max(3);
+            let start = scroll_window(cursor, row_count, list_h);
+
+            let mut modal = Modal {
+                title: format!("Coordinator · {}", strip_ansi_and_controls(&profile.name, false)),
+                counter: position(cursor, row_count, list_h),
+                min_rows: layout.rows.min(15),
+                hint: fit_hint(&["↑↓ move", "←→ tab", "Enter edit", "Esc back"], inner_w),
+                ..Modal::default()
             };
 
-            push_line(crate::canvas::bold_accent(&clipped_ellipsis(
-                &format!("Edit Coordinator — {}", profile.name),
-                w,
-            )));
-            push_line(render_tabs(tab));
-            push_line(String::new());
+            let tabs = vec!["General".to_owned(), "Advanced (Tools)".to_owned()];
+            modal.rows.push(render_tab_bar(
+                &tabs,
+                if tab == EditorTab::General { 0 } else { 1 },
+                inner_w,
+            ));
+            modal.rows.push(String::new());
 
+            let mut rows_buf: Vec<String> = Vec::new();
             match tab {
                 EditorTab::General => {
-                    let model = profile
-                        .coordinator
-                        .model_ref()
-                        .unwrap_or_else(|| "(current model)".to_owned());
-                    let think = profile
-                        .coordinator
-                        .thinking
-                        .as_deref()
-                        .unwrap_or("(inherit)");
+                    let model = strip_ansi_and_controls(
+                        &profile
+                            .coordinator
+                            .model_ref()
+                            .unwrap_or_else(|| "(current model)".to_owned()),
+                        false,
+                    );
+                    let think = strip_ansi_and_controls(
+                        profile.coordinator.thinking.as_deref().unwrap_or("(inherit)"),
+                        false,
+                    );
                     let desc = if profile.description.is_empty() {
-                        "(none)"
+                        "(none)".to_owned()
                     } else {
-                        profile.description.as_str()
+                        strip_ansi_and_controls(&profile.description, false)
                     };
                     let instr = if profile.coordinator.instructions.is_empty() {
-                        "(none)"
+                        "(none)".to_owned()
                     } else {
-                        profile.coordinator.instructions.as_str()
+                        strip_ansi_and_controls(&profile.coordinator.instructions, false)
                     };
                     let items = [
-                        format!("Provider / Model:  {model}"),
-                        format!("Thinking level:    {think}"),
-                        format!("Profile summary:   {desc}"),
-                        format!("Instructions:      {instr}"),
+                        ("Model", model),
+                        ("Thinking", think),
+                        ("Summary", desc),
+                        ("Instructions", instr),
                     ];
-                    for (i, item) in items.iter().enumerate() {
-                        let mark = if cursor == i { "→ " } else { "  " };
-                        let raw = clipped_ellipsis(&format!("{mark}{item}"), w);
-                        push_line(if cursor == i {
-                            crate::canvas::selected_row(&raw)
-                        } else {
-                            raw
-                        });
+                    for (i, (label, val)) in items.iter().enumerate() {
+                        let text = format!("{}{val}", column(label, 14));
+                        rows_buf.push(modal::choice(&text, cursor == i, inner_w));
                     }
                 }
                 EditorTab::Advanced => {
-                    push_line(crate::canvas::muted(&clipped_ellipsis(
-                        "Coordinator built-in tools (subagent/messaging/todo stay enabled automatically):",
-                        w,
+                    modal.rows.push(crate::canvas::muted(&clipped_ellipsis(
+                        "Built-in tools (subagent, messaging, todo stay enabled):",
+                        inner_w,
                     )));
                     let eff = profile.coordinator.effective_tools();
                     for (i, tool) in CONFIGURABLE_TOOLS.iter().enumerate() {
-                        let mark = if cursor == i { "→ " } else { "  " };
-                        let checked = if eff.iter().any(|t| t == tool) {
-                            "[x]"
-                        } else {
-                            "[ ]"
-                        };
-                        let raw = clipped_ellipsis(&format!("{mark}{checked} {tool}"), w);
-                        push_line(if cursor == i {
-                            crate::canvas::selected_row(&raw)
-                        } else {
-                            raw
-                        });
+                        let checked = if eff.iter().any(|t| t == tool) { "[x]" } else { "[ ]" };
+                        rows_buf.push(modal::choice(&format!("{checked} {tool}"), cursor == i, inner_w));
                     }
                     let reset_idx = CONFIGURABLE_TOOLS.len();
-                    let mark = if cursor == reset_idx { "→ " } else { "  " };
-                    let raw = clipped_ellipsis(
-                        &format!("{mark}Reset to default read/search tools (read, grep, find, ls)"),
-                        w,
-                    );
-                    push_line(if cursor == reset_idx {
-                        crate::canvas::selected_row(&raw)
-                    } else {
-                        crate::canvas::muted(&raw)
-                    });
+                    rows_buf.push(modal::choice(
+                        "Reset to default read/search tools (read, grep, find, ls)",
+                        cursor == reset_idx,
+                        inner_w,
+                    ));
                 }
             }
 
-            push_line(String::new());
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(
-                    "Enter/Space edit or toggle   Tab / ←→ switch General/Advanced   Esc back",
-                    w,
-                ),
-            )));
-            t.output.write_all(screen.as_bytes())?;
-            t.output.flush()?;
-            t.key()?
+            for row in rows_buf.into_iter().skip(start).take(list_h) {
+                modal.rows.push(row);
+            }
+
+            modal.draw(&mut term)?;
+            (term.key()?, list_h)
         };
 
         match key {
@@ -817,6 +1026,10 @@ fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Res
             }
             Key::Up => cursor = (cursor + row_count - 1) % row_count,
             Key::Down => cursor = (cursor + 1) % row_count,
+            Key::PageUp => cursor = cursor.saturating_sub(list_page),
+            Key::PageDown => cursor = (cursor + list_page).min(row_count.saturating_sub(1)),
+            Key::Home => cursor = 0,
+            Key::End => cursor = row_count.saturating_sub(1),
             Key::Enter | Key::Text(' ') => match tab {
                 EditorTab::General => match cursor {
                     0 => {
@@ -839,8 +1052,8 @@ fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Res
                     }
                     2 => {
                         if let Some(val) = provider_setup::prompt_field_with_initial(
-                            "Profile Summary",
-                            "Short description shown in the /coordinator header",
+                            "Profile summary",
+                            "Short description shown in /coordinator",
                             "",
                             &profile.description,
                             false,
@@ -853,7 +1066,7 @@ fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Res
                     }
                     3 => {
                         if let Some(val) = provider_setup::prompt_field_with_initial(
-                            "Coordinator Instructions",
+                            "Coordinator instructions",
                             "Top-level orchestration guidance injected into <coordinator_profile>",
                             "",
                             &profile.coordinator.instructions,
@@ -889,7 +1102,7 @@ fn edit_coordinator_node(agent: &Agent, profile: &mut CoordinatorProfile) -> Res
     }
 }
 
-/// Tabbed editor for a specialist agent: `[General]` and `[Advanced]` (Tools, Read-only, Nested sub-coordinator).
+/// Tabbed floating modal editor for a specialist agent.
 #[cfg(any(unix, windows))]
 fn edit_specialist_agent(
     agent: &Agent,
@@ -904,135 +1117,123 @@ fn edit_specialist_agent(
     let mut status_msg: Option<(bool, String)> = None;
 
     loop {
-        let general_rows = 6usize; // Name, Model, Thinking, When to use, AI Improve, Instructions
-        let adv_rows = 2 + CONFIGURABLE_TOOLS.len(); // Read-only, Nested coordinator, + each tool
         let row_count = match tab {
-            EditorTab::General => general_rows,
-            EditorTab::Advanced => adv_rows,
+            EditorTab::General => 6,
+            EditorTab::Advanced => 2 + CONFIGURABLE_TOOLS.len(),
         };
         cursor = cursor.min(row_count.saturating_sub(1));
 
-        let key = {
-            let mut t = Terminal::open(Mode::ConfigSelector)?;
-            let w = t.width.max(24);
+        let (key, list_page) = {
+            let mut term = Terminal::open(Mode::ConfigSelector)?;
+            let layout = Layout::of(&term);
+            let inner_w = layout.width;
             let spec = &profile.agents[spec_idx];
-            let mut screen = crate::canvas::clear_screen_seq();
-            let mut push_line = |styled: String| {
-                screen.push_str(&crate::canvas::paint_line(&styled));
-                screen.push_str("\r\n");
+            let list_h = layout.rows.saturating_sub(4).max(3);
+            let start = scroll_window(cursor, row_count, list_h);
+
+            let mut modal = Modal {
+                title: format!("Specialist · {}", strip_ansi_and_controls(&spec.name, false)),
+                counter: position(cursor, row_count, list_h),
+                min_rows: layout.rows.min(16),
+                hint: fit_hint(&["↑↓ move", "←→ tab", "Enter edit", "Esc back"], inner_w),
+                ..Modal::default()
             };
 
-            push_line(crate::canvas::bold_accent(&clipped_ellipsis(
-                &format!("Edit Specialist — {} (in {})", spec.name, profile.name),
-                w,
-            )));
-            push_line(render_tabs(tab));
-            push_line(String::new());
+            let tabs = vec!["General".to_owned(), "Advanced (Tools)".to_owned()];
+            modal.rows.push(render_tab_bar(
+                &tabs,
+                if tab == EditorTab::General { 0 } else { 1 },
+                inner_w,
+            ));
+            modal.rows.push(String::new());
 
+            let mut rows_buf: Vec<String> = Vec::new();
             match tab {
                 EditorTab::General => {
-                    let model = spec
-                        .model_ref()
-                        .unwrap_or_else(|| "(inherit coordinator model)".to_owned());
-                    let think = spec.thinking.as_deref().unwrap_or("(inherit)");
+                    let model = strip_ansi_and_controls(
+                        &spec
+                            .model_ref()
+                            .unwrap_or_else(|| "(inherit coordinator model)".to_owned()),
+                        false,
+                    );
+                    let think = strip_ansi_and_controls(
+                        spec.thinking.as_deref().unwrap_or("(inherit)"),
+                        false,
+                    );
                     let when = if spec.when_to_use.is_empty() {
-                        "(empty — add a routing trigger)"
+                        "(empty — add a routing trigger)".to_owned()
                     } else {
-                        spec.when_to_use.as_str()
+                        strip_ansi_and_controls(&spec.when_to_use, false)
                     };
                     let instr = if spec.instructions.is_empty() {
-                        "(none)"
+                        "(none)".to_owned()
                     } else {
-                        spec.instructions.as_str()
+                        strip_ansi_and_controls(&spec.instructions, false)
                     };
                     let items = [
-                        format!("Name:                  {}", spec.name),
-                        format!("Provider / Model:      {model}"),
-                        format!("Thinking level:        {think}"),
-                        format!("When to use:           {when}"),
-                        "✨ AI Improve description (uses default model)".to_owned(),
-                        format!("Instructions:          {instr}"),
+                        ("Name", strip_ansi_and_controls(&spec.name, false)),
+                        ("Model", model),
+                        ("Thinking", think),
+                        ("When to use", when),
+                        ("AI polish", "Improve `when to use` with default model".to_owned()),
+                        ("Instructions", instr),
                     ];
-                    for (i, item) in items.iter().enumerate() {
-                        let mark = if cursor == i { "→ " } else { "  " };
-                        let raw = clipped_ellipsis(&format!("{mark}{item}"), w);
-                        push_line(if cursor == i {
-                            crate::canvas::selected_row(&raw)
-                        } else if i == 4 {
-                            crate::canvas::accent(&raw)
-                        } else {
-                            raw
-                        });
+                    for (i, (label, val)) in items.iter().enumerate() {
+                        let text = format!("{}{val}", column(label, 14));
+                        rows_buf.push(modal::choice(&text, cursor == i, inner_w));
                     }
                 }
                 EditorTab::Advanced => {
                     let ro_check = if spec.read_only { "[x]" } else { "[ ]" };
-                    let sub_label = spec
-                        .delegate_coordinator
-                        .as_deref()
-                        .unwrap_or("Off (normal leaf specialist)");
-                    let top_items = [
-                        format!("{ro_check} Read-only mode (disallows edit/write/bash)"),
-                        format!("Nested sub-coordinator (advanced): {sub_label}"),
-                    ];
-                    for (i, item) in top_items.iter().enumerate() {
-                        let mark = if cursor == i { "→ " } else { "  " };
-                        let raw = clipped_ellipsis(&format!("{mark}{item}"), w);
-                        push_line(if cursor == i {
-                            crate::canvas::selected_row(&raw)
-                        } else {
-                            raw
-                        });
-                    }
-                    push_line(String::new());
-                    push_line(crate::canvas::muted(&clipped_ellipsis(
-                        "Allowed built-in tools for this specialist:",
-                        w,
-                    )));
+                    let sub_label = strip_ansi_and_controls(
+                        spec.delegate_coordinator
+                            .as_deref()
+                            .unwrap_or("Off (leaf specialist)"),
+                        false,
+                    );
+                    rows_buf.push(modal::choice(
+                        &format!("{ro_check} Read-only mode (disallows edit/write/bash)"),
+                        cursor == 0,
+                        inner_w,
+                    ));
+                    rows_buf.push(modal::choice(
+                        &format!("Sub-coordinator: {sub_label}"),
+                        cursor == 1,
+                        inner_w,
+                    ));
                     let eff = spec.effective_tools();
                     for (i, tool) in CONFIGURABLE_TOOLS.iter().enumerate() {
                         let row = 2 + i;
-                        let mark = if cursor == row { "→ " } else { "  " };
-                        let checked = if eff.iter().any(|t| t == tool) {
-                            "[x]"
-                        } else {
-                            "[ ]"
-                        };
+                        let checked = if eff.iter().any(|t| t == tool) { "[x]" } else { "[ ]" };
                         let note = if spec.read_only && MUTATING_TOOLS.contains(tool) {
                             " (blocked while read-only)"
                         } else {
                             ""
                         };
-                        let raw = clipped_ellipsis(&format!("{mark}{checked} {tool}{note}"), w);
-                        push_line(if cursor == row {
-                            crate::canvas::selected_row(&raw)
-                        } else {
-                            raw
-                        });
+                        rows_buf.push(modal::choice(
+                            &format!("{checked} {tool}{note}"),
+                            cursor == row,
+                            inner_w,
+                        ));
                     }
                 }
             }
 
+            for row in rows_buf.into_iter().skip(start).take(list_h) {
+                modal.rows.push(row);
+            }
+
             if let Some((is_err, msg)) = &status_msg {
-                push_line(String::new());
-                let line = clipped_ellipsis(msg, w);
-                push_line(if *is_err {
-                    crate::canvas::error(&line)
+                let clean = strip_ansi_and_controls(msg, false);
+                modal.rows.push(if *is_err {
+                    crate::canvas::error(&clipped_ellipsis(&clean, inner_w))
                 } else {
-                    crate::canvas::success(&line)
+                    crate::canvas::success(&clipped_ellipsis(&clean, inner_w))
                 });
             }
 
-            push_line(String::new());
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(
-                    "Enter/Space edit or toggle   Tab / ←→ switch General/Advanced   Esc back",
-                    w,
-                ),
-            )));
-            t.output.write_all(screen.as_bytes())?;
-            t.output.flush()?;
-            t.key()?
+            modal.draw(&mut term)?;
+            (term.key()?, list_h)
         };
 
         status_msg = None;
@@ -1050,6 +1251,10 @@ fn edit_specialist_agent(
             }
             Key::Up => cursor = (cursor + row_count - 1) % row_count,
             Key::Down => cursor = (cursor + 1) % row_count,
+            Key::PageUp => cursor = cursor.saturating_sub(list_page),
+            Key::PageDown => cursor = (cursor + list_page).min(row_count.saturating_sub(1)),
+            Key::Home => cursor = 0,
+            Key::End => cursor = row_count.saturating_sub(1),
             Key::Enter | Key::Text(' ') => match tab {
                 EditorTab::General => match cursor {
                     0 => {
@@ -1062,7 +1267,7 @@ fn edit_specialist_agent(
                             .map(|(_, a)| a.name.to_ascii_lowercase())
                             .collect();
                         if let Some(val) = provider_setup::prompt_field_with_initial(
-                            "Specialist Name",
+                            "Specialist name",
                             "Short unique identifier used by `subagent(agent: \"...\")`",
                             "tester",
                             &cur,
@@ -1133,7 +1338,10 @@ fn edit_specialist_agent(
                                 }
                             }
                             Err(err) => {
-                                status_msg = Some((true, format!("AI improve failed: {err}")));
+                                status_msg = Some((
+                                    true,
+                                    format!("AI polish failed: {err} (check /model)"),
+                                ));
                             }
                         }
                     }
@@ -1181,10 +1389,9 @@ fn edit_specialist_agent(
                             }
                         }
                         let refs: Vec<&str> = options.iter().map(String::as_str).collect();
-                        if let Some(choice) = select_dialog(
-                            "Nested Sub-Coordinator (Advanced — opt-in)",
-                            &refs,
-                        )? && let Some(pos) = options.iter().position(|o| o == &choice)
+                        if let Some(choice) =
+                            select_dialog("Nested sub-coordinator (advanced)", &refs)?
+                            && let Some(pos) = options.iter().position(|o| o == &choice)
                         {
                             profile.agents[spec_idx].delegate_coordinator = names[pos].clone();
                             changed = true;
@@ -1216,28 +1423,25 @@ fn edit_specialist_agent(
 
 #[cfg(any(unix, windows))]
 fn show_audit_screen(report: &AuditReport, profile_name: &str) -> Result<bool, Error> {
+    let mut scroll = 0usize;
     loop {
-        let key = {
-            let mut t = Terminal::open(Mode::ConfigSelector)?;
-            let w = t.width.max(24);
-            let mut screen = crate::canvas::clear_screen_seq();
-            let mut push_line = |styled: String| {
-                screen.push_str(&crate::canvas::paint_line(&styled));
-                screen.push_str("\r\n");
-            };
+        let (key, max_scroll, page) = {
+            let mut term = Terminal::open(Mode::ConfigSelector)?;
+            let layout = Layout::of(&term);
+            let inner_w = layout.width;
 
-            push_line(crate::canvas::bold_accent(&clipped_ellipsis(
-                &format!(
-                    "Coordinator Audit — {} (checked by {})",
-                    profile_name, report.model_used
-                ),
-                w,
-            )));
-            push_line(crate::canvas::muted(&clipped_ellipsis(&report.summary, w)));
-            push_line(String::new());
+            let mut all_rows: Vec<String> = Vec::new();
+            let summary = strip_ansi_and_controls(
+                &format!("Checked by {} — {}", report.model_used, report.summary),
+                false,
+            );
+            for line in crate::wrap::wrap_text_with_ansi(&summary, inner_w) {
+                all_rows.push(crate::canvas::muted(&line));
+            }
+            all_rows.push(String::new());
 
             if report.issues.is_empty() {
-                push_line(crate::canvas::success(
+                all_rows.push(crate::canvas::success(
                     "✓ No conflicts or clarity issues detected.",
                 ));
             } else {
@@ -1247,54 +1451,74 @@ fn show_audit_screen(report: &AuditReport, profile_name: &str) -> Result<bool, E
                     } else {
                         format!("[{}] ", issue.agents.join(", "))
                     };
-                    let text = clipped_ellipsis(
+                    let text = strip_ansi_and_controls(
                         &format!("{} {who}{}", issue.severity.label(), issue.message),
-                        w,
+                        false,
                     );
-                    push_line(match issue.severity {
-                        Severity::Error => crate::canvas::error(&text),
-                        Severity::Warning => crate::canvas::warning(&text),
-                        Severity::Info => crate::canvas::muted(&text),
-                    });
+                    for line in crate::wrap::wrap_text_with_ansi(&text, inner_w) {
+                        all_rows.push(match issue.severity {
+                            Severity::Error => crate::canvas::error(&line),
+                            Severity::Warning => crate::canvas::warning(&line),
+                            Severity::Info => crate::canvas::muted(&line),
+                        });
+                    }
                     if let Some(sug) = &issue.suggestion {
-                        push_line(crate::canvas::dim(&clipped_ellipsis(
-                            &format!("    → {sug}"),
-                            w,
-                        )));
+                        let clean = strip_ansi_and_controls(&format!("  → {sug}"), false);
+                        for line in crate::wrap::wrap_text_with_ansi(&clean, inner_w) {
+                            all_rows.push(crate::canvas::dim(&line));
+                        }
                     }
                 }
             }
 
             if !report.rewrites.is_empty() {
-                push_line(String::new());
-                push_line(crate::canvas::bold_accent(&clipped_ellipsis(
-                    &format!("Proposed rewrites ({}):", report.rewrites.len()),
-                    w,
+                all_rows.push(String::new());
+                all_rows.push(crate::canvas::bold_accent(&format!(
+                    "Proposed rewrites ({}):",
+                    report.rewrites.len()
                 )));
                 for rw in &report.rewrites {
-                    push_line(crate::canvas::accent(&clipped_ellipsis(
+                    let text = strip_ansi_and_controls(
                         &format!("  • {}.{} → {}", rw.agent, rw.field.label(), rw.value),
-                        w,
-                    )));
+                        false,
+                    );
+                    for line in crate::wrap::wrap_text_with_ansi(&text, inner_w) {
+                        all_rows.push(crate::canvas::accent(&line));
+                    }
                 }
             }
 
-            push_line(String::new());
-            let hint = if report.rewrites.is_empty() {
-                "Enter / Esc close"
-            } else {
-                "a / Enter apply proposed rewrites   Esc close without applying"
+            let visible = layout.rows.max(3);
+            let max_s = all_rows.len().saturating_sub(visible);
+            scroll = scroll.min(max_s);
+
+            let mut modal = Modal {
+                title: format!(
+                    "Coordinator audit · {}",
+                    strip_ansi_and_controls(profile_name, false)
+                ),
+                counter: position(scroll, all_rows.len(), visible),
+                min_rows: layout.rows.min(16),
+                hint: if report.rewrites.is_empty() {
+                    fit_hint(&["↑↓ scroll", "Esc close"], inner_w)
+                } else {
+                    fit_hint(&["↑↓ scroll", "Enter apply", "Esc close"], inner_w)
+                },
+                ..Modal::default()
             };
-            screen.push_str(&crate::canvas::paint_line(&crate::canvas::dim(
-                &clipped_ellipsis(hint, w),
-            )));
-            t.output.write_all(screen.as_bytes())?;
-            t.output.flush()?;
-            t.key()?
+            modal.rows = all_rows.into_iter().skip(scroll).take(visible).collect();
+            modal.draw(&mut term)?;
+            (term.key()?, max_s, visible.saturating_sub(1).max(1))
         };
 
         match key {
             Key::Resize => continue,
+            Key::Up => scroll = scroll.saturating_sub(1),
+            Key::Down => scroll = (scroll + 1).min(max_scroll),
+            Key::PageUp => scroll = scroll.saturating_sub(page),
+            Key::PageDown => scroll = (scroll + page).min(max_scroll),
+            Key::Home => scroll = 0,
+            Key::End => scroll = max_scroll,
             Key::Text('a') | Key::Enter if !report.rewrites.is_empty() => return Ok(true),
             Key::Enter | Key::Cancel | Key::Eof | Key::Interrupt | Key::Text('q') => {
                 return Ok(false);
@@ -1304,18 +1528,28 @@ fn show_audit_screen(report: &AuditReport, profile_name: &str) -> Result<bool, E
     }
 }
 
-fn render_tabs(active: EditorTab) -> String {
-    let general_tab = if active == EditorTab::General {
-        crate::canvas::selected_row(" General ")
-    } else {
-        crate::canvas::muted(" General ")
-    };
-    let adv_tab = if active == EditorTab::Advanced {
-        crate::canvas::selected_row(" Advanced (Tools) ")
-    } else {
-        crate::canvas::muted(" Advanced (Tools) ")
-    };
-    format!("{general_tab}  {adv_tab}")
+/// Join footer hint items with 3 spaces, dropping middle items when narrow so
+/// the last item (`Esc close` / `Esc back`) always fits and follows `modal.rs` rules.
+fn fit_hint(items: &[&str], width: usize) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let full = items.join("   ");
+    if crate::width::visible_width(&full) <= width {
+        return full;
+    }
+    let last = *items.last().unwrap();
+    let mut kept: Vec<&str> = Vec::new();
+    for &item in &items[..items.len() - 1] {
+        let mut trial = kept.clone();
+        trial.push(item);
+        trial.push(last);
+        if crate::width::visible_width(&trial.join("   ")) <= width {
+            kept.push(item);
+        }
+    }
+    kept.push(last);
+    kept.join("   ")
 }
 
 fn toggle_tool(tools: &mut Vec<String>, name: &str) {

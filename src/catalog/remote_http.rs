@@ -177,10 +177,9 @@ fn updated_entry(
     }
     stored["checkedAt"] = checked_at.into();
     if status == 404 || status == 501 {
-        // Never cache a 404/501 as fresh and keep any previously cached models usable.
-        if !stored["models"].is_array() || stored["models"].is_empty() {
-            stored["lastModified"] = 0.into();
-        }
+        // Record lastModified = 0 (not treated as fresh by `is_fresh`) while
+        // preserving any previously cached `models` array.
+        stored["lastModified"] = 0.into();
         stored.remove("etag");
     } else if (200..300).contains(&status) {
         let parsed = json::parse(std::str::from_utf8(body)?)?;
@@ -255,6 +254,7 @@ mod tests {
         let unsupported = updated_entry("groq", refreshed, 404, &Value::Null, b"", 30).unwrap();
         assert_eq!(unsupported["lastModified"], 0);
         assert!(!unsupported.has_key("etag"));
+        assert!(!is_fresh(&unsupported, 30));
         assert!(
             updated_entry(
                 "groq",

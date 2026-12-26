@@ -1,5 +1,11 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.45
+
+- `/coordinator` (`--coordinator <profile>`) switches Typo into Coordinator Mode with saved profiles (`~/.typo/agent/coordinators.json`, optional trusted `.pi/coordinators.json`). The starter profile pairs a top-level Coordinator (read/search tools by default) with `planner`, `implementor`, and `reviewer`, and lets you add custom specialists (such as `tester` or `doc-writer`), pick each agent's provider/model, customize per-agent tools in an **Advanced (Tools)** tab, polish descriptions or audit for conflicting instructions using your default model (`/coordinator check`), and opt into nested sub-coordinator delegation.
+- `/aside` (`? <question>`) runs a small, cheap companion model above the prompt that streams periodic plain-English progress summaries over changed files, token usage, todos/goals, and tool activity during long turns, and answers side questions at any time—even mid-turn—without interrupting or steering the main agent.
+- Multi-line `Write` blocks in the transcript are compressed to a compact summary (`<N> lines · click for diff`), and clicking any `● Write` or `● Edit` block in fullscreen TUI opens a scrollable, colorized git diff pane on the right half of the viewport (`[×]` or `Esc` to close).
+
 ## 0.1.44
 
 - A `/goal` with line breaks no longer repeats down the screen while Typo works.

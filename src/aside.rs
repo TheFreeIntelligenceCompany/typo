@@ -1,0 +1,976 @@
+//! Live "Aside" companion model: streams periodic plain-English progress
+//! narrations during long turns and answers ad-hoc user questions (`/aside <q>`
+//! or `? <q>`) without interrupting, steering, or mutating the main agent.
+
+use crate::{
+    Error,
+    catalog::ProviderRegistrations,
+    connection::Connection,
+    events::Events,
+    provider,
+    stream::Stream,
+    subagent::SubagentManager,
+    tasks_loop::{GoalState, TodoList},
+};
+use json::{JsonValue as Value, array, object};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_INTERVAL_SECS: u64 = 20;
+const MIN_INTERVAL_SECS: u64 = 10;
+const MAX_INTERVAL_SECS: u64 = 120;
+const MAX_QA_HISTORY: usize = 6;
+
+/// Fast/cheap model name substrings preferred when auto-selecting an Aside model.
+const CHEAP_MODEL_HINTS: &[&str] = &[
+    "haiku",
+    "flash-lite",
+    "flash",
+    "mini",
+    "nano",
+    "small",
+    "fast",
+    "deepseek-chat",
+    "llama-3.1-8b",
+    "qwen-2.5-7b",
+];
+
+#[derive(Clone, Debug)]
+pub struct AsideConfig {
+    pub enabled: bool,
+    pub model: Option<(String, String)>,
+    pub interval_secs: u64,
+}
+
+impl Default for AsideConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model: None,
+            interval_secs: DEFAULT_INTERVAL_SECS,
+        }
+    }
+}
+
+impl AsideConfig {
+    pub fn from_settings(settings: &Value) -> Self {
+        let enabled = settings["asideEnabled"].as_bool().unwrap_or(false);
+        let model = settings["asideModel"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| s.split_once('/'))
+            .map(|(p, m)| (p.trim().to_owned(), m.trim().to_owned()));
+        let interval_secs = settings["asideIntervalSecs"]
+            .as_u64()
+            .unwrap_or(DEFAULT_INTERVAL_SECS)
+            .clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
+        Self {
+            enabled,
+            model,
+            interval_secs,
+        }
+    }
+}
+
+/// Live snapshot of what the main agent is doing right now.
+#[derive(Clone, Debug, Default)]
+pub struct AsideContextSnapshot {
+    pub cwd: PathBuf,
+    pub working_status: String,
+    pub main_model: String,
+    pub goal_summary: String,
+    pub todos_summary: String,
+    pub subagents_summary: String,
+    pub token_summary: String,
+    pub recent_activity: String,
+    pub changed_files: String,
+}
+
+impl AsideContextSnapshot {
+    pub fn format_for_prompt(&self) -> String {
+        let mut out = String::new();
+        if !self.main_model.is_empty() {
+            out.push_str(&format!("Main model: {}\n", self.main_model));
+        }
+        if !self.working_status.is_empty() {
+            out.push_str(&format!("Current status: {}\n", self.working_status));
+        }
+        if !self.token_summary.is_empty() {
+            out.push_str(&format!("Tokens: {}\n", self.token_summary));
+        }
+        if !self.goal_summary.is_empty() {
+            out.push_str(&format!("Active goal: {}\n", self.goal_summary));
+        }
+        if !self.todos_summary.is_empty() {
+            out.push_str(&format!("Todos:\n{}\n", self.todos_summary));
+        }
+        if !self.subagents_summary.is_empty() {
+            out.push_str(&format!("Subagents:\n{}\n", self.subagents_summary));
+        }
+        if !self.changed_files.is_empty() {
+            out.push_str(&format!("Git changed files:\n{}\n", self.changed_files));
+        }
+        if !self.recent_activity.is_empty() {
+            out.push_str(&format!("Recent transcript activity:\n{}\n", self.recent_activity));
+        }
+        out
+    }
+}
+
+/// Shared source handles that allow background Aside threads to inspect the
+/// live session without locking or interrupting the main agent worker.
+#[derive(Clone)]
+pub(crate) struct AsideRuntimeContext {
+    pub(crate) cwd: PathBuf,
+    pub(crate) providers: ProviderRegistrations,
+    pub(crate) fallback_connection: Option<Connection>,
+    pub(crate) todos: Arc<Mutex<TodoList>>,
+    pub(crate) goal: Arc<Mutex<Option<GoalState>>>,
+    pub(crate) subagents: Arc<SubagentManager>,
+    pub(crate) live_session: Option<Arc<Mutex<crate::agent::ActiveRun>>>,
+    pub(crate) idle_transcript_tail: String,
+    pub(crate) idle_token_summary: String,
+    pub(crate) main_model_label: String,
+}
+
+impl AsideRuntimeContext {
+    pub(crate) fn capture_snapshot(&self) -> AsideContextSnapshot {
+        let working_status = crate::working_indicator::current_phase_summary()
+            .unwrap_or_else(|| "Idle".to_owned());
+
+        let goal_summary = {
+            let goal_guard = self.goal.lock().unwrap();
+            goal_guard
+                .as_ref()
+                .map(|g| {
+                    format!(
+                        "{} (step {}/{})",
+                        truncate_chars(&g.objective, 160),
+                        g.continuations_used + 1,
+                        g.max_continuations
+                    )
+                })
+                .unwrap_or_default()
+        };
+        let todos_summary = {
+            let todo_guard = self.todos.lock().unwrap();
+            todo_guard
+                .items
+                .iter()
+                .take(12)
+                .map(|item| format!("- [{}] {}", item.status.as_str(), item.title))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let subagents_summary = {
+            let records = self.subagents.live_panel_records();
+            records
+                .iter()
+                .take(8)
+                .map(|r| {
+                    let tool = r
+                        .active_tool
+                        .as_deref()
+                        .map(|t| format!(" · {t}"))
+                        .unwrap_or_default();
+                    format!(
+                        "- {} ({}, {:?}, {} tok){tool}",
+                        r.handle, r.role, r.status, r.usage.total_tokens
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let (recent_activity, token_summary, main_model) = if let Some(active) = &self.live_session
+        {
+            let active_guard = active.lock().unwrap();
+            let model_desc = active_guard.model_description();
+            let model_label = format!(
+                "{}/{}",
+                model_desc["provider"].as_str().unwrap_or(""),
+                model_desc["id"].as_str().unwrap_or("")
+            );
+            let session = active_guard.journal.writer.lock().unwrap();
+            let (activity, tokens) = summarize_transcript_entries(&session.transcript);
+            (activity, tokens, model_label)
+        } else {
+            (
+                self.idle_transcript_tail.clone(),
+                self.idle_token_summary.clone(),
+                self.main_model_label.clone(),
+            )
+        };
+
+        let changed_files = capture_git_status(&self.cwd);
+
+        AsideContextSnapshot {
+            cwd: self.cwd.clone(),
+            working_status,
+            main_model,
+            goal_summary,
+            todos_summary,
+            subagents_summary,
+            token_summary,
+            recent_activity,
+            changed_files,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct AsideEntry {
+    text: String,
+    model: String,
+    updated_at: Instant,
+}
+
+#[derive(Default)]
+struct AsideState {
+    config: AsideConfig,
+    latest_narration: Option<AsideEntry>,
+    latest_qa: Option<(String, String, String, Instant)>,
+    qa_history: Vec<(String, String)>,
+    in_flight: usize,
+    busy_label: Option<String>,
+    last_error: Option<String>,
+}
+
+pub struct AsideManager {
+    state: Mutex<AsideState>,
+    dirty: AtomicBool,
+    wake: Condvar,
+}
+
+impl AsideManager {
+    pub fn new(config: AsideConfig) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(AsideState {
+                config,
+                ..Default::default()
+            }),
+            dirty: AtomicBool::new(false),
+            wake: Condvar::new(),
+        })
+    }
+
+    pub fn config(&self) -> AsideConfig {
+        self.state.lock().unwrap().config.clone()
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.state.lock().unwrap().config.enabled
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.config.enabled = enabled;
+        if !enabled {
+            st.last_error = None;
+        }
+        self.dirty.store(true, Ordering::SeqCst);
+        self.wake.notify_all();
+    }
+
+    pub fn set_model(&self, model: Option<(String, String)>) {
+        let mut st = self.state.lock().unwrap();
+        st.config.model = model;
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+
+    pub fn set_interval_secs(&self, secs: u64) {
+        let mut st = self.state.lock().unwrap();
+        st.config.interval_secs = secs.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
+        self.dirty.store(true, Ordering::SeqCst);
+        self.wake.notify_all();
+    }
+
+    pub fn clear(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.latest_narration = None;
+        st.latest_qa = None;
+        st.qa_history.clear();
+        st.last_error = None;
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.state.lock().unwrap().in_flight > 0
+    }
+
+    pub fn has_visible_content(&self) -> bool {
+        let st = self.state.lock().unwrap();
+        st.config.enabled
+            || st.in_flight > 0
+            || st.latest_qa.is_some()
+            || st.latest_narration.is_some()
+            || st.last_error.is_some()
+    }
+
+    /// Spawn a detached background narrator thread for the duration of one turn.
+    /// Exits cleanly as soon as `done` becomes `true` without blocking turn completion.
+    pub(crate) fn spawn_turn_narrator(
+        self: &Arc<Self>,
+        ctx: AsideRuntimeContext,
+        done: Arc<AtomicBool>,
+    ) {
+        let mgr = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("typo-aside-narrator".into())
+            .spawn(move || {
+                // First check happens quickly (8-12s) so long thinking pauses
+                // immediately show a reassuring status update.
+                let initial_wait = Duration::from_secs(
+                    mgr.config().interval_secs.min(12).max(6),
+                );
+                if !wait_or_done(&mgr, &done, initial_wait) {
+                    return;
+                }
+                while !done.load(Ordering::SeqCst) {
+                    let cfg = mgr.config();
+                    if cfg.enabled {
+                        mgr.run_narration_once(&ctx, Some(&done));
+                    }
+                    let wait = Duration::from_secs(cfg.interval_secs);
+                    if !wait_or_done(&mgr, &done, wait) {
+                        break;
+                    }
+                }
+            });
+    }
+
+    /// Trigger an immediate status narration on a background thread.
+    pub(crate) fn narrate_async(self: &Arc<Self>, ctx: AsideRuntimeContext) {
+        let mgr = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("typo-aside-status".into())
+            .spawn(move || {
+                mgr.run_narration_once(&ctx, None);
+            });
+    }
+
+    /// Ask the Aside model a question on a background thread without
+    /// interrupting the main agent.
+    pub(crate) fn ask_async(self: &Arc<Self>, ctx: AsideRuntimeContext, question: String) {
+        let q = crate::interactive::strip_ansi_and_controls(question.trim(), false);
+        if q.is_empty() {
+            return;
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            st.in_flight += 1;
+            st.busy_label = Some(format!("Answering: {}", truncate_chars(&q, 48)));
+            st.last_error = None;
+            st.latest_qa = Some((
+                q.clone(),
+                "Thinking...".to_owned(),
+                String::new(),
+                Instant::now(),
+            ));
+        }
+        self.dirty.store(true, Ordering::SeqCst);
+
+        let mgr = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("typo-aside-ask".into())
+            .spawn(move || {
+                let outcome = mgr.run_question(&ctx, &q);
+                let mut st = mgr.state.lock().unwrap();
+                st.in_flight = st.in_flight.saturating_sub(1);
+                if st.in_flight == 0 {
+                    st.busy_label = None;
+                }
+                match outcome {
+                    Ok((answer, model_label)) => {
+                        st.last_error = None;
+                        st.latest_qa = Some((q.clone(), answer.clone(), model_label, Instant::now()));
+                        st.qa_history.push((q, answer));
+                        if st.qa_history.len() > MAX_QA_HISTORY {
+                            let excess = st.qa_history.len() - MAX_QA_HISTORY;
+                            st.qa_history.drain(0..excess);
+                        }
+                    }
+                    Err(err) => {
+                        st.last_error = Some(crate::interactive::strip_ansi_and_controls(
+                            &err.to_string(),
+                            false,
+                        ));
+                    }
+                }
+                mgr.dirty.store(true, Ordering::SeqCst);
+            });
+    }
+
+    /// Notify any waiting narrator thread that the turn finished.
+    pub fn notify_turn_end(&self) {
+        self.wake.notify_all();
+    }
+
+    fn run_narration_once(&self, ctx: &AsideRuntimeContext, done: Option<&AtomicBool>) {
+        if done.is_some_and(|d| d.load(Ordering::SeqCst)) {
+            return;
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.in_flight > 0 {
+                return;
+            }
+            st.in_flight += 1;
+            st.busy_label = Some("Summarizing progress...".to_owned());
+        }
+        self.dirty.store(true, Ordering::SeqCst);
+
+        let cfg = self.config();
+        let snapshot = ctx.capture_snapshot();
+        let result = resolve_aside_connection(&cfg, ctx).and_then(|conn| {
+            let model_label = short_model_label(&conn);
+            let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
+            let user_msg = format!(
+                "Summarize what the main coding agent is currently doing based on this live telemetry:\n\n{}",
+                snapshot.format_for_prompt()
+            );
+            let text = run_one_shot(&conn, system, &user_msg, 180)?;
+            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
+            Ok((clean, model_label))
+        });
+
+        let mut st = self.state.lock().unwrap();
+        st.in_flight = st.in_flight.saturating_sub(1);
+        if st.in_flight == 0 {
+            st.busy_label = None;
+        }
+        match result {
+            Ok((text, model)) => {
+                st.last_error = None;
+                st.latest_narration = Some(AsideEntry {
+                    text,
+                    model,
+                    updated_at: Instant::now(),
+                });
+            }
+            Err(err) => {
+                st.last_error = Some(crate::interactive::strip_ansi_and_controls(
+                    &err.to_string(),
+                    false,
+                ));
+            }
+        }
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+
+    fn run_question(
+        &self,
+        ctx: &AsideRuntimeContext,
+        question: &str,
+    ) -> Result<(String, String), Error> {
+        let cfg = self.config();
+        let conn = resolve_aside_connection(&cfg, ctx)?;
+        let model_label = short_model_label(&conn);
+        let snapshot = ctx.capture_snapshot();
+        let history = self.state.lock().unwrap().qa_history.clone();
+
+        let system = "You are the 'Aside' companion assistant in Typo. The user is asking a side question while the main coding agent works in the background. Answer directly, accurately, and concisely (2-4 sentences max, plain text) using the live telemetry below. Do not claim to have edited files or interrupted the main agent.";
+        let mut user_msg = format!(
+            "Live telemetry of the main coding agent:\n{}\n",
+            snapshot.format_for_prompt()
+        );
+        if !history.is_empty() {
+            user_msg.push_str("\nPrevious Aside Q&A:\n");
+            for (pq, pa) in &history {
+                user_msg.push_str(&format!("Q: {pq}\nA: {pa}\n"));
+            }
+        }
+        user_msg.push_str(&format!("\nUser's side question: {question}"));
+
+        let answer = run_one_shot(&conn, system, &user_msg, 400)?;
+        let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
+        Ok((clean, model_label))
+    }
+
+    /// Render the compact Aside panel lines to place above the prompt box.
+    pub fn render_panel_lines(&self, width: usize) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let has_content = st.config.enabled
+            || st.in_flight > 0
+            || st.latest_qa.is_some()
+            || st.latest_narration.is_some()
+            || st.last_error.is_some();
+        if !has_content || width < 24 {
+            return Vec::new();
+        }
+
+        let inner_w = width.saturating_sub(4).max(16);
+        let model_tag = st
+            .latest_qa
+            .as_ref()
+            .map(|(_, _, m, _)| m.as_str())
+            .filter(|m| !m.is_empty())
+            .or_else(|| st.latest_narration.as_ref().map(|e| e.model.as_str()))
+            .map(str::to_owned)
+            .or_else(|| {
+                st.config
+                    .model
+                    .as_ref()
+                    .map(|(_, m)| m.clone())
+            })
+            .unwrap_or_else(|| "auto".to_owned());
+
+        let age_tag = if st.in_flight > 0 {
+            format!(" · {}", st.busy_label.as_deref().unwrap_or("updating..."))
+        } else if let Some(ref n) = st.latest_narration {
+            format!(" · {}s ago", n.updated_at.elapsed().as_secs())
+        } else {
+            String::new()
+        };
+
+        let raw_title = format!(" Aside ({model_tag}{age_tag}) · ? <q> to ask ");
+        let title = crate::session_picker::clipped_ellipsis(&raw_title, width.saturating_sub(3));
+        let top_fill = width.saturating_sub(crate::width::visible_width(&title) + 3);
+        let mut lines = Vec::new();
+        lines.push(crate::canvas::border_accent(&format!(
+            "╭─{title}{}╮",
+            "─".repeat(top_fill)
+        )));
+
+        let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize| {
+            let safe = crate::interactive::strip_ansi_and_controls(text, false);
+            for chunk in wrap_plain(&safe, inner_w).into_iter().take(max_rows) {
+                let clipped = crate::session_picker::clipped_ellipsis(&chunk, inner_w);
+                let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
+                lines.push(format!(
+                    "{} {}{} {}",
+                    crate::canvas::border_accent("│"),
+                    style(&clipped),
+                    " ".repeat(pad),
+                    crate::canvas::border_accent("│")
+                ));
+            }
+        };
+
+        if let Some(ref nar) = st.latest_narration {
+            push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 2);
+        } else if st.config.enabled && st.in_flight == 0 && st.latest_qa.is_none() {
+            push_wrapped(
+                &mut lines,
+                "Listening — live updates will stream here during active turns.",
+                crate::canvas::muted,
+                1,
+            );
+        }
+
+        if let Some((ref q, ref a, _, _)) = st.latest_qa {
+            push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1);
+            push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+        }
+
+        if let Some(ref err) = st.last_error {
+            push_wrapped(&mut lines, &format!("Aside error: {err}"), crate::canvas::warning, 1);
+        }
+
+        lines.push(crate::canvas::border_accent(&format!(
+            "╰{}╯",
+            "─".repeat(width.saturating_sub(2))
+        )));
+        lines
+    }
+}
+
+fn wait_or_done(mgr: &AsideManager, done: &AtomicBool, dur: Duration) -> bool {
+    let deadline = Instant::now() + dur;
+    let mut guard = mgr.state.lock().unwrap();
+    while !done.load(Ordering::SeqCst) {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return true;
+        }
+        let (next, timeout) = mgr.wake.wait_timeout(guard, rem).unwrap();
+        guard = next;
+        if timeout.timed_out() {
+            return !done.load(Ordering::SeqCst);
+        }
+    }
+    false
+}
+
+/// Resolve the configured small/cheap Aside model, or auto-pick a fast model
+/// from the user's authenticated catalog, falling back to the session connection.
+pub(crate) fn resolve_aside_connection(
+    cfg: &AsideConfig,
+    ctx: &AsideRuntimeContext,
+) -> Result<Connection, Error> {
+    if let Ok(models) = crate::catalog::available(&ctx.providers) {
+        if let Some((ref p, ref m)) = cfg.model
+            && let Some(found) = models.iter().find(|entry| {
+                entry["provider"]
+                    .as_str()
+                    .is_some_and(|ep| ep.eq_ignore_ascii_case(p))
+                    && entry["id"]
+                        .as_str()
+                        .is_some_and(|em| em.eq_ignore_ascii_case(m))
+            })
+            && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
+        {
+            return Ok(conn);
+        }
+
+        // Auto-pick a cheap/fast model, preferring the active provider first.
+        let active_provider = ctx
+            .fallback_connection
+            .as_ref()
+            .map(|c| c.provider.as_str());
+        for hint in CHEAP_MODEL_HINTS {
+            if let Some(ap) = active_provider
+                && let Some(found) = models.iter().find(|entry| {
+                    entry["provider"].as_str() == Some(ap)
+                        && entry["id"]
+                            .as_str()
+                            .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
+                })
+                && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
+            {
+                return Ok(conn);
+            }
+        }
+        for hint in CHEAP_MODEL_HINTS {
+            if let Some(found) = models.iter().find(|entry| {
+                entry["id"]
+                    .as_str()
+                    .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
+            }) && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
+            {
+                return Ok(conn);
+            }
+        }
+    }
+    ctx.fallback_connection.clone().ok_or_else(|| {
+        "No authenticated model available for Aside. Run /aside model or /setup.".into()
+    })
+}
+
+fn short_model_label(conn: &Connection) -> String {
+    conn.model
+        .rsplit('/')
+        .next()
+        .unwrap_or(&conn.model)
+        .to_owned()
+}
+
+fn run_one_shot(
+    conn: &Connection,
+    system: &str,
+    user_prompt: &str,
+    output_limit: u64,
+) -> Result<String, Error> {
+    let messages = array![
+        object! { role: "system", content: system },
+        object! { role: "user", content: user_prompt }
+    ];
+    let defs = Value::new_array();
+    let options = provider::RequestOptions {
+        message_start: None,
+        observer: None,
+        output_limit,
+        block_images: true,
+        cache_retention: Some("none"),
+        cache_session: None,
+        sdk_hooks: None,
+        request_metadata: None,
+    };
+    let mut stream = Stream::default();
+    let sink = Events::new(false);
+    let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    let text = extract_reply_text(&reply);
+    if text.trim().is_empty() {
+        return Err("Aside model returned an empty response.".into());
+    }
+    Ok(text)
+}
+
+fn extract_reply_text(reply: &Value) -> String {
+    if let Some(s) = reply["content"].as_str() {
+        return s.to_owned();
+    }
+    if reply["content"].is_array() {
+        let mut out = String::new();
+        for block in reply["content"].members() {
+            if block["type"].as_str() == Some("text")
+                && let Some(t) = block["text"].as_str()
+            {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(t);
+            }
+        }
+        return out;
+    }
+    String::new()
+}
+
+pub fn summarize_transcript_entries(transcript: &[Value]) -> (String, String) {
+    let mut input_tok: u64 = 0;
+    let mut output_tok: u64 = 0;
+    let mut cache_read: u64 = 0;
+    let mut items: Vec<String> = Vec::new();
+
+    for entry in transcript {
+        if entry["type"].as_str() != Some("message") {
+            continue;
+        }
+        let msg = &entry["message"];
+        if msg["usage"].is_object() {
+            input_tok = input_tok.saturating_add(msg["usage"]["input"].as_u64().unwrap_or(0));
+            output_tok = output_tok.saturating_add(msg["usage"]["output"].as_u64().unwrap_or(0));
+            cache_read = cache_read.saturating_add(msg["usage"]["cacheRead"].as_u64().unwrap_or(0));
+        }
+    }
+
+    for entry in transcript.iter().rev().take(24).collect::<Vec<_>>().into_iter().rev() {
+        if entry["type"].as_str() != Some("message") {
+            continue;
+        }
+        let msg = &entry["message"];
+        match msg["role"].as_str() {
+            Some("user") => {
+                let t = extract_content_preview(&msg["content"], 120);
+                if !t.is_empty() {
+                    items.push(format!("user: {t}"));
+                }
+            }
+            Some("assistant") => {
+                let mut parts = Vec::new();
+                if msg["content"].is_array() {
+                    for b in msg["content"].members() {
+                        match b["type"].as_str() {
+                            Some("toolCall") => {
+                                let name = b["name"].as_str().unwrap_or("tool");
+                                let target = b["arguments"]["path"]
+                                    .as_str()
+                                    .or_else(|| b["arguments"]["command"].as_str())
+                                    .or_else(|| b["arguments"]["agent"].as_str())
+                                    .unwrap_or("");
+                                if target.is_empty() {
+                                    parts.push(format!("call {name}"));
+                                } else {
+                                    parts.push(format!("call {name}({})", truncate_chars(target, 60)));
+                                }
+                            }
+                            Some("text") => {
+                                if let Some(t) = b["text"].as_str() {
+                                    let clean = collapse_whitespace(t);
+                                    if !clean.is_empty() {
+                                        parts.push(truncate_chars(&clean, 120));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                } else {
+                    let t = extract_content_preview(&msg["content"], 120);
+                    if !t.is_empty() {
+                        parts.push(t);
+                    }
+                }
+                if !parts.is_empty() {
+                    items.push(format!("assistant: {}", parts.join("; ")));
+                }
+            }
+            Some("toolResult") => {
+                let name = msg["toolName"].as_str().unwrap_or("tool");
+                let err = if msg["isError"] == true { " [ERROR]" } else { "" };
+                let preview = extract_content_preview(&msg["content"], 90);
+                items.push(format!("tool {name}{err}: {preview}"));
+            }
+            _ => {}
+        }
+    }
+
+    if items.len() > 14 {
+        items.drain(0..items.len() - 14);
+    }
+    let token_summary = format!(
+        "in={}, out={}, cache_read={}",
+        fmt_tok(input_tok),
+        fmt_tok(output_tok),
+        fmt_tok(cache_read)
+    );
+    (items.join("\n"), token_summary)
+}
+
+fn extract_content_preview(content: &Value, max_chars: usize) -> String {
+    if let Some(s) = content.as_str() {
+        return truncate_chars(&collapse_whitespace(s), max_chars);
+    }
+    if content.is_array() {
+        let mut buf = String::new();
+        for b in content.members() {
+            if let Some(t) = b["text"].as_str() {
+                if !buf.is_empty() {
+                    buf.push(' ');
+                }
+                buf.push_str(t);
+            }
+        }
+        return truncate_chars(&collapse_whitespace(&buf), max_chars);
+    }
+    String::new()
+}
+
+fn capture_git_status(cwd: &PathBuf) -> String {
+    let Ok(out) = Command::new("git")
+        .args(["status", "--short"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return String::new();
+    };
+    if !out.status.success() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().take(20).collect();
+    if lines.is_empty() {
+        "clean working tree".to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn fmt_tok(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+fn collapse_whitespace(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0usize;
+    for word in text.split_whitespace() {
+        let w = crate::width::visible_width(word);
+        if cur_w == 0 {
+            if w <= width {
+                cur.push_str(word);
+                cur_w = w;
+            } else {
+                lines.push(crate::session_picker::clipped_ellipsis(word, width));
+                cur_w = 0;
+            }
+        } else if cur_w + 1 + w <= width {
+            cur.push(' ');
+            cur.push_str(word);
+            cur_w += 1 + w;
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            if w <= width {
+                cur.push_str(word);
+                cur_w = w;
+            } else {
+                lines.push(crate::session_picker::clipped_ellipsis(word, width));
+                cur_w = 0;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_parses_settings_and_clamps_interval() {
+        let cfg = AsideConfig::from_settings(&object! {
+            asideEnabled: true,
+            asideModel: "anthropic/claude-haiku-4-5",
+            asideIntervalSecs: 3
+        });
+        assert!(cfg.enabled);
+        assert_eq!(
+            cfg.model,
+            Some(("anthropic".to_owned(), "claude-haiku-4-5".to_owned()))
+        );
+        assert_eq!(cfg.interval_secs, MIN_INTERVAL_SECS);
+    }
+
+    #[test]
+    fn renders_panel_when_enabled_or_has_qa() {
+        let mgr = AsideManager::new(AsideConfig {
+            enabled: true,
+            model: Some(("anthropic".into(), "claude-haiku-4-5".into())),
+            interval_secs: 20,
+        });
+        let lines = mgr.render_panel_lines(80);
+        assert!(lines.len() >= 3);
+        assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    fn summarizes_transcript_tokens_and_tool_calls() {
+        let entries = vec![
+            object! {
+                type: "message",
+                message: {
+                    role: "assistant",
+                    usage: { input: 1200, output: 300, cacheRead: 5000 },
+                    content: [{ type: "toolCall", name: "edit", arguments: { path: "src/main.rs" } }]
+                }
+            },
+            object! {
+                type: "message",
+                message: {
+                    role: "toolResult",
+                    toolName: "edit",
+                    isError: false,
+                    content: [{ type: "text", text: "Edited (+5 -2)" }]
+                }
+            },
+        ];
+        let (activity, tokens) = summarize_transcript_entries(&entries);
+        assert!(activity.contains("call edit(src/main.rs)"));
+        assert!(tokens.contains("in=1.2k"));
+        assert!(tokens.contains("out=300"));
+        assert!(tokens.contains("cache_read=5.0k"));
+    }
+}

@@ -5,6 +5,8 @@ pub(crate) mod auth;
 mod bug;
 mod changelog;
 #[cfg(any(unix, windows))]
+mod coordinator;
+#[cfg(any(unix, windows))]
 mod llama;
 pub(crate) mod markdown;
 #[cfg(any(unix, windows))]
@@ -1423,6 +1425,115 @@ fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -
     Ok(())
 }
 
+pub(super) fn build_model_picker_items(
+    agent: &Agent,
+    models: &[Value],
+) -> Result<Vec<crate::session_picker::ModelPickerItem>, Error> {
+    use crate::model_scope::key;
+    let scope: std::collections::HashSet<_> = agent.scope.iter().map(|s| key(&s.model)).collect();
+    let resources = crate::resources::Resources::load(
+        &std::env::current_dir()?,
+        Some(agent.prompt_resources.trusted),
+    )?;
+    let is_default = |m: &Value| {
+        m["provider"] == *resources.setting("defaultProvider")
+            && m["id"] == *resources.setting("defaultModel")
+    };
+    let saved_levels = resources.setting("modelThinkingLevels");
+    let other_level = resources.setting("defaultThinkingLevel").as_str().unwrap_or("off");
+    let level_of = |m: &Value| match &agent.connection {
+        Some(c) if m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str() => c.thinking,
+        _ => crate::thinking::clamp(
+            m,
+            saved_levels[format!("{}/{}", key(m).0, key(m).1).as_str()]
+                .as_str()
+                .unwrap_or(other_level),
+        ),
+    };
+    Ok(models
+        .iter()
+        .map(|m| {
+            let provider = m["provider"].as_str().unwrap_or("");
+            let id = m["id"].as_str().unwrap_or("");
+            let name = m["name"].as_str().unwrap_or(id);
+            let is_free_provider = crate::freepi::is_freepi_provider(provider);
+            let provider_key = if is_free_provider {
+                "free-pi".to_owned()
+            } else {
+                provider.to_owned()
+            };
+            let provider_label = if is_free_provider {
+                "🔥 FreePi".to_owned()
+            } else {
+                crate::provider_names::shown_name(provider)
+            };
+            let default_tag = if is_default(m) { " · default" } else { "" };
+            let picker_id = crate::freepi::catalog::picker_id(provider, id);
+            let model_id = picker_id.to_lowercase();
+            let search_name = if provider == crate::claude_code::PROVIDER {
+                format!("{provider_label} {name}").to_lowercase()
+            } else {
+                name.to_lowercase()
+            };
+            let (display_id, display_name) = if provider == crate::freepi::PRIVATE_PROVIDER_ID {
+                (format!("🔒 {id} · Private TEE{default_tag}"), String::new())
+            } else if is_free_provider {
+                let is_unlimited = crate::freepi::credits::model_tier(m)
+                    == crate::freepi::credits::ModelTier::Unlimited;
+                let cost_tag = if m["freepiHealthy"] == false { " · no route" } else { "" };
+                let prefix = if is_unlimited { "🔥 " } else { "" };
+                let defense_prefix = if provider == crate::freepi::DEFENSE_PROVIDER_ID {
+                    "defense/"
+                } else {
+                    ""
+                };
+                (
+                    format!("{prefix}{defense_prefix}{picker_id}"),
+                    if default_tag.is_empty() {
+                        format!("{name}{cost_tag}")
+                    } else {
+                        format!("default · {name}{cost_tag}")
+                    },
+                )
+            } else if provider == crate::claude_code::PROVIDER
+                && !id.starts_with("claude-")
+                && !name.eq_ignore_ascii_case(id)
+            {
+                (format!("{id} · {name}{default_tag}"), String::new())
+            } else if name.is_empty() || name == id {
+                (format!("{id}{default_tag}"), String::new())
+            } else {
+                (
+                    id.to_owned(),
+                    if default_tag.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("default · {name}")
+                    },
+                )
+            };
+            crate::session_picker::ModelPickerItem {
+                provider_key,
+                provider_label,
+                model_id,
+                search_name,
+                display_id,
+                display_name,
+                price: if is_free_provider {
+                    freepi_price(m)
+                } else if provider == crate::claude_code::PROVIDER {
+                    crate::claude_code::paid_by().1.to_owned()
+                } else {
+                    crate::session_picker::price_label(id, &m["cost"])
+                },
+                scoped: scope.contains(&key(m)),
+                thinking: level_of(m),
+                thinking_levels: crate::thinking::available(m),
+            }
+        })
+        .collect())
+}
+
 fn select_model(
     agent: &mut Agent,
     args: &Args,
@@ -2225,6 +2336,11 @@ fn command(
         startup_args
     };
     let line = line.trim();
+    if let Some(question) = line.strip_prefix("? ").map(str::trim).filter(|q| !q.is_empty()) {
+        let ctx = agent.aside_runtime_context(None);
+        agent.aside.ask_async(ctx, question.to_owned());
+        return Ok(true);
+    }
     let (name, arg) = line.split_once(' ').unwrap_or((line, ""));
     match name {
         #[cfg(any(unix, windows))]
@@ -2583,6 +2699,21 @@ fn command(
         }
         "/agent" | "/mode" => {
             agent_command(agent, arg, args, fullscreen, sink)?;
+        }
+        "/coordinator" => {
+            #[cfg(any(unix, windows))]
+            coordinator::run(agent, fullscreen, arg, sink)?;
+            #[cfg(not(any(unix, windows)))]
+            {
+                let _ = (arg, sink);
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::muted("Coordinator interactive UI is unavailable on this platform."),
+                );
+            }
+        }
+        "/aside" => {
+            aside_command(agent, arg, fullscreen)?;
         }
         "/card" => {
             if !crate::crew::show_next()? {
@@ -4440,6 +4571,128 @@ fn sound_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
     Ok(())
 }
 
+fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
+    let trimmed = arg.trim();
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let head = parts.next().unwrap_or("").trim();
+    let rest = parts.next().unwrap_or("").trim();
+    let low = head.to_ascii_lowercase();
+
+    match low.as_str() {
+        "" | "model" => {
+            #[cfg(any(unix, windows))]
+            {
+                let models = crate::catalog::available(&agent.prompt_resources.providers)?;
+                if models.is_empty() {
+                    return Err("No models available. Run /setup or /provider first.".into());
+                }
+                let picker_items = build_model_picker_items(agent, &models)?;
+                let cur_cfg = agent.aside.config();
+                let current = cur_cfg.model.as_ref().and_then(|(p, m)| {
+                    models.iter().position(|entry| {
+                        entry["provider"]
+                            .as_str()
+                            .is_some_and(|ep| ep.eq_ignore_ascii_case(p))
+                            && entry["id"]
+                                .as_str()
+                                .is_some_and(|em| em.eq_ignore_ascii_case(m))
+                    })
+                });
+                if let Some(crate::session_picker::ModelPick::Selected { index, .. }) =
+                    crate::session_picker::select_model(&picker_items, rest, current)?
+                {
+                    let chosen = &models[index];
+                    let p = chosen["provider"].as_str().unwrap_or("").to_owned();
+                    let m = chosen["id"].as_str().unwrap_or("").to_owned();
+                    if !p.is_empty() && !m.is_empty() {
+                        let full = format!("{p}/{m}");
+                        agent.aside.set_model(Some((p, m)));
+                        agent.aside.set_enabled(true);
+                        let _ = crate::resources::update_global_settings(|s| {
+                            s["asideModel"] = full.as_str().into();
+                            s["asideEnabled"] = true.into();
+                            Ok(())
+                        });
+                        let ctx = agent.aside_runtime_context(None);
+                        agent.aside.narrate_async(ctx);
+                        emit_notice(
+                            fullscreen,
+                            crate::canvas::success(&format!(
+                                "Aside enabled using {full} (type `? <question>` anytime without interrupting)."
+                            )),
+                        );
+                    }
+                }
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                emit_notice(
+                    fullscreen,
+                    crate::canvas::muted("Use `/aside on`, `/aside off`, or `/aside <question>`."),
+                );
+            }
+        }
+        "on" if rest.is_empty() => {
+            agent.aside.set_enabled(true);
+            let _ = crate::resources::update_global_settings(|s| {
+                s["asideEnabled"] = true.into();
+                Ok(())
+            });
+            let ctx = agent.aside_runtime_context(None);
+            agent.aside.narrate_async(ctx);
+            let cfg = agent.aside.config();
+            let model_note = cfg
+                .model
+                .map(|(p, m)| format!("{p}/{m}"))
+                .unwrap_or_else(|| "auto cheap/fast model".to_owned());
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!(
+                    "Aside live narrator: ON ({model_note}, every {}s). Ask side questions anytime with `? <question>`.",
+                    cfg.interval_secs
+                )),
+            );
+        }
+        "off" if rest.is_empty() => {
+            agent.aside.set_enabled(false);
+            let _ = crate::resources::update_global_settings(|s| {
+                s["asideEnabled"] = false.into();
+                Ok(())
+            });
+            emit_notice(fullscreen, crate::canvas::muted("Aside live narrator: OFF"));
+        }
+        "clear" if rest.is_empty() => {
+            agent.aside.clear();
+            emit_notice(fullscreen, crate::canvas::muted("Cleared Aside panel and Q&A history."));
+        }
+        "status" if rest.is_empty() => {
+            let ctx = agent.aside_runtime_context(None);
+            agent.aside.narrate_async(ctx);
+            emit_notice(fullscreen, crate::canvas::muted("Refreshing Aside status summary..."));
+        }
+        "interval" => {
+            let secs: u64 = rest
+                .parse()
+                .map_err(|_| "Usage: /aside interval <seconds> (10..=120)")?;
+            agent.aside.set_interval_secs(secs);
+            let clamped = agent.aside.config().interval_secs;
+            let _ = crate::resources::update_global_settings(|s| {
+                s["asideIntervalSecs"] = clamped.into();
+                Ok(())
+            });
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!("Aside update interval set to {clamped}s.")),
+            );
+        }
+        _ => {
+            let ctx = agent.aside_runtime_context(None);
+            agent.aside.ask_async(ctx, trimmed.to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// Shared check (used by both the idle loop and mid-turn input handler) for
 /// Typo built-in commands whose unexpected extra arguments must be rejected
 /// locally rather than billed to the LLM as a user prompt.
@@ -5158,6 +5411,9 @@ pub fn run(
         if let Some(ref mode_name) = handoff.active_agent {
             let _ = agent.set_active_agent(Some(mode_name));
         }
+        if let Some(ref coord_name) = handoff.active_coordinator {
+            let _ = agent.set_active_coordinator(Some(coord_name), None);
+        }
         let surviving = if let Some(ref sa_path) = handoff.subagent_state_path {
             let model = agent
                 .connection
@@ -5205,6 +5461,7 @@ pub fn run(
     })?;
     editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
+    editor.set_aside(agent.aside.clone());
     editor.query_terminal_colors()?;
     editor.wait_for_terminal_colors()?;
     let theme_markdown = markdown::Markdown::for_agent(&agent);
@@ -5645,6 +5902,7 @@ pub fn run(
                     editor.set_widget_host(agent.extension_commands().widget_host());
                     editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
+    editor.set_aside(agent.aside.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
                 // Built-in help only emits a notice. When it is the last queued
@@ -5994,6 +6252,7 @@ pub fn run(
                         {
                             editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
+    editor.set_aside(agent.aside.clone());
                             editor.set_footer(crate::footer::Footer::from_agent(&agent));
                         }
                         sink.take_editor_changes()
@@ -6134,6 +6393,7 @@ pub fn run(
                                 })?;
                                 editor.set_subagents(agent.subagents.clone());
                                 editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
+    editor.set_aside(agent.aside.clone());
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {
                                     editor.show_initial_transcript(viewport_messages(&agent, fullscreen))?;
@@ -6267,6 +6527,7 @@ pub fn run(
                                 original_args: args.raw_args.clone(),
                                 subagent_state_path,
                                 active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+                                active_coordinator: agent.active_coordinator.as_ref().map(|c| c.name.clone()),
                                 composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                                 scroll_offset: 0,
                                 continue_prompt: req.continue_prompt,
@@ -6775,6 +7036,7 @@ pub fn run(
                         original_args: args.raw_args.clone(),
                         subagent_state_path,
                         active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+                                active_coordinator: agent.active_coordinator.as_ref().map(|c| c.name.clone()),
                         composer_draft: reload_draft(&sink.editor_context(), &pending_commands),
                         scroll_offset: 0,
                         continue_prompt: req.continue_prompt,

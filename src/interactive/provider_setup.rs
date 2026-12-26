@@ -66,6 +66,20 @@ pub(super) fn prompt_field_validated(
     Ok(entered.then_some(value))
 }
 
+pub(super) fn prompt_field_with_initial(
+    title: &str,
+    subtitle: &str,
+    placeholder: &str,
+    initial: &str,
+    secret: bool,
+    allow_blank: bool,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<Option<String>, Error> {
+    let mut value = initial.to_owned();
+    let entered = prompt_step("save", title, subtitle, placeholder, secret, allow_blank, &mut value, validate)?;
+    Ok(entered.then_some(value))
+}
+
 /// One field of a form with several: `value` keeps what was typed, so that going back a
 /// step and forward again loses nothing. `false` on Esc.
 #[allow(clippy::too_many_arguments)]

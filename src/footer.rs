@@ -198,6 +198,7 @@ pub(crate) struct Footer {
     subscription: bool,
     price: Price,
     service_tier: Option<String>,
+    coordinator_profile: Option<String>,
     /// Shown only when it is not the default (`unrestricted`), so a user sees
     /// at a glance that tools will ask, be classified, or be refused.
     permission_mode: Option<&'static str>,
@@ -537,6 +538,7 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
+            coordinator_profile: agent.active_coordinator.as_ref().map(|c| c.name.clone()),
             // Broken rules refuse every tool, whatever the mode says.
             permission_mode: if agent.permissions.broken.is_some() {
                 Some("tools blocked")
@@ -884,6 +886,9 @@ impl Footer {
         }
         if self.freehand {
             right.push_str(" • freehand");
+        }
+        if let Some(coord) = self.coordinator_profile.as_deref() {
+            right.push_str(&format!(" • coord:{coord}"));
         }
         if let Some(agent_name) = &self.active_agent {
             right.push_str(&format!(" • agent:{}", clean(agent_name)));
@@ -1303,6 +1308,7 @@ mod tests {
             subscription: false,
             price: Price::Free,
             service_tier: None,
+            coordinator_profile: None,
             permission_mode: None,
             unprompted: false,
             planning: false,

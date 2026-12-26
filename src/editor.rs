@@ -1045,6 +1045,7 @@ pub struct Editor {
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
+    aside: Option<std::sync::Arc<crate::aside::AsideManager>>,
     todos: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>>,
     goal: Option<std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>>,
     crons: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>>,
@@ -1263,6 +1264,7 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            aside: None,
             todos: None,
             goal: None,
             crons: None,
@@ -1335,6 +1337,7 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            aside: None,
             todos: None,
             goal: None,
             crons: None,
@@ -1366,6 +1369,10 @@ impl Editor {
 
     pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
         self.subagents = Some(subagents);
+    }
+
+    pub fn set_aside(&mut self, aside: std::sync::Arc<crate::aside::AsideManager>) {
+        self.aside = Some(aside);
     }
 
     /// End the goal at once (`/goal clear` typed during a run). False if none was set.
@@ -1802,6 +1809,12 @@ impl Editor {
             rows.extend(turn.rows_for(width, height, self.viewport.is_none()));
             return rows;
         }
+        if let Some(aside) = &self.aside {
+            let _ = aside.take_dirty();
+            for row in aside.render_panel_lines(width) {
+                rows.push(crate::editor_layout::status_line(&row, width));
+            }
+        }
         if let Some(subagents) = &self.subagents {
             let records = subagents.live_panel_records();
             rows.extend(
@@ -2059,6 +2072,9 @@ impl Editor {
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
         };
+        if viewport.diff_pane_pointer(mouse) {
+            return Ok(());
+        }
         if let Some(direction) = mouse.wheel() {
             let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
             let lines = if mouse.alt() { lines * 5 } else { lines };
@@ -2700,6 +2716,12 @@ impl Editor {
                 }
                 let mut idle_subagent_active = false;
                 if editor.turn.is_none()
+                    && let Some(aside) = &editor.aside
+                    && aside.take_dirty()
+                {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if editor.turn.is_none()
                     && let Some(subagents) = &editor.subagents
                 {
                     let fp = subagents.live_panel_fingerprint();
@@ -2846,6 +2868,7 @@ impl Editor {
                     || editor.widget_host.is_some()
                     || warming
                     || idle_subagent_active
+                    || editor.aside.as_ref().is_some_and(|a| a.is_busy())
                     || crate::audio_card::running()
                     || editor.viewport_hide_pending().is_some()
                     || editor.viewport_flash_pending().is_some()
@@ -3277,6 +3300,12 @@ impl Editor {
                     | Key::Ignore
             ) {
                 self.withdraw_stop_offer();
+            }
+            if key == Key::Cancel
+                && self.turn.is_none()
+                && self.viewport.as_mut().is_some_and(|v| v.close_diff_pane())
+            {
+                key = Key::Edit(EditKey::RefreshWidgets);
             }
             if key == Key::Cancel && self.turn.is_none() && self.escape_agents() != AgentEsc::NoAgents {
                 key = Key::Edit(EditKey::RefreshWidgets);

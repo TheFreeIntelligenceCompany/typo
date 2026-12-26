@@ -13,6 +13,7 @@
 - `/coordinator` fits small terminals: its keys are listed below the list, long messages wrap, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
 - In regular mode, and below 80 columns, a `Write` row shows the first lines of the file again instead of `click for diff`.
 - A long relative path on a `Write` or `Edit` row opens its diff.
+- `/aside` no longer runs programs named in the repository's git config, or takes git's index lock while the agent works.
 
 ## 0.1.51
 

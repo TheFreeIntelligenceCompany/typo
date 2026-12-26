@@ -120,12 +120,12 @@ pub(super) fn run(
 
     #[cfg(any(unix, windows))]
     {
-        let initial_focus = if !rest.is_empty() {
-            Some(rest)
+        let initial_focus: Option<String> = if !rest.is_empty() {
+            Some(rest.to_owned())
         } else {
-            agent.active_coordinator.as_ref().map(|c| c.name.as_str())
+            agent.active_coordinator.as_ref().map(|c| c.name.clone())
         };
-        open_manager(agent, fullscreen, initial_focus, sink)
+        open_manager(agent, fullscreen, initial_focus.as_deref(), sink)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1305,17 +1305,17 @@ fn show_audit_screen(report: &AuditReport, profile_name: &str) -> Result<bool, E
 }
 
 fn render_tabs(active: EditorTab) -> String {
-    let gen = if active == EditorTab::General {
+    let general_tab = if active == EditorTab::General {
         crate::canvas::selected_row(" General ")
     } else {
         crate::canvas::muted(" General ")
     };
-    let adv = if active == EditorTab::Advanced {
+    let adv_tab = if active == EditorTab::Advanced {
         crate::canvas::selected_row(" Advanced (Tools) ")
     } else {
         crate::canvas::muted(" Advanced (Tools) ")
     };
-    format!("{gen}  {adv}")
+    format!("{general_tab}  {adv_tab}")
 }
 
 fn toggle_tool(tools: &mut Vec<String>, name: &str) {

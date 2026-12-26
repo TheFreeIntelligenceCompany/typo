@@ -2136,7 +2136,7 @@ impl Agent {
                     (
                         c.provider.clone(),
                         c.model.clone(),
-                        self.thinking().map(str::to_owned),
+                        Some(self.thinking().to_owned()),
                     )
                 });
                 self.coordinator_saved = Some(CoordinatorSavedState {

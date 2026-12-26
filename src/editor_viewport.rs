@@ -1762,7 +1762,8 @@ impl Viewport {
         }
     }
 
-    /// Extract a clickable `● Write` / `● Edit` file path at `screen_row`.
+    /// Extract a clickable `● Write` / `● Edit` file path at `screen_row`
+    /// (matches either the header row or its compact summary line below it).
     fn write_file_at(&self, screen_row: usize) -> Option<std::path::PathBuf> {
         if self.rows.is_empty() || screen_row >= self.height {
             return None;
@@ -1771,16 +1772,33 @@ impl Viewport {
         let row = self.rows.get(content_row)?;
         let msg = self.messages.get(row.message)?.1.as_str();
         let row_text = row.content.text(msg);
-        let plain = crate::transcript_search::strip_terminal_sequences(row_text);
+        let candidate_text = {
+            let plain = crate::transcript_search::strip_terminal_sequences(row_text);
+            let trimmed = plain.trim_start();
+            if trimmed.starts_with("● Write ") || trimmed.starts_with("● Edit ") {
+                row_text
+            } else if content_row > 0
+                && self.rows[content_row - 1].message == row.message
+            {
+                let prev = self.rows[content_row - 1].content.text(msg);
+                let prev_plain = crate::transcript_search::strip_terminal_sequences(prev);
+                let prev_trim = prev_plain.trim_start();
+                if prev_trim.starts_with("● Write ") || prev_trim.starts_with("● Edit ") {
+                    prev
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+        };
+        let plain = crate::transcript_search::strip_terminal_sequences(candidate_text);
         let trimmed = plain.trim_start();
-        if !trimmed.starts_with("● Write ") && !trimmed.starts_with("● Edit ") {
-            return None;
-        }
         // Prefer embedded OSC 8 file:// URI for exact unclipped absolute path.
-        if let Some(pos) = row_text.find("\x1b]8;;file://") {
+        if let Some(pos) = candidate_text.find("\x1b]8;;file://") {
             let start = pos + "\x1b]8;;".len();
-            if let Some(end) = row_text[start..].find('\x07')
-                && let Ok(url) = url::Url::parse(&row_text[start..start + end])
+            if let Some(end) = candidate_text[start..].find('\x07')
+                && let Ok(url) = url::Url::parse(&candidate_text[start..start + end])
                 && let Ok(path) = url.to_file_path()
             {
                 return Some(path);

@@ -1180,11 +1180,6 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
-            let content =
-                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
-            let line_count = content.trim_end().lines().count();
-            let noun = if line_count == 1 { "line" } else { "lines" };
-            let suffix = format!(" · {line_count} {noun} · click for diff");
             let display_path = std::env::current_dir()
                 .ok()
                 .and_then(|cwd| {
@@ -1195,10 +1190,7 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| path.clone());
-            let clip = crate::session_picker::clipped_ellipsis(
-                &display_path,
-                max_w.saturating_sub(11 + suffix.len()).max(16),
-            );
+            let clip = crate::session_picker::clipped_ellipsis(&display_path, max_w.saturating_sub(11));
             let linked = if !path.is_empty()
                 && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
             {
@@ -1206,12 +1198,25 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             } else {
                 crate::canvas::muted(&clip)
             };
-            Some(format!(
-                " {} {}{}",
+            let mut out = vec![format!(
+                " {} {}",
                 crate::canvas::accent("● Write"),
-                linked,
-                crate::canvas::dim(&suffix)
-            ))
+                linked
+            )];
+            let content =
+                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
+            let lines: Vec<&str> = content.trim_end().lines().collect();
+            if lines.len() == 1 {
+                let clipped =
+                    crate::session_picker::clipped_ellipsis(lines[0], max_w.saturating_sub(5));
+                out.push(format!("     {}", crate::canvas::dim(&clipped)));
+            } else if lines.len() > 1 {
+                out.push(format!(
+                    "     {}",
+                    crate::canvas::dim(&format!("{} lines · click for diff", lines.len()))
+                ));
+            }
+            Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);

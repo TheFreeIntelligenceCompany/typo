@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- A command that writes a file with `cat > file <<'EOF'` and also uses `chown -R` or another recursive tool is no longer refused as reaching the credential store because the text of the file holds a `/`, such as `location / {` in an nginx config.
+
 ## 0.1.44
 
 - A `/goal` with line breaks no longer repeats down the screen while Typo works.

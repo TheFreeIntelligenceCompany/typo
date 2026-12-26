@@ -153,7 +153,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     (
         "aside",
-        "[on|off|model|status|clear|interval <secs>|<question>] — Live narrator & non-interrupting Q&A (`? <q>`)",
+        "[on|off|model|status|show|clear|interval <secs>|<question>] — Live narrator & non-interrupting Q&A (`? <q>`)",
     ),
     (
         "tutorial",
@@ -534,6 +534,7 @@ impl Catalog {
                         ("off", "Disable live Aside progress narrator"),
                         ("model", "Choose the small/cheap Aside model"),
                         ("status", "Summarize current progress immediately"),
+                        ("show", "Print the last Aside answer in full"),
                         ("clear", "Clear the Aside panel and Q&A history"),
                         ("interval", "Set auto-update interval in seconds (10-120)"),
                     ],

@@ -955,7 +955,7 @@ fn harness_catalog_provider(spec_id: &str) -> Option<&'static str> {
 pub(super) fn manage_harnesses(
     agent: &mut Agent,
     args: &Args,
-    sink: &mut dyn FnMut(&Value),
+    sink: &Events,
     note: &str,
 ) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
@@ -1372,12 +1372,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         } else {
             format!("{title}\nSigning in to FreePi with /login adds web search to any model.")
         };
-        let title = if id == "anthropic" {
-        format!("{title}\nFor a Claude Pro/Max subscription, use Claude Code under Subscriptions.")
-    } else {
-        title
-    };
-    let title = match std::mem::take(&mut note) {
+        let title = match std::mem::take(&mut note) {
             done if done.is_empty() => title,
             done => format!("{title}\n{done}"),
         };

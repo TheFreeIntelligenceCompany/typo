@@ -1032,6 +1032,49 @@ fn result_header(header: &str) -> String {
     format!("{name}{}", crate::canvas::muted(" · result"))
 }
 
+/// `clip` as a link to the file, so a click finds it however much of the path was cut.
+/// A relative path shown whole needs none.
+fn file_link(path: &str, clip: &str) -> String {
+    let full = std::env::current_dir().map(|cwd| cwd.join(path));
+    if !path.is_empty()
+        && (std::path::Path::new(path).is_absolute() || clip != path)
+        && let Ok(full) = full
+        && let Ok(url) = url::Url::from_file_path(full)
+    {
+        format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(clip))
+    } else {
+        crate::canvas::muted(clip)
+    }
+}
+
+/// The rows under `● Write`. With a diff pane to click, only the line count; else a preview.
+fn written_preview(lines: &[&str], max_w: usize, clickable: bool) -> Vec<String> {
+    const PREVIEW: usize = 4;
+    if clickable && lines.len() > 1 {
+        return vec![format!(
+            "     {}",
+            crate::canvas::dim(&format!("{} lines · click for diff", lines.len()))
+        )];
+    }
+    let mut out: Vec<String> = lines
+        .iter()
+        .take(PREVIEW)
+        .map(|line| {
+            let clipped = crate::session_picker::clipped_ellipsis(line, max_w.saturating_sub(5));
+            format!("     {}", crate::canvas::dim(&clipped))
+        })
+        .collect();
+    if lines.len() > PREVIEW {
+        let more = lines.len() - PREVIEW;
+        out.push(crate::canvas::dim(&format!(
+            "     … (+{more} more {}, {} total)",
+            if more == 1 { "line" } else { "lines" },
+            lines.len()
+        )));
+    }
+    out
+}
+
 pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
     let max_w = width.saturating_sub(2).max(36);
     match name {
@@ -1191,47 +1234,26 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| path.clone());
             let clip = crate::session_picker::clipped_ellipsis(&display_path, max_w.saturating_sub(11));
-            let linked = if !path.is_empty()
-                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
-            {
-                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
-            } else {
-                crate::canvas::muted(&clip)
-            };
             let mut out = vec![format!(
                 " {} {}",
                 crate::canvas::accent("● Write"),
-                linked
+                file_link(&path, &clip)
             )];
             let content =
                 super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
             let lines: Vec<&str> = content.trim_end().lines().collect();
-            if lines.len() == 1 {
-                let clipped =
-                    crate::session_picker::clipped_ellipsis(lines[0], max_w.saturating_sub(5));
-                out.push(format!("     {}", crate::canvas::dim(&clipped)));
-            } else if lines.len() > 1 {
-                out.push(format!(
-                    "     {}",
-                    crate::canvas::dim(&format!("{} lines · click for diff", lines.len()))
-                ));
-            }
+            let clickable = width >= crate::editor_viewport::DIFF_PANE_WIDTH
+                && !crate::editor_viewport::REGULAR_MODE.load(std::sync::atomic::Ordering::Relaxed);
+            out.extend(written_preview(&lines, max_w, clickable));
             Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(10));
-            let linked = if !path.is_empty()
-                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
-            {
-                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
-            } else {
-                crate::canvas::muted(&clip)
-            };
             Some(format!(
                 " {} {}",
                 crate::canvas::accent("● Edit"),
-                linked
+                file_link(&path, &clip)
             ))
         }
         "grep" => {
@@ -4295,6 +4317,25 @@ mod renderer_text_tests {
         // The panel's words: its name for the agent, its clock and its command.
         assert!(replayed.contains("alpha · 0:02") && replayed.contains("/panel"), "{replayed:?}");
         assert!(!replayed.contains("[31m"), "{replayed:?}");
+    }
+
+    #[test]
+    fn a_write_row_without_a_diff_pane_previews_the_file() {
+        let args = json::object! { "path": "a.txt", "content": "alpha\nbeta\n" };
+        let narrow = super::render_bus_tool_call("write", &args, 60).unwrap();
+        assert!(narrow.contains("alpha") && !narrow.contains("click for diff"), "{narrow:?}");
+        let regular = super::written_preview(&["alpha", "beta"], 100, false).join("\n");
+        assert!(regular.contains("beta") && !regular.contains("click"), "{regular:?}");
+    }
+
+    #[test]
+    fn a_long_relative_path_keeps_a_link_to_the_whole_file() {
+        let path = format!("{}/file.rs", "deeply-nested-folder/".repeat(8));
+        let url = url::Url::from_file_path(std::env::current_dir().unwrap().join(&path)).unwrap();
+        for name in ["write", "edit"] {
+            let row = super::render_bus_tool_call(name, &json::object! { "path": path.as_str(), "content": "x" }, 100).unwrap();
+            assert!(row.contains(&format!("\x1b]8;;{url}\x07")), "{name}: {row:?}");
+        }
     }
 
     #[test]

@@ -493,6 +493,9 @@ struct DiffPane {
     scroll: usize,
 }
 
+/// Set from `tuiMode`: regular mode leaves the mouse to the terminal, so it has no diff pane.
+pub(crate) static REGULAR_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The diff pane opens only at this width and above.
 pub(crate) const DIFF_PANE_WIDTH: usize = 80;
 /// What the diff pane reads and keeps: it loads on the thread that draws the screen.

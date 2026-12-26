@@ -493,6 +493,21 @@ struct DiffPane {
     scroll: usize,
 }
 
+/// Set from `tuiMode`: regular mode leaves the mouse to the terminal, so it has no diff pane.
+pub(crate) static REGULAR_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The diff pane opens only at this width and above.
+pub(crate) const DIFF_PANE_WIDTH: usize = 80;
+/// What the diff pane reads and keeps: it loads on the thread that draws the screen.
+const DIFF_LINES: usize = 1500;
+const DIFF_BYTES: usize = 4 << 20;
+const FILE_BYTES: u64 = 8 << 20;
+
+/// Where the hunks start: `---` and `+++` above this are file headers, below it changed lines.
+fn first_hunk(lines: &[String]) -> usize {
+    lines.iter().position(|l| l.starts_with("@@")).unwrap_or(lines.len())
+}
+
 impl DiffPane {
     fn load(path: std::path::PathBuf) -> Self {
         let title = path
@@ -500,70 +515,113 @@ impl DiffPane {
             .and_then(|n| n.to_str())
             .map(str::to_owned)
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-
-        // Try `git diff HEAD -- <path>` first, then `git diff -- <path>`.
-        let git_diff = std::process::Command::new("git")
-            .args(["diff", "--no-color", "HEAD", "--"])
-            .arg(&path)
-            .current_dir(parent)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success() && !o.stdout.is_empty())
-            .or_else(|| {
-                std::process::Command::new("git")
-                    .args(["diff", "--no-color", "--"])
-                    .arg(&path)
-                    .current_dir(parent)
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success() && !o.stdout.is_empty())
-            });
-
-        let raw_lines: Vec<String> = if let Some(out) = git_diff {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
-                .collect()
-        } else if let Ok(content) = std::fs::read_to_string(&path) {
-            // Newly created untracked file (or non-git file): show as added lines.
-            let mut v = vec![format!("@@ new file: {} @@", path.display())];
-            for (idx, line) in content.lines().take(1500).enumerate() {
-                v.push(format!(
-                    "+{:>4} {}",
-                    idx + 1,
-                    crate::interactive::strip_ansi_and_controls(line, false)
-                ));
-            }
-            v
-        } else {
-            vec![format!("(Could not read diff or file: {})", path.display())]
-        };
-
-        let added = raw_lines
-            .iter()
-            .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-            .count();
-        let removed = raw_lines
-            .iter()
-            .filter(|l| l.starts_with('-') && !l.starts_with("---"))
-            .count();
-        let stats = format!("+{added} -{removed}");
-
+        let (lines, stats) = Self::read(&path).unwrap_or_else(|why| (vec![why], "+0 -0".into()));
         Self {
             path,
             title,
             stats,
-            lines: raw_lines,
+            lines,
             scroll: 0,
         }
+    }
+
+    /// The rows to show and the `+N -M` count, or why there are none.
+    fn read(path: &std::path::Path) -> Result<(Vec<String>, String), String> {
+        // Opening a FIFO would wait for a writer for good, and a device may never end.
+        if std::fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
+            return Err(format!("(Not a regular file: {})", path.display()));
+        }
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let in_repository = std::path::absolute(parent)
+            .is_ok_and(|dir| dir.ancestors().any(|d| d.join(".git").exists()));
+        if in_repository && let Some(name) = path.file_name() {
+            let failed = |error: crate::Error| {
+                format!("(Could not read the diff: {})", crate::interactive::strip_ansi_and_controls(&error.to_string(), false))
+            };
+            let name = name.to_string_lossy();
+            // The hardened runner: the repository's config cannot make git run a program.
+            let (git, _) = crate::subagent::git_inspect::Git::open(parent).map_err(failed)?;
+            if git.run(&["rev-parse", "--verify", "--quiet", "HEAD"], 256).is_ok() {
+                let patch = git
+                    .run(
+                        &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all", "HEAD", "--", &name],
+                        DIFF_BYTES + 1,
+                    )
+                    .map_err(failed)?;
+                if !patch.is_empty() {
+                    return Ok(Self::patch(&patch));
+                }
+                if git.run(&["ls-files", "--error-unmatch", "--", &name], 4096).is_ok() {
+                    return Ok((vec!["No uncommitted changes.".into()], "+0 -0".into()));
+                }
+            }
+        }
+        Self::new_file(path)
+    }
+
+    fn patch(patch: &str) -> (Vec<String>, String) {
+        let cut = patch.len() > DIFF_BYTES;
+        let (mut added, mut removed, mut in_hunk) = (0usize, 0usize, false);
+        let (mut lines, mut hidden) = (Vec::new(), 0usize);
+        for line in patch.lines() {
+            if line.starts_with("diff --git ") {
+                in_hunk = false;
+            } else if line.starts_with("@@") {
+                in_hunk = true;
+            } else if in_hunk && line.starts_with('+') {
+                added += 1;
+            } else if in_hunk && line.starts_with('-') {
+                removed += 1;
+            }
+            if lines.len() < DIFF_LINES {
+                lines.push(crate::interactive::strip_ansi_and_controls(line, false));
+            } else {
+                hidden += 1;
+            }
+        }
+        if cut {
+            lines.push("… the rest of the diff is not shown".into());
+        } else if hidden > 0 {
+            lines.push(format!("… {hidden} more lines not shown"));
+        }
+        let more = if cut { " or more" } else { "" };
+        (lines, format!("+{added} -{removed}{more}"))
+    }
+
+    /// An untracked file, or one outside a repository: every line is new.
+    fn new_file(path: &std::path::Path) -> Result<(Vec<String>, String), String> {
+        use std::io::Read as _;
+        let unreadable = |_| format!("(Could not read diff or file: {})", path.display());
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(unreadable)?
+            .take(FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        let cut = bytes.len() as u64 > FILE_BYTES;
+        if bytes.contains(&0) {
+            return Err(format!("(Binary file: {})", path.display()));
+        }
+        let content = String::from_utf8_lossy(&bytes);
+        let total = content.lines().count();
+        let mut lines = vec![format!("@@ new file: {} @@", path.display())];
+        for (idx, line) in content.lines().take(DIFF_LINES).enumerate() {
+            lines.push(format!(
+                "+{:>4} {}",
+                idx + 1,
+                crate::interactive::strip_ansi_and_controls(line, false)
+            ));
+        }
+        if cut {
+            lines.push("… the rest of the file is not shown".into());
+        } else if total > DIFF_LINES {
+            lines.push(format!("… {} more lines not shown", total - DIFF_LINES));
+        }
+        let more = if cut { " or more" } else { "" };
+        Ok((lines, format!("+{total} -0{more}")))
     }
 }
 
@@ -1755,7 +1813,7 @@ impl Viewport {
     }
 
     fn split_left_width(&self, total_width: usize) -> Option<usize> {
-        if self.diff_pane.is_some() && total_width >= 80 {
+        if self.diff_pane.is_some() && total_width >= DIFF_PANE_WIDTH {
             Some((total_width * 54 / 100).max(36))
         } else {
             None
@@ -1855,9 +1913,15 @@ impl Viewport {
             }
             return true;
         }
+        // The scrollbar's column is for scrolling, also beside a clickable row.
+        if self.scrollbar_visible() && mouse.x + 1 == split_left.unwrap_or(self.width) {
+            return false;
+        }
         // Click on a `● Write` / `● Edit` row in the left transcript opens/toggles its diff.
         if let Some(path) = self.write_file_at(mouse.y) {
-            if self
+            if self.width < DIFF_PANE_WIDTH {
+                self.flash("Widen the window to 80 columns to see the diff.", FLASH_DURATION);
+            } else if self
                 .diff_pane
                 .as_ref()
                 .is_some_and(|p| p.path == path)
@@ -1908,6 +1972,7 @@ impl Viewport {
         )?;
 
         // Diff body rows (rows 2..=height)
+        let hunks = first_hunk(&pane.lines);
         for row_idx in 1..height {
             let term_row = row_idx + 1;
             let line_idx = pane.scroll + row_idx - 1;
@@ -1916,9 +1981,9 @@ impl Viewport {
                 let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
                 let styled = if raw.starts_with("@@") {
                     crate::canvas::accent(&clipped)
-                } else if raw.starts_with('+') && !raw.starts_with("+++") {
+                } else if line_idx > hunks && raw.starts_with('+') {
                     crate::canvas::success(&clipped)
-                } else if raw.starts_with('-') && !raw.starts_with("---") {
+                } else if line_idx > hunks && raw.starts_with('-') {
                     crate::canvas::error(&clipped)
                 } else {
                     crate::canvas::muted(&clipped)
@@ -1940,6 +2005,10 @@ impl Viewport {
         out: &mut impl Write,
     ) -> io::Result<bool> {
         let width = width.max(1);
+        // A pane that no longer fits closes, so no unseen pane takes the next Esc.
+        if width < DIFF_PANE_WIDTH && self.diff_pane.take().is_some() {
+            self.dirty = true;
+        }
         let pane_split = self.split_left_width(width);
         let transcript_width = pane_split.unwrap_or(width);
         let layout_width = self.scrollbar.content_width(transcript_width);
@@ -2323,7 +2392,7 @@ impl Viewport {
             let row = mouse.y;
             let on_bar = self.scrollbar_visible()
                 && row < self.height
-                && mouse.x + 1 == self.width
+                && mouse.x + 1 == self.split_left_width(self.width).unwrap_or(self.width)
                 && !self.image_at(row);
             self.scrollbar_drag = on_bar.then(|| {
                 let (start, size) = self.thumb(self.height);
@@ -2825,6 +2894,121 @@ mod tests {
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
         Viewport::new(messages, scrollbar, styles(), true)
+    }
+
+    /// A real git repository in a temporary folder.
+    struct Repo(std::path::PathBuf);
+
+    impl Repo {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "typo-diff-pane-{name}-{}-{}",
+                std::process::id(),
+                crate::session::millis()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let repo = Self(dir);
+            repo.git(&["init", "-q"]);
+            for (key, value) in [("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")] {
+                repo.git(&["config", key, value]);
+            }
+            repo
+        }
+        fn git(&self, args: &[&str]) {
+            let out = std::process::Command::new("git").current_dir(&self.0).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        fn write(&self, name: &str, text: &str) -> std::path::PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        }
+        fn commit(&self) {
+            self.git(&["add", "."]);
+            self.git(&["commit", "-qm", "x"]);
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_diff_pane_shows_no_new_file_for_a_committed_one() {
+        let repo = Repo::new("committed");
+        let path = repo.write("a.rs", "one\ntwo\n");
+        repo.commit();
+        let pane = DiffPane::load(path);
+        assert_eq!((pane.lines, pane.stats.as_str()), (vec!["No uncommitted changes.".to_owned()], "+0 -0"));
+        let pane = DiffPane::load(repo.write("new.rs", "one\n"));
+        assert!(pane.lines[0].starts_with("@@ new file"), "{:?}", pane.lines);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_diff_pane_runs_no_program_from_the_repository_config() {
+        let repo = Repo::new("programs");
+        let path = repo.write("a.txt", "one\n");
+        repo.commit();
+        let marker = repo.0.join("ran");
+        let run = format!("touch '{}'; true", marker.display());
+        repo.git(&["config", "diff.external", &run]);
+        repo.git(&["config", "core.fsmonitor", &run]);
+        repo.write("a.txt", "two\n");
+        let pane = DiffPane::load(path);
+        assert!(pane.lines.iter().any(|l| l == "+two"), "{:?}", pane.lines);
+        assert!(!marker.exists(), "a configured program ran");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_diff_pane_reads_only_regular_files_and_says_what_it_left_out() {
+        let repo = Repo::new("limits");
+        let fifo = repo.0.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(DiffPane::load(fifo).lines));
+        let lines = receive.recv_timeout(Duration::from_secs(10)).expect("a FIFO blocked the pane");
+        assert!(lines[0].starts_with("(Not a regular file"), "{lines:?}");
+        let pane = DiffPane::load(repo.write("big.txt", &"x\n".repeat(5000)));
+        assert_eq!(pane.stats, "+5000 -0");
+        assert_eq!(pane.lines.last().unwrap(), "… 3500 more lines not shown");
+    }
+
+    #[test]
+    fn the_diff_pane_counts_removed_sql_comments() {
+        let repo = Repo::new("dashes");
+        let path = repo.write("q.sql", "-- note\nselect 1;\n");
+        repo.commit();
+        repo.write("q.sql", "++x\nselect 1;\n");
+        assert_eq!(DiffPane::load(path).stats, "+1 -1");
+    }
+
+    #[test]
+    fn a_narrow_window_says_why_no_diff_opens() {
+        let click = crate::terminal::Mouse { x: 5, y: 0, button: 0, release: false };
+        let mut out = Vec::new();
+        let mut view = viewport(vec![(false, "● Write a.rs".into())], Scrollbar::Hidden)
+            .show_initial(60, 10, &mut out)
+            .unwrap();
+        assert!(view.diff_pane_pointer(click));
+        assert!(!view.diff_pane_open(), "an unseen pane opened");
+        assert!(view.flashes.iter().any(|f| f.message.contains("80 columns")));
+    }
+
+    #[test]
+    fn the_scrollbar_beside_a_write_row_does_not_open_the_diff() {
+        let mut out = Vec::new();
+        let mut rows = vec![(false, "● Write a.rs".to_owned())];
+        rows.extend(messages(30));
+        let mut view = viewport(rows, Scrollbar::Always).show_initial(100, 10, &mut out).unwrap();
+        view.scroll_lines(-100);
+        let click = |x| crate::terminal::Mouse { x, y: 0, button: 0, release: false };
+        assert!(!view.diff_pane_pointer(click(99)));
+        assert!(!view.diff_pane_open());
+        assert!(view.diff_pane_pointer(click(5)), "the row itself still opens it");
     }
 
     #[test]

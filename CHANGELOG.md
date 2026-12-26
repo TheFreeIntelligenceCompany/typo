@@ -5,6 +5,21 @@
 - `rm -r`, `chmod -R` and `chown -R` are no longer refused because of a `/` or `~` elsewhere in the command, as in `rm -rf dist && ls /` or a script that writes an nginx `location / {`.
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
 - `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.
+- The diff pane says `No uncommitted changes.` for a committed or unchanged file instead of showing every line as new, and counts removed lines that start with `--`.
+- Opening a diff no longer runs programs named in the repository's git config (external diff, textconv, filters, fsmonitor).
+- A diff of a FIFO or device no longer freezes Typo, and a long diff says how many lines are not shown.
+- Below 80 columns, clicking a `Write` or `Edit` row says to widen the window instead of opening a pane you cannot see. A click on the scrollbar beside such a row scrolls.
+- In regular mode, and below 80 columns, a `Write` row shows the first lines of the file again instead of `click for diff`.
+- A long relative path on a `Write` or `Edit` row opens its diff.
+- `/aside` no longer runs programs named in the repository's git config, or takes git's index lock while the agent works.
+- `/aside` never picks a model from another provider on its own, and reports a configured `asideModel` that is not available instead of using a different one.
+- A failed `/aside` question shows the error instead of `Thinking...`, a long answer is marked and `/aside show` prints all of it, and `/aside on`, `off` and `interval` typed during a turn are saved.
+- `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
+- Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
+- A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
+- A project's `.pi/coordinators.json` needs the project to be trusted.
+- `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
+- `/coordinator` fits small terminals: hints wrap, long lists scroll, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
 
 ## 0.1.46
 

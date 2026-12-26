@@ -14,7 +14,6 @@ use crate::{
 };
 use json::{JsonValue as Value, array, object};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +22,10 @@ pub const DEFAULT_INTERVAL_SECS: u64 = 20;
 const MIN_INTERVAL_SECS: u64 = 10;
 const MAX_INTERVAL_SECS: u64 = 120;
 const MAX_QA_HISTORY: usize = 6;
+/// Panel rows of an answer; `/aside show` prints the rest.
+const ANSWER_ROWS: usize = 6;
+/// Starts the answer of a question that failed.
+const FAILED: &str = "Aside error: ";
 
 /// Fast/cheap model name substrings preferred when auto-selecting an Aside model.
 const CHEAP_MODEL_HINTS: &[&str] = &[
@@ -32,7 +35,6 @@ const CHEAP_MODEL_HINTS: &[&str] = &[
     "mini",
     "nano",
     "small",
-    "fast",
     "deepseek-chat",
     "llama-3.1-8b",
     "qwen-2.5-7b",
@@ -62,7 +64,7 @@ impl AsideConfig {
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(|s| s.split_once('/'))
+            .map(|s| s.split_once('/').unwrap_or((s, "")))
             .map(|(p, m)| (p.trim().to_owned(), m.trim().to_owned()));
         let interval_secs = settings["asideIntervalSecs"]
             .as_u64()
@@ -135,9 +137,40 @@ pub(crate) struct AsideRuntimeContext {
     pub(crate) idle_transcript_tail: String,
     pub(crate) idle_token_summary: String,
     pub(crate) main_model_label: String,
+    /// The session Aside's requests are billed to.
+    pub(crate) session_id: String,
+    /// The session spending limit: what was saved as spent when this was made, and the
+    /// spending at which to stop. `None` without a limit.
+    pub(crate) spend: Option<SpendGate>,
+    /// Aborting it stops a request in flight: Esc, for a turn's narrator.
+    pub(crate) cancel: crate::provider::Cancellation,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SpendGate {
+    pub(crate) saved: f64,
+    pub(crate) baseline: f64,
+    pub(crate) ceiling: f64,
 }
 
 impl AsideRuntimeContext {
+    /// Whether the session has spent its limit; `pending` is Aside's own unsaved cost.
+    fn over_spend_limit(&self, pending: f64) -> bool {
+        let Some(gate) = self.spend else { return false };
+        // A running turn has saved more since this was made.
+        let saved = self.live_session.as_ref().map_or(gate.saved, |active| {
+            let writer = active.lock().unwrap().journal.writer.clone();
+            let session = writer.lock().unwrap();
+            crate::usage::saved_cost(&session.transcript)
+        });
+        let agents = self.subagents.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64());
+        saved + agents.unwrap_or(0.0) + pending - gate.baseline >= gate.ceiling
+    }
+
+    pub(crate) fn connection(&self, cfg: &AsideConfig) -> Result<Connection, Error> {
+        resolve_aside_connection(cfg, &self.providers, self.fallback_connection.as_ref())
+    }
+
     pub(crate) fn capture_snapshot(&self) -> AsideContextSnapshot {
         let working_status = crate::working_indicator::current_phase_summary()
             .unwrap_or_else(|| "Idle".to_owned());
@@ -230,6 +263,14 @@ struct AsideEntry {
     updated_at: Instant,
 }
 
+/// What an `/aside` subcommand did, the same whether or not a turn is running.
+pub(crate) struct Control {
+    /// The setting to keep for the next start.
+    save: Option<(&'static str, Value)>,
+    said: Result<String, String>,
+    narrate: bool,
+}
+
 #[derive(Default)]
 struct AsideState {
     config: AsideConfig,
@@ -239,6 +280,10 @@ struct AsideState {
     in_flight: usize,
     busy_label: Option<String>,
     last_error: Option<String>,
+    /// Usage entries no session holds yet, each with its session's id.
+    usage: Vec<(String, Value)>,
+    /// What the running turn's narrator last summarized.
+    narrated: String,
 }
 
 pub struct AsideManager {
@@ -290,9 +335,139 @@ impl AsideManager {
         self.wake.notify_all();
     }
 
+    /// Apply `/aside <sub> <rest>`; `None` when it is not one of these, so it is a question.
+    fn control(&self, sub: &str, rest: &str) -> Option<Control> {
+        let done = |said: String, save, narrate| Some(Control { save, said: Ok(said), narrate });
+        match sub.to_ascii_lowercase().as_str() {
+            "on" if rest.is_empty() => {
+                self.set_enabled(true);
+                done("Aside narrator is on.".into(), Some(("asideEnabled", true.into())), true)
+            }
+            "off" if rest.is_empty() => {
+                self.set_enabled(false);
+                done("Aside narrator is off.".into(), Some(("asideEnabled", false.into())), false)
+            }
+            "clear" if rest.is_empty() => {
+                self.clear();
+                done("Cleared the Aside panel and history.".into(), None, false)
+            }
+            "status" if rest.is_empty() => done("Refreshing the Aside summary.".into(), None, true),
+            "show" if rest.is_empty() => done(self.full_answer(), None, false),
+            "interval" => {
+                let Ok(secs) = rest.parse::<u64>() else {
+                    let said = Err("Usage: /aside interval <seconds> (10..=120)".into());
+                    return Some(Control { save: None, said, narrate: false });
+                };
+                self.set_interval_secs(secs);
+                let secs = self.config().interval_secs;
+                done(format!("Aside updates every {secs}s."), Some(("asideIntervalSecs", secs.into())), false)
+            }
+            _ => None,
+        }
+    }
+
+    /// `control`, then keep the setting and start the summary it asks for.
+    pub(crate) fn run_control(
+        self: &Arc<Self>,
+        ctx: AsideRuntimeContext,
+        sub: &str,
+        rest: &str,
+    ) -> Option<Result<String, String>> {
+        let Control { save, said, narrate } = self.control(sub, rest)?;
+        let mut said = said;
+        if let Ok(text) = &mut said {
+            if sub.eq_ignore_ascii_case("on") {
+                let cfg = self.config();
+                match ctx.connection(&cfg) {
+                    Ok(conn) => *text = format!(
+                        "Aside narrator is on ({}, every {}s). Ask with `? <question>`.",
+                        model_name(&conn.provider, &conn.model),
+                        cfg.interval_secs
+                    ),
+                    Err(error) => *text = format!("{text} {error}"),
+                }
+            }
+            if let Some((key, value)) = save
+                && let Err(error) = crate::resources::update_global_settings(|settings| {
+                    settings[key] = value.clone();
+                    Ok(())
+                })
+            {
+                text.push_str(&format!(" Not saved: {error}"));
+            }
+        }
+        if narrate {
+            self.narrate_async(ctx);
+        }
+        Some(said)
+    }
+
+    fn full_answer(&self) -> String {
+        match &self.state.lock().unwrap().latest_qa {
+            Some((q, a, _, _)) => format!("Q: {q}\nA: {a}"),
+            None => "No Aside answer yet. Ask with `? <question>`.".into(),
+        }
+    }
+
+    fn record_usage(&self, session: &str, provider: &str, model: &str, usage: &Value) {
+        if usage.is_object() {
+            let entry = object! {"type": "usage", kind: "aside", provider: provider, model: model, usage: usage.clone()};
+            self.state.lock().unwrap().usage.push((session.to_owned(), entry));
+            self.dirty.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The usage entries still to save, for the footer and the spending limit.
+    pub(crate) fn unsaved_usage(&self) -> Vec<(String, Value)> {
+        self.state.lock().unwrap().usage.clone()
+    }
+
+    /// Hand over the entries of `session` to be saved; another session's are dropped.
+    pub(crate) fn take_usage(&self, session: &str) -> Vec<Value> {
+        let taken = std::mem::take(&mut self.state.lock().unwrap().usage);
+        taken.into_iter().filter(|(id, _)| id == session).map(|(_, entry)| entry).collect()
+    }
+
+    pub(crate) fn unsaved_cost(&self, session: &str) -> f64 {
+        let usage = &self.state.lock().unwrap().usage;
+        usage.iter().filter(|(id, _)| id == session).filter_map(|(_, e)| e["usage"]["cost"]["total"].as_f64()).sum()
+    }
+
+    /// One request, within the spending limit, with its cost recorded.
+    fn request(
+        &self,
+        ctx: &AsideRuntimeContext,
+        conn: &Connection,
+        system: &str,
+        user_prompt: &str,
+        output_limit: u64,
+    ) -> Result<String, Error> {
+        let billed = !matches!(crate::footer::not_billed(conn, &ctx.providers), Some((_, false)));
+        if billed && ctx.over_spend_limit(self.unsaved_cost(&ctx.session_id)) {
+            return Err("The spending limit is reached, so Aside sent nothing. Change it in /settings.".into());
+        }
+        let reply = run_one_shot(conn, system, user_prompt, output_limit, &ctx.cancel)?;
+        self.record_usage(&ctx.session_id, &conn.provider, &conn.model, &reply["usage"]);
+        let text = extract_reply_text(&reply);
+        if text.trim().is_empty() {
+            return Err("Aside model returned an empty response.".into());
+        }
+        Ok(text)
+    }
+
+    /// Whether the narrator has something new to summarize. The status's running time
+    /// alone is not.
+    fn changed(&self, snapshot: &AsideContextSnapshot) -> Option<String> {
+        let mut seen = snapshot.clone();
+        seen.working_status = seen.working_status.split(" · ").next().unwrap_or_default().to_owned();
+        let seen = seen.format_for_prompt();
+        (self.state.lock().unwrap().narrated != seen).then_some(seen)
+    }
+
     pub fn clear(&self) {
         let mut st = self.state.lock().unwrap();
         st.latest_narration = None;
+        st.narrated.clear();
         st.latest_qa = None;
         st.qa_history.clear();
         st.last_error = None;
@@ -384,30 +559,32 @@ impl AsideManager {
             .name("typo-aside-ask".into())
             .spawn(move || {
                 let outcome = mgr.run_question(&ctx, &q);
-                let mut st = mgr.state.lock().unwrap();
-                st.in_flight = st.in_flight.saturating_sub(1);
-                if st.in_flight == 0 {
-                    st.busy_label = None;
-                }
-                match outcome {
-                    Ok((answer, model_label)) => {
-                        st.last_error = None;
-                        st.latest_qa = Some((q.clone(), answer.clone(), model_label, Instant::now()));
-                        st.qa_history.push((q, answer));
-                        if st.qa_history.len() > MAX_QA_HISTORY {
-                            let excess = st.qa_history.len() - MAX_QA_HISTORY;
-                            st.qa_history.drain(0..excess);
-                        }
-                    }
-                    Err(err) => {
-                        st.last_error = Some(crate::interactive::strip_ansi_and_controls(
-                            &err.to_string(),
-                            false,
-                        ));
-                    }
-                }
-                mgr.dirty.store(true, Ordering::SeqCst);
+                mgr.finish_question(q, outcome);
             });
+    }
+
+    fn finish_question(&self, q: String, outcome: Result<(String, String), Error>) {
+        let mut st = self.state.lock().unwrap();
+        st.in_flight = st.in_flight.saturating_sub(1);
+        if st.in_flight == 0 {
+            st.busy_label = None;
+        }
+        st.last_error = None;
+        match outcome {
+            Ok((answer, model_label)) => {
+                st.latest_qa = Some((q.clone(), answer.clone(), model_label, Instant::now()));
+                st.qa_history.push((q, answer));
+                if st.qa_history.len() > MAX_QA_HISTORY {
+                    let excess = st.qa_history.len() - MAX_QA_HISTORY;
+                    st.qa_history.drain(0..excess);
+                }
+            }
+            Err(err) => {
+                let why = crate::interactive::strip_ansi_and_controls(&err.to_string(), false);
+                st.latest_qa = Some((q, format!("{FAILED}{why}"), String::new(), Instant::now()));
+            }
+        }
+        self.dirty.store(true, Ordering::SeqCst);
     }
 
     /// Notify any waiting narrator thread that the turn finished.
@@ -431,14 +608,25 @@ impl AsideManager {
 
         let cfg = self.config();
         let snapshot = ctx.capture_snapshot();
-        let result = resolve_aside_connection(&cfg, ctx).and_then(|conn| {
+        // The turn's narrator sends nothing when nothing changed; `/aside status` always asks.
+        let seen = self.changed(&snapshot);
+        if done.is_some() && seen.is_none() {
+            let mut st = self.state.lock().unwrap();
+            st.in_flight = st.in_flight.saturating_sub(1);
+            if st.in_flight == 0 {
+                st.busy_label = None;
+            }
+            self.dirty.store(true, Ordering::SeqCst);
+            return;
+        }
+        let result = ctx.connection(&cfg).and_then(|conn| {
             let model_label = short_model_label(&conn);
             let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
             let user_msg = format!(
                 "Summarize what the main coding agent is currently doing based on this live telemetry:\n\n{}",
                 snapshot.format_for_prompt()
             );
-            let text = run_one_shot(&conn, system, &user_msg, 180)?;
+            let text = self.request(ctx, &conn, system, &user_msg, 180)?;
             let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
             Ok((clean, model_label))
         });
@@ -451,6 +639,9 @@ impl AsideManager {
         match result {
             Ok((text, model)) => {
                 st.last_error = None;
+                if let Some(seen) = seen {
+                    st.narrated = seen;
+                }
                 st.latest_narration = Some(AsideEntry {
                     text,
                     model,
@@ -473,7 +664,7 @@ impl AsideManager {
         question: &str,
     ) -> Result<(String, String), Error> {
         let cfg = self.config();
-        let conn = resolve_aside_connection(&cfg, ctx)?;
+        let conn = ctx.connection(&cfg)?;
         let model_label = short_model_label(&conn);
         let snapshot = ctx.capture_snapshot();
         let history = self.state.lock().unwrap().qa_history.clone();
@@ -491,7 +682,7 @@ impl AsideManager {
         }
         user_msg.push_str(&format!("\nUser's side question: {question}"));
 
-        let answer = run_one_shot(&conn, system, &user_msg, 400)?;
+        let answer = self.request(ctx, &conn, system, &user_msg, 400)?;
         let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
         Ok((clean, model_label))
     }
@@ -520,7 +711,7 @@ impl AsideManager {
                 st.config
                     .model
                     .as_ref()
-                    .map(|(_, m)| m.clone())
+                    .map(|(p, m)| if m.is_empty() { p.clone() } else { m.clone() })
             })
             .unwrap_or_else(|| "auto".to_owned());
 
@@ -541,9 +732,19 @@ impl AsideManager {
             "─".repeat(top_fill)
         )));
 
-        let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize| {
+        // Text past `max_rows` is marked: by `more` in its own row, or by `…`.
+        let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize, more: &str| {
             let safe = crate::interactive::strip_ansi_and_controls(text, false);
-            for chunk in wrap_plain(&safe, inner_w).into_iter().take(max_rows) {
+            let mut chunks = wrap_plain(&safe, inner_w);
+            if chunks.len() > max_rows {
+                chunks.truncate(if more.is_empty() { max_rows } else { max_rows - 1 });
+                if !more.is_empty() {
+                    chunks.push(more.to_owned());
+                } else if let Some(last) = chunks.last_mut() {
+                    last.push_str(" …");
+                }
+            }
+            for chunk in chunks {
                 let clipped = crate::session_picker::clipped_ellipsis(&chunk, inner_w);
                 let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
                 lines.push(format!(
@@ -557,23 +758,29 @@ impl AsideManager {
         };
 
         if let Some(ref nar) = st.latest_narration {
-            push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 2);
+            push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 4, "");
         } else if st.config.enabled && st.in_flight == 0 && st.latest_qa.is_none() {
             push_wrapped(
                 &mut lines,
                 "Listening — live updates will stream here during active turns.",
                 crate::canvas::muted,
-                1,
+                2,
+                "",
             );
         }
 
         if let Some((ref q, ref a, _, _)) = st.latest_qa {
-            push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1);
-            push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1, "");
+            let rest = "… /aside show for the whole answer";
+            if a.starts_with(FAILED) {
+                push_wrapped(&mut lines, a, crate::canvas::warning, ANSWER_ROWS, rest);
+            } else {
+                push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), ANSWER_ROWS, rest);
+            }
         }
 
         if let Some(ref err) = st.last_error {
-            push_wrapped(&mut lines, &format!("Aside error: {err}"), crate::canvas::warning, 1);
+            push_wrapped(&mut lines, &format!("{FAILED}{err}"), crate::canvas::warning, 3, "");
         }
 
         lines.push(crate::canvas::border_accent(&format!(
@@ -601,59 +808,64 @@ fn wait_or_done(mgr: &AsideManager, done: &AtomicBool, dur: Duration) -> bool {
     false
 }
 
-/// Resolve the configured small/cheap Aside model, or auto-pick a fast model
-/// from the user's authenticated catalog, falling back to the session connection.
+/// Whether `id` has `hint` as whole name segments: `mini` is in `gpt-4o-mini`, not `gemini`.
+fn has_segment(id: &str, hint: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.match_indices(hint).any(|(at, _)| {
+        !id[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+            && !id[at + hint.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// `provider`'s small models, the most preferred first.
+fn cheap_models<'a>(models: &'a [Value], provider: &'a str) -> impl Iterator<Item = &'a Value> {
+    CHEAP_MODEL_HINTS.iter().flat_map(move |hint| {
+        models.iter().filter(move |entry| {
+            entry["provider"].as_str() == Some(provider)
+                && entry["id"].as_str().is_some_and(|id| has_segment(id, hint))
+        })
+    })
+}
+
+/// The configured Aside model, or else a small model of the session's provider, or else the
+/// session's model. The transcript never goes to a provider the user did not choose.
 pub(crate) fn resolve_aside_connection(
     cfg: &AsideConfig,
-    ctx: &AsideRuntimeContext,
+    providers: &ProviderRegistrations,
+    session: Option<&Connection>,
 ) -> Result<Connection, Error> {
-    if let Ok(models) = crate::catalog::available(&ctx.providers) {
-        if let Some((ref p, ref m)) = cfg.model
-            && let Some(found) = models.iter().find(|entry| {
-                entry["provider"]
-                    .as_str()
-                    .is_some_and(|ep| ep.eq_ignore_ascii_case(p))
-                    && entry["id"]
-                        .as_str()
-                        .is_some_and(|em| em.eq_ignore_ascii_case(m))
+    if let Some((p, m)) = &cfg.model {
+        let name = model_name(p, m);
+        let unavailable = || {
+            Error::from(format!("Aside model {name} is not available. Run /aside model to choose another."))
+        };
+        let models = crate::catalog::available(providers)?;
+        let found = models
+            .iter()
+            .find(|entry| {
+                entry["provider"].as_str().is_some_and(|ep| ep.eq_ignore_ascii_case(p))
+                    && entry["id"].as_str().is_some_and(|em| em.eq_ignore_ascii_case(m))
             })
-            && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-        {
-            return Ok(conn);
-        }
-
-        // Auto-pick a cheap/fast model, preferring the active provider first.
-        let active_provider = ctx
-            .fallback_connection
-            .as_ref()
-            .map(|c| c.provider.as_str());
-        for hint in CHEAP_MODEL_HINTS {
-            if let Some(ap) = active_provider
-                && let Some(found) = models.iter().find(|entry| {
-                    entry["provider"].as_str() == Some(ap)
-                        && entry["id"]
-                            .as_str()
-                            .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
-                })
-                && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-            {
-                return Ok(conn);
-            }
-        }
-        for hint in CHEAP_MODEL_HINTS {
-            if let Some(found) = models.iter().find(|entry| {
-                entry["id"]
-                    .as_str()
-                    .is_some_and(|id| id.to_ascii_lowercase().contains(hint))
-            }) && let Ok(conn) = Connection::catalog_model(found, &ctx.providers)
-            {
-                return Ok(conn);
-            }
-        }
+            .ok_or_else(unavailable)?;
+        return Connection::catalog_model(found, providers).map_err(|_| unavailable());
     }
-    ctx.fallback_connection.clone().ok_or_else(|| {
-        "No authenticated model available for Aside. Run /aside model or /setup.".into()
-    })
+    let session = session.ok_or("No authenticated model available for Aside. Run /aside model or /setup.")?;
+    if let Ok(models) = crate::catalog::available(providers)
+        && let Some(conn) = cheap_models(&models, &session.provider)
+            .find_map(|found| Connection::catalog_model(found, providers).ok())
+    {
+        return Ok(conn);
+    }
+    Ok(session.clone())
+}
+
+/// `provider/model`; a saved value without a `/` is kept whole, to name it in the error.
+fn model_name(provider: &str, model: &str) -> String {
+    if model.is_empty() {
+        provider.to_owned()
+    } else {
+        format!("{provider}/{model}")
+    }
 }
 
 fn short_model_label(conn: &Connection) -> String {
@@ -669,7 +881,8 @@ fn run_one_shot(
     system: &str,
     user_prompt: &str,
     output_limit: u64,
-) -> Result<String, Error> {
+    cancel: &crate::provider::Cancellation,
+) -> Result<Value, Error> {
     let messages = array![
         object! { role: "system", content: system },
         object! { role: "user", content: user_prompt }
@@ -686,13 +899,10 @@ fn run_one_shot(
         request_metadata: None,
     };
     let mut stream = Stream::default();
-    let sink = Events::new(false);
+    let mut sink = Events::new(false);
+    sink.cancel = cancel.clone();
     let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
-    let text = extract_reply_text(&reply);
-    if text.trim().is_empty() {
-        return Err("Aside model returned an empty response.".into());
-    }
-    Ok(text)
+    Ok(reply)
 }
 
 fn extract_reply_text(reply: &Value) -> String {
@@ -826,20 +1036,14 @@ fn extract_content_preview(content: &Value, max_chars: usize) -> String {
     String::new()
 }
 
-fn capture_git_status(cwd: &PathBuf) -> String {
-    let Ok(out) = Command::new("git")
-        .args(["status", "--short"])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+fn capture_git_status(cwd: &std::path::Path) -> String {
+    // The hardened runner: the repository's config cannot make git run a program,
+    // and no optional lock gets in the way of the agent's own git commands.
+    let Ok(text) = crate::subagent::git_inspect::Git::open(cwd)
+        .and_then(|(git, _)| git.run(&["status", "--short", "--ignore-submodules=all"], 1 << 16))
     else {
         return String::new();
     };
-    if !out.status.success() {
-        return String::new();
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = text.lines().take(20).collect();
     if lines.is_empty() {
         "clean working tree".to_owned()
@@ -944,6 +1148,117 @@ mod tests {
         let lines = mgr.render_panel_lines(80);
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn git_status_runs_no_program_from_the_repository_config() {
+        let dir = std::env::temp_dir().join(format!("typo-aside-git-{}-{}", std::process::id(), crate::session::millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").current_dir(&dir).args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        let marker = dir.join("ran");
+        git(&["config", "core.fsmonitor", &format!("touch '{}'; true", marker.display())]);
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        let status = capture_git_status(&dir);
+        let ran = marker.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(status.contains("a.txt"), "{status}");
+        assert!(!ran, "a configured program ran");
+    }
+
+    #[test]
+    fn a_configured_model_that_is_unavailable_is_named_not_replaced() {
+        for saved in ["nope/zzz", "no-slash"] {
+            let cfg = AsideConfig::from_settings(&object! {asideModel: saved});
+            let error = resolve_aside_connection(&cfg, &Default::default(), None).err().unwrap().to_string();
+            assert!(error.contains(saved) && error.contains("/aside model"), "{error}");
+        }
+    }
+
+    #[test]
+    fn small_models_come_from_the_session_provider_by_whole_name_segments() {
+        let models = vec![
+            object! {provider: "google", id: "gemini-3-pro"},
+            object! {provider: "other", id: "gpt-mini"},
+            object! {provider: "google", id: "gemini-3-flash"},
+        ];
+        let picked: Vec<_> = cheap_models(&models, "google").filter_map(|m| m["id"].as_str()).collect();
+        assert_eq!(picked, ["gemini-3-flash"]);
+        assert!(cheap_models(&models, "local").next().is_none());
+    }
+
+    fn panel(mgr: &AsideManager) -> String {
+        crate::interactive::strip_ansi_and_controls(&mgr.render_panel_lines(60).join("\n"), true)
+    }
+
+    #[test]
+    fn a_failed_question_shows_the_whole_error_in_place_of_thinking() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        mgr.state.lock().unwrap().latest_qa = Some(("why".into(), "Thinking...".into(), String::new(), Instant::now()));
+        mgr.finish_question("why".into(), Err("No authenticated model available for Aside. Run /aside model or /setup.".into()));
+        let shown = panel(&mgr);
+        assert!(!shown.contains("Thinking") && shown.contains("/setup."), "{shown}");
+    }
+
+    #[test]
+    fn a_long_answer_says_where_the_rest_is() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let answer = format!("{}THE END", "a sentence of the answer. ".repeat(30));
+        mgr.finish_question("why".into(), Ok((answer, "m".into())));
+        assert!(panel(&mgr).contains("/aside show"), "{}", panel(&mgr));
+        let full = mgr.control("show", "").unwrap().said.unwrap();
+        assert!(full.ends_with("THE END"), "{full}");
+    }
+
+    #[test]
+    fn on_off_and_interval_are_saved() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let save = |sub: &str, rest: &str| mgr.control(sub, rest).unwrap().save.map(|(k, v)| format!("{k}={v}"));
+        assert_eq!(save("on", ""), Some("asideEnabled=true".into()));
+        assert_eq!(save("off", ""), Some("asideEnabled=false".into()));
+        assert_eq!(save("interval", "30"), Some("asideIntervalSecs=30".into()));
+        assert!(mgr.control("off", "topic?").is_none(), "a question");
+    }
+
+    #[test]
+    fn requests_are_counted_and_stop_at_the_spending_limit() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        mgr.record_usage("s", "p", "m", &object! {input: 10, output: 5, cost: {total: 0.4}});
+        let subagents = SubagentManager::new(Default::default(), std::env::temp_dir(), "sess-aside".into(), None).unwrap();
+        let ctx = AsideRuntimeContext {
+            cwd: std::env::temp_dir(),
+            providers: Default::default(),
+            fallback_connection: None,
+            todos: Default::default(),
+            goal: Default::default(),
+            subagents,
+            live_session: None,
+            idle_transcript_tail: String::new(),
+            idle_token_summary: String::new(),
+            main_model_label: String::new(),
+            session_id: "s".into(),
+            spend: Some(SpendGate { saved: 0.6, baseline: 0.0, ceiling: 1.0 }),
+            cancel: Default::default(),
+        };
+        assert!(ctx.over_spend_limit(mgr.unsaved_cost("s")));
+        assert!(!ctx.over_spend_limit(mgr.unsaved_cost("other")));
+        let entries = mgr.take_usage("s");
+        assert_eq!(crate::usage::saved_cost(&entries), 0.4);
+        assert!(mgr.take_usage("s").is_empty(), "saved once");
+    }
+
+    #[test]
+    fn an_unchanged_turn_is_not_summarized_again() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let mut now = AsideContextSnapshot { working_status: "Running · 5s".into(), ..Default::default() };
+        mgr.state.lock().unwrap().narrated = mgr.changed(&now).unwrap();
+        now.working_status = "Running · 25s".into();
+        assert!(mgr.changed(&now).is_none());
+        now.changed_files = "M a.rs".into();
+        assert!(mgr.changed(&now).is_some());
     }
 
     #[test]

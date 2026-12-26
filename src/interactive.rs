@@ -4632,62 +4632,13 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                 );
             }
         }
-        "on" if rest.is_empty() => {
-            agent.aside.set_enabled(true);
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideEnabled"] = true.into();
-                Ok(())
-            });
-            let ctx = agent.aside_runtime_context(None);
-            agent.aside.narrate_async(ctx);
-            let cfg = agent.aside.config();
-            let model_note = cfg
-                .model
-                .map(|(p, m)| format!("{p}/{m}"))
-                .unwrap_or_else(|| "auto cheap/fast model".to_owned());
-            emit_notice(
-                fullscreen,
-                crate::canvas::success(&format!(
-                    "Aside live narrator: ON ({model_note}, every {}s). Ask side questions anytime with `? <question>`.",
-                    cfg.interval_secs
-                )),
-            );
-        }
-        "off" if rest.is_empty() => {
-            agent.aside.set_enabled(false);
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideEnabled"] = false.into();
-                Ok(())
-            });
-            emit_notice(fullscreen, crate::canvas::muted("Aside live narrator: OFF"));
-        }
-        "clear" if rest.is_empty() => {
-            agent.aside.clear();
-            emit_notice(fullscreen, crate::canvas::muted("Cleared Aside panel and Q&A history."));
-        }
-        "status" if rest.is_empty() => {
-            let ctx = agent.aside_runtime_context(None);
-            agent.aside.narrate_async(ctx);
-            emit_notice(fullscreen, crate::canvas::muted("Refreshing Aside status summary..."));
-        }
-        "interval" => {
-            let secs: u64 = rest
-                .parse()
-                .map_err(|_| "Usage: /aside interval <seconds> (10..=120)")?;
-            agent.aside.set_interval_secs(secs);
-            let clamped = agent.aside.config().interval_secs;
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideIntervalSecs"] = clamped.into();
-                Ok(())
-            });
-            emit_notice(
-                fullscreen,
-                crate::canvas::success(&format!("Aside update interval set to {clamped}s.")),
-            );
-        }
         _ => {
             let ctx = agent.aside_runtime_context(None);
-            agent.aside.ask_async(ctx, trimmed.to_owned());
+            match agent.aside.run_control(ctx.clone(), &low, rest) {
+                Some(Ok(said)) => emit_notice(fullscreen, said),
+                Some(Err(why)) => return Err(why.into()),
+                None => agent.aside.ask_async(ctx, trimmed.to_owned()),
+            }
         }
     }
     Ok(())

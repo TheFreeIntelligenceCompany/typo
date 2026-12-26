@@ -64,15 +64,9 @@ impl CoordinatorNode {
         }
     }
 
+    /// An empty list means no built-in tools: unticking the last one stays off.
     pub fn effective_tools(&self) -> Vec<String> {
-        if self.tools.is_empty() {
-            DEFAULT_COORDINATOR_TOOLS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect()
-        } else {
-            self.tools.clone()
-        }
+        self.tools.clone()
     }
 
     pub fn to_json(&self) -> Value {
@@ -96,22 +90,14 @@ impl CoordinatorNode {
         obj
     }
 
-    pub fn from_json(v: &Value) -> Self {
-        let tools = parse_string_list(&v["tools"]);
-        Self {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        Ok(Self {
             provider: non_empty_str(&v["provider"]),
             model: non_empty_str(&v["model"]),
             thinking: non_empty_str(&v["thinking"]),
-            tools: if tools.is_empty() {
-                DEFAULT_COORDINATOR_TOOLS
-                    .iter()
-                    .map(|s| (*s).to_owned())
-                    .collect()
-            } else {
-                tools
-            },
+            tools: tool_list(v, "the coordinator", DEFAULT_COORDINATOR_TOOLS)?,
             instructions: v["instructions"].as_str().unwrap_or("").trim().to_owned(),
-        }
+        })
     }
 }
 
@@ -140,20 +126,7 @@ impl SpecialistAgent {
     }
 
     pub fn effective_tools(&self) -> Vec<String> {
-        if !self.tools.is_empty() {
-            return self.tools.clone();
-        }
-        if self.read_only {
-            DEFAULT_READ_ONLY_TOOLS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect()
-        } else {
-            DEFAULT_CODING_TOOLS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect()
-        }
+        self.tools.clone()
     }
 
     pub fn to_json(&self) -> Value {
@@ -172,13 +145,11 @@ impl SpecialistAgent {
         if let Some(t) = &self.thinking {
             obj["thinking"] = t.as_str().into();
         }
-        if !self.tools.is_empty() {
-            let mut arr = Value::new_array();
-            for tool in &self.tools {
-                let _ = arr.push(tool.as_str());
-            }
-            obj["tools"] = arr;
+        let mut arr = Value::new_array();
+        for tool in &self.tools {
+            let _ = arr.push(tool.as_str());
         }
+        obj["tools"] = arr;
         if let Some(coord) = &self.delegate_coordinator {
             obj["delegateCoordinator"] = coord.as_str().into();
         }
@@ -194,11 +165,21 @@ impl SpecialistAgent {
             .unwrap_or("")
             .trim()
             .to_owned();
-        let read_only = v["readOnly"]
-            .as_bool()
-            .or_else(|| v["read_only"].as_bool())
-            .unwrap_or(false);
-        let tools = parse_string_list(&v["tools"]);
+        // A mistyped restriction must not quietly grant the unrestricted default.
+        if let Some((key, _)) = v.entries().find(|(key, _)| {
+            matches!(key.to_ascii_lowercase().replace('_', "").as_str(), "readonly" | "tools")
+                && !matches!(*key, "readOnly" | "read_only" | "tools")
+        }) {
+            return Err(format!("specialist `{name}` has `{key}`; write `readOnly` or `tools`"));
+        }
+        let flag = if v.has_key("readOnly") { &v["readOnly"] } else { &v["read_only"] };
+        let read_only = match flag.as_bool() {
+            Some(read_only) => read_only,
+            None if flag.is_null() => false,
+            None => return Err(format!("specialist `{name}`: `readOnly` must be true or false")),
+        };
+        let defaults = if read_only { DEFAULT_READ_ONLY_TOOLS } else { DEFAULT_CODING_TOOLS };
+        let tools = tool_list(v, &format!("specialist `{name}`"), defaults)?;
         let delegate_coordinator = non_empty_str(&v["delegateCoordinator"])
             .or_else(|| non_empty_str(&v["delegate_coordinator"]));
         Ok(Self {
@@ -307,7 +288,7 @@ impl CoordinatorProfile {
         let name = non_empty_str(&v["name"])
             .ok_or_else(|| "coordinator profile missing `name`".to_owned())?;
         let description = v["description"].as_str().unwrap_or("").trim().to_owned();
-        let coordinator = CoordinatorNode::from_json(&v["coordinator"]);
+        let coordinator = CoordinatorNode::from_json(&v["coordinator"])?;
         let mut agents = Vec::new();
         if v["agents"].is_array() {
             for entry in v["agents"].members() {
@@ -393,17 +374,14 @@ impl CoordinatorStore {
             if !path.is_file() {
                 continue;
             }
-            match load_file(&path, scope) {
-                Ok((file_default, list)) => {
-                    if let Some(def) = file_default {
-                        default_profile = def;
-                    }
-                    for profile in list {
-                        by_key.insert(profile.name.to_ascii_lowercase(), profile);
-                    }
-                }
-                Err(err) => diagnostics.push((path, err)),
+            let (file_default, list, errors) = load_file(&path, scope);
+            if let Some(def) = file_default {
+                default_profile = def;
             }
+            for profile in list {
+                by_key.insert(profile.name.to_ascii_lowercase(), profile);
+            }
+            diagnostics.extend(errors.into_iter().map(|err| (path.clone(), err)));
         }
 
         if by_key.is_empty() {
@@ -425,6 +403,14 @@ impl CoordinatorStore {
             profiles,
             diagnostics,
         }
+    }
+
+    /// What could not be loaded, one line each, with what to do.
+    pub fn problems(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|(path, err)| format!("{}: {err}. Fix the file, then run /coordinator.", path.display()))
+            .collect()
     }
 
     pub fn find(&self, name: &str) -> Option<&CoordinatorProfile> {
@@ -454,6 +440,20 @@ impl CoordinatorStore {
         set_as_default: bool,
     ) -> Result<(), Error> {
         crate::resources::update_json(dir, COORDINATORS_FILE, |root| {
+            let entries = &root["profiles"];
+            let unreadable = !entries.is_null() && !entries.is_array()
+                || entries.members().any(|existing| {
+                    existing["name"]
+                        .as_str()
+                        .is_some_and(|n| n.trim().eq_ignore_ascii_case(&profile.name))
+                        && CoordinatorProfile::from_json(existing, "user").is_err()
+                });
+            if unreadable {
+                return Err(format!(
+                    "Not saved: {COORDINATORS_FILE} has an entry Typo cannot read, and saving would replace it. Fix the file, then save again."
+                )
+                .into());
+            }
             root["version"] = SCHEMA_VERSION.into();
             if set_as_default || non_empty_str(&root["defaultProfile"]).is_none() {
                 root["defaultProfile"] = profile.name.as_str().into();
@@ -759,20 +759,48 @@ fn check_model_available(
     }
 }
 
-fn load_file(path: &Path, scope: &str) -> Result<(Option<String>, Vec<CoordinatorProfile>), String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    if raw.trim().is_empty() {
-        return Ok((None, Vec::new()));
-    }
-    let parsed = json::parse(&raw).map_err(|e| format!("invalid JSON in {}: {e}", path.display()))?;
-    let default_profile = non_empty_str(&parsed["defaultProfile"]);
+/// One bad profile is reported and skipped; the others still load.
+fn load_file(path: &Path, scope: &str) -> (Option<String>, Vec<CoordinatorProfile>, Vec<String>) {
+    let parsed = fs::read_to_string(path)
+        .map_err(|e| format!("could not be read ({e})"))
+        .and_then(|raw| {
+            if raw.trim().is_empty() {
+                return Ok(Value::new_object());
+            }
+            json::parse(&raw).map_err(|e| format!("is not valid JSON ({e})"))
+        });
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(err) => return (None, Vec::new(), vec![err]),
+    };
     let mut profiles = Vec::new();
+    let mut errors = Vec::new();
     if parsed["profiles"].is_array() {
         for item in parsed["profiles"].members() {
-            profiles.push(CoordinatorProfile::from_json(item, scope)?);
+            match CoordinatorProfile::from_json(item, scope) {
+                Ok(profile) => profiles.push(profile),
+                Err(err) => errors.push(format!(
+                    "profile `{}` was skipped: {err}",
+                    item["name"].as_str().unwrap_or("?")
+                )),
+            }
         }
+    } else if !parsed["profiles"].is_null() {
+        errors.push("`profiles` must be a list".to_owned());
     }
-    Ok((default_profile, profiles))
+    (non_empty_str(&parsed["defaultProfile"]), profiles, errors)
+}
+
+/// The `tools` of an entry: `defaults` when absent, none when the list is empty.
+fn tool_list(v: &Value, who: &str, defaults: &[&str]) -> Result<Vec<String>, String> {
+    let tools = &v["tools"];
+    if tools.is_null() {
+        return Ok(defaults.iter().map(|s| (*s).to_owned()).collect());
+    }
+    if !tools.is_array() || tools.members().any(|t| !t.is_string()) {
+        return Err(format!("{who}: `tools` must be a list of tool names"));
+    }
+    Ok(parse_string_list(tools))
 }
 
 fn non_empty_str(v: &Value) -> Option<String> {
@@ -896,14 +924,67 @@ mod tests {
         p.name = "custom".to_owned();
         CoordinatorStore::save_profile_to_dir(&dir, &p, true).unwrap();
 
-        let (def, loaded) = load_file(&dir.join(COORDINATORS_FILE), "user").unwrap();
+        let (def, loaded, errors) = load_file(&dir.join(COORDINATORS_FILE), "user");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(def.as_deref(), Some("custom"));
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "custom");
 
         assert!(CoordinatorStore::delete_profile_from_dir(&dir, "custom").unwrap());
-        let (_, after) = load_file(&dir.join(COORDINATORS_FILE), "user").unwrap();
+        let (_, after, _) = load_file(&dir.join(COORDINATORS_FILE), "user");
         assert!(after.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-coord-{label}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_bad_profile_is_reported_skipped_and_never_saved_over() {
+        let dir = temp_dir("bad-entry");
+        let path = dir.join(COORDINATORS_FILE);
+        let text = r#"{"profiles":[{"name":"default","description":"MINE","agents":[{"whenToUse":"x"}]},{"name":"other"}]}"#;
+        fs::write(&path, text).unwrap();
+        let (_, loaded, errors) = load_file(&path, "user");
+        assert_eq!(loaded.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["other"]);
+        assert!(errors[0].contains("profile `default` was skipped"), "{errors:?}");
+        let starter = CoordinatorProfile::starter_default(None);
+        let refused = CoordinatorStore::save_profile_to_dir(&dir, &starter, false).unwrap_err();
+        assert!(refused.to_string().contains("Fix the file"), "{refused}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+
+        let object = r#"{"profiles":{"name":"default"}}"#;
+        fs::write(&path, object).unwrap();
+        assert!(load_file(&path, "user").2[0].contains("must be a list"));
+        assert!(CoordinatorStore::save_profile_to_dir(&dir, &starter, false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), object);
+        fs::write(&path, "{").unwrap();
+        assert!(load_file(&path, "user").2[0].contains("is not valid JSON"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mistyped_restriction_is_refused_and_an_empty_tool_list_stays_empty() {
+        for entry in [
+            r#"{"name":"a","readOnly":"true"}"#,
+            r#"{"name":"a","readonly":true}"#,
+            r#"{"name":"a","Read_Only":true}"#,
+            r#"{"name":"a","tools":"read"}"#,
+            r#"{"name":"a","tools":[1]}"#,
+        ] {
+            let err = SpecialistAgent::from_json(&json::parse(entry).unwrap()).unwrap_err();
+            assert!(err.contains("`a`"), "{entry}: {err}");
+        }
+        let none = SpecialistAgent::from_json(&json::parse(r#"{"name":"a","tools":[]}"#).unwrap()).unwrap();
+        assert!(none.effective_tools().is_empty());
+        let again = SpecialistAgent::from_json(&none.to_json()).unwrap();
+        assert!(again.effective_tools().is_empty(), "saving must not restore the defaults");
+        let node = CoordinatorNode::from_json(&json::parse(r#"{"tools":[]}"#).unwrap()).unwrap();
+        assert!(node.effective_tools().is_empty());
+        let absent = SpecialistAgent::from_json(&json::parse(r#"{"name":"a"}"#).unwrap()).unwrap();
+        assert_eq!(absent.effective_tools(), DEFAULT_CODING_TOOLS);
     }
 }

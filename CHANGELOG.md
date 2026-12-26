@@ -2,7 +2,7 @@
 
 ## 0.1.50
 
-- Dropped image chips: dragging or pasting a local image file path (including shell-escaped macOS screenshot paths like `/var/folders/.../Screenshot\ 2026-12-26\ at\ 10.38.52\ AM.png`) now collapses into a compact atomic `[image 1]` chip in the prompt box and expands to `[image 1] (<path>)` on submit.
+- Dropped image chips & pinned thumbnails: dragging or pasting a local image file path (including shell-escaped macOS screenshot paths like `/var/folders/.../Screenshot\ 2026-12-26\ at\ 10.38.52\ AM.png`) now collapses into a compact atomic `[image 1]` chip in the prompt box, pins a small right-aligned truecolor thumbnail preview directly above the input box while attached (up to 3 side-by-side, disappearing on delete or submit), and expands to `[image 1] (<path>)` on submit.
 
 ## 0.1.49
 

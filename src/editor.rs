@@ -165,6 +165,162 @@ fn dropped_image_path(id: usize) -> Option<std::path::PathBuf> {
     guard.get(id.checked_sub(1)?).cloned()
 }
 
+/// Cached 24-bit half-block thumbnails keyed by `(path, backdrop_rgb)` so
+/// redrawing the prompt on every keystroke never re-decodes image files.
+static DRAFT_THUMB_CACHE: LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, [u8; 3]), Vec<String>>>,
+> = LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+const DRAFT_THUMB_COLS: usize = 16;
+const DRAFT_THUMB_ROWS: usize = 4;
+
+fn cached_draft_thumbnail(path: &std::path::Path, bg_rgb: [u8; 3]) -> Option<Vec<String>> {
+    let key = (path.to_path_buf(), bg_rgb);
+    if let Ok(cache) = DRAFT_THUMB_CACHE.lock()
+        && let Some(rows) = cache.get(&key)
+    {
+        return Some(rows.clone());
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 14 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let img = crate::image_render::decode_rgba(&bytes)?;
+    let rendered = crate::image_render::render_half_block(&img, DRAFT_THUMB_COLS, DRAFT_THUMB_ROWS, bg_rgb);
+    if rendered.is_empty() {
+        return None;
+    }
+    if let Ok(mut cache) = DRAFT_THUMB_CACHE.lock() {
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(key, rendered.clone());
+    }
+    Some(rendered)
+}
+
+fn draft_image_refs(draft: &str, freepi_mode: bool) -> Vec<(String, std::path::PathBuf)> {
+    if !draft.contains("[image ") && (!freepi_mode || !draft.contains("[Image #")) {
+        return Vec::new();
+    }
+    let mut found: Vec<(usize, String, std::path::PathBuf)> = Vec::new();
+    if draft.contains("[image ") {
+        for cap in DROPPED_IMAGE_MARKER.captures_iter(draft) {
+            if let (Some(m), Ok(id)) = (cap.get(0), cap[1].parse::<usize>())
+                && let Some(path) = dropped_image_path(id)
+            {
+                found.push((m.start(), m.as_str().to_owned(), path));
+            }
+        }
+    }
+    if freepi_mode && draft.contains("[Image #") {
+        for cap in IMAGE_MARKER.captures_iter(draft) {
+            if let (Some(m), Ok(id)) = (cap.get(0), cap[1].parse::<u64>())
+                && let Some(path) = crate::media_file::pasted_image_path(id)
+            {
+                found.push((m.start(), m.as_str().to_owned(), path));
+            }
+        }
+    }
+    found.sort_by_key(|(pos, _, _)| *pos);
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (_, label, path) in found {
+        if seen.insert(label.clone()) {
+            out.push((label, path));
+        }
+    }
+    out
+}
+
+/// Build compact right-aligned thumbnail card(s) pinned directly above the chat
+/// input box whenever the current prompt draft references `[image N]` or `[Image #N]`.
+fn render_draft_image_thumbnails(
+    draft: &str,
+    freepi_mode: bool,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    if width < 32
+        || height < 14
+        || std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || !crate::terminal_image::get_capabilities().true_color
+    {
+        return Vec::new();
+    }
+    let refs = draft_image_refs(draft, freepi_mode);
+    if refs.is_empty() {
+        return Vec::new();
+    }
+    let bg_rgb = crate::canvas::image_backdrop_rgb();
+    let max_cards = ((width.saturating_sub(4)) / (DRAFT_THUMB_COLS + 3)).clamp(1, 3);
+    let start = refs.len().saturating_sub(max_cards);
+    let mut cards: Vec<(usize, Vec<String>)> = Vec::new();
+    for (label, path) in &refs[start..] {
+        let Some(thumb) = cached_draft_thumbnail(path, bg_rgb) else {
+            continue;
+        };
+        let inner_w = thumb
+            .iter()
+            .map(|r| crate::width::visible_width(r))
+            .max()
+            .unwrap_or(DRAFT_THUMB_COLS)
+            .max(label.chars().count() + 2)
+            .min(DRAFT_THUMB_COLS);
+        let card_w = inner_w + 2;
+        let border = crate::canvas::border;
+        let mut card = Vec::with_capacity(thumb.len() + 2);
+        card.push(border(&format!("╭{}╮", "─".repeat(inner_w))));
+        for row in &thumb {
+            let vis = crate::width::visible_width(row);
+            let pad_l = inner_w.saturating_sub(vis) / 2;
+            let pad_r = inner_w.saturating_sub(vis + pad_l);
+            card.push(format!(
+                "{}{}{}{}{}",
+                border("│"),
+                " ".repeat(pad_l),
+                row,
+                " ".repeat(pad_r),
+                border("│")
+            ));
+        }
+        let clipped_label = crate::session_picker::clipped_ellipsis(label, inner_w.saturating_sub(3));
+        let label_w = crate::width::visible_width(&clipped_label);
+        let dashes = inner_w.saturating_sub(label_w + 3);
+        card.push(format!(
+            "{} {} {}",
+            border("╰─"),
+            crate::canvas::muted(&clipped_label),
+            border(&format!("{}╯", "─".repeat(dashes)))
+        ));
+        cards.push((card_w, card));
+    }
+    if cards.is_empty() {
+        return Vec::new();
+    }
+    let max_h = cards.iter().map(|(_, c)| c.len()).max().unwrap_or(0);
+    let total_w: usize = cards.iter().map(|(w, _)| *w).sum::<usize>() + cards.len().saturating_sub(1);
+    let left_pad = " ".repeat(width.saturating_sub(total_w + 1));
+    let mut rows = Vec::with_capacity(max_h);
+    for r in 0..max_h {
+        let mut line = left_pad.clone();
+        for (i, (card_w, card)) in cards.iter().enumerate() {
+            if i > 0 {
+                line.push(' ');
+            }
+            let offset = max_h - card.len();
+            if r >= offset {
+                line.push_str(&card[r - offset]);
+            } else {
+                line.push_str(&" ".repeat(*card_w));
+            }
+        }
+        rows.push(line);
+    }
+    rows
+}
+
 #[derive(Default)]
 pub(crate) struct Pastes(Vec<String>, bool);
 
@@ -1907,6 +2063,12 @@ impl Editor {
                     .map(|line| format!(" {}", crate::canvas::warning(&line))),
             );
         }
+        rows.extend(render_draft_image_thumbnails(
+            &self.drawn_draft,
+            self.freepi_mode,
+            width,
+            height,
+        ));
         rows
     }
 
@@ -4474,6 +4636,17 @@ mod tests {
         std::fs::write(&txt, b"hello").unwrap();
         let txt_s = txt.to_string_lossy().into_owned();
         assert_eq!(pastes.insert(txt_s.clone()), txt_s);
+
+        // Real PNG renders a right-aligned thumbnail card labeled `[image N]`.
+        let real_png = root.join("thumb.png");
+        std::fs::write(&real_png, ICON).unwrap();
+        let real_chip = pastes.insert(real_png.to_string_lossy().into_owned());
+        let cached = cached_draft_thumbnail(&real_png, [0, 0, 0]).expect("decoded thumb");
+        assert!(!cached.is_empty());
+        assert!(cached[0].contains('▀'));
+        let refs = draft_image_refs(&format!("look {real_chip}"), false);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].0, real_chip);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -64,6 +64,21 @@ struct State {
     agents: bool,
     /// The shell commands the turn is waiting for, oldest first, and since when.
     commands: Vec<(String, Instant)>,
+    /// Live streaming telemetry for the current model response.
+    stream_chars: usize,
+    stream_started: Option<Instant>,
+    last_delta_at: Option<Instant>,
+    thought_tail: String,
+    tool_preparing: bool,
+}
+impl State {
+    fn reset_stream(&mut self) {
+        self.stream_chars = 0;
+        self.stream_started = None;
+        self.last_delta_at = None;
+        self.thought_tail.clear();
+        self.tool_preparing = false;
+    }
 }
 impl Default for State {
     fn default() -> Self {
@@ -90,6 +105,11 @@ impl Default for State {
             stop_key: String::new(),
             agents: false,
             commands: Vec::new(),
+            stream_chars: 0,
+            stream_started: None,
+            last_delta_at: None,
+            thought_tail: String::new(),
+            tool_preparing: false,
         }
     }
 }
@@ -144,7 +164,15 @@ fn turn_line(s: &State) -> Option<String> {
         .retry
         .as_ref()
         .map_or_else(
-            || if s.thinking && s.message == "Working" { "Thinking".into() } else { s.message.clone() },
+            || {
+                if s.tool_preparing && s.message == "Working" {
+                    "Preparing tool".into()
+                } else if s.thinking && s.message == "Working" {
+                    "Thinking".into()
+                } else {
+                    s.message.clone()
+                }
+            },
             Retry::message,
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
@@ -156,7 +184,26 @@ fn turn_line(s: &State) -> Option<String> {
             }
             // A `!command` the user started.
             _ if s.message == "Running" => format!("Running · {} · {} stop", duration(s.since.elapsed()), s.stop_key),
-            _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
+            _ => {
+                let elapsed = s.since.elapsed();
+                let live = format_stream_telemetry(s, elapsed);
+                let label = if s.stream_chars == 0
+                    && s.commands.is_empty()
+                    && s.message == "Working"
+                    && !s.thinking
+                    && !s.tool_preparing
+                    && elapsed >= Duration::from_secs(10)
+                {
+                    "Waiting for model"
+                } else {
+                    message_text.as_str()
+                };
+                if live.is_empty() {
+                    format!("{label} · {} · {}{stop}", duration(elapsed), s.stop_key)
+                } else {
+                    format!("{label} · {} · {live} · {}{stop}", duration(elapsed), s.stop_key)
+                }
+            }
         };
     }
     if ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
@@ -474,6 +521,147 @@ fn duration(time: Duration) -> String {
 pub(crate) fn thinking(thinking: bool) {
     INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).thinking = thinking;
 }
+
+/// Observe live streaming deltas (`thinking_delta`, `text_delta`,
+/// `toolcall_delta`) so the working line shows live token counts, tok/s,
+/// a rolling thought snippet, and quiet/stall warnings.
+pub(crate) fn observe_stream_event(event: &JsonValue) {
+    let mut s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
+    match event["type"].as_str().unwrap_or("") {
+        "message_update" => {
+            let ame = &event["assistantMessageEvent"];
+            let kind = ame["type"].as_str().unwrap_or("");
+            let delta = ame["delta"].as_str().unwrap_or("");
+            match kind {
+                "thinking_start" => {
+                    s.thinking = true;
+                    s.tool_preparing = false;
+                    s.last_delta_at = Some(Instant::now());
+                    if s.stream_started.is_none() {
+                        s.stream_started = s.last_delta_at;
+                    }
+                }
+                "thinking_delta" => {
+                    s.thinking = true;
+                    s.tool_preparing = false;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                    if !delta.is_empty() {
+                        update_thought_tail(&mut s.thought_tail, delta);
+                    }
+                }
+                "thinking_end" => {
+                    s.thinking = false;
+                }
+                "text_delta" => {
+                    s.thinking = false;
+                    s.tool_preparing = false;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                }
+                "toolcall_start" | "toolcall_delta" => {
+                    s.thinking = false;
+                    s.tool_preparing = true;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                }
+                "toolcall_end" => {
+                    s.tool_preparing = false;
+                }
+                _ => {}
+            }
+        }
+        "agent_start" | "message_start" | "message_end" | "tool_execution_start" => {
+            s.thinking = false;
+            s.reset_stream();
+        }
+        _ => {}
+    }
+}
+
+fn update_thought_tail(buf: &mut String, delta: &str) {
+    let clean = crate::interactive::strip_ansi_and_controls(delta, true);
+    buf.push_str(&clean);
+    // Keep only the last ~240 bytes so memory stays tiny during long reasoning turns.
+    if buf.len() > 240 {
+        let mut cut = buf.len() - 240;
+        while !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        buf.drain(..cut);
+    }
+}
+
+fn latest_thought_snippet(buf: &str) -> Option<String> {
+    let last_line = buf
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.chars().count() >= 4)?;
+    let collapsed: String = last_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(crate::session_picker::clipped_ellipsis(&collapsed, 44))
+}
+
+fn fmt_est_tokens(tokens: usize) -> String {
+    if tokens >= 1000 {
+        format!("~{:.1}k tok", tokens as f64 / 1000.0)
+    } else {
+        format!("~{tokens} tok")
+    }
+}
+
+fn format_stream_telemetry(s: &State, elapsed: Duration) -> String {
+    let tokens = if s.stream_chars == 0 {
+        0
+    } else {
+        (s.stream_chars / 4).max(1)
+    };
+    if tokens == 0 {
+        if s.commands.is_empty() && elapsed >= Duration::from_secs(10) {
+            return "0 tok yet".to_owned();
+        }
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    let mut tok_part = fmt_est_tokens(tokens);
+    if let Some(started) = s.stream_started {
+        let secs = started.elapsed().as_secs_f64();
+        if secs >= 2.0 && tokens >= 16 {
+            let rate = (tokens as f64 / secs).round() as usize;
+            if rate > 0 {
+                tok_part.push_str(&format!(" ({rate} tok/s)"));
+            }
+        }
+    }
+    parts.push(tok_part);
+    let quiet_secs = s
+        .last_delta_at
+        .map(|t| t.elapsed().as_secs())
+        .unwrap_or(0);
+    if quiet_secs >= 15 {
+        parts.push(format!("quiet {}", duration(Duration::from_secs(quiet_secs))));
+    } else if s.thinking
+        && let Some(snippet) = latest_thought_snippet(&s.thought_tail)
+    {
+        parts.push(format!("“{snippet}”"));
+    }
+    parts.join(" · ")
+}
 pub(crate) fn dialog(open: bool) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
     let mut s = lock.lock().unwrap();
@@ -498,6 +686,9 @@ pub(crate) fn framed(framed: bool) -> Vec<u8> {
     s.drawn = false;
     s.partial_line = false;
     s.since = Instant::now();
+    if !framed {
+        s.reset_stream();
+    }
     wake.notify_all();
     std::mem::take(&mut s.queued)
 }
@@ -573,4 +764,36 @@ pub(crate) fn output(bytes: &[u8]) -> io::Result<()> {
         paint(&mut s, &mut out)?;
     }
     out.flush()
+}
+
+#[cfg(test)]
+mod stream_telemetry_tests {
+    use super::*;
+
+    #[test]
+    fn formats_live_tokens_thought_snippet_and_quiet_stall() {
+        let mut s = State::default();
+        s.thinking = true;
+        s.stream_chars = 400;
+        s.stream_started = Some(Instant::now() - Duration::from_secs(5));
+        s.last_delta_at = Some(Instant::now());
+        update_thought_tail(&mut s.thought_tail, "Checking why the mutex deadlocked\n");
+
+        let live = format_stream_telemetry(&s, Duration::from_secs(6));
+        assert!(live.contains("~100 tok"), "{live}");
+        assert!(live.contains("tok/s"), "{live}");
+        assert!(live.contains("Checking why the mutex deadlocked"), "{live}");
+
+        // Quiet for 20s switches from snippet to explicit quiet warning.
+        s.last_delta_at = Some(Instant::now() - Duration::from_secs(20));
+        let stalled = format_stream_telemetry(&s, Duration::from_secs(26));
+        assert!(stalled.contains("quiet 20s"), "{stalled}");
+
+        // Zero tokens after 12s shows explicit "0 tok yet".
+        let empty = State::default();
+        assert_eq!(
+            format_stream_telemetry(&empty, Duration::from_secs(12)),
+            "0 tok yet"
+        );
+    }
 }

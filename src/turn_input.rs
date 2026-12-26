@@ -146,7 +146,7 @@ impl Hooks {
             self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
         );
         if let Some(line) = crate::working_indicator::turn_line_frame() {
-            rows.push(line);
+            rows.push(crate::editor_layout::status_line(&line, width));
         }
         // Live Aside companion panel (streaming progress narrations + side Q&A).
         if let Some(aside) = &self.aside {

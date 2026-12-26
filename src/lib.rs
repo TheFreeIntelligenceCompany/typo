@@ -8,6 +8,7 @@
 extern crate self as typo;
 
 mod agent;
+pub mod aside;
 mod audio_card;
 mod image_render;
 mod media;
@@ -65,6 +66,7 @@ mod compaction;
 mod connection;
 mod context;
 pub mod context_budget;
+pub mod coordinator;
 mod copilot_oauth;
 mod display_rows;
 mod edit;
@@ -1085,6 +1087,7 @@ pub struct Args {
     pub subagents: bool,
     pub no_subagents: bool,
     pub max_subagent_depth: Option<u32>,
+    pub coordinator: Option<String>,
     pub peer_bus: bool,
     pub freehand: bool,
     pub agent: Option<String>,
@@ -1367,6 +1370,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--max-subagent-depth" => {
                 out.error("--max-subagent-depth requires a non-negative integer".to_owned());
+            }
+            "--coordinator" if next.is_some_and(|s| !s.starts_with('-')) => {
+                let raw = it.next().unwrap();
+                out.coordinator = Some(raw);
+                out.subagents = true;
+            }
+            "--coordinator" => {
+                out.error("--coordinator requires a profile name".to_owned());
             }
             "--auto-hot-reload" => out.hot_reload_policy = Some("auto".into()),
             "--allow-self-exec" => out.allow_self_exec = true,
@@ -1786,6 +1797,11 @@ pub fn describe_cli() -> JsonValue {
             ],
             "busBridge": "typo mcp bus-bridge",
             "configPaths": ["~/.typo/agent/harnesses.json", ".pi/harnesses.json (trusted projects only)"]
+        },
+        "coordinator": {
+            "slashCommand": "/coordinator [profile|off|check|new]",
+            "cliFlag": "--coordinator <profile>",
+            "configPaths": ["~/.typo/agent/coordinators.json", ".pi/coordinators.json (trusted projects only)"]
         },
         "rpc": {
             "framing": "One JSON object per line (JSONL) on stdin and stdout.",

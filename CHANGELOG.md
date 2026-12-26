@@ -6,6 +6,12 @@
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
 - `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.
 
+## 0.1.46
+
+- `/coordinator` (`--coordinator <profile>`) switches Typo into Coordinator Mode with saved profiles (`~/.typo/agent/coordinators.json`, optional trusted `.pi/coordinators.json`). The starter profile pairs a top-level Coordinator (read/search tools by default) with `planner`, `implementor`, and `reviewer`, and lets you add custom specialists (such as `tester` or `doc-writer`), pick each agent's provider/model, customize per-agent tools in an **Advanced (Tools)** tab, polish descriptions or audit for conflicting instructions using your default model (`/coordinator check`), and opt into nested sub-coordinator delegation.
+- `/aside` (`? <question>`) runs a small, cheap companion model above the prompt that streams periodic plain-English progress summaries over changed files, token usage, todos/goals, and tool activity during long turns, and answers side questions at any time—even mid-turn—without interrupting or steering the main agent.
+- Multi-line `Write` blocks in the transcript are compressed to a compact summary (`<N> lines · click for diff`), and clicking any `● Write` or `● Edit` block in fullscreen TUI opens a scrollable, colorized git diff pane on the right half of the viewport (`[×]` or `Esc` to close).
+
 ## 0.1.45
 
 - With OpenRouter, the cost in the footer, `/usage` and the spending limit is what OpenRouter charged for each reply. Typo's own price list could be far too low for newer models.

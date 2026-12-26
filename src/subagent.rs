@@ -3454,6 +3454,19 @@ impl SubagentManager {
                 parent_tools, &args["tools"], child_depth < max_depth,
             ));
         }
+        let coordinator_profile = args["_trusted_coordinator_profile"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let leaf_specialist =
+            args["_trusted_leaf_specialist"] == true && coordinator_profile.is_none();
+        let effective_max_depth = if leaf_specialist {
+            child_depth.min(max_depth)
+        } else {
+            max_depth
+        };
+
         let record = SubagentRecord {
             sent: None,
             in_line: false,
@@ -3462,7 +3475,7 @@ impl SubagentManager {
             role: role.clone(),
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
-            max_depth,
+            max_depth: effective_max_depth,
             background,
             task: task.clone(),
             provider: record_provider,
@@ -3530,7 +3543,7 @@ impl SubagentManager {
             role: role.clone(),
             task,
             depth: child_depth,
-            max_depth,
+            max_depth: effective_max_depth,
             read_only: child_read_only,
             allowed_tools: child_tools,
             harness: harness_id,
@@ -3551,6 +3564,7 @@ impl SubagentManager {
             persistent_session_id,
             result_file,
             conversation,
+            coordinator_profile,
         };
         self.resumable.lock().unwrap().insert(id.clone(), spawn_spec.clone());
 
@@ -4450,6 +4464,11 @@ impl SubagentManager {
         {
             cmd.arg("--thinking").arg(thinking);
         }
+        if let Some(coord_profile) = &spec.coordinator_profile
+            && !coord_profile.is_empty()
+        {
+            cmd.arg("--coordinator").arg(coord_profile);
+        }
 
         spec.policy.apply_rpc(&mut cmd);
         // "Trust this session only" is not saved, so the child would skip the
@@ -5054,6 +5073,11 @@ impl SubagentManager {
         if let Some(thinking) = &spec.thinking {
             builder = builder.thinking(thinking);
         }
+        if let Some(coord_profile) = &spec.coordinator_profile
+            && !coord_profile.is_empty()
+        {
+            builder = builder.coordinator(coord_profile);
+        }
 
         builder = builder.tools(spec.allowed_tools.clone());
         if spec.policy.no_context_files {
@@ -5204,6 +5228,7 @@ pub(crate) struct ChildLaunchSpec {
     pub result_file: Option<PathBuf>,
     /// Session file that lets `send_message` continue this child after it finishes.
     conversation: Option<PathBuf>,
+    pub coordinator_profile: Option<String>,
 }
 
 /// Whether project files in `cwd` were trusted: by this session for its own folder, or by a saved

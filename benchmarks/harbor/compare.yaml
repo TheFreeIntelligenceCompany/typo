@@ -1,0 +1,22 @@
+# Five harnesses, one model, the same tasks and containers. See README.md.
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 10
+environment:
+  type: modal
+  kwargs:
+    # Containers end by themselves if this machine goes away. The longest task needs more than an hour.
+    sandbox_timeout_secs: 14400
+agents:
+  - import_path: typo_agent:Typo
+    model_name: openrouter/anthropic/claude-haiku-5.5
+  - name: pi
+    model_name: openrouter/anthropic/claude-haiku-5.5
+  - name: opencode-v2
+    model_name: openrouter/anthropic/claude-haiku-5.5
+  - name: claude-code
+    model_name: openrouter/anthropic/claude-haiku-5.5
+  - name: codex
+    model_name: openrouter/anthropic/claude-haiku-5.5
+datasets:
+  - name: terminal-bench/terminal-bench-2-1

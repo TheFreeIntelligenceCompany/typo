@@ -9,14 +9,14 @@ environment:
     sandbox_timeout_secs: 14400
 agents:
   - import_path: typo_agent:Typo
-    model_name: openrouter/anthropic/claude-haiku-5.5
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
   - name: pi
-    model_name: openrouter/anthropic/claude-haiku-5.5
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
   - name: opencode-v2
-    model_name: openrouter/anthropic/claude-haiku-5.5
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
   - name: claude-code
-    model_name: openrouter/anthropic/claude-haiku-5.5
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
   - name: codex
-    model_name: openrouter/anthropic/claude-haiku-5.5
+    model_name: openrouter/deepseek/deepseek-v4.1-flash-1214
 datasets:
   - name: terminal-bench/terminal-bench-2-1

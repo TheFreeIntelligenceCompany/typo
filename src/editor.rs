@@ -266,7 +266,7 @@ fn render_draft_image_thumbnails(
             .map(|r| crate::width::visible_width(r))
             .max()
             .unwrap_or(DRAFT_THUMB_COLS)
-            .max(label.chars().count() + 2)
+            .max(label.chars().count() + 3)
             .min(DRAFT_THUMB_COLS);
         let card_w = inner_w + 2;
         let border = crate::canvas::border_accent;
@@ -334,11 +334,13 @@ impl Pastes {
         let trimmed = text.trim();
         let start = text.len() - text.trim_start().len();
         let end = text.trim_end().len();
-        if self.1
-            && let Some(id) =
-                crate::media_file::pasted_image_id_for_path(std::path::Path::new(trimmed))
+        if let Some(id) =
+            crate::media_file::pasted_image_id_for_path(std::path::Path::new(trimmed))
         {
-            return format!("{}[Image #{id}]{}", &text[..start], &text[end..]);
+            if self.1 {
+                return format!("{}[Image #{id}]{}", &text[..start], &text[end..]);
+            }
+            return text;
         }
         if let Some(id) = register_dropped_image_path(trimmed) {
             return format!("{}[image {id}]{}", &text[..start], &text[end..]);
@@ -361,11 +363,14 @@ impl Pastes {
     }
 
     fn prepare_paste(&self, text: &str, before: &str, after: &str) -> String {
-        let dropped_image = parse_dropped_image_path(text).is_some();
-        let image = dropped_image
-            || (self.1
-                && crate::media_file::pasted_image_id_for_path(std::path::Path::new(text))
-                    .is_some());
+        let clipboard_image =
+            crate::media_file::pasted_image_id_for_path(std::path::Path::new(text.trim()))
+                .is_some();
+        if clipboard_image && !self.1 {
+            return text.to_owned();
+        }
+        let dropped_image = !clipboard_image && parse_dropped_image_path(text).is_some();
+        let image = dropped_image || (self.1 && clipboard_image);
         if !self.1 && !dropped_image {
             return text.to_owned();
         }

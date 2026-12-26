@@ -399,8 +399,10 @@ fn response_stats_line_for_width(
     }
     let output_tokens = message["usage"]["output"].as_u64().unwrap_or(0);
     let mut parts = Vec::new();
+    let complete = message["stopReason"].as_str() == Some("stop");
     if let Some(ms) = duration_ms {
-        parts.push(format!("✓ Done in {}", format_response_duration(ms)));
+        let dur = format_response_duration(ms);
+        parts.push(if complete { format!("✓ {dur}") } else { dur });
         if output_tokens > 0 && ms > 0 {
             let tps = (output_tokens as f64) / ((ms as f64) / 1000.0);
             if tps >= 100.0 {
@@ -518,19 +520,23 @@ fn short_tool_label(name: &str, args: &Value) -> Option<String> {
             .map(|p| format!("\"{p}\"")),
         "find" => args["pattern"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
         "ls" => Some(args["path"].as_str().unwrap_or(".").to_owned()),
-        "bash" | "powershell" => args["description"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                args["command"]
-                    .as_str()
-                    .and_then(|c| c.lines().next())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            }),
+        "bash" | "powershell" => {
+            let cmd = args["command"]
+                .as_str()
+                .and_then(|c| c.lines().next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let desc = args["description"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (desc, cmd) {
+                (Some(d), Some(c)) => Some(format!("{d} · $ {c}")),
+                (Some(d), None) => Some(d.to_owned()),
+                (None, Some(c)) => Some(c.to_owned()),
+                (None, None) => None,
+            }
+        }
         _ => None,
     }?;
     let clean = super::strip_ansi_and_controls(&raw, false);
@@ -1180,36 +1186,22 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .map(|s| super::strip_ansi_and_controls(s, false))
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty());
-            if let Some(desc) = desc {
-                let clip_desc = crate::session_picker::clipped_ellipsis(
-                    &desc,
-                    max_w.saturating_sub(title.chars().count() + 3),
-                );
-                let head = format!(
-                    " {} {}",
-                    crate::canvas::accent(title),
-                    crate::canvas::muted(&clip_desc)
-                );
-                if detail.is_empty() {
-                    Some(head)
-                } else {
-                    let clip_cmd = crate::session_picker::clipped_ellipsis(
-                        &detail,
-                        max_w.saturating_sub(7),
-                    );
-                    Some(format!("{head}\n   {}", crate::canvas::dim(&format!("$ {clip_cmd}"))))
-                }
-            } else {
-                let clip = crate::session_picker::clipped_ellipsis(
-                    &detail,
-                    max_w.saturating_sub(title.chars().count() + 3),
-                );
-                Some(format!(
-                    " {} {}",
-                    crate::canvas::accent(title),
-                    crate::canvas::muted(&clip)
-                ))
-            }
+            // Keep both the plain-English description and the actual command on line 1
+            // so collapsed ToolRows, denied headers, and result headers always show what ran.
+            let combined = match (desc, detail.is_empty()) {
+                (Some(d), false) => format!("{d} · $ {detail}"),
+                (Some(d), true) => d,
+                (None, _) => detail,
+            };
+            let clip = crate::session_picker::clipped_ellipsis(
+                &combined,
+                max_w.saturating_sub(title.chars().count() + 3),
+            );
+            Some(format!(
+                " {} {}",
+                crate::canvas::accent(title),
+                crate::canvas::muted(&clip)
+            ))
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
@@ -4487,12 +4479,20 @@ mod renderer_text_tests {
             usage: { output: 125 }
         };
         let rendered = super::response_stats_line_for_width(&msg, &md, 80).expect("stats line");
-        assert!(rendered.contains("✓ Done in 2.5s"), "{rendered:?}");
+        assert!(rendered.contains("✓ 2.5s"), "{rendered:?}");
         assert!(rendered.contains("50.0 tok/s"), "{rendered:?}");
         assert!(rendered.contains("2.5s"), "{rendered:?}");
         assert!(rendered.contains("2026-11-29"), "{rendered:?}");
 
-        // Intent-first bash description renders description on line 1 and `$ command` underneath.
+        // Truncated `length` replies never display a `✓` completion check.
+        let mut trunc = msg.clone();
+        trunc["stopReason"] = "length".into();
+        let trunc_rendered = super::response_stats_line_for_width(&trunc, &md, 80).expect("trunc stats");
+        assert!(!trunc_rendered.contains('✓'), "{trunc_rendered:?}");
+        assert!(trunc_rendered.contains("2.5s"), "{trunc_rendered:?}");
+
+        // Intent-first bash description keeps both description and `$ command` on line 1
+        // so collapsed rows and one-line headers always show what executed.
         let bash_hdr = super::render_bus_tool_call(
             "bash",
             &json::object! { command: "pytest -q", description: "Run unit tests" },
@@ -4500,8 +4500,8 @@ mod renderer_text_tests {
         )
         .expect("bash header");
         let plain_hdr = super::super::strip_ansi_and_controls(&bash_hdr, false);
-        assert!(plain_hdr.contains("● Bash Run unit tests"), "{plain_hdr:?}");
-        assert!(plain_hdr.contains("$ pytest -q"), "{plain_hdr:?}");
+        assert_eq!(plain_hdr.lines().count(), 1, "{plain_hdr:?}");
+        assert!(plain_hdr.contains("● Bash Run unit tests · $ pytest -q"), "{plain_hdr:?}");
 
         // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
         assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());

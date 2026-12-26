@@ -4820,7 +4820,10 @@ impl SubagentManager {
                                     Some(""),
                                     |r| {
                                         r.stream_chars = r.stream_chars.saturating_add(added);
-                                        if r.active_tool.is_none() && !delta.trim().is_empty() {
+                                        if (r.active_tool.is_none()
+                                            || r.active_tool.as_deref() == Some("preparing tool"))
+                                            && !delta.trim().is_empty()
+                                        {
                                             r.active_tool = Some("thinking".to_owned());
                                         }
                                     },
@@ -4853,15 +4856,12 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
-                    let friendly = crate::working_indicator::format_tool_activity(&tname, &event["args"]);
                     tool_starts.insert(call_id, Instant::now());
                     self.update_record_and_emit(
                         &spec.id,
                         None,
                         |r| {
-                            r.active_tool = Some(if !friendly.is_empty() && friendly != "Working" {
-                                friendly
-                            } else if summary.is_empty() {
+                            r.active_tool = Some(if summary.is_empty() {
                                 tname.clone()
                             } else {
                                 format!("{tname} {summary}")
@@ -4916,7 +4916,10 @@ impl SubagentManager {
                     self.update_record_and_emit(
                         &spec.id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         on_update,
                     );
                     // Agents side by side share what is left: together they may not go past it.
@@ -5209,7 +5212,10 @@ impl SubagentManager {
                     mgr_ref.update_record_and_emit(
                         &spec_id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         &cb,
                     );
                 }

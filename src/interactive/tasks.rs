@@ -240,28 +240,18 @@ fn failure(r: &SubagentRecord) -> String {
 }
 
 /// What it is doing now, or how it ended.
-fn live_tokens_suffix(r: &SubagentRecord) -> Option<String> {
-    let est = (r.stream_chars / 4) as u64;
-    let tok = r.usage.output_tokens.max(est);
-    if tok >= 16 {
-        Some(format!("↓{} tok", format_tokens(tok)))
-    } else {
-        None
-    }
-}
-
 fn activity(r: &SubagentRecord) -> String {
     match r.status {
         SubagentStatus::Running | SubagentStatus::Queued if r.in_line => "waiting for a free request slot".to_owned(),
         SubagentStatus::Running | SubagentStatus::Queued => {
-            let now = r.active_tool.as_deref().map(first_line).unwrap_or_default();
+            let now = r
+                .active_tool
+                .as_deref()
+                .map(first_line)
+                .map(|s| friendly_active_tool(&s))
+                .unwrap_or_default();
             let now = if now.is_empty() { clean(&r.latest_snippet()) } else { now };
-            let base = if now.is_empty() { "starting".to_owned() } else { now };
-            if let Some(tok) = live_tokens_suffix(r) {
-                format!("{base} · {tok}")
-            } else {
-                base
-            }
+            if now.is_empty() { "starting".to_owned() } else { now }
         }
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
         SubagentStatus::Failed => {
@@ -395,10 +385,49 @@ fn mood(status: SubagentStatus) -> crate::crew::Mood {
     }
 }
 
+/// Render-only friendly phrasing for an agent's active tool, preserving its
+/// target path, search pattern, or command while leaving RPC `activeTool` intact.
+fn friendly_active_tool(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("read ") {
+        format!("Reading {rest}")
+    } else if let Some(rest) = raw.strip_prefix("edit ") {
+        format!("Editing {rest}")
+    } else if let Some(rest) = raw.strip_prefix("write ") {
+        format!("Writing {rest}")
+    } else if let Some(rest) = raw.strip_prefix("grep ") {
+        format!("Searching {rest}")
+    } else if let Some(rest) = raw.strip_prefix("find ") {
+        format!("Finding {rest}")
+    } else if let Some(rest) = raw.strip_prefix("ls ") {
+        format!("Listing {rest}")
+    } else if let Some(rest) = raw.strip_prefix("bash ") {
+        format!("Running {rest}")
+    } else if let Some(rest) = raw.strip_prefix("powershell ") {
+        format!("Running {rest}")
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Live estimated output tokens for a running subagent (`reported + current-turn delta`).
+fn live_tokens_badge(r: &SubagentRecord) -> Option<String> {
+    if !is_working(r.status) {
+        return None;
+    }
+    let tok = r.usage.output_tokens.saturating_add((r.stream_chars / 4) as u64);
+    (tok >= 16).then(|| format!("↓{}", format_tokens(tok)))
+}
+
 /// One agent on one line. `marker` is the two-column selection cursor.
 fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width: usize, tick: usize, plain: bool) -> String {
     let style = |s: &str, f: fn(&str) -> String| if plain { s.to_owned() } else { f(s) };
     let time = clock(r.elapsed_ms());
+    let tok_badge = live_tokens_badge(r).unwrap_or_default();
+    let tok_slot = if tok_badge.is_empty() {
+        String::new()
+    } else {
+        format!("{tok_badge} ")
+    };
     let theme = crate::canvas::current();
     let glyph = if theme.crew {
         // A selected row is one colour, so the bot hands that colour back.
@@ -413,8 +442,11 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     };
     // "12", and "1.1" for an agent that agent 1 started.
     let number = pad_or_clip(number(&r.id), 3);
-    // marker, glyph, number, name, state, activity, time
-    let fixed = 2 + crate::width::visible_width(&glyph) + 1 + 4 + 9 + time.len() + 1;
+    // Reserve space for tok_slot only when width permits, so long activity never clips it.
+    let tok_w = UnicodeWidthStr::width(tok_slot.as_str());
+    let base_fixed = 2 + crate::width::visible_width(&glyph) + 1 + 4 + 9 + time.len() + 1;
+    let show_tok = !tok_slot.is_empty() && width >= base_fixed + name_w.min(12) + tok_w + 10;
+    let fixed = base_fixed + if show_tok { tok_w } else { 0 };
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
     let doing = if room >= 12 {
@@ -422,10 +454,15 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     } else {
         " ".repeat(room)
     };
+    let tok_rendered = if show_tok {
+        style(&tok_slot, crate::canvas::dim)
+    } else {
+        String::new()
+    };
     let paint = paint(r.status);
     pad_or_clip_styled(
         format!(
-            "{marker}{glyph} {number} {} {} {}{time} ",
+            "{marker}{glyph} {number} {} {} {}{tok_rendered}{time} ",
             pad_or_clip(name, name_w),
             style(&pad_or_clip(state_word(r.status), 8), paint),
             style(&doing, crate::canvas::muted),
@@ -1505,15 +1542,16 @@ mod tests {
     }
 
     #[test]
-    fn running_subagent_activity_shows_live_streaming_tokens() {
+    fn running_subagent_row_reserves_live_streaming_tokens_and_preserves_detail() {
         let mut r = sample_snapshot().records.remove(0);
         r.status = SubagentStatus::Running;
-        r.active_tool = Some("thinking".into());
-        r.usage.output_tokens = 0;
-        r.stream_chars = 4800; // ~1.2k tok
+        r.active_tool = Some("grep TODO_LONG_PATTERN_IN_THE_CODEBASE".into());
+        r.usage.output_tokens = 200;
+        r.stream_chars = 4000; // +1.0k -> 1.2k
         let text = activity(&r);
-        assert!(text.contains("thinking"), "{text}");
-        assert!(text.contains("↓1.2k tok"), "{text}");
+        assert!(text.starts_with("Searching TODO_LONG_PATTERN"), "{text}");
+        let row = agent_row(&r, "Researcher", "  ", 12, 80, 0, true);
+        assert!(row.contains("↓1.2k"), "{row}");
     }
 
     #[test]

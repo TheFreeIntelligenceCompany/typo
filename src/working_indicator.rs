@@ -64,6 +64,23 @@ struct State {
     agents: bool,
     /// The shell commands the turn is waiting for, oldest first, and since when.
     commands: Vec<(String, Instant)>,
+    /// Active tool calls (id, human-friendly verb such as "Reading foo.rs...").
+    active_tools: Vec<(String, String)>,
+    /// Live streaming telemetry for the current model response.
+    stream_chars: usize,
+    stream_started: Option<Instant>,
+    last_delta_at: Option<Instant>,
+    thought_tail: String,
+    tool_preparing: bool,
+}
+impl State {
+    fn reset_stream(&mut self) {
+        self.stream_chars = 0;
+        self.stream_started = None;
+        self.last_delta_at = None;
+        self.thought_tail.clear();
+        self.tool_preparing = false;
+    }
 }
 impl Default for State {
     fn default() -> Self {
@@ -90,6 +107,12 @@ impl Default for State {
             stop_key: String::new(),
             agents: false,
             commands: Vec::new(),
+            active_tools: Vec::new(),
+            stream_chars: 0,
+            stream_started: None,
+            last_delta_at: None,
+            thought_tail: String::new(),
+            tool_preparing: false,
         }
     }
 }
@@ -129,10 +152,11 @@ fn turn_line(s: &State) -> Option<String> {
         return None;
     }
     let retry = s.retry.is_some();
+    let elapsed_ns = s.since.elapsed().as_nanos();
+    let step_ns = interval(s).as_nanos().max(1);
+    let tick = (elapsed_ns / step_ns) as usize;
     let frame = if frames(s).len() > 1 {
-        let elapsed = s.since.elapsed().as_nanos();
-        let interval = interval(s).as_nanos().max(1);
-        frames(s).get((elapsed / interval) as usize % frames(s).len())
+        frames(s).get(tick % frames(s).len())
     } else {
         frames(s).first()
     }
@@ -144,7 +168,19 @@ fn turn_line(s: &State) -> Option<String> {
         .retry
         .as_ref()
         .map_or_else(
-            || if s.thinking && s.message == "Working" { "Thinking".into() } else { s.message.clone() },
+            || {
+                if s.tool_preparing && s.message == "Working" {
+                    "Preparing tool".into()
+                } else if s.thinking && s.message == "Working" {
+                    "Thinking".into()
+                } else if s.message == "Working"
+                    && let Some((_, active_label)) = s.active_tools.last()
+                {
+                    active_label.clone()
+                } else {
+                    s.message.clone()
+                }
+            },
             Retry::message,
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
@@ -156,7 +192,27 @@ fn turn_line(s: &State) -> Option<String> {
             }
             // A `!command` the user started.
             _ if s.message == "Running" => format!("Running · {} · {} stop", duration(s.since.elapsed()), s.stop_key),
-            _ => format!("{message_text} · {} · {}{stop}", duration(s.since.elapsed()), s.stop_key),
+            _ => {
+                let elapsed = s.since.elapsed();
+                let live = format_stream_telemetry(s, elapsed);
+                let label = if s.stream_chars == 0
+                    && s.commands.is_empty()
+                    && s.active_tools.is_empty()
+                    && s.message == "Working"
+                    && !s.thinking
+                    && !s.tool_preparing
+                    && elapsed >= Duration::from_secs(10)
+                {
+                    "Waiting for model"
+                } else {
+                    message_text.as_str()
+                };
+                if live.is_empty() {
+                    format!("{label} · {} · {}{stop}", duration(elapsed), s.stop_key)
+                } else {
+                    format!("{label} · {} · {live} · {}{stop}", duration(elapsed), s.stop_key)
+                }
+            }
         };
     }
     if ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
@@ -176,7 +232,11 @@ fn turn_line(s: &State) -> Option<String> {
             format!(" {} {styled_msg}", crate::canvas::warning(frame))
         }
     } else if default_style {
-        let styled_msg = crate::canvas::muted(&message_text);
+        let styled_msg = if s.verbatim {
+            crate::canvas::muted(&message_text)
+        } else {
+            shimmer_text(&message_text, tick)
+        };
         if frame.is_empty() {
             format!(" {styled_msg}")
         } else if s.verbatim {
@@ -198,6 +258,43 @@ fn turn_line(s: &State) -> Option<String> {
     let width = crate::interactive::terminal_width().saturating_sub(1);
     let line = crate::editor_layout::status_line(&text, width);
     (!line.is_empty()).then_some(line)
+}
+
+/// Sweep a 4-character accent highlight across muted status text so long
+/// thinking/tool waits visibly stay alive even between streaming deltas.
+fn shimmer_text(text: &str, tick: usize) -> String {
+    let char_count = text.chars().count();
+    if char_count == 0 {
+        return String::new();
+    }
+    const WINDOW: usize = 4;
+    const PAUSE: usize = 10;
+    let cycle = char_count + WINDOW + PAUSE;
+    let pos = tick % cycle;
+    let hi_start = pos.saturating_sub(WINDOW);
+    let hi_end = pos.min(char_count);
+    if hi_start >= hi_end || hi_start >= char_count {
+        return crate::canvas::muted(text);
+    }
+    let byte_at = |target: usize| -> usize {
+        text.char_indices()
+            .nth(target)
+            .map(|(idx, _)| idx)
+            .unwrap_or(text.len())
+    };
+    let b0 = byte_at(hi_start);
+    let b1 = byte_at(hi_end);
+    let mut out = String::with_capacity(text.len() + 48);
+    if b0 > 0 {
+        out.push_str(&crate::canvas::muted(&text[..b0]));
+    }
+    if b1 > b0 {
+        out.push_str(&crate::canvas::accent(&text[b0..b1]));
+    }
+    if b1 < text.len() {
+        out.push_str(&crate::canvas::muted(&text[b1..]));
+    }
+    out
 }
 fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
     if s.embedded {
@@ -296,6 +393,10 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
     s.active = active;
     s.thinking = false;
     s.partial_line = false;
+    if !active {
+        s.active_tools.clear();
+        s.reset_stream();
+    }
     s.index = 0;
     s.since = Instant::now();
     s.next = Instant::now() + s.interval;
@@ -446,14 +547,59 @@ pub(crate) fn compacting(on: bool) -> io::Result<()> {
         Ok(())
     }
 }
-/// A tool call started or ended; only shell commands can keep a turn waiting silently.
+/// Human-friendly verb for an active tool call shown on the working line.
+fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String {
+    let path_base = args["path"]
+        .as_str()
+        .or_else(|| args["file_path"].as_str())
+        .and_then(|p| std::path::Path::new(p).file_name())
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty());
+    match tool_name {
+        "read" => match path_base {
+            Some(name) => format!("Reading {name}..."),
+            None => "Reading file...".into(),
+        },
+        "edit" => match path_base {
+            Some(name) => format!("Editing {name}..."),
+            None => "Editing file...".into(),
+        },
+        "write" => match path_base {
+            Some(name) => format!("Writing {name}..."),
+            None => "Writing file...".into(),
+        },
+        "bash" => "Running command...".into(),
+        "grep" => "Searching files...".into(),
+        "find" => "Finding files...".into(),
+        "ls" => "Listing directory...".into(),
+        other if !other.is_empty() => format!("Running {other}..."),
+        _ => "Working".into(),
+    }
+}
+
+/// A tool call started or ended; tracks both long-running shell commands and
+/// human-readable active tool verbs for the live working indicator.
 pub(crate) fn tool(event: &JsonValue) {
     let mut s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
     let id = event["toolCallId"].as_str().unwrap_or_default();
     match event["type"].as_str() {
-        Some("tool_execution_start") if event["toolName"] == "bash" => s.commands.push((id.to_owned(), Instant::now())),
-        Some("tool_execution_end") => s.commands.retain(|(running, _)| running != id),
-        Some("agent_start" | "agent_end") => s.commands.clear(),
+        Some("tool_execution_start") => {
+            let tool_name = event["toolName"].as_str().unwrap_or("");
+            if tool_name == "bash" {
+                s.commands.push((id.to_owned(), Instant::now()));
+            }
+            let label = format_tool_activity(tool_name, &event["args"]);
+            s.active_tools.retain(|(running, _)| running != id);
+            s.active_tools.push((id.to_owned(), label));
+        }
+        Some("tool_execution_end") => {
+            s.commands.retain(|(running, _)| running != id);
+            s.active_tools.retain(|(running, _)| running != id);
+        }
+        Some("agent_start" | "agent_end") => {
+            s.commands.clear();
+            s.active_tools.clear();
+        }
         _ => {}
     }
 }
@@ -473,6 +619,197 @@ fn duration(time: Duration) -> String {
 /// Whether the model is reasoning right now.
 pub(crate) fn thinking(thinking: bool) {
     INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).thinking = thinking;
+}
+
+/// Observe live streaming deltas (`thinking_delta`, `text_delta`,
+/// `toolcall_delta`) so the working line shows live token counts, tok/s,
+/// a rolling thought snippet, and quiet/stall warnings.
+pub(crate) fn observe_stream_event(event: &JsonValue) {
+    let mut s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
+    match event["type"].as_str().unwrap_or("") {
+        "message_update" => {
+            let ame = &event["assistantMessageEvent"];
+            let kind = ame["type"].as_str().unwrap_or("");
+            let delta = ame["delta"].as_str().unwrap_or("");
+            match kind {
+                "thinking_start" => {
+                    s.thinking = true;
+                    s.tool_preparing = false;
+                    s.last_delta_at = Some(Instant::now());
+                    if s.stream_started.is_none() {
+                        s.stream_started = s.last_delta_at;
+                    }
+                }
+                "thinking_delta" => {
+                    s.thinking = true;
+                    s.tool_preparing = false;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                    if !delta.is_empty() {
+                        update_thought_tail(&mut s.thought_tail, delta);
+                    }
+                }
+                "thinking_end" => {
+                    s.thinking = false;
+                }
+                "text_delta" => {
+                    s.thinking = false;
+                    s.tool_preparing = false;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                }
+                "toolcall_start" | "toolcall_delta" => {
+                    s.thinking = false;
+                    s.tool_preparing = true;
+                    let now = Instant::now();
+                    if s.stream_started.is_none() {
+                        s.stream_started = Some(now);
+                    }
+                    s.last_delta_at = Some(now);
+                    s.stream_chars = s.stream_chars.saturating_add(delta.chars().count());
+                }
+                "toolcall_end" => {
+                    s.tool_preparing = false;
+                }
+                _ => {}
+            }
+        }
+        "agent_start" | "message_start" | "message_end" | "tool_execution_start" => {
+            s.thinking = false;
+            s.reset_stream();
+        }
+        _ => {}
+    }
+}
+
+fn update_thought_tail(buf: &mut String, delta: &str) {
+    let clean = crate::interactive::strip_ansi_and_controls(delta, true);
+    buf.push_str(&clean);
+    // Keep only the last ~640 bytes so memory stays tiny during long reasoning
+    // turns while retaining enough text for a 3-line rolling preview.
+    if buf.len() > 640 {
+        let mut cut = buf.len() - 640;
+        while !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        buf.drain(..cut);
+    }
+}
+
+/// Up to 3 compact rolling lines of the model's live reasoning stream, shown
+/// directly above the working line while the model is thinking and cleared as
+/// soon as thinking ends.
+pub(crate) fn live_thinking_rows(width: usize) -> Vec<String> {
+    if width < 24 || ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        return Vec::new();
+    }
+    let (lock, _) = &*INDICATOR;
+    let s = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !s.framed || !eligible(&s) || !s.thinking || s.thought_tail.is_empty() {
+        return Vec::new();
+    }
+    format_live_thinking_rows(&s.thought_tail, width)
+}
+
+fn format_live_thinking_rows(buf: &str, width: usize) -> Vec<String> {
+    const MAX_LINES: usize = 3;
+    let inner_width = width.saturating_sub(4).max(16);
+    let mut wrapped: Vec<String> = Vec::new();
+    for raw_line in buf.lines() {
+        let collapsed: String = raw_line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            continue;
+        }
+        for part in crate::wrap::wrap_text_with_ansi(&collapsed, inner_width) {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                wrapped.push(trimmed.to_owned());
+            }
+        }
+    }
+    if wrapped.is_empty() {
+        return Vec::new();
+    }
+    let start = wrapped.len().saturating_sub(MAX_LINES);
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    wrapped[start..]
+        .iter()
+        .map(|line| {
+            if no_color {
+                format!(" | {line}")
+            } else {
+                format!(" {} {}", crate::canvas::dim("│"), crate::canvas::dim(line))
+            }
+        })
+        .collect()
+}
+
+fn latest_thought_snippet(buf: &str) -> Option<String> {
+    let last_line = buf
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.chars().count() >= 4)?;
+    let collapsed: String = last_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(crate::session_picker::clipped_ellipsis(&collapsed, 44))
+}
+
+fn fmt_est_tokens(tokens: usize) -> String {
+    if tokens >= 1000 {
+        format!("~{:.1}k tok", tokens as f64 / 1000.0)
+    } else {
+        format!("~{tokens} tok")
+    }
+}
+
+fn format_stream_telemetry(s: &State, elapsed: Duration) -> String {
+    let tokens = if s.stream_chars == 0 {
+        0
+    } else {
+        (s.stream_chars / 4).max(1)
+    };
+    if tokens == 0 {
+        if s.commands.is_empty() && elapsed >= Duration::from_secs(10) {
+            return "0 tok yet".to_owned();
+        }
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    let mut tok_part = fmt_est_tokens(tokens);
+    if let Some(started) = s.stream_started {
+        let secs = started.elapsed().as_secs_f64();
+        if secs >= 2.0 && tokens >= 16 {
+            let rate = (tokens as f64 / secs).round() as usize;
+            if rate > 0 {
+                tok_part.push_str(&format!(" ({rate} tok/s)"));
+            }
+        }
+    }
+    parts.push(tok_part);
+    let quiet_secs = s
+        .last_delta_at
+        .map(|t| t.elapsed().as_secs())
+        .unwrap_or(0);
+    if quiet_secs >= 15 {
+        parts.push(format!("quiet {}", duration(Duration::from_secs(quiet_secs))));
+    } else if s.thinking
+        && !s.framed
+        && let Some(snippet) = latest_thought_snippet(&s.thought_tail)
+    {
+        parts.push(format!("“{snippet}”"));
+    }
+    parts.join(" · ")
 }
 pub(crate) fn dialog(open: bool) -> io::Result<()> {
     let (lock, wake) = &*INDICATOR;
@@ -498,6 +835,10 @@ pub(crate) fn framed(framed: bool) -> Vec<u8> {
     s.drawn = false;
     s.partial_line = false;
     s.since = Instant::now();
+    if !framed {
+        s.active_tools.clear();
+        s.reset_stream();
+    }
     wake.notify_all();
     std::mem::take(&mut s.queued)
 }
@@ -573,4 +914,73 @@ pub(crate) fn output(bytes: &[u8]) -> io::Result<()> {
         paint(&mut s, &mut out)?;
     }
     out.flush()
+}
+
+#[cfg(test)]
+mod stream_telemetry_tests {
+    use super::*;
+
+    #[test]
+    fn formats_live_tokens_thought_snippet_and_quiet_stall() {
+        let mut s = State::default();
+        s.thinking = true;
+        s.stream_chars = 400;
+        s.stream_started = Some(Instant::now() - Duration::from_secs(5));
+        s.last_delta_at = Some(Instant::now());
+        update_thought_tail(&mut s.thought_tail, "Checking why the mutex deadlocked\n");
+
+        let live = format_stream_telemetry(&s, Duration::from_secs(6));
+        assert!(live.contains("~100 tok"), "{live}");
+        assert!(live.contains("tok/s"), "{live}");
+        assert!(live.contains("Checking why the mutex deadlocked"), "{live}");
+
+        // Quiet for 20s switches from snippet to explicit quiet warning.
+        s.last_delta_at = Some(Instant::now() - Duration::from_secs(20));
+        let stalled = format_stream_telemetry(&s, Duration::from_secs(26));
+        assert!(stalled.contains("quiet 20s"), "{stalled}");
+
+        // Zero tokens after 12s shows explicit "0 tok yet".
+        let empty = State::default();
+        assert_eq!(
+            format_stream_telemetry(&empty, Duration::from_secs(12)),
+            "0 tok yet"
+        );
+    }
+
+    #[test]
+    fn shimmer_text_preserves_utf8_content_across_ticks() {
+        let sample = "Thinking · 1m 05s · ~1.2k tok · Esc to stop";
+        for tick in 0..80 {
+            let rendered = shimmer_text(sample, tick);
+            let stripped = crate::interactive::strip_ansi_and_controls(&rendered, false);
+            assert_eq!(stripped, sample, "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn live_thinking_rows_caps_at_three_rolling_lines() {
+        let mut buf = String::new();
+        update_thought_tail(
+            &mut buf,
+            "First reasoning paragraph.\nSecond reasoning paragraph.\nThird reasoning paragraph.\nFourth reasoning paragraph.\n",
+        );
+        let rows = format_live_thinking_rows(&buf, 80);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        let plain: Vec<String> = rows
+            .iter()
+            .map(|r| crate::interactive::strip_ansi_and_controls(r, false))
+            .collect();
+        assert!(plain[0].contains("Second reasoning paragraph."));
+        assert!(plain[2].contains("Fourth reasoning paragraph."));
+    }
+
+    #[test]
+    fn format_tool_activity_names_files_and_verbs() {
+        let read_args = json::object! { path: "/tmp/src/working_indicator.rs" };
+        assert_eq!(format_tool_activity("read", &read_args), "Reading working_indicator.rs...");
+        let edit_args = json::object! { path: "src/turn_input.rs" };
+        assert_eq!(format_tool_activity("edit", &edit_args), "Editing turn_input.rs...");
+        assert_eq!(format_tool_activity("bash", &JsonValue::new_object()), "Running command...");
+        assert_eq!(format_tool_activity("grep", &JsonValue::new_object()), "Searching files...");
+    }
 }

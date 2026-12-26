@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.48
+
+- Live thinking preview: while a model is reasoning, Typo streams up to 3 compact rolling `│` lines of live thought directly above the working line and clears them automatically once thinking completes so the transcript stays clean.
+- Live working line shimmer & telemetry: sweeps a theme-aware accent highlight across the active status text (respecting `NO_COLOR`), displays live `~tok` / `tok/s` counters, shows human-readable active tool verbs (`Reading <file>...`, `Editing <file>...`, `Writing <file>...`, `Running command...`, `Searching files...`, `Preparing tool`), and flags silent stalls (`quiet <dur>` after 15s, `Waiting for model · 0 tok yet` after 10s).
+
 ## 0.1.47
 
 - `/coordinator` now uses Typo's standard centered floating `Modal` layout with `/model`-style scrolling profile tabs, `[ General ]` / `[ Advanced (Tools) ]` tabs, full-width selection highlights, 60×18 list scrolling, 3-way unsaved-changes confirmation (`Save` / `Discard` / `Keep editing`), and clean `Esc` cancellation.

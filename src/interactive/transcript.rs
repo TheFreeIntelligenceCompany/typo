@@ -2930,14 +2930,8 @@ impl Live {
     ) -> io::Result<()> {
         let kind = event["type"].as_str().unwrap_or("");
         crate::working_indicator::tool(event);
+        crate::working_indicator::observe_stream_event(event);
         crate::footer::observe(event);
-        match kind {
-            "message_update" => crate::working_indicator::thinking(
-                event["assistantMessageEvent"]["type"].as_str().is_some_and(|k| k.starts_with("thinking_") && k != "thinking_end"),
-            ),
-            "agent_start" | "message_end" | "tool_execution_start" => crate::working_indicator::thinking(false),
-            _ => {}
-        }
         let mut out = Watched { out, wrote: false };
         if matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end") {
             self.finish_stream(&mut out)?;

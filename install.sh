@@ -151,7 +151,7 @@ detect_target() {
                 # The gnu builds need the glibc of the machine they are built on; the musl builds need none.
                 case "$arch_rust" in x86_64) needs=35 ;; *) needs=39 ;; esac
                 glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')"
-                if [ -n "$glibc" ] && [ "$glibc" -lt "$needs" ]; then libc="musl"; else libc="gnu"; fi
+                if [ "${glibc:-0}" -ge "$needs" ]; then libc="gnu"; else libc="musl"; fi
             fi
             case "$libc" in
                 gnu|musl) echo "${arch_rust}-unknown-linux-${libc}" ;;
@@ -240,7 +240,13 @@ PY
             | "\(.archive)\t\(.sha256 | ascii_downcase)\t\(.stripComponents // 1)"
         ' "$manifest_file"
     else
-        # Pure POSIX fallback: works on per-target typo-<ver>-<target>.manifest.json
+        # Pure POSIX fallback. manifest.json lists every target, so take only this one's part.
+        if grep -q '"artifacts"' "$manifest_file"; then
+            tr -d '\r\n' < "$manifest_file" \
+                | sed -n "s/.*\"${target}\"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p" \
+                | tr ',' '\n' > "${manifest_file}.entry"
+            manifest_file="${manifest_file}.entry"
+        fi
         archive="$(sed -n 's/.*"archive"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest_file" | head -n 1)"
         sha="$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "$manifest_file" | head -n 1 | tr 'A-F' 'a-f')"
         [ -n "$archive" ] && [ -n "$sha" ] || return 2

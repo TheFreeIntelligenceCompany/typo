@@ -23,9 +23,9 @@ editor to open. The install telemetry preference is stored locally.
 | --- | --- | --- | --- |
 | `aarch64-apple-darwin` | `macos-15` (ARM64) | `typo-<version>-aarch64-apple-darwin.tar.gz` | Native macOS Apple Silicon |
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` (X64) | `typo-<version>-x86_64-unknown-linux-gnu.tar.gz` | Portable glibc ≥ 2.35 (Ubuntu 22.04+/Debian bookworm+) |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-gnu.tar.gz` | Native Linux ARM64 glibc |
-| `x86_64-unknown-linux-musl` | `ubuntu-24.04` (X64) | `typo-<version>-x86_64-unknown-linux-musl.tar.gz` | Static Linux X64 (Alpine & minimal containers) |
-| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-musl.tar.gz` | Static Linux ARM64 (Alpine & minimal containers) |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-gnu.tar.gz` | glibc ≥ 2.39 (Ubuntu 24.04+/Debian trixie+) |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04` (X64) | `typo-<version>-x86_64-unknown-linux-musl.tar.gz` | Static Linux X64: Alpine, Homebrew, and glibc older than the gnu build needs |
+| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` (ARM64) | `typo-<version>-aarch64-unknown-linux-musl.tar.gz` | Static Linux ARM64: Alpine, Homebrew, and glibc older than the gnu build needs |
 | `x86_64-pc-windows-msvc` | `windows-2025` (X64) | `typo-<version>-x86_64-pc-windows-msvc.zip` | Native Windows X64 |
 
 Every archive is built on its native runner architecture — no emulation is claimed as native evidence. `.github/workflows/distribution.yml` runs on `freepi-v*` tag pushes and manual `workflow_dispatch`:

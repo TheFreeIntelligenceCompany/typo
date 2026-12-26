@@ -22,4 +22,4 @@ Every harness keeps its own prompt, tools and thinking level, so this compares t
 
 The summary counts a crash or a timeout as a failure, unless the work already passed. It leaves out trials where the container, the installation, the grader or the model service failed, or the OpenRouter key ran out of money, and compares only tasks that were graded for every harness. Token counts come from each harness; the bill is on the OpenRouter and Modal pages.
 
-If Harbor is killed, its containers end after four hours at most. `modal container list` shows them.
+If Harbor is killed, its containers end after eight hours at most. `modal container list` shows them.

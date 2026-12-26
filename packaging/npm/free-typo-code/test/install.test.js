@@ -16,7 +16,7 @@ test("picks the release build for the machine", () => {
   assert.equal(target("linux", "x64", "2.31"), "x86_64-unknown-linux-musl");
   assert.equal(target("linux", "arm64", "2.39"), "aarch64-unknown-linux-gnu");
   assert.equal(target("linux", "arm64", "2.36"), "aarch64-unknown-linux-musl");
-  assert.equal(target("linux", "arm64", undefined), "aarch64-unknown-linux-musl");
+  assert.equal(target("linux", "arm64", null), "aarch64-unknown-linux-musl");
   assert.equal(target("win32", "x64"), "x86_64-pc-windows-msvc");
   assert.throws(() => target("darwin", "x64"), /no release build/);
 });

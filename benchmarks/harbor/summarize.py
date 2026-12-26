@@ -1,6 +1,7 @@
 """Compare the harnesses of a Harbor job: python3 summarize.py jobs/<name> [more jobs]"""
 
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -12,13 +13,29 @@ from statistics import median
 # service, a cancelled job) the trial says nothing about the harness.
 THE_HARNESS = {"NonZeroAgentExitCodeError", "AgentTimeoutError", "ContextWindowExceededError",
                "OutputTokenExceededError", "AgentSafetyRefusalError"}
-# Harnesses end differently when the OpenRouter key has no money left, some without any error.
-NO_MONEY = (b"Key limit exceeded", b"requires more credits", b"Insufficient credits")
+# Harbor names these errors itself for Claude Code and Codex, but not for the other harnesses.
+SERVICE = re.compile(r"rate.?limit|too many requests|key limit|credits|overloaded|unavailable|\b(401|402|403|429|5\d\d)\b", re.I)
 
 
 def seconds(span):
     start, end = (datetime.fromisoformat(span[k].replace("Z", "+00:00")) for k in ("started_at", "finished_at"))
     return (end - start).total_seconds()
+
+
+def last_error(trial, path):
+    """What the harness itself said went wrong. Not its whole log, which also holds what it read."""
+    log = path.parent / "agent" / "pi.txt"  # Pi and Typo
+    if not log.exists():
+        return (trial.get("exception_info") or {}).get("exception_message") or ""
+    error = ""
+    for line in log.read_text(errors="replace").splitlines():
+        if line.startswith('{"type":"message_end"') and '"role":"assistant"' in line:
+            try:
+                message = json.loads(line)["message"]
+            except ValueError:
+                continue
+            error = message.get("errorMessage") or "" if message.get("stopReason") == "error" else ""
+    return error
 
 
 def sign_test(wins, losses):
@@ -39,9 +56,8 @@ def load(jobs):
         seen.add(agent)
         error = (trial.get("exception_info") or {}).get("exception_type")
         reward = ((trial.get("verifier_result") or {}).get("rewards") or {}).get("reward")
-        if not reward and any(word in log.read_bytes() for log in (path.parent / "agent").rglob("*")
-                              if log.is_file() for word in NO_MONEY):
-            error, reward = "OutOfMoney", None
+        if not reward and error in (None, "NonZeroAgentExitCodeError") and SERVICE.search(last_error(trial, path)):
+            error, reward = "ModelServiceError", None
         elif not trial.get("agent_execution"):
             error, reward = error or "NeverStarted", None
         elif error and not reward:
@@ -56,6 +72,9 @@ def load(jobs):
         span = trial.get("agent_execution")
         trials[agent][trial["task_name"]].append(
             (float(reward), span and seconds(span), used.get("n_input_tokens"), used.get("n_output_tokens")))
+    expected = max(len(json.loads((Path(job) / "config.json").read_text())["agents"]) for job in jobs)
+    if len(seen) < expected:
+        sys.exit(f"Only {len(seen)} of {expected} harnesses have results: {', '.join(sorted(seen))}")
     if len(models) != 1:
         sys.exit(f"These trials did not all use one model: {sorted(map(str, models))}")
     for agent in seen:

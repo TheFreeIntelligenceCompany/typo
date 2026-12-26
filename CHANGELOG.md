@@ -11,6 +11,8 @@
 - A project's `.pi/coordinators.json` needs the project to be trusted.
 - `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
 - `/coordinator` fits small terminals: its keys are listed below the list, long messages wrap, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
+- In regular mode, and below 80 columns, a `Write` row shows the first lines of the file again instead of `click for diff`.
+- A long relative path on a `Write` or `Edit` row opens its diff.
 
 ## 0.1.51
 

@@ -526,7 +526,11 @@ impl AgentSettings {
                 .as_u64()
                 .unwrap_or(1)
                 .min(2) as usize,
-            fullscreen: *resources.setting("tuiMode") != "regular",
+            fullscreen: {
+                let fullscreen = *resources.setting("tuiMode") != "regular";
+                crate::editor_viewport::REGULAR_MODE.store(!fullscreen, std::sync::atomic::Ordering::Relaxed);
+                fullscreen
+            },
             fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(
                 resources
                     .setting("fullscreenScrollbar")

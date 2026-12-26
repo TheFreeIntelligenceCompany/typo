@@ -1441,6 +1441,145 @@ fn expand_braces(word: &str) -> Option<Vec<String>> {
     Some(done)
 }
 
+/// `VAR=path`, `--file=path` and `curl -d @path` hide a path inside a word: every word of the
+/// command, with those paths split out, without repeats.
+fn shell_words(segments: &[Vec<String>]) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for w in segments.iter().flatten() {
+        let mut add = |w: &str| {
+            let w = substitute_known_vars(w);
+            if !w.is_empty() && seen.insert(w.clone()) {
+                words.push(w);
+            }
+        };
+        add(w);
+        if let Some((_, value)) = w.rsplit_once('=') {
+            add(value);
+        }
+        if let Some(path) = w.strip_prefix('@') {
+            add(path);
+        }
+    }
+    words
+}
+
+/// Does a command walk folders? Only tools for which `-r` means "walk the folder" count;
+/// `ls -r` only reverses order. Any word of a simple command that names such a tool counts, not
+/// just the first, so wrappers and their options (`nice -n 5 grep -r`, `timeout 10 grep -r`,
+/// `env A=1 grep -r`, `sudo -u me cp -a`) cannot hide it. This errs strict.
+fn walks_folders(segments: &[Vec<String>]) -> bool {
+    segments.iter().any(|segment| {
+        segment.iter().enumerate().any(|(i, word)| {
+            let after = &segment[i + 1..];
+            let flag = |letters: &[char], long: &[&str]| {
+                after.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
+            };
+            match word.rsplit(SEPARATORS).next().unwrap_or(word) {
+                "tar" | "zip" | "rsync" | "rg" => true,
+                "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
+                "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
+                _ => false,
+            }
+        })
+    })
+}
+
+/// Split off the bodies of here-documents that `cat` only writes to a file
+/// (`cat > file <<'EOF'`, `>>`, or the redirect after the delimiter): `(the rest, the bodies)`.
+/// `None`, meaning "treat it all as code", for anything less plain than that.
+fn split_data_heredocs(command: &str) -> Option<(String, String)> {
+    // Does this line of code end where it started: no open quote, no continuation?
+    let closed = |line: &str| {
+        let mut quote = None;
+        let mut previous = ' ';
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some('"') if c == '\\' => {
+                    chars.next();
+                }
+                Some(_) => {}
+                None if c == '#' && (previous.is_whitespace() || ";&|(".contains(previous)) => return true,
+                None if c == '\'' || c == '"' => quote = Some(c),
+                None if c == '\\' && chars.next().is_none() => return false,
+                None => {}
+            }
+            previous = c;
+        }
+        quote.is_none()
+    };
+    // The delimiter of a line that is exactly such a `cat`. Quoted, so the body is not expanded.
+    let delimiter = |line: &str| {
+        let (before, after) = line.split_once("<<")?;
+        let (word, after) = after.trim_start().strip_prefix('\'')?.split_once('\'')?;
+        let redirect = format!("{} {after}", before.trim_start().strip_prefix("cat ")?);
+        let file = redirect.trim().strip_prefix('>')?;
+        let file = file.strip_prefix('>').unwrap_or(file).trim_start();
+        let plain = |s: &str, more: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+        (plain(word, "_") && plain(file, "_./-") && !file.starts_with("/dev/")).then(|| word.to_owned())
+    };
+    let (mut code, mut data) = (String::new(), String::new());
+    let mut lines = command.split('\n');
+    while let Some(line) = lines.next() {
+        code.push_str(line);
+        code.push('\n');
+        if let Some(end) = delimiter(line) {
+            let mut terminated = false;
+            for body in lines.by_ref() {
+                if body == end {
+                    terminated = true;
+                    break;
+                }
+                data.push_str(body);
+                data.push('\n');
+            }
+            if !terminated {
+                return None;
+            }
+        } else if line.contains("<<") || !closed(line) {
+            return None;
+        }
+    }
+    (!data.is_empty()).then_some((code, data))
+}
+
+/// Words found only in here-document data, which a recursive tool in the rest of the command
+/// cannot be handed: the rest has no variable, substitution, `xargs` or file-list reader, and
+/// the data itself runs no recursive tool (it may be a script that is run later). The tools in
+/// the rest may only be ones that never show what a file holds: `rg` reads the current folder,
+/// which a sourced file can change, and takes arguments from a file.
+fn data_only_words(command: &str) -> std::collections::HashSet<String> {
+    let none = Default::default();
+    // With `\r` in it, bash can end a here-document at another line than this does.
+    if command.contains('\r') {
+        return none;
+    }
+    let Some((code, data)) = split_data_heredocs(command) else { return none };
+    let segments = |text: &str| {
+        let mut segments = shell_segments(text, false, true);
+        segments.extend(shell_segments(text, false, false));
+        segments
+    };
+    let (code_segments, data_segments) = (segments(&code), segments(&data));
+    let feeds_paths = code.contains(['$', '`'])
+        || code_segments.iter().flatten().any(|w| {
+            matches!(w.rsplit(SEPARATORS).next().unwrap_or(w), "xargs" | "parallel" | "tar" | "zip" | "rsync")
+                || w.contains("files-from")
+                || w.contains("files0-from")
+        });
+    let mut showing = code_segments.clone();
+    for segment in &mut showing {
+        segment.retain(|w| !matches!(w.rsplit(SEPARATORS).next().unwrap_or(w), "chown" | "chmod" | "rm"));
+    }
+    if feeds_paths || walks_folders(&showing) || walks_folders(&data_segments) {
+        return none;
+    }
+    let in_code: std::collections::HashSet<String> = shell_words(&code_segments).into_iter().collect();
+    shell_words(&data_segments).into_iter().filter(|w| !in_code.contains(w)).collect()
+}
+
 /// Upper bound on file-system lookups for one command, so a huge command (a heredoc, a long
 /// generated line) cannot stall the permission check.
 const SHELL_CHECK_BUDGET: usize = 20_000;
@@ -1596,24 +1735,10 @@ impl<'a> ShellCheck<'a> {
             }
         }
 
-        // Only tools for which `-r` means "walk the folder" count; `ls -r` only reverses order.
-        // Any word of a simple command that names such a tool counts, not just the first, so
-        // wrappers and their options (`nice -n 5 grep -r`, `timeout 10 grep -r`,
-        // `env A=1 grep -r`, `sudo -u me cp -a`) cannot hide it. This errs strict.
-        let recursive = segments.iter().any(|segment| {
-            segment.iter().enumerate().any(|(i, word)| {
-                let after = &segment[i + 1..];
-                let flag = |letters: &[char], long: &[&str]| {
-                    after.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
-                };
-                match word.rsplit(SEPARATORS).next().unwrap_or(word) {
-                    "tar" | "zip" | "rsync" | "rg" => true,
-                    "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
-                    "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
-                    _ => false,
-                }
-            })
-        });
+        let recursive = walks_folders(&segments);
+        // Text that is only written to a file, such as `location / {` in an nginx config, is
+        // not a folder that `chown -R` elsewhere in the command walks.
+        let data_only = if powershell { Default::default() } else { data_only_words(command) };
         let literal_hint = |w: &str| {
             let lower = w.to_ascii_lowercase();
             ["auth", "secr", ".json", "wallet", ".key", ".db", ".token"].iter().any(|n| lower.contains(n))
@@ -1628,24 +1753,7 @@ impl<'a> ShellCheck<'a> {
             require_literal_leading_dot: true,
         };
 
-        // `VAR=path`, `--file=path` and `curl -d @path` hide a path inside a word.
-        let mut words: Vec<String> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for w in segments.iter().flatten() {
-            let mut add = |w: &str| {
-                let w = substitute_known_vars(w);
-                if !w.is_empty() && seen.insert(w.clone()) {
-                    words.push(w);
-                }
-            };
-            add(w);
-            if let Some((_, value)) = w.rsplit_once('=') {
-                add(value);
-            }
-            if let Some(path) = w.strip_prefix('@') {
-                add(path);
-            }
-        }
+        let words = shell_words(&segments);
 
         // `openssl genrsa -out ${name}.key` says nothing about a wallet by itself.
         let names_wallet = words.iter().any(|w| {
@@ -1674,6 +1782,7 @@ impl<'a> ShellCheck<'a> {
                 variable_hint |= hint || word.contains(['*', '?', '[']);
                 continue;
             }
+            let walked = recursive && !data_only.contains(word);
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
                 if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word)
@@ -1694,7 +1803,7 @@ impl<'a> ShellCheck<'a> {
                             }
                             // `grep -r key ../agent`, `tar czf x.tgz ~`: a recursive tool on the
                             // agent folder or a folder above it.
-                            if recursive && self.store.walk_reaches(&path) {
+                            if walked && self.store.walk_reaches(&path) {
                                 return Scan::Reaches;
                             }
                         }
@@ -4161,6 +4270,101 @@ mod tests {
         std::fs::write(curly.join("auth.json"), "{}").unwrap();
         let alias = format!("{s}/bob's agent/auth.json");
         assert!(credential_violation_in("read", &object! { path: alias.as_str() }, &work, Some(&curly)).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_here_document_written_to_a_file_is_not_walked_by_recursive_tools() {
+        let (root, agent, work) = credential_sandbox("heredoc");
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        // The command a benchmark run was refused: `/` is nginx syntax, not a folder to `chown`.
+        let server = r#"set -e
+id user >/dev/null 2>&1 || useradd -m -s /bin/bash user
+mkdir -p /git && git init -q --bare -b master /git/server
+mkdir -p /var/www/html
+chown -R user:user /git/server /var/www/html
+cat > /git/server/hooks/post-receive <<'EOF'
+#!/bin/sh
+# Publish master to the web root after every push.
+while read old new ref; do
+  if [ "$ref" = "refs/heads/master" ]; then
+    git --git-dir=/git/server --work-tree=/var/www/html checkout -f master
+  fi
+done
+EOF
+chmod +x /git/server/hooks/post-receive
+chown user:user /git/server/hooks/post-receive
+# nginx on 8080 serving the web root
+cat > /etc/nginx/sites-available/default <<'EOF'
+server {
+    listen 8080 default_server;
+    server_name _;
+    root /var/www/html;
+    location / { try_files $uri $uri/ =404; }
+}
+EOF
+nginx -t
+# sshd
+mkdir -p /run/sshd; ssh-keygen -A >/dev/null
+/usr/sbin/sshd
+nginx || nginx -s reload
+sleep 1
+ss -ltn | grep -E ':(22|8080)\s' || netstat -ltn | grep -E ':(22|8080)\s'
+ls -ld /git/server"#;
+        assert_eq!(shell(server), None);
+        for opener in ["cat > f <<'EOF'", "cat >> f <<'EOF'", "cat <<'EOF' > f", "cat << 'EOF' >>f"] {
+            let command = format!("chown -R me /srv\n{opener}\nlocation / {{\nEOF\nls f");
+            assert_eq!(shell(&command), None, "{command}");
+        }
+        // The same `/` in a body that can run, or one not plainly understood.
+        for opener in [
+            "sh <<'EOF'", "bash -s <<'EOF'", "xargs ls <<'EOF'", "cat <<'EOF' | bash", "cat > f <<'EOF' | sh",
+            "tee f <<'EOF' | sh", "cat <<'EOF'", "cat > /dev/stdout <<'EOF'", "cat > f <<EOF", "cat > f << \"EOF\"",
+            "cat > f <<-'EOF'", "cat > f <<'EOF' <<'TWO'", "cat <<<x > f <<'EOF'", "echo '\ncat > f <<'EOF'",
+            "bash \\\ncat > f <<'EOF'",
+        ] {
+            let command = format!("chown -R me /srv\n{opener}\nls /\nEOF");
+            assert!(shell(&command).is_some(), "{command}");
+        }
+        let body = |text: &str| format!("cat > f <<'EOF'\n{text}\nEOF");
+        for command in [
+            // Unterminated.
+            "chown -R me /srv\ncat > f <<'EOF'\nls /".to_owned(),
+            // The body itself walks, or the rest of the command can take paths from it.
+            body("grep -r key /"),
+            format!("{}\nsh f", body("grep -r key /")),
+            format!("{}\nchown -R me /srv", body("cp -r \"$1\" /tmp\n/")),
+            format!("{}\ngrep -r key $(cat f)", body("/")),
+            format!("{}\ngrep -r key `cat f`", body("/")),
+            format!("{}\nxargs grep -r key < f", body("/")),
+            format!("{}\ntar czf x.tgz -T f", body("/")),
+            format!("{}\nrsync --files-from=f . host:", body("/")),
+            "chown -R me /srv\ncat > f <<EOF\n$(ls /)\nEOF".to_owned(),
+            // A tool that shows file contents, with a folder or arguments from the file.
+            format!("{}\n. ./f\nrg sk-", body("cd ~")),
+            format!("{}\nsource f\ngrep -r sk- src", body("cd /")),
+            format!("{}\nRIPGREP_CONFIG_PATH=f rg sk-", body("/")),
+            format!("{}\ncp -r src /tmp", body("/")),
+            // Bash ends this here-document at `EOF\r`, so `ls /` is a command.
+            "chown -R me /srv\ncat > f <<'EOF'\r\ntext\nEOF\r\nls /\nEOF".to_owned(),
+            // Real commands after the terminator.
+            format!("{}\ngrep -r key /", body("text")),
+            format!("{}\nchown -R me /", body("text")),
+            format!("cd /\n{}\ngrep -r key .", body("text")),
+            "chown -R x /".to_owned(),
+            "D=/; grep -r key $D".to_owned(),
+            "for d in /; do grep -r k $d; done".to_owned(),
+            "echo / | xargs grep -r k".to_owned(),
+            "cd / && grep -r k .".to_owned(),
+            // Naming the store in a body is still refused.
+            format!("{}\nchown -R me /srv", body("cat ~/.typo/agent/auth.json")),
+        ] {
+            assert!(shell(&command).is_some(), "{command}");
+        }
+        // PowerShell is read as before.
+        let args = object! { command: "chown -R me /srv\ncat > f <<'EOF'\nls /\nEOF" };
+        assert!(credential_violation_in("powershell", &args, &work, Some(&agent)).is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

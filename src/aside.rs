@@ -137,9 +137,36 @@ pub(crate) struct AsideRuntimeContext {
     pub(crate) idle_transcript_tail: String,
     pub(crate) idle_token_summary: String,
     pub(crate) main_model_label: String,
+    /// The session Aside's requests are billed to.
+    pub(crate) session_id: String,
+    /// The session spending limit: what was saved as spent when this was made, and the
+    /// spending at which to stop. `None` without a limit.
+    pub(crate) spend: Option<SpendGate>,
+    /// Aborting it stops a request in flight: Esc, for a turn's narrator.
+    pub(crate) cancel: crate::provider::Cancellation,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SpendGate {
+    pub(crate) saved: f64,
+    pub(crate) baseline: f64,
+    pub(crate) ceiling: f64,
 }
 
 impl AsideRuntimeContext {
+    /// Whether the session has spent its limit; `pending` is Aside's own unsaved cost.
+    fn over_spend_limit(&self, pending: f64) -> bool {
+        let Some(gate) = self.spend else { return false };
+        // A running turn has saved more since this was made.
+        let saved = self.live_session.as_ref().map_or(gate.saved, |active| {
+            let writer = active.lock().unwrap().journal.writer.clone();
+            let session = writer.lock().unwrap();
+            crate::usage::saved_cost(&session.transcript)
+        });
+        let agents = self.subagents.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64());
+        saved + agents.unwrap_or(0.0) + pending - gate.baseline >= gate.ceiling
+    }
+
     pub(crate) fn connection(&self, cfg: &AsideConfig) -> Result<Connection, Error> {
         resolve_aside_connection(cfg, &self.providers, self.fallback_connection.as_ref())
     }
@@ -253,6 +280,10 @@ struct AsideState {
     in_flight: usize,
     busy_label: Option<String>,
     last_error: Option<String>,
+    /// Usage entries no session holds yet, each with its session's id.
+    usage: Vec<(String, Value)>,
+    /// What the running turn's narrator last summarized.
+    narrated: String,
 }
 
 pub struct AsideManager {
@@ -378,9 +409,65 @@ impl AsideManager {
         }
     }
 
+    fn record_usage(&self, session: &str, provider: &str, model: &str, usage: &Value) {
+        if usage.is_object() {
+            let entry = object! {"type": "usage", kind: "aside", provider: provider, model: model, usage: usage.clone()};
+            self.state.lock().unwrap().usage.push((session.to_owned(), entry));
+            self.dirty.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The usage entries still to save, for the footer and the spending limit.
+    pub(crate) fn unsaved_usage(&self) -> Vec<(String, Value)> {
+        self.state.lock().unwrap().usage.clone()
+    }
+
+    /// Hand over the entries of `session` to be saved; another session's are dropped.
+    pub(crate) fn take_usage(&self, session: &str) -> Vec<Value> {
+        let taken = std::mem::take(&mut self.state.lock().unwrap().usage);
+        taken.into_iter().filter(|(id, _)| id == session).map(|(_, entry)| entry).collect()
+    }
+
+    pub(crate) fn unsaved_cost(&self, session: &str) -> f64 {
+        let usage = &self.state.lock().unwrap().usage;
+        usage.iter().filter(|(id, _)| id == session).filter_map(|(_, e)| e["usage"]["cost"]["total"].as_f64()).sum()
+    }
+
+    /// One request, within the spending limit, with its cost recorded.
+    fn request(
+        &self,
+        ctx: &AsideRuntimeContext,
+        conn: &Connection,
+        system: &str,
+        user_prompt: &str,
+        output_limit: u64,
+    ) -> Result<String, Error> {
+        let billed = !matches!(crate::footer::not_billed(conn, &ctx.providers), Some((_, false)));
+        if billed && ctx.over_spend_limit(self.unsaved_cost(&ctx.session_id)) {
+            return Err("The spending limit is reached, so Aside sent nothing. Change it in /settings.".into());
+        }
+        let reply = run_one_shot(conn, system, user_prompt, output_limit, &ctx.cancel)?;
+        self.record_usage(&ctx.session_id, &conn.provider, &conn.model, &reply["usage"]);
+        let text = extract_reply_text(&reply);
+        if text.trim().is_empty() {
+            return Err("Aside model returned an empty response.".into());
+        }
+        Ok(text)
+    }
+
+    /// Whether the narrator has something new to summarize. The status's running time
+    /// alone is not.
+    fn changed(&self, snapshot: &AsideContextSnapshot) -> Option<String> {
+        let mut seen = snapshot.clone();
+        seen.working_status = seen.working_status.split(" · ").next().unwrap_or_default().to_owned();
+        let seen = seen.format_for_prompt();
+        (self.state.lock().unwrap().narrated != seen).then_some(seen)
+    }
+
     pub fn clear(&self) {
         let mut st = self.state.lock().unwrap();
         st.latest_narration = None;
+        st.narrated.clear();
         st.latest_qa = None;
         st.qa_history.clear();
         st.last_error = None;
@@ -521,6 +608,17 @@ impl AsideManager {
 
         let cfg = self.config();
         let snapshot = ctx.capture_snapshot();
+        // The turn's narrator sends nothing when nothing changed; `/aside status` always asks.
+        let seen = self.changed(&snapshot);
+        if done.is_some() && seen.is_none() {
+            let mut st = self.state.lock().unwrap();
+            st.in_flight = st.in_flight.saturating_sub(1);
+            if st.in_flight == 0 {
+                st.busy_label = None;
+            }
+            self.dirty.store(true, Ordering::SeqCst);
+            return;
+        }
         let result = ctx.connection(&cfg).and_then(|conn| {
             let model_label = short_model_label(&conn);
             let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
@@ -528,7 +626,7 @@ impl AsideManager {
                 "Summarize what the main coding agent is currently doing based on this live telemetry:\n\n{}",
                 snapshot.format_for_prompt()
             );
-            let text = run_one_shot(&conn, system, &user_msg, 180)?;
+            let text = self.request(ctx, &conn, system, &user_msg, 180)?;
             let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
             Ok((clean, model_label))
         });
@@ -541,6 +639,9 @@ impl AsideManager {
         match result {
             Ok((text, model)) => {
                 st.last_error = None;
+                if let Some(seen) = seen {
+                    st.narrated = seen;
+                }
                 st.latest_narration = Some(AsideEntry {
                     text,
                     model,
@@ -581,7 +682,7 @@ impl AsideManager {
         }
         user_msg.push_str(&format!("\nUser's side question: {question}"));
 
-        let answer = run_one_shot(&conn, system, &user_msg, 400)?;
+        let answer = self.request(ctx, &conn, system, &user_msg, 400)?;
         let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
         Ok((clean, model_label))
     }
@@ -780,7 +881,8 @@ fn run_one_shot(
     system: &str,
     user_prompt: &str,
     output_limit: u64,
-) -> Result<String, Error> {
+    cancel: &crate::provider::Cancellation,
+) -> Result<Value, Error> {
     let messages = array![
         object! { role: "system", content: system },
         object! { role: "user", content: user_prompt }
@@ -797,13 +899,10 @@ fn run_one_shot(
         request_metadata: None,
     };
     let mut stream = Stream::default();
-    let sink = Events::new(false);
+    let mut sink = Events::new(false);
+    sink.cancel = cancel.clone();
     let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
-    let text = extract_reply_text(&reply);
-    if text.trim().is_empty() {
-        return Err("Aside model returned an empty response.".into());
-    }
-    Ok(text)
+    Ok(reply)
 }
 
 fn extract_reply_text(reply: &Value) -> String {
@@ -1122,6 +1221,44 @@ mod tests {
         assert_eq!(save("off", ""), Some("asideEnabled=false".into()));
         assert_eq!(save("interval", "30"), Some("asideIntervalSecs=30".into()));
         assert!(mgr.control("off", "topic?").is_none(), "a question");
+    }
+
+    #[test]
+    fn requests_are_counted_and_stop_at_the_spending_limit() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        mgr.record_usage("s", "p", "m", &object! {input: 10, output: 5, cost: {total: 0.4}});
+        let subagents = SubagentManager::new(Default::default(), std::env::temp_dir(), "sess-aside".into(), None).unwrap();
+        let ctx = AsideRuntimeContext {
+            cwd: std::env::temp_dir(),
+            providers: Default::default(),
+            fallback_connection: None,
+            todos: Default::default(),
+            goal: Default::default(),
+            subagents,
+            live_session: None,
+            idle_transcript_tail: String::new(),
+            idle_token_summary: String::new(),
+            main_model_label: String::new(),
+            session_id: "s".into(),
+            spend: Some(SpendGate { saved: 0.6, baseline: 0.0, ceiling: 1.0 }),
+            cancel: Default::default(),
+        };
+        assert!(ctx.over_spend_limit(mgr.unsaved_cost("s")));
+        assert!(!ctx.over_spend_limit(mgr.unsaved_cost("other")));
+        let entries = mgr.take_usage("s");
+        assert_eq!(crate::usage::saved_cost(&entries), 0.4);
+        assert!(mgr.take_usage("s").is_empty(), "saved once");
+    }
+
+    #[test]
+    fn an_unchanged_turn_is_not_summarized_again() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let mut now = AsideContextSnapshot { working_status: "Running · 5s".into(), ..Default::default() };
+        mgr.state.lock().unwrap().narrated = mgr.changed(&now).unwrap();
+        now.working_status = "Running · 25s".into();
+        assert!(mgr.changed(&now).is_none());
+        now.changed_files = "M a.rs".into();
+        assert!(mgr.changed(&now).is_some());
     }
 
     #[test]

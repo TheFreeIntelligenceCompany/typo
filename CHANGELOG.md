@@ -14,6 +14,7 @@
 - `/aside` no longer runs programs named in the repository's git config, or takes git's index lock while the agent works.
 - `/aside` never picks a model from another provider on its own, and reports a configured `asideModel` that is not available instead of using a different one.
 - A failed `/aside` question shows the error instead of `Thinking...`, a long answer is marked and `/aside show` prints all of it, and `/aside on`, `off` and `interval` typed during a turn are saved.
+- `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
 
 ## Unreleased
 

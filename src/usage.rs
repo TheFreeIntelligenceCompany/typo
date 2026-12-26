@@ -170,6 +170,11 @@ mod tests {
     }
 }
 
+/// What `entries` say was spent.
+pub(crate) fn saved_cost(entries: &[Value]) -> f64 {
+    Report::from_entries(entries, |_, _| 0.0).models.iter().map(|model| model.cost).sum()
+}
+
 /// A cost as every screen shows it.
 pub(crate) fn money(cost: f64) -> String {
     if cost > 0.0 && cost < 0.001 {

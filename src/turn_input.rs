@@ -949,7 +949,9 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
-    aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
+    let mut narrator_ctx = aside_ctx;
+    narrator_ctx.cancel = sink.cancel.clone(); // Esc stops its request with the turn.
+    aside_mgr.spawn_turn_narrator(narrator_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));

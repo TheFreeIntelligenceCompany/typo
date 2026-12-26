@@ -1208,44 +1208,15 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     if cmd_name.eq_ignore_ascii_case("/aside") {
                         if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
                             let arg = cmd_arg.trim();
-                            let mut parts = arg.splitn(2, char::is_whitespace);
-                            let sub = parts.next().unwrap_or("").to_ascii_lowercase();
-                            let rest = parts.next().unwrap_or("").trim();
-                            match sub.as_str() {
-                                "on" if rest.is_empty() => {
-                                    aside.set_enabled(true);
-                                    aside.narrate_async(ctx.clone());
-                                }
-                                "off" if rest.is_empty() => {
-                                    aside.set_enabled(false);
-                                }
-                                "clear" if rest.is_empty() => {
-                                    aside.clear();
-                                }
-                                "" | "status" if rest.is_empty() => {
-                                    aside.narrate_async(ctx.clone());
-                                }
-                                "interval" => {
-                                    if let Ok(secs) = rest.parse::<u64>() {
-                                        aside.set_interval_secs(secs);
-                                        editor.show_status(&format!(
-                                            "Aside update interval set to {}s.",
-                                            aside.config().interval_secs
-                                        ));
-                                    } else {
-                                        editor.show_turn_error(&crate::canvas::warning(
-                                            "Usage: /aside interval <seconds> (10..=120)",
-                                        ));
-                                    }
-                                }
-                                "model" => {
-                                    editor.show_status(
-                                        "Run `/aside model` once this turn finishes to open the model picker.",
-                                    );
-                                }
-                                _ => {
-                                    aside.ask_async(ctx.clone(), arg.to_owned());
-                                }
+                            let (sub, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
+                            let sub = if arg.is_empty() { "status" } else { sub };
+                            match aside.run_control(ctx.clone(), sub, rest.trim()) {
+                                Some(Ok(said)) => editor.show_status(&said),
+                                Some(Err(why)) => editor.show_turn_error(&crate::canvas::warning(&why)),
+                                None if sub.eq_ignore_ascii_case("model") => editor.show_status(
+                                    "Run `/aside model` once this turn finishes to open the model picker.",
+                                ),
+                                None => aside.ask_async(ctx.clone(), arg.to_owned()),
                             }
                         }
                         editor.add_history(&text);

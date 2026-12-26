@@ -22,6 +22,10 @@ pub const DEFAULT_INTERVAL_SECS: u64 = 20;
 const MIN_INTERVAL_SECS: u64 = 10;
 const MAX_INTERVAL_SECS: u64 = 120;
 const MAX_QA_HISTORY: usize = 6;
+/// Panel rows of an answer; `/aside show` prints the rest.
+const ANSWER_ROWS: usize = 6;
+/// Starts the answer of a question that failed.
+const FAILED: &str = "Aside error: ";
 
 /// Fast/cheap model name substrings preferred when auto-selecting an Aside model.
 const CHEAP_MODEL_HINTS: &[&str] = &[
@@ -232,6 +236,14 @@ struct AsideEntry {
     updated_at: Instant,
 }
 
+/// What an `/aside` subcommand did, the same whether or not a turn is running.
+pub(crate) struct Control {
+    /// The setting to keep for the next start.
+    save: Option<(&'static str, Value)>,
+    said: Result<String, String>,
+    narrate: bool,
+}
+
 #[derive(Default)]
 struct AsideState {
     config: AsideConfig,
@@ -290,6 +302,80 @@ impl AsideManager {
         st.config.interval_secs = secs.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
         self.dirty.store(true, Ordering::SeqCst);
         self.wake.notify_all();
+    }
+
+    /// Apply `/aside <sub> <rest>`; `None` when it is not one of these, so it is a question.
+    fn control(&self, sub: &str, rest: &str) -> Option<Control> {
+        let done = |said: String, save, narrate| Some(Control { save, said: Ok(said), narrate });
+        match sub.to_ascii_lowercase().as_str() {
+            "on" if rest.is_empty() => {
+                self.set_enabled(true);
+                done("Aside narrator is on.".into(), Some(("asideEnabled", true.into())), true)
+            }
+            "off" if rest.is_empty() => {
+                self.set_enabled(false);
+                done("Aside narrator is off.".into(), Some(("asideEnabled", false.into())), false)
+            }
+            "clear" if rest.is_empty() => {
+                self.clear();
+                done("Cleared the Aside panel and history.".into(), None, false)
+            }
+            "status" if rest.is_empty() => done("Refreshing the Aside summary.".into(), None, true),
+            "show" if rest.is_empty() => done(self.full_answer(), None, false),
+            "interval" => {
+                let Ok(secs) = rest.parse::<u64>() else {
+                    let said = Err("Usage: /aside interval <seconds> (10..=120)".into());
+                    return Some(Control { save: None, said, narrate: false });
+                };
+                self.set_interval_secs(secs);
+                let secs = self.config().interval_secs;
+                done(format!("Aside updates every {secs}s."), Some(("asideIntervalSecs", secs.into())), false)
+            }
+            _ => None,
+        }
+    }
+
+    /// `control`, then keep the setting and start the summary it asks for.
+    pub(crate) fn run_control(
+        self: &Arc<Self>,
+        ctx: AsideRuntimeContext,
+        sub: &str,
+        rest: &str,
+    ) -> Option<Result<String, String>> {
+        let Control { save, said, narrate } = self.control(sub, rest)?;
+        let mut said = said;
+        if let Ok(text) = &mut said {
+            if sub.eq_ignore_ascii_case("on") {
+                let cfg = self.config();
+                match ctx.connection(&cfg) {
+                    Ok(conn) => *text = format!(
+                        "Aside narrator is on ({}, every {}s). Ask with `? <question>`.",
+                        model_name(&conn.provider, &conn.model),
+                        cfg.interval_secs
+                    ),
+                    Err(error) => *text = format!("{text} {error}"),
+                }
+            }
+            if let Some((key, value)) = save
+                && let Err(error) = crate::resources::update_global_settings(|settings| {
+                    settings[key] = value.clone();
+                    Ok(())
+                })
+            {
+                text.push_str(&format!(" Not saved: {error}"));
+            }
+        }
+        if narrate {
+            self.narrate_async(ctx);
+        }
+        Some(said)
+    }
+
+    fn full_answer(&self) -> String {
+        match &self.state.lock().unwrap().latest_qa {
+            Some((q, a, _, _)) => format!("Q: {q}\nA: {a}"),
+            None => "No Aside answer yet. Ask with `? <question>`.".into(),
+        }
     }
 
     pub fn clear(&self) {
@@ -386,30 +472,32 @@ impl AsideManager {
             .name("typo-aside-ask".into())
             .spawn(move || {
                 let outcome = mgr.run_question(&ctx, &q);
-                let mut st = mgr.state.lock().unwrap();
-                st.in_flight = st.in_flight.saturating_sub(1);
-                if st.in_flight == 0 {
-                    st.busy_label = None;
-                }
-                match outcome {
-                    Ok((answer, model_label)) => {
-                        st.last_error = None;
-                        st.latest_qa = Some((q.clone(), answer.clone(), model_label, Instant::now()));
-                        st.qa_history.push((q, answer));
-                        if st.qa_history.len() > MAX_QA_HISTORY {
-                            let excess = st.qa_history.len() - MAX_QA_HISTORY;
-                            st.qa_history.drain(0..excess);
-                        }
-                    }
-                    Err(err) => {
-                        st.last_error = Some(crate::interactive::strip_ansi_and_controls(
-                            &err.to_string(),
-                            false,
-                        ));
-                    }
-                }
-                mgr.dirty.store(true, Ordering::SeqCst);
+                mgr.finish_question(q, outcome);
             });
+    }
+
+    fn finish_question(&self, q: String, outcome: Result<(String, String), Error>) {
+        let mut st = self.state.lock().unwrap();
+        st.in_flight = st.in_flight.saturating_sub(1);
+        if st.in_flight == 0 {
+            st.busy_label = None;
+        }
+        st.last_error = None;
+        match outcome {
+            Ok((answer, model_label)) => {
+                st.latest_qa = Some((q.clone(), answer.clone(), model_label, Instant::now()));
+                st.qa_history.push((q, answer));
+                if st.qa_history.len() > MAX_QA_HISTORY {
+                    let excess = st.qa_history.len() - MAX_QA_HISTORY;
+                    st.qa_history.drain(0..excess);
+                }
+            }
+            Err(err) => {
+                let why = crate::interactive::strip_ansi_and_controls(&err.to_string(), false);
+                st.latest_qa = Some((q, format!("{FAILED}{why}"), String::new(), Instant::now()));
+            }
+        }
+        self.dirty.store(true, Ordering::SeqCst);
     }
 
     /// Notify any waiting narrator thread that the turn finished.
@@ -543,9 +631,19 @@ impl AsideManager {
             "─".repeat(top_fill)
         )));
 
-        let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize| {
+        // Text past `max_rows` is marked: by `more` in its own row, or by `…`.
+        let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize, more: &str| {
             let safe = crate::interactive::strip_ansi_and_controls(text, false);
-            for chunk in wrap_plain(&safe, inner_w).into_iter().take(max_rows) {
+            let mut chunks = wrap_plain(&safe, inner_w);
+            if chunks.len() > max_rows {
+                chunks.truncate(if more.is_empty() { max_rows } else { max_rows - 1 });
+                if !more.is_empty() {
+                    chunks.push(more.to_owned());
+                } else if let Some(last) = chunks.last_mut() {
+                    last.push_str(" …");
+                }
+            }
+            for chunk in chunks {
                 let clipped = crate::session_picker::clipped_ellipsis(&chunk, inner_w);
                 let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
                 lines.push(format!(
@@ -559,23 +657,29 @@ impl AsideManager {
         };
 
         if let Some(ref nar) = st.latest_narration {
-            push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 2);
+            push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 4, "");
         } else if st.config.enabled && st.in_flight == 0 && st.latest_qa.is_none() {
             push_wrapped(
                 &mut lines,
                 "Listening — live updates will stream here during active turns.",
                 crate::canvas::muted,
-                1,
+                2,
+                "",
             );
         }
 
         if let Some((ref q, ref a, _, _)) = st.latest_qa {
-            push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1);
-            push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1, "");
+            let rest = "… /aside show for the whole answer";
+            if a.starts_with(FAILED) {
+                push_wrapped(&mut lines, a, crate::canvas::warning, ANSWER_ROWS, rest);
+            } else {
+                push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), ANSWER_ROWS, rest);
+            }
         }
 
         if let Some(ref err) = st.last_error {
-            push_wrapped(&mut lines, &format!("Aside error: {err}"), crate::canvas::warning, 1);
+            push_wrapped(&mut lines, &format!("{FAILED}{err}"), crate::canvas::warning, 3, "");
         }
 
         lines.push(crate::canvas::border_accent(&format!(
@@ -985,6 +1089,39 @@ mod tests {
         let picked: Vec<_> = cheap_models(&models, "google").filter_map(|m| m["id"].as_str()).collect();
         assert_eq!(picked, ["gemini-3-flash"]);
         assert!(cheap_models(&models, "local").next().is_none());
+    }
+
+    fn panel(mgr: &AsideManager) -> String {
+        crate::interactive::strip_ansi_and_controls(&mgr.render_panel_lines(60).join("\n"), true)
+    }
+
+    #[test]
+    fn a_failed_question_shows_the_whole_error_in_place_of_thinking() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        mgr.state.lock().unwrap().latest_qa = Some(("why".into(), "Thinking...".into(), String::new(), Instant::now()));
+        mgr.finish_question("why".into(), Err("No authenticated model available for Aside. Run /aside model or /setup.".into()));
+        let shown = panel(&mgr);
+        assert!(!shown.contains("Thinking") && shown.contains("/setup."), "{shown}");
+    }
+
+    #[test]
+    fn a_long_answer_says_where_the_rest_is() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let answer = format!("{}THE END", "a sentence of the answer. ".repeat(30));
+        mgr.finish_question("why".into(), Ok((answer, "m".into())));
+        assert!(panel(&mgr).contains("/aside show"), "{}", panel(&mgr));
+        let full = mgr.control("show", "").unwrap().said.unwrap();
+        assert!(full.ends_with("THE END"), "{full}");
+    }
+
+    #[test]
+    fn on_off_and_interval_are_saved() {
+        let mgr = AsideManager::new(AsideConfig::default());
+        let save = |sub: &str, rest: &str| mgr.control(sub, rest).unwrap().save.map(|(k, v)| format!("{k}={v}"));
+        assert_eq!(save("on", ""), Some("asideEnabled=true".into()));
+        assert_eq!(save("off", ""), Some("asideEnabled=false".into()));
+        assert_eq!(save("interval", "30"), Some("asideIntervalSecs=30".into()));
+        assert!(mgr.control("off", "topic?").is_none(), "a question");
     }
 
     #[test]

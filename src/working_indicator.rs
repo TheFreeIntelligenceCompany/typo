@@ -547,8 +547,8 @@ pub(crate) fn compacting(on: bool) -> io::Result<()> {
         Ok(())
     }
 }
-/// Human-friendly verb for an active tool call shown on the working line.
-fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String {
+/// Human-friendly verb for an active tool call shown on the working line and subagent panel.
+pub(crate) fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String {
     let path_base = args["path"]
         .as_str()
         .or_else(|| args["file_path"].as_str())
@@ -568,7 +568,23 @@ fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String {
             Some(name) => format!("Writing {name}..."),
             None => "Writing file...".into(),
         },
-        "bash" => "Running command...".into(),
+        "bash" | "powershell" => {
+            if let Some(desc) = args["description"]
+                .as_str()
+                .map(|s| crate::interactive::strip_ansi_and_controls(s, false))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            {
+                let clipped = crate::session_picker::clipped_ellipsis(&desc, 48);
+                if clipped.ends_with("...") || clipped.ends_with('…') {
+                    clipped
+                } else {
+                    format!("{clipped}...")
+                }
+            } else {
+                "Running command...".into()
+            }
+        }
         "grep" => "Searching files...".into(),
         "find" => "Finding files...".into(),
         "ls" => "Listing directory...".into(),
@@ -701,6 +717,47 @@ fn update_thought_tail(buf: &mut String, delta: &str) {
             cut += 1;
         }
         buf.drain(..cut);
+    }
+}
+
+const WAIT_TIPS: &[&str] = &[
+    "Tip: Type ? <question> or /aside to ask a side question without interrupting",
+    "Tip: Click any Write or Edit block to inspect its git diff side-by-side",
+    "Tip: /coordinator lets you assign specialist models (planner, implementor, reviewer)",
+    "Tip: /panel shows live subagents, usage, skills, and changed files",
+    "Tip: /feedback triages a session and turns lessons into reusable skills",
+];
+
+/// Quiet one-line contextual tip shown under the working line during waits >= 6s
+/// when live thinking lines are not already occupying that space.
+pub(crate) fn wait_tip_row(width: usize) -> Option<String> {
+    if width < 44 || ASKING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        return None;
+    }
+    let (lock, _) = &*INDICATOR;
+    let s = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !s.framed
+        || !eligible(&s)
+        || s.retry.is_some()
+        || (s.thinking && !s.thought_tail.is_empty())
+    {
+        return None;
+    }
+    let elapsed_secs = s.since.elapsed().as_secs();
+    if elapsed_secs < 6 {
+        return None;
+    }
+    Some(format_wait_tip(elapsed_secs, width))
+}
+
+fn format_wait_tip(elapsed_secs: u64, width: usize) -> String {
+    let idx = ((elapsed_secs / 20) as usize) % WAIT_TIPS.len();
+    let tip = crate::session_picker::clipped_ellipsis(WAIT_TIPS[idx], width.saturating_sub(5));
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    if no_color {
+        format!("   > {tip}")
+    } else {
+        format!("   {}", crate::canvas::dim(&format!("↳ {tip}")))
     }
 }
 
@@ -981,6 +1038,16 @@ mod stream_telemetry_tests {
         let edit_args = json::object! { path: "src/turn_input.rs" };
         assert_eq!(format_tool_activity("edit", &edit_args), "Editing turn_input.rs...");
         assert_eq!(format_tool_activity("bash", &JsonValue::new_object()), "Running command...");
+        let bash_desc = json::object! { command: "pytest -q", description: "Run unit tests" };
+        assert_eq!(format_tool_activity("bash", &bash_desc), "Run unit tests...");
         assert_eq!(format_tool_activity("grep", &JsonValue::new_object()), "Searching files...");
+    }
+
+    #[test]
+    fn format_wait_tip_rotates_and_clips_cleanly() {
+        let t0 = crate::interactive::strip_ansi_and_controls(&format_wait_tip(6, 100), false);
+        let t1 = crate::interactive::strip_ansi_and_controls(&format_wait_tip(26, 100), false);
+        assert!(t0.contains("Tip:"), "{t0}");
+        assert_ne!(t0, t1);
     }
 }

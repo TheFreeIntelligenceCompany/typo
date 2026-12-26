@@ -151,6 +151,9 @@ impl Hooks {
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(crate::editor_layout::status_line(&line, width));
         }
+        if let Some(tip) = crate::working_indicator::wait_tip_row(width) {
+            rows.push(crate::editor_layout::status_line(&tip, width));
+        }
         // Live Aside companion panel (streaming progress narrations + side Q&A).
         if let Some(aside) = &self.aside {
             for row in aside.render_panel_lines(width) {

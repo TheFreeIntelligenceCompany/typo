@@ -400,6 +400,7 @@ fn response_stats_line_for_width(
     let output_tokens = message["usage"]["output"].as_u64().unwrap_or(0);
     let mut parts = Vec::new();
     if let Some(ms) = duration_ms {
+        parts.push(format!("✓ Done in {}", format_response_duration(ms)));
         if output_tokens > 0 && ms > 0 {
             let tps = (output_tokens as f64) / ((ms as f64) / 1000.0);
             if tps >= 100.0 {
@@ -408,7 +409,6 @@ fn response_stats_line_for_width(
                 parts.push(format!("{tps:.1} tok/s"));
             }
         }
-        parts.push(format_response_duration(ms));
     }
     if let Some(ts) = finished_at.or_else(|| message["timestamp"].as_u64()) {
         parts.push(crate::session::local_datetime(ts));
@@ -518,12 +518,19 @@ fn short_tool_label(name: &str, args: &Value) -> Option<String> {
             .map(|p| format!("\"{p}\"")),
         "find" => args["pattern"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
         "ls" => Some(args["path"].as_str().unwrap_or(".").to_owned()),
-        "bash" | "powershell" => args["command"]
+        "bash" | "powershell" => args["description"]
             .as_str()
-            .and_then(|c| c.lines().next())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned),
+            .map(str::to_owned)
+            .or_else(|| {
+                args["command"]
+                    .as_str()
+                    .and_then(|c| c.lines().next())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            }),
         _ => None,
     }?;
     let clean = super::strip_ansi_and_controls(&raw, false);
@@ -1168,15 +1175,41 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             // Named like the other cards ("● Write"): the header shows before the command
             // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
             let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
-            let clip = crate::session_picker::clipped_ellipsis(
-                &detail,
-                max_w.saturating_sub(title.chars().count() + 3),
-            );
-            Some(format!(
-                " {} {}",
-                crate::canvas::accent(title),
-                crate::canvas::muted(&clip)
-            ))
+            let desc = args["description"]
+                .as_str()
+                .map(|s| super::strip_ansi_and_controls(s, false))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if let Some(desc) = desc {
+                let clip_desc = crate::session_picker::clipped_ellipsis(
+                    &desc,
+                    max_w.saturating_sub(title.chars().count() + 3),
+                );
+                let head = format!(
+                    " {} {}",
+                    crate::canvas::accent(title),
+                    crate::canvas::muted(&clip_desc)
+                );
+                if detail.is_empty() {
+                    Some(head)
+                } else {
+                    let clip_cmd = crate::session_picker::clipped_ellipsis(
+                        &detail,
+                        max_w.saturating_sub(7),
+                    );
+                    Some(format!("{head}\n   {}", crate::canvas::dim(&format!("$ {clip_cmd}"))))
+                }
+            } else {
+                let clip = crate::session_picker::clipped_ellipsis(
+                    &detail,
+                    max_w.saturating_sub(title.chars().count() + 3),
+                );
+                Some(format!(
+                    " {} {}",
+                    crate::canvas::accent(title),
+                    crate::canvas::muted(&clip)
+                ))
+            }
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
@@ -4454,9 +4487,21 @@ mod renderer_text_tests {
             usage: { output: 125 }
         };
         let rendered = super::response_stats_line_for_width(&msg, &md, 80).expect("stats line");
+        assert!(rendered.contains("✓ Done in 2.5s"), "{rendered:?}");
         assert!(rendered.contains("50.0 tok/s"), "{rendered:?}");
         assert!(rendered.contains("2.5s"), "{rendered:?}");
         assert!(rendered.contains("2026-11-29"), "{rendered:?}");
+
+        // Intent-first bash description renders description on line 1 and `$ command` underneath.
+        let bash_hdr = super::render_bus_tool_call(
+            "bash",
+            &json::object! { command: "pytest -q", description: "Run unit tests" },
+            80,
+        )
+        .expect("bash header");
+        let plain_hdr = super::super::strip_ansi_and_controls(&bash_hdr, false);
+        assert!(plain_hdr.contains("● Bash Run unit tests"), "{plain_hdr:?}");
+        assert!(plain_hdr.contains("$ pytest -q"), "{plain_hdr:?}");
 
         // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
         assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());

@@ -240,13 +240,28 @@ fn failure(r: &SubagentRecord) -> String {
 }
 
 /// What it is doing now, or how it ended.
+fn live_tokens_suffix(r: &SubagentRecord) -> Option<String> {
+    let est = (r.stream_chars / 4) as u64;
+    let tok = r.usage.output_tokens.max(est);
+    if tok >= 16 {
+        Some(format!("↓{} tok", format_tokens(tok)))
+    } else {
+        None
+    }
+}
+
 fn activity(r: &SubagentRecord) -> String {
     match r.status {
         SubagentStatus::Running | SubagentStatus::Queued if r.in_line => "waiting for a free request slot".to_owned(),
         SubagentStatus::Running | SubagentStatus::Queued => {
             let now = r.active_tool.as_deref().map(first_line).unwrap_or_default();
             let now = if now.is_empty() { clean(&r.latest_snippet()) } else { now };
-            if now.is_empty() { "starting".to_owned() } else { now }
+            let base = if now.is_empty() { "starting".to_owned() } else { now };
+            if let Some(tok) = live_tokens_suffix(r) {
+                format!("{base} · {tok}")
+            } else {
+                base
+            }
         }
         SubagentStatus::Completed => first_line(r.final_output.as_deref().unwrap_or(&r.transcript)),
         SubagentStatus::Failed => {
@@ -1490,6 +1505,18 @@ mod tests {
     }
 
     #[test]
+    fn running_subagent_activity_shows_live_streaming_tokens() {
+        let mut r = sample_snapshot().records.remove(0);
+        r.status = SubagentStatus::Running;
+        r.active_tool = Some("thinking".into());
+        r.usage.output_tokens = 0;
+        r.stream_chars = 4800; // ~1.2k tok
+        let text = activity(&r);
+        assert!(text.contains("thinking"), "{text}");
+        assert!(text.contains("↓1.2k tok"), "{text}");
+    }
+
+    #[test]
     fn a_failed_agent_says_why_without_raw_json() {
         let mut record = sample_snapshot().records.remove(0);
         record.error = Some("429: {\"message\":\"slow down\"}".into());
@@ -1519,6 +1546,7 @@ mod tests {
                 SubagentRecord {
                     sent: None,
                     in_line: false,
+                    stream_chars: 0,
                     id: "sa-1".into(),
                     handle: "researcher-1".into(),
                     role: "Codebase Researcher".into(),
@@ -1557,6 +1585,7 @@ mod tests {
                 SubagentRecord {
                     sent: None,
                     in_line: false,
+                    stream_chars: 0,
                     id: "sa-1.1".into(),
                     handle: "leaf-grep".into(),
                     role: "Grep Leaf".into(),

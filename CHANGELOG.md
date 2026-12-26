@@ -1,6 +1,6 @@
 # Typo (`pi-port`) Changelog
 
-## Unreleased
+## 0.1.47
 
 - `rm -r`, `chmod -R` and `chown -R` are no longer refused because of a `/` or `~` elsewhere in the command, as in `rm -rf dist && ls /` or a script that writes an nginx `location / {`.
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.

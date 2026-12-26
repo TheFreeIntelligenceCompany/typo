@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.50
+
+- Dropped image chips: dragging or pasting a local image file path (including shell-escaped macOS screenshot paths like `/var/folders/.../Screenshot\ 2026-12-26\ at\ 10.38.52\ AM.png`) now collapses into a compact atomic `[image 1]` chip in the prompt box and expands to `[image 1] (<path>)` on submit.
+
 ## 0.1.49
 
 - Live subagent token counters & friendly render-only tool verbs: `╭─ Agents` reserves a right-aligned `↓tok` badge (`reported + current-turn delta`, reset cleanly on `message_end`) and renders human-friendly tool phrasing (`Reading <path>`, `Searching <pattern>`, `Running <cmd>`) while preserving raw `activeTool` values for RPC clients.

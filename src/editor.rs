@@ -84,6 +84,86 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static IMAGE_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[Image #([1-9][0-9]*)\]").unwrap());
+static DROPPED_IMAGE_MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[image ([1-9][0-9]*)\]").unwrap());
+
+/// Process-local registry of dragged/dropped local image file paths shown as
+/// compact `[image 1]` chips in the prompt editor (never deletes user files).
+static DROPPED_IMAGES: LazyLock<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+    LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
+
+fn is_image_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "heic" | "heif" | "tif" | "tiff"
+            )
+        })
+}
+
+fn unescape_dropped_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        return trimmed[1..trimmed.len() - 1].to_owned();
+    }
+    #[cfg(unix)]
+    {
+        let mut out = String::with_capacity(trimmed.len());
+        let mut chars = trimmed.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        trimmed.to_owned()
+    }
+}
+
+fn parse_dropped_image_path(raw: &str) -> Option<std::path::PathBuf> {
+    if raw.contains(['\n', '\r']) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = std::path::PathBuf::from(unescape_dropped_path(trimmed));
+    if !is_image_extension(&candidate) {
+        return None;
+    }
+    std::fs::metadata(&candidate)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|_| candidate)
+}
+
+fn register_dropped_image_path(raw: &str) -> Option<usize> {
+    let path = parse_dropped_image_path(raw)?;
+    let mut guard = DROPPED_IMAGES.lock().ok()?;
+    if let Some(pos) = guard.iter().position(|known| known == &path) {
+        return Some(pos + 1);
+    }
+    guard.push(path);
+    Some(guard.len())
+}
+
+fn dropped_image_path(id: usize) -> Option<std::path::PathBuf> {
+    let guard = DROPPED_IMAGES.lock().ok()?;
+    guard.get(id.checked_sub(1)?).cloned()
+}
 
 #[derive(Default)]
 pub(crate) struct Pastes(Vec<String>, bool);
@@ -95,15 +175,17 @@ impl Pastes {
     }
 
     fn insert(&mut self, text: String) -> String {
-        if self.1 {
-            let trimmed = text.trim();
-            if let Some(id) =
+        let trimmed = text.trim();
+        let start = text.len() - text.trim_start().len();
+        let end = text.trim_end().len();
+        if self.1
+            && let Some(id) =
                 crate::media_file::pasted_image_id_for_path(std::path::Path::new(trimmed))
-            {
-                let start = text.len() - text.trim_start().len();
-                let end = text.trim_end().len();
-                return format!("{}[Image #{id}]{}", &text[..start], &text[end..]);
-            }
+        {
+            return format!("{}[Image #{id}]{}", &text[..start], &text[end..]);
+        }
+        if let Some(id) = register_dropped_image_path(trimmed) {
+            return format!("{}[image {id}]{}", &text[..start], &text[end..]);
         }
         let lines = text.split('\n').count();
         let chars = text.encode_utf16().count();
@@ -123,11 +205,14 @@ impl Pastes {
     }
 
     fn prepare_paste(&self, text: &str, before: &str, after: &str) -> String {
-        if !self.1 {
+        let dropped_image = parse_dropped_image_path(text).is_some();
+        let image = dropped_image
+            || (self.1
+                && crate::media_file::pasted_image_id_for_path(std::path::Path::new(text))
+                    .is_some());
+        if !self.1 && !dropped_image {
             return text.to_owned();
         }
-        let image =
-            crate::media_file::pasted_image_id_for_path(std::path::Path::new(text)).is_some();
         let windows_path = text
             .trim_start()
             .as_bytes()
@@ -166,9 +251,15 @@ impl Pastes {
         crate::media_file::pasted_image_path(id)
     }
 
+    fn dropped_image_path(&self, captures: &regex_lite::Captures<'_>) -> Option<std::path::PathBuf> {
+        let id = captures[1].parse::<usize>().ok()?;
+        dropped_image_path(id)
+    }
+
     fn marker_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
         if (self.0.is_empty() || !text.contains("[paste #"))
             && (!self.1 || !text.contains("[Image #"))
+            && !text.contains("[image ")
         {
             return Vec::new();
         }
@@ -182,6 +273,14 @@ impl Pastes {
                 IMAGE_MARKER
                     .captures_iter(text)
                     .filter(|captures| self.image_path(captures).is_some())
+                    .filter_map(|captures| captures.get(0).map(|marker| marker.range())),
+            );
+        }
+        if text.contains("[image ") {
+            spans.extend(
+                DROPPED_IMAGE_MARKER
+                    .captures_iter(text)
+                    .filter(|captures| self.dropped_image_path(captures).is_some())
                     .filter_map(|captures| captures.get(0).map(|marker| marker.range())),
             );
         }
@@ -223,27 +322,43 @@ impl Pastes {
     }
 
     fn expand(&self, text: &str) -> String {
-        let expanded = MARKER
+        let mut expanded = MARKER
             .replace_all(text, |c: &regex_lite::Captures<'_>| {
                 self.content(c).unwrap_or(&c[0]).to_owned()
             })
             .into_owned();
-        if !self.1 {
-            return expanded;
+        if self.1 {
+            let next = IMAGE_MARKER
+                .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
+                    let Some(path) = self.image_path(c) else {
+                        return c[0].to_owned();
+                    };
+                    // A sent message recalled from history already names the file.
+                    let path = format!(" ({})", path.display());
+                    let named = c
+                        .get(0)
+                        .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
+                    format!("{}{}", &c[0], if named { "" } else { &path })
+                })
+                .into_owned();
+            expanded = next;
         }
-        IMAGE_MARKER
-            .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
-                let Some(path) = self.image_path(c) else {
-                    return c[0].to_owned();
-                };
-                // A sent message recalled from history already names the file.
-                let path = format!(" ({})", path.display());
-                let named = c
-                    .get(0)
-                    .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
-                format!("{}{}", &c[0], if named { "" } else { &path })
-            })
-            .into_owned()
+        if expanded.contains("[image ") {
+            let next = DROPPED_IMAGE_MARKER
+                .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
+                    let Some(path) = self.dropped_image_path(c) else {
+                        return c[0].to_owned();
+                    };
+                    let path = format!(" ({})", path.display());
+                    let named = c
+                        .get(0)
+                        .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
+                    format!("{}{}", &c[0], if named { "" } else { &path })
+                })
+                .into_owned();
+            expanded = next;
+        }
+        expanded
     }
 
     fn contains_id(text: &str, target: usize) -> bool {
@@ -4321,6 +4436,46 @@ mod tests {
             pastes.expand("[paste #1 401 chars][paste #2 402 chars]"),
             format!("{non_latin}{astral}")
         );
+    }
+
+    #[test]
+    fn dropped_image_paths_collapse_to_atomic_image_chips_and_expand_on_submit() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-dropped-image-{}",
+            crate::freepi::new_uuid()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("Screenshot 2026-12-26 at 10.38.52 AM.png");
+        std::fs::write(&file, b"png").unwrap();
+        #[cfg(unix)]
+        let dropped = file.to_string_lossy().replace(' ', r"\ ");
+        #[cfg(not(unix))]
+        let dropped = format!("\"{}\"", file.display());
+        let mut pastes = Pastes::default();
+        let chip = pastes.insert(dropped);
+        assert!(chip.starts_with("[image ") && chip.ends_with(']'), "{chip}");
+        let text = format!("check {chip} please");
+        assert_eq!(
+            pastes.motion(&text[..6 + chip.len()], true, false),
+            chip.len()
+        );
+        let expanded = pastes.expand(&text);
+        assert_eq!(
+            expanded,
+            format!("check {chip} ({}) please", file.display())
+        );
+        // Recalling an already-expanded prompt from history does not double-append the path.
+        assert_eq!(pastes.expand(&expanded), expanded);
+
+        // Non-existent image paths and non-image files stay literal.
+        let missing = root.join("missing.png").to_string_lossy().into_owned();
+        assert_eq!(pastes.insert(missing.clone()), missing);
+        let txt = root.join("notes.txt");
+        std::fs::write(&txt, b"hello").unwrap();
+        let txt_s = txt.to_string_lossy().into_owned();
+        assert_eq!(pastes.insert(txt_s.clone()), txt_s);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -44,6 +44,8 @@ impl Totals {
 #[derive(Default, Clone)]
 struct Live {
     totals: Totals,
+    /// Cost accrued by the currently active model during this live turn.
+    model_cost: f64,
     /// The newest reply's context size and cache hit rate.
     context: Option<u64>,
     cache_hit: Option<f64>,
@@ -64,6 +66,7 @@ pub(crate) fn observe(event: &Value) {
     let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     live.totals.add(usage);
     if message["role"] == "assistant" {
+        live.model_cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
         live.cache_hit = cache_hit(usage);
         live.timp_charge = usage["timpCharge"].as_u64().or(live.timp_charge);
         live.context = usage["totalTokens"].as_u64().filter(|n| *n > 0).or(live.context);
@@ -185,6 +188,10 @@ pub(crate) struct Footer {
     git: Git,
     session_name: Option<String>,
     totals: Totals,
+    /// Session cost attributed to the currently selected model.
+    model_cost: f64,
+    /// Session cost attributed to earlier/other models (or subagents/compaction).
+    other_model_cost: f64,
     /// What TIMP charged for the newest answer, in micro-USDC.
     timp_charge: Option<u64>,
     latest_cache_hit: Option<f64>,
@@ -402,28 +409,49 @@ impl Footer {
         *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Live::default();
         let cwd = agent.settings.shell.cwd.clone();
         let session = agent.session.as_ref();
+        let connection = agent.connection.as_ref();
+        let selected_key = connection.map(|c| (c.provider.as_str(), c.model.as_str()));
         let mut totals = Totals::default();
+        let mut model_cost = 0.0_f64;
+        let mut other_model_cost = 0.0_f64;
+        let mut attribute = |usage: &Value, provider: Option<&str>, model_id: Option<&str>| {
+            let c = usage["cost"]["total"].as_f64().unwrap_or(0.);
+            if c == 0. {
+                return;
+            }
+            if selected_key.is_some_and(|(p, m)| provider == Some(p) && model_id == Some(m)) {
+                model_cost += c;
+            } else {
+                other_model_cost += c;
+            }
+        };
         let mut latest_cache_hit = None;
         let mut timp_charge = None;
         if let Some(session) = session {
             for entry in &session.transcript {
                 let message = &entry["message"];
                 match entry["type"].as_str() {
-                    Some("usage") => totals.add(&entry["usage"]),
+                    Some("usage") => {
+                        totals.add(&entry["usage"]);
+                        attribute(&entry["usage"], entry["provider"].as_str(), entry["model"].as_str());
+                    }
                     Some("message") if message["role"] == "assistant" => {
                         let usage = &message["usage"];
                         totals.add(usage);
+                        attribute(usage, message["provider"].as_str(), message["model"].as_str());
                         latest_cache_hit = cache_hit(usage);
                         timp_charge = usage["timpCharge"].as_u64().or(timp_charge);
                     }
                     Some("message") if message["role"] == "toolResult" => {
                         if message["usage"].is_object() {
                             totals.add(&message["usage"]);
+                            attribute(&message["usage"], message["provider"].as_str(), message["model"].as_str());
                         }
                     }
                     Some("branch_summary" | "compaction") => {
                         if entry["usage"].is_object() {
                             totals.add(&entry["usage"]);
+                            attribute(&entry["usage"], entry["provider"].as_str(), entry["model"].as_str());
                         }
                     }
                     _ => {}
@@ -431,7 +459,6 @@ impl Footer {
             }
         }
 
-        let connection = agent.connection.as_ref();
         if let Some(connection) = connection.filter(|c| c.provider == crate::timp::ID)
             && !crate::resources::offline(agent.args.offline)
         {
@@ -524,6 +551,8 @@ impl Footer {
             git: Git::load(&cwd),
             session_name: session.and_then(|session| session.name().map(str::to_owned)),
             totals,
+            model_cost,
+            other_model_cost,
             timp_charge,
             latest_cache_hit,
             context_available,
@@ -715,6 +744,8 @@ impl Footer {
         {
             stats.push(format!("CH{rate:.1}%"));
         }
+        let current_cost = self.model_cost + live.model_cost;
+        let has_other_cost = self.other_model_cost > 1e-9;
         if self.is_timp() {
             stats.push(timp_stats(
                 live.timp_charge.or(self.timp_charge),
@@ -724,11 +755,36 @@ impl Footer {
                 crate::timp_proxy::problem().is_some(),
             ));
         } else if self.model.as_ref().is_some_and(|m| m.provider == crate::claude_code::PROVIDER) {
-            // What earlier models in this conversation cost stays in sight.
-            if totals.cost != 0. {
-                stats.push(crate::usage::money(totals.cost));
+            let paid_by = crate::claude_code::paid_by().0;
+            if has_other_cost {
+                stats.push(format!("{paid_by} ({} session)", crate::usage::money(totals.cost)));
+            } else {
+                if totals.cost != 0. {
+                    stats.push(crate::usage::money(totals.cost));
+                }
+                stats.push(paid_by.to_owned());
             }
-            stats.push(crate::claude_code::paid_by().0.to_owned());
+        } else if has_other_cost {
+            let session_label = format!("({} session)", crate::usage::money(totals.cost));
+            if self.price == Price::Free && current_cost == 0. {
+                stats.push(format!("free {session_label}"));
+            } else if self.price == Price::Unknown && current_cost == 0. && !self.subscription {
+                stats.push(format!("cost unknown {session_label}"));
+            } else if self.subscription {
+                if current_cost == 0. {
+                    stats.push(format!("sub {session_label}"));
+                } else {
+                    stats.push(format!(
+                        "{} (sub) {session_label}",
+                        crate::usage::money(current_cost)
+                    ));
+                }
+            } else {
+                stats.push(format!(
+                    "{} {session_label}",
+                    crate::usage::money(current_cost)
+                ));
+            }
         } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
             stats.push("cost unknown".to_owned());
         } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
@@ -1291,6 +1347,8 @@ mod tests {
                 cost: 0.12,
                 timp_unknown: 0,
             },
+            model_cost: 0.12,
+            other_model_cost: 0.,
             timp_charge: None,
             latest_cache_hit: Some(25.),
             context_available: true,
@@ -1521,6 +1579,32 @@ mod tests {
         footer.provider_count = 2;
         let line = &plain(&footer, 100)[1];
         assert!(line.contains("(mock) echo-a • medium"), "{line}");
+    }
+
+    #[test]
+    fn switched_models_separate_current_model_cost_from_session_total() {
+        // Switching from a $9.865 paid model to a free model shows `free ($9.865 session)`.
+        let mut footer = sample();
+        footer.totals.cost = 9.865;
+        footer.model_cost = 0.;
+        footer.other_model_cost = 9.865;
+        footer.price = Price::Free;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("free ($9.865 session)"), "{line}");
+
+        // Switching to a paid model that has spent $0.042 shows `$0.042 ($9.907 session)`.
+        footer.totals.cost = 9.907;
+        footer.model_cost = 0.042;
+        footer.price = Price::Paid;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("$0.042 ($9.907 session)"), "{line}");
+
+        // Switching to a subscription model shows `sub ($9.865 session)` when $0 spent on it.
+        footer.totals.cost = 9.865;
+        footer.model_cost = 0.;
+        footer.subscription = true;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("sub ($9.865 session)"), "{line}");
     }
 
     #[test]

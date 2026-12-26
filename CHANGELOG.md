@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## 0.1.51
+
+- Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.
+
 ## 0.1.50
 
 - Dropped image chips & pinned thumbnails: dragging or pasting a local image file path (including shell-escaped macOS screenshot paths like `/var/folders/.../Screenshot\ 2026-12-26\ at\ 10.38.52\ AM.png`) now collapses into a compact atomic `[image 1]` chip in the prompt box, pins a small right-aligned truecolor thumbnail preview directly above the input box while attached (up to 3 side-by-side, disappearing on delete or submit), and expands to `[image 1] (<path>)` on submit.

@@ -1547,9 +1547,15 @@ fn split_data_heredocs(command: &str) -> Option<(String, String)> {
 
 /// Words found only in here-document data, which a recursive tool in the rest of the command
 /// cannot be handed: the rest has no variable, substitution, `xargs` or file-list reader, and
-/// the data itself runs no recursive tool (it may be a script that is run later).
+/// the data itself runs no recursive tool (it may be a script that is run later). The tools in
+/// the rest may only be ones that never show what a file holds: `rg` reads the current folder,
+/// which a sourced file can change, and takes arguments from a file.
 fn data_only_words(command: &str) -> std::collections::HashSet<String> {
     let none = Default::default();
+    // With `\r` in it, bash can end a here-document at another line than this does.
+    if command.contains('\r') {
+        return none;
+    }
     let Some((code, data)) = split_data_heredocs(command) else { return none };
     let segments = |text: &str| {
         let mut segments = shell_segments(text, false, true);
@@ -1563,7 +1569,11 @@ fn data_only_words(command: &str) -> std::collections::HashSet<String> {
                 || w.contains("files-from")
                 || w.contains("files0-from")
         });
-    if feeds_paths || walks_folders(&data_segments) {
+    let mut showing = code_segments.clone();
+    for segment in &mut showing {
+        segment.retain(|w| !matches!(w.rsplit(SEPARATORS).next().unwrap_or(w), "chown" | "chmod" | "rm"));
+    }
+    if feeds_paths || walks_folders(&showing) || walks_folders(&data_segments) {
         return none;
     }
     let in_code: std::collections::HashSet<String> = shell_words(&code_segments).into_iter().collect();
@@ -4331,6 +4341,13 @@ ls -ld /git/server"#;
             format!("{}\ntar czf x.tgz -T f", body("/")),
             format!("{}\nrsync --files-from=f . host:", body("/")),
             "chown -R me /srv\ncat > f <<EOF\n$(ls /)\nEOF".to_owned(),
+            // A tool that shows file contents, with a folder or arguments from the file.
+            format!("{}\n. ./f\nrg sk-", body("cd ~")),
+            format!("{}\nsource f\ngrep -r sk- src", body("cd /")),
+            format!("{}\nRIPGREP_CONFIG_PATH=f rg sk-", body("/")),
+            format!("{}\ncp -r src /tmp", body("/")),
+            // Bash ends this here-document at `EOF\r`, so `ls /` is a command.
+            "chown -R me /srv\ncat > f <<'EOF'\r\ntext\nEOF\r\nls /\nEOF".to_owned(),
             // Real commands after the terminator.
             format!("{}\ngrep -r key /", body("text")),
             format!("{}\nchown -R me /", body("text")),

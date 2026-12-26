@@ -519,7 +519,9 @@ pub fn normalized_usage(usage: &Value, model: &Value) -> Value {
     totalTokens:counted};
     price_usage(&mut result, &model["cost"]);
     // OpenRouter says what it charged. Its prices change, and depend on who served the reply.
+    // With the user's own provider key it only names its fee, so there the price list is closer.
     if model["provider"] == "openrouter"
+        && usage["is_byok"] != true
         && let Some(charged) = usage["cost"].as_f64().filter(|cost| cost.is_finite() && *cost >= 0.)
     {
         // Keep the parts in proportion, so that they still add up.

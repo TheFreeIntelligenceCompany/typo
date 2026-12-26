@@ -5,6 +5,10 @@
 - `rm -r`, `chmod -R` and `chown -R` are no longer refused because of a `/` or `~` elsewhere in the command, as in `rm -rf dist && ls /` or a script that writes an nginx `location / {`.
 - Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
 - `install.sh` works on a computer without Python and `jq`. It could download the Mac build on Linux.
+- The diff pane says `No uncommitted changes.` for a committed or unchanged file instead of showing every line as new, and counts removed lines that start with `--`.
+- Opening a diff no longer runs programs named in the repository's git config (external diff, textconv, filters, fsmonitor).
+- A diff of a FIFO or device no longer freezes Typo, and a long diff says how many lines are not shown.
+- Below 80 columns, clicking a `Write` or `Edit` row says to widen the window instead of opening a pane you cannot see. A click on the scrollbar beside such a row scrolls.
 
 ## Unreleased
 

@@ -2072,7 +2072,8 @@ impl Editor {
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
         };
-        if viewport.diff_pane_pointer(mouse) {
+        // Over the diff pane the wheel scrolls the diff, not the conversation.
+        if mouse.wheel().is_some() && viewport.diff_pane_pointer(mouse) {
             return Ok(());
         }
         if let Some(direction) = mouse.wheel() {
@@ -2085,7 +2086,7 @@ impl Editor {
             viewport.search_touch();
             return Ok(());
         }
-        if viewport.scrollbar_pointer(mouse) {
+        if viewport.scrollbar_pointer(mouse) || viewport.diff_pane_pointer(mouse) {
             return Ok(());
         }
         // Selection only starts on the primary button, like upstream. Other

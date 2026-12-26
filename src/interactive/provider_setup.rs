@@ -942,9 +942,22 @@ pub(super) fn add_model(agent: &mut Agent, args: &Args, sink: &Events) -> Result
 
 const HARNESS_NOTE: &str = "Coding agents that Typo can hand work to.";
 
+fn harness_catalog_provider(spec_id: &str) -> Option<&'static str> {
+    match spec_id {
+        "claude" => Some(crate::claude_code::PROVIDER_NAME),
+        "codex" => Some("openai-codex"),
+        _ => None,
+    }
+}
+
 /// Manage official external harnesses (Claude Code, OpenAI Codex, OpenCode,
 /// Gemini CLI via API key, and custom ACP/CLI harnesses).
-pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Error> {
+pub(super) fn manage_harnesses(
+    agent: &mut Agent,
+    args: &Args,
+    sink: &mut dyn FnMut(&Value),
+    note: &str,
+) -> Result<bool, Error> {
     let dir = resources::agent_dir()?;
     loop {
         crate::modal::Modal {
@@ -1012,74 +1025,103 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
                 other => other,
             }
         );
-        let actions = [
-            login_label.as_str(),
-            toggle_label,
-            model_label.as_str(),
-            perm_label.as_str(),
-        ]
-        .map(str::to_owned);
+        let catalog_provider = harness_catalog_provider(&spec.id);
+        let harness_models: Vec<(String, String)> = catalog_provider
+            .and_then(|pid| {
+                catalog::available(&agent.prompt_resources.providers)
+                    .ok()
+                    .map(|all| {
+                        all.into_iter()
+                            .filter(|m| m["provider"] == pid)
+                            .filter_map(|m| {
+                                let id = m["id"].as_str()?.to_owned();
+                                let name = m["name"].as_str().unwrap_or(&id).to_owned();
+                                Some((id, name))
+                            })
+                            .collect()
+                    })
+            })
+            .unwrap_or_default();
+        enum HarnessAction {
+            ChooseModel,
+            Login,
+            Toggle,
+            DefaultModel,
+            Perm,
+        }
+        let mut items: Vec<(String, HarnessAction)> = Vec::new();
+        if probe.installed && spec.enabled && !harness_models.is_empty() {
+            items.push(("Choose a model".to_owned(), HarnessAction::ChooseModel));
+        }
+        items.push((login_label, HarnessAction::Login));
+        items.push((toggle_label.to_owned(), HarnessAction::Toggle));
+        items.push((model_label, HarnessAction::DefaultModel));
+        items.push((perm_label, HarnessAction::Perm));
+        let actions: Vec<String> = items.iter().map(|(l, _)| l.clone()).collect();
         let title = format!("{}\n{}", probe.display_name, probe.auth_detail);
-        let Some(action) = select_provider(&title, &actions, "")? else {
+        let Some(action_idx) = select_provider(&title, &actions, "")? else {
             continue;
         };
-        if action == 0 {
-            if !probe.installed {
-                continue;
-            }
-            let (bin, login_args) = if let Some((first, rest)) = spec.login_command.split_first() {
-                (first.clone(), rest.to_vec())
-            } else {
-                (spec.command.clone(), vec!["login".to_owned()])
-            };
-            let status = std::process::Command::new(&bin)
-                .args(&login_args)
-                .stdin(std::process::Stdio::inherit())
-                .stdout(std::process::Stdio::inherit())
-                .stderr(std::process::Stdio::inherit())
-                .status();
-            match status {
-                Ok(s) if s.success() => super::emit_notice(
-                    agent.settings.fullscreen,
-                    crate::canvas::success(&format!(
-                        "✓ Official CLI login finished for {} (`{}`).",
-                        spec.display_name, spec.id
-                    )),
-                ),
-                Ok(s) => super::emit_notice(
-                    agent.settings.fullscreen,
-                    crate::canvas::warning(&format!(
-                        "`{}` exited with {:?}.",
-                        spec.login_hint(),
-                        s.code()
-                    )),
-                ),
-                Err(e) => super::emit_notice(
-                    agent.settings.fullscreen,
-                    crate::canvas::error(&format!("Could not run `{}`: {e}", spec.login_hint())),
-                ),
-            }
-        } else if action == 1 {
-            let next_enabled = !spec.enabled;
-            let id = spec.id.clone();
-            resources::update_global_settings(|settings| {
-                if !settings["harnesses"].is_object() {
-                    settings["harnesses"] = Value::new_object();
+        match items[action_idx].1 {
+            HarnessAction::ChooseModel => {
+                if let Some(pid) = catalog_provider {
+                    let current = |a: &Agent| {
+                        a.connection
+                            .as_ref()
+                            .map(|c| (c.provider.clone(), c.model.clone()))
+                    };
+                    let before = current(agent);
+                    super::select_model(
+                        agent,
+                        args,
+                        agent.settings.fullscreen,
+                        &format!("{pid}/"),
+                        sink,
+                    )?;
+                    if before != current(agent) {
+                        return Ok(true);
+                    }
                 }
-                if !settings["harnesses"][id.as_str()].is_object() {
-                    settings["harnesses"][id.as_str()] = Value::new_object();
+            }
+            HarnessAction::Login => {
+                if !probe.installed {
+                    continue;
                 }
-                settings["harnesses"][id.as_str()]["enabled"] = next_enabled.into();
-                Ok(())
-            })?;
-        } else if action == 2 {
-            if let Some(m) = prompt_field(
-                &format!("Model · {}", spec.display_name),
-                "Leave blank to use its own default.",
-                spec.default_model.as_deref().unwrap_or(""),
-                false,
-                true,
-            )? {
+                let (bin, login_args) = if let Some((first, rest)) = spec.login_command.split_first() {
+                    (first.clone(), rest.to_vec())
+                } else {
+                    (spec.command.clone(), vec!["login".to_owned()])
+                };
+                let status = std::process::Command::new(&bin)
+                    .args(&login_args)
+                    .stdin(std::process::Stdio::inherit())
+                    .stdout(std::process::Stdio::inherit())
+                    .stderr(std::process::Stdio::inherit())
+                    .status();
+                match status {
+                    Ok(s) if s.success() => super::emit_notice(
+                        agent.settings.fullscreen,
+                        crate::canvas::success(&format!(
+                            "✓ Official CLI login finished for {} (`{}`).",
+                            spec.display_name, spec.id
+                        )),
+                    ),
+                    Ok(s) => super::emit_notice(
+                        agent.settings.fullscreen,
+                        crate::canvas::warning(&format!(
+                            "`{}` exited with {:?}.",
+                            spec.login_hint(),
+                            s.code()
+                        )),
+                    ),
+                    Err(e) => super::emit_notice(
+                        agent.settings.fullscreen,
+                        crate::canvas::error(&format!("Could not run `{}`: {e}", spec.login_hint())),
+                    ),
+                }
+            }
+            HarnessAction::Toggle => {
+                let next_enabled = !spec.enabled;
                 let id = spec.id.clone();
                 resources::update_global_settings(|settings| {
                     if !settings["harnesses"].is_object() {
@@ -1088,27 +1130,79 @@ pub(super) fn manage_harnesses(agent: &mut Agent, note: &str) -> Result<bool, Er
                     if !settings["harnesses"][id.as_str()].is_object() {
                         settings["harnesses"][id.as_str()] = Value::new_object();
                     }
-                    settings["harnesses"][id.as_str()]["defaultModel"] = m.as_str().into();
+                    settings["harnesses"][id.as_str()]["enabled"] = next_enabled.into();
                     Ok(())
                 })?;
             }
-        } else if action == 3 {
-            let next_mode = if crate::harness::only_reads(&spec.permission_mode) {
-                crate::harness::INHERIT
-            } else {
-                "plan"
-            };
-            let id = spec.id.clone();
-            resources::update_global_settings(|settings| {
-                if !settings["harnesses"].is_object() {
-                    settings["harnesses"] = Value::new_object();
+            HarnessAction::DefaultModel => {
+                let chosen: Option<String> = if !harness_models.is_empty() {
+                    let current = spec.default_model.as_deref().unwrap_or("");
+                    let mut opts = Vec::with_capacity(harness_models.len() + 2);
+                    let def_mark = if current.is_empty() { "✓ " } else { "  " };
+                    opts.push(format!("{def_mark}Use its own default\tdefault"));
+                    for (mid, mname) in &harness_models {
+                        let mark = if current == mid { "✓ " } else { "  " };
+                        if mname != mid {
+                            opts.push(format!("{mark}{mid} · {mname}\t{mid} {mname}"));
+                        } else {
+                            opts.push(format!("{mark}{mid}\t{mid}"));
+                        }
+                    }
+                    opts.push("  Enter custom model id…\tcustom".to_owned());
+                    let title = format!("Model · {}\nChoose a default model for {}.", spec.display_name, spec.display_name);
+                    match select_provider(&title, &opts, "")? {
+                        None => None,
+                        Some(0) => Some(String::new()),
+                        Some(idx) if idx <= harness_models.len() => Some(harness_models[idx - 1].0.clone()),
+                        Some(_) => prompt_field(
+                            &format!("Model · {}", spec.display_name),
+                            "Leave blank to use its own default.",
+                            current,
+                            false,
+                            true,
+                        )?,
+                    }
+                } else {
+                    prompt_field(
+                        &format!("Model · {}", spec.display_name),
+                        "Leave blank to use its own default.",
+                        spec.default_model.as_deref().unwrap_or(""),
+                        false,
+                        true,
+                    )?
+                };
+                if let Some(m) = chosen {
+                    let id = spec.id.clone();
+                    resources::update_global_settings(|settings| {
+                        if !settings["harnesses"].is_object() {
+                            settings["harnesses"] = Value::new_object();
+                        }
+                        if !settings["harnesses"][id.as_str()].is_object() {
+                            settings["harnesses"][id.as_str()] = Value::new_object();
+                        }
+                        settings["harnesses"][id.as_str()]["defaultModel"] = m.as_str().into();
+                        Ok(())
+                    })?;
                 }
-                if !settings["harnesses"][id.as_str()].is_object() {
-                    settings["harnesses"][id.as_str()] = Value::new_object();
-                }
-                settings["harnesses"][id.as_str()]["permissionMode"] = next_mode.into();
-                Ok(())
-            })?;
+            }
+            HarnessAction::Perm => {
+                let next_mode = if crate::harness::only_reads(&spec.permission_mode) {
+                    crate::harness::INHERIT
+                } else {
+                    "plan"
+                };
+                let id = spec.id.clone();
+                resources::update_global_settings(|settings| {
+                    if !settings["harnesses"].is_object() {
+                        settings["harnesses"] = Value::new_object();
+                    }
+                    if !settings["harnesses"][id.as_str()].is_object() {
+                        settings["harnesses"][id.as_str()] = Value::new_object();
+                    }
+                    settings["harnesses"][id.as_str()]["permissionMode"] = next_mode.into();
+                    Ok(())
+                })?;
+            }
         }
     }
 }
@@ -1235,7 +1329,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         }
         "model" | "add-model" => return add_model(agent, args, sink),
         "harnesses" | "harness" | "subscriptions" | "subscription" => {
-            return manage_harnesses(agent, HARNESS_NOTE);
+            return manage_harnesses(agent, args, sink, HARNESS_NOTE);
         }
         "oauth" | "login" | "account" => {
             super::auth::login_account(agent, args, rest.trim(), sink)?;
@@ -1278,7 +1372,12 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         } else {
             format!("{title}\nSigning in to FreePi with /login adds web search to any model.")
         };
-        let title = match std::mem::take(&mut note) {
+        let title = if id == "anthropic" {
+        format!("{title}\nFor a Claude Pro/Max subscription, use Claude Code under Subscriptions.")
+    } else {
+        title
+    };
+    let title = match std::mem::take(&mut note) {
             done if done.is_empty() => title,
             done => format!("{title}\n{done}"),
         };
@@ -1312,7 +1411,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
                 0 => connect(agent, args, sink)?,
                 1 => add_model(agent, args, sink)?,
                 2 => {
-                    manage_harnesses(agent, HARNESS_NOTE)?;
+                    manage_harnesses(agent, args, sink, HARNESS_NOTE)?;
                     false
                 }
                 _ => {
@@ -1498,6 +1597,11 @@ fn provider_menu(
         }
         keys @ 2.. => format!("{title}\n{keys} keys share the work."),
         _ => title,
+    };
+    let title = if id == "anthropic" {
+        format!("{title}\nFor a Claude Pro/Max subscription, use Claude Code under Subscriptions.")
+    } else {
+        title
     };
     let title = match std::mem::take(&mut note) {
         done if done.is_empty() => title,

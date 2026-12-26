@@ -1,12 +1,15 @@
 # Five harnesses, one model, the same tasks and containers. See README.md.
 jobs_dir: jobs
 n_attempts: 1
-n_concurrent_trials: 10
+n_concurrent_trials: 40
+# A trial that Harbor calls worth repeating, such as one whose container was lost, gets one more try.
+retry:
+  max_retries: 1
 environment:
   type: modal
   kwargs:
-    # Containers end by themselves if this machine goes away. The longest task needs more than an hour.
-    sandbox_timeout_secs: 14400
+    # Containers end by themselves if this machine goes away. The longest task may take 7 hours with its tests.
+    sandbox_timeout_secs: 28800
 agents:
   - import_path: typo_agent:Typo
     model_name: openrouter/deepseek/deepseek-v4.1-flash-1214

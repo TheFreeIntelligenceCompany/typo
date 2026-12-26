@@ -1,5 +1,9 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- Typo installs and starts on older Linux systems, such as Debian 11 and Ubuntu 20.04, and Debian 12 on ARM. The installers chose a build that needs a newer system.
+
 ## 0.1.45
 
 - With OpenRouter, the cost in the footer, `/usage` and the spending limit is what OpenRouter charged for each reply. Typo's own price list could be far too low for newer models.

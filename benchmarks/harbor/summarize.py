@@ -8,9 +8,12 @@ from math import comb
 from pathlib import Path
 from statistics import median
 
-# The container, the grader or the model service failed, so the trial says nothing about the harness.
-NOT_THE_HARNESS = ("Setup", "Environment", "Sandbox", "Verifier", "RewardFile", "Healthcheck", "Api", "Authentication",
-                   "NetworkConnection", "ModelNotFound")
+# Errors that are the harness's own result. After any other one (container, installation, grader, model
+# service, a cancelled job) the trial says nothing about the harness.
+THE_HARNESS = {"NonZeroAgentExitCodeError", "AgentTimeoutError", "ContextWindowExceededError",
+               "OutputTokenExceededError", "AgentSafetyRefusalError"}
+# Harnesses end differently when the OpenRouter key has no money left, some without any error.
+NO_MONEY = (b"Key limit exceeded", b"requires more credits", b"Insufficient credits")
 
 
 def seconds(span):
@@ -26,30 +29,38 @@ def sign_test(wins, losses):
 
 def load(jobs):
     trials, versions, models = defaultdict(lambda: defaultdict(list)), defaultdict(set), set()
+    seen = set()
     left_out, errors = Counter(), defaultdict(Counter)
     for path in sorted(p for job in jobs for p in Path(job).glob("*/result.json")):
         trial = json.loads(path.read_text())
         info = trial["agent_info"]
         agent = info["name"]
-        versions[agent].add(info["version"])
         models.add((info.get("model_info") or {}).get("name"))
+        seen.add(agent)
         error = (trial.get("exception_info") or {}).get("exception_type")
+        reward = ((trial.get("verifier_result") or {}).get("rewards") or {}).get("reward")
+        if not reward and any(word in log.read_bytes() for log in (path.parent / "agent").rglob("*")
+                              if log.is_file() for word in NO_MONEY):
+            error, reward = "OutOfMoney", None
+        elif not trial.get("agent_execution"):
+            error, reward = error or "NeverStarted", None
+        elif error and not reward:
+            reward = 0 if error in THE_HARNESS else None
         if error:
             errors[agent][error] += 1
-        reward = ((trial.get("verifier_result") or {}).get("rewards") or {}).get("reward")
-        if error and not reward:
-            # Otherwise it crashed or ran out of time, which counts as a failure.
-            reward = None if any(word in error for word in NOT_THE_HARNESS) else 0
         if reward is None:
             left_out[agent] += 1
             continue
+        versions[agent].add(info["version"])
         used = trial.get("agent_result") or {}
         span = trial.get("agent_execution")
         trials[agent][trial["task_name"]].append(
             (float(reward), span and seconds(span), used.get("n_input_tokens"), used.get("n_output_tokens")))
     if len(models) != 1:
         sys.exit(f"These trials did not all use one model: {sorted(map(str, models))}")
-    if changed := [a for a in versions if len(versions[a]) > 1]:
+    for agent in seen:
+        versions[agent]  # Also one that was never graded stays in the table.
+    if changed := [a for a in seen if len(versions[a]) > 1]:
         sys.exit(f"More than one version of: {', '.join(changed)}")
     return trials, versions, models.pop(), left_out, errors
 
@@ -71,7 +82,7 @@ def main(jobs):
     print("| Harness | Version | Solved | Median time | Median input tokens | Median output tokens | Left out | Errors |")
     print("|---|---|---:|---:|---:|---:|---:|---|")
     for a in sorted(versions, key=lambda a: -rate[a]):
-        print(f"| {a} | {', '.join(versions[a])} | {f'{rate[a]:.0%}' if shared else '?'} | {middle(a, 1, ' s')} "
+        print(f"| {a} | {', '.join(versions[a]) or '?'} | {f'{rate[a]:.0%}' if shared else '?'} | {middle(a, 1, ' s')} "
               f"| {middle(a, 2)} | {middle(a, 3)} | {left_out[a]} "
               f"| {', '.join(f'{k} {n}' for k, n in errors[a].items()) or '-'} |")
     if "typo" in versions and shared:

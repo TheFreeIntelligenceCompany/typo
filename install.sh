@@ -148,7 +148,10 @@ detect_target() {
             elif command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
                 libc="musl"
             else
-                libc="gnu"
+                # The gnu builds need the glibc of the machine they are built on; the musl builds need none.
+                case "$arch_rust" in x86_64) needs=35 ;; *) needs=39 ;; esac
+                glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')"
+                if [ -n "$glibc" ] && [ "$glibc" -lt "$needs" ]; then libc="musl"; else libc="gnu"; fi
             fi
             case "$libc" in
                 gnu|musl) echo "${arch_rust}-unknown-linux-${libc}" ;;

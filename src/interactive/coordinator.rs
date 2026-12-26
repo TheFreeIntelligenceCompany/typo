@@ -1422,13 +1422,26 @@ fn pick_thinking(current: Option<&str>) -> Result<Option<Option<String>>, Error>
     }
 }
 
-/// Reuse the exact tabbed provider + fuzzy model picker from `/model`.
+/// Reuse the exact tabbed provider + fuzzy model picker from `/model`,
+/// refreshing live provider catalogs from the API first so newly released
+/// models (e.g. Opus 5.6 / Sonnet 5.6) are always included.
 #[cfg(any(unix, windows))]
 fn pick_model_for_agent(
     agent: &Agent,
     current_provider: Option<&str>,
     current_model: Option<&str>,
 ) -> Result<Option<(String, String)>, Error> {
+    let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(10));
+    let _ = crate::catalog::refresh_providers_with_counts(
+        None,
+        true,
+        &agent.prompt_resources.providers,
+        &cancel,
+        agent
+            .connection
+            .as_ref()
+            .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+    );
     let models = crate::catalog::available(&agent.prompt_resources.providers)?;
     if models.is_empty() {
         return Err("No models available. Run /setup or /provider to add a provider.".into());

@@ -4582,6 +4582,18 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
         "" | "model" => {
             #[cfg(any(unix, windows))]
             {
+                let cancel =
+                    crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(10));
+                let _ = crate::catalog::refresh_providers_with_counts(
+                    None,
+                    true,
+                    &agent.prompt_resources.providers,
+                    &cancel,
+                    agent
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),
+                );
                 let models = crate::catalog::available(&agent.prompt_resources.providers)?;
                 if models.is_empty() {
                     return Err("No models available. Run /setup or /provider first.".into());

@@ -287,8 +287,9 @@ impl Field<'_> {
             let message = problem.as_ref().map_or_else(|| vec![String::new()], |note| modal::text(note, width, error));
             let input = format!("{} {shown}", accent("›"));
             modal.rows = field_rows(modal::text(self.subtitle, width, muted), input, message, layout.rows);
+            let clear = if !value.is_empty() { "   Ctrl+U clear" } else { "" };
             let options = if self.options { "   Tab options" } else { "" };
-            modal.hint = format!("Enter {}{options}   Esc cancel", self.action);
+            modal.hint = format!("Enter {}{clear}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
             match term.key()? {
                 Key::Cancel | Key::Interrupt | Key::Eof => return Ok(Answer::Cancel),

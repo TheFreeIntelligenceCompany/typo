@@ -287,8 +287,12 @@ impl Field<'_> {
             let message = problem.as_ref().map_or_else(|| vec![String::new()], |note| modal::text(note, width, error));
             let input = format!("{} {shown}", accent("›"));
             modal.rows = field_rows(modal::text(self.subtitle, width, muted), input, message, layout.rows);
-            let clear = if !value.is_empty() { "   Ctrl+U clear" } else { "" };
             let options = if self.options { "   Tab options" } else { "" };
+            let clear = if !value.is_empty() && width >= 48 + usize::from(self.options) * 14 {
+                "   Ctrl+U clear"
+            } else {
+                ""
+            };
             modal.hint = format!("Enter {}{clear}{options}   Esc cancel", self.action);
             modal.draw(&mut term)?;
             match term.key()? {

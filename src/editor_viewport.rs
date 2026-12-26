@@ -505,9 +505,9 @@ impl DiffPane {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
 
-        // Try `git diff HEAD -- <path>` first, then `git diff -- <path>`.
+        // Try `git -c diff.external= diff --no-color HEAD -- <path>`, then unstaged `git diff`.
         let git_diff = std::process::Command::new("git")
-            .args(["diff", "--no-color", "HEAD", "--"])
+            .args(["-c", "diff.external=", "diff", "--no-color", "HEAD", "--"])
             .arg(&path)
             .current_dir(parent)
             .stdin(std::process::Stdio::null())
@@ -517,7 +517,7 @@ impl DiffPane {
             .filter(|o| o.status.success() && !o.stdout.is_empty())
             .or_else(|| {
                 std::process::Command::new("git")
-                    .args(["diff", "--no-color", "--"])
+                    .args(["-c", "diff.external=", "diff", "--no-color", "--"])
                     .arg(&path)
                     .current_dir(parent)
                     .stdin(std::process::Stdio::null())
@@ -527,13 +527,33 @@ impl DiffPane {
                     .filter(|o| o.status.success() && !o.stdout.is_empty())
             });
 
+        let is_tracked = std::process::Command::new("git")
+            .args(["ls-files", "--error-unmatch", "--"])
+            .arg(&path)
+            .current_dir(parent)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+
         let raw_lines: Vec<String> = if let Some(out) = git_diff {
             String::from_utf8_lossy(&out.stdout)
                 .lines()
+                .take(1500)
                 .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
                 .collect()
+        } else if is_tracked {
+            vec![format!("(No uncommitted changes in {})", path.display())]
+        } else if let Ok(meta) = std::fs::metadata(&path)
+            && meta.len() > 256 * 1024
+        {
+            vec![format!(
+                "(New file {} is {} KiB — too large for inline diff preview)",
+                path.display(),
+                meta.len() / 1024
+            )]
         } else if let Ok(content) = std::fs::read_to_string(&path) {
-            // Newly created untracked file (or non-git file): show as added lines.
             let mut v = vec![format!("@@ new file: {} @@", path.display())];
             for (idx, line) in content.lines().take(1500).enumerate() {
                 v.push(format!(
@@ -1855,8 +1875,11 @@ impl Viewport {
             }
             return true;
         }
-        // Click on a `● Write` / `● Edit` row in the left transcript opens/toggles its diff.
-        if let Some(path) = self.write_file_at(mouse.y) {
+        // Click on a `● Write` / `● Edit` row in the left transcript opens/toggles its diff
+        // (only when the terminal is wide enough for a side-by-side split).
+        if self.width >= 80
+            && let Some(path) = self.write_file_at(mouse.y)
+        {
             if self
                 .diff_pane
                 .as_ref()
@@ -1892,13 +1915,14 @@ impl Viewport {
 
         // Header row (row 1)
         let close_btn = "[×]";
+        let close_w = crate::width::visible_width(close_btn);
         let head_left = format!(" Diff: {} ({})", pane.title, pane.stats);
         let clipped_head = crate::session_picker::clipped_ellipsis(
             &head_left,
-            inner_w.saturating_sub(close_btn.len() + 1),
+            inner_w.saturating_sub(close_w + 1),
         );
         let gap = inner_w.saturating_sub(
-            crate::width::visible_width(&clipped_head) + close_btn.len(),
+            crate::width::visible_width(&clipped_head) + close_w,
         );
         let header_line = format!("{clipped_head}{}{close_btn}", " ".repeat(gap));
         write!(
@@ -2111,7 +2135,7 @@ impl Viewport {
                 // transcript content and preserves the active canvas background.
                 write!(out, "\x1b[{height};1H{blank}")?;
             }
-            self.paint_indicator(width, height, out)?;
+            self.paint_indicator(transcript_width, height, out)?;
         }
         if self.scrollbar_visible() {
             self.paint_scrollbar(transcript_width, height, out)?;

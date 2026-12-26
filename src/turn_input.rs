@@ -145,6 +145,9 @@ impl Hooks {
         crate::working_indicator::agents_running(
             self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
         );
+        for row in crate::working_indicator::live_thinking_rows(width) {
+            rows.push(crate::editor_layout::status_line(&row, width));
+        }
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(crate::editor_layout::status_line(&line, width));
         }

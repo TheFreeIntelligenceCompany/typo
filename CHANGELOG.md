@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- Verify against the request, not your own proxy: on terminal-bench 2.1, Typo declared success on 9 of the 10 tasks it lost to Claude Code, every time on the strength of a self-written check that tested its own idea of the task (consistent variants, a low-rms fit, a script that runs) instead of the task's words or an independent ground truth. It reported a Raman peak at x0=19221 where graphene's G peak sits near 1580, wrote `wq` where the spec required `:wq`, and made `run_tasks` a synchronous wrapper where the spec said `async def`. The default system prompt now tells the model to exercise its work the way the caller will, to re-read the request and confirm each name, signature, format and limit it states, and to treat its own passing check as weaker evidence than ground truth or a known value.
+- `benchmarks/harbor/typo_agent.py` takes an `append_system_prompt` option, so prompt wording can be A/B-tested against a released build before it is baked into one.
+
 ## 0.1.51
 
 - Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.

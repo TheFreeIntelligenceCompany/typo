@@ -8,15 +8,37 @@ import shlex
 from typing import override
 
 from harbor.agents.installed.node_install import nvm_node_install_snippet
-from harbor.agents.installed.pi import Pi
+from harbor.agents.installed.pi import Pi, PiOptions
 from harbor.environments.base import BaseEnvironment
+from pydantic import Field
+
+
+class TypoOptions(PiOptions):
+    append_system_prompt: str | None = Field(
+        default=None,
+        description=(
+            "Text appended to the system prompt, to try out prompt wording against a "
+            "released build before baking it into one."
+        ),
+    )
 
 
 class Typo(Pi):
+    options_model = TypoOptions
+    options: TypoOptions
+
     @staticmethod
     @override
     def name() -> str:
         return "typo"
+
+    @override
+    def build_cli_flags(self) -> str:
+        flags = super().build_cli_flags()
+        if not self.options.append_system_prompt:
+            return flags
+        extra = f"--append-system-prompt {shlex.quote(self.options.append_system_prompt)}"
+        return f"{flags} {extra}" if flags else extra
 
     @override
     def _reads_prompt_from_stdin(self) -> bool:

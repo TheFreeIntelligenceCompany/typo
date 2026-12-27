@@ -1175,7 +1175,7 @@ impl Agent {
                     id: model_id.as_str(),
                     name: model_id.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: crate::catalog::DEFAULT_GUESSED_MAX_TOKENS
                 }]
             };
             resources.register_inline_provider(&provider_id, config);
@@ -2950,7 +2950,7 @@ impl Agent {
                     id: conn.model.as_str(),
                     name: conn.model.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: crate::catalog::DEFAULT_GUESSED_MAX_TOKENS
                 }]
             };
             resources.register_inline_provider(&conn.provider, config);

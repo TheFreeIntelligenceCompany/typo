@@ -10,6 +10,13 @@ mod remote_http;
 #[cfg(test)]
 mod upstream_suite_tests;
 use crate::{Error, resources};
+
+/// What Typo asks for when it does not know a model's real output limit. Claude Code and
+/// OpenCode both default unknown models to 32,000, and Codex sends no limit at all and lets the
+/// server decide; Typo's old 16,384 asked for half of what its peers do. This is a guess either
+/// way: a model's own limit, from its definition, `modelOverrides` or discovery, always wins.
+pub const DEFAULT_GUESSED_MAX_TOKENS: u64 = 32_000;
+
 pub(crate) use auth_result::provider_auth_result;
 pub(crate) use availability::available_of_type;
 use json::{JsonValue as Value, object};
@@ -591,7 +598,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
                     "openai-completions"
                 },
             );
-        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384};
+        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:DEFAULT_GUESSED_MAX_TOKENS};
         if let Some(url) = defaults.and_then(|m| m["baseUrl"].as_str()) {
             model["baseUrl"] = url.into();
         }

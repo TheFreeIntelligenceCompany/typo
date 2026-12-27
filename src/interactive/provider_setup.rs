@@ -1808,7 +1808,7 @@ fn add_model_definition(
                 id: model_id,
                 name: model_id,
                 contextWindow: context_window,
-                maxTokens: 16384
+                maxTokens: crate::catalog::DEFAULT_GUESSED_MAX_TOKENS
             })?;
         }
         doc["providers"][provider_id] = entry;

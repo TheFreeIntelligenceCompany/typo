@@ -1006,7 +1006,7 @@ export default exports_value;
                 : [{id:"faux-1", name:"Faux Model", reasoning:false,
                     input:["text","image"],
                     cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
-                    contextWindow:128000, maxTokens:16384}];
+                    contextWindow:128000, maxTokens:32000}];
             return definitions.map(definition => ({
                 id:definition.id,
                 name:definition.name ?? definition.id,
@@ -1016,7 +1016,7 @@ export default exports_value;
                 inputLimits:definition.inputLimits,
                 cost:definition.cost ?? {input:0,output:0,cacheRead:0,cacheWrite:0},
                 contextWindow:definition.contextWindow ?? 128000,
-                maxTokens:definition.maxTokens ?? 16384
+                maxTokens:definition.maxTokens ?? 32000
             }));
         }
         function fauxErrorMessage(error, api, provider, modelId) {

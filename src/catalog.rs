@@ -609,6 +609,13 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
         m.remove("headers");
     }
     apply_model_override(&mut m, &config["modelOverrides"][id]);
+    // A definition or an override that names the limit replaces the guess with a fact, and
+    // the request is planned around that figure, not the window.
+    if definition.is_some_and(|entry| entry.has_key("maxTokens"))
+        || config["modelOverrides"][id].has_key("maxTokens")
+    {
+        m.remove("maxTokensGuessed");
+    }
     if !m.has_key("api") {
         m["api"] = "openai-completions".into()
     }

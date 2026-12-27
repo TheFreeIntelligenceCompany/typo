@@ -730,15 +730,7 @@ fn openai_request(
         None if legacy => "max_tokens",
         _ => "max_completion_tokens",
     };
-    // The field is optional here, so a model whose limit Typo only guessed is better served
-    // by sending nothing: the server then writes as much as it really can, instead of being
-    // held to a number Typo invented. A limit that is known, configured or discovered, is
-    // still sent. (terminal-bench 2.1: a guessed 16,384 cut off answers a model could finish.)
-    if model["maxTokensGuessed"] == true {
-        request.remove(field);
-    } else {
-        request[field] = options.output_limit.into();
-    }
+    request[field] = options.output_limit.into();
     if !definitions.is_empty()
         || messages
             .members()
@@ -2384,54 +2376,5 @@ mod open_response_tests {
         std::fs::remove_dir_all(dir).unwrap();
         result.unwrap();
         assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
-    }
-}
-
-#[cfg(test)]
-mod output_budget_tests {
-    use super::*;
-
-    /// A limit Typo invented must not cap what the model writes: terminal-bench 2.1 lost
-    /// answers to a guessed 16,384 on an endpoint that would have written far more.
-    #[test]
-    fn a_guessed_output_limit_is_left_off_the_wire_and_a_known_one_is_sent() {
-        let options = RequestOptions {
-            message_start: None,
-            observer: None,
-            output_limit: 16_384,
-            block_images: false,
-            cache_retention: None,
-            cache_session: None,
-            sdk_hooks: None,
-            request_metadata: None,
-        };
-        let messages = json::array![object! {role:"user",content:"hi"}];
-        let body = |guessed: bool| {
-            let mut model = object! {provider:"test",id:"m",api:"openai-completions",
-                baseUrl:"http://127.0.0.1/v1",contextWindow:128000,maxTokens:16384};
-            if guessed {
-                model["maxTokensGuessed"] = true.into();
-            }
-            let connection = crate::connection::Connection::for_upstream_test(model, "off", None);
-            openai_request(
-                &connection,
-                &messages,
-                &Value::new_array(),
-                &options,
-                &Default::default(),
-            )
-            .unwrap()
-        };
-        let guessed = body(true);
-        assert!(
-            !guessed.has_key("max_tokens") && !guessed.has_key("max_completion_tokens"),
-            "a guessed limit went on the wire: {guessed}"
-        );
-        let known = body(false);
-        assert_eq!(
-            known["max_tokens"].as_u64().or_else(|| known["max_completion_tokens"].as_u64()),
-            Some(16_384),
-            "a known limit must still be sent: {known}"
-        );
     }
 }

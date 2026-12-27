@@ -321,6 +321,39 @@ fn render_draft_image_thumbnails(
     rows
 }
 
+/// A sent message recalled from history names the file after its chip: `[image 1] (/a.png)`.
+static CHIP_NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^ \((?:[^()\n]|\([^()\n]*\))*\.(?i:png|jpg|jpeg|webp|gif|bmp|heic|heif|tif|tiff)\)").unwrap()
+});
+
+/// What a chip in `draft` stands for when it is sent. A `!` command and a slash command get
+/// the path alone, quoted where it would split; a prompt keeps the chip and names the file.
+fn chip_expansion(chip: &regex_lite::Captures<'_>, draft: &str, path: &std::path::Path) -> String {
+    let marker = &chip[0];
+    if chip.get(0).is_some_and(|m| CHIP_NAMED.is_match(&draft[m.end()..])) {
+        return marker.to_owned();
+    }
+    let path = path.display().to_string();
+    let line = draft.trim_start();
+    if line.starts_with('!') {
+        let plain = |c: char| c.is_alphanumeric() || "/._-+,:@%=".contains(c);
+        return if path.chars().all(plain) && !path.starts_with('-') {
+            path
+        } else {
+            format!("'{}'", path.replace('\'', r"'\''"))
+        };
+    }
+    // `/name`, not a path such as `/tmp/a.txt` that begins a prompt.
+    let command = line
+        .strip_prefix('/')
+        .is_some_and(|rest| !rest.split(char::is_whitespace).next().unwrap_or_default().contains('/'));
+    match command {
+        true if path.contains(char::is_whitespace) => format!("\"{path}\""),
+        true => path,
+        false => format!("{marker} ({path})"),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Pastes(Vec<String>, bool);
 
@@ -483,23 +516,15 @@ impl Pastes {
     }
 
     fn expand(&self, text: &str) -> String {
-        let mut expanded = MARKER
-            .replace_all(text, |c: &regex_lite::Captures<'_>| {
-                self.content(c).unwrap_or(&c[0]).to_owned()
-            })
-            .into_owned();
+        // Image chips first: `[image 1]` inside a pasted block is the user's text, not a chip.
+        let mut expanded = text.to_owned();
         if self.1 {
             let next = IMAGE_MARKER
                 .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
                     let Some(path) = self.image_path(c) else {
                         return c[0].to_owned();
                     };
-                    // A sent message recalled from history already names the file.
-                    let path = format!(" ({})", path.display());
-                    let named = c
-                        .get(0)
-                        .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
-                    format!("{}{}", &c[0], if named { "" } else { &path })
+                    chip_expansion(c, &expanded, &path)
                 })
                 .into_owned();
             expanded = next;
@@ -510,16 +535,16 @@ impl Pastes {
                     let Some(path) = self.dropped_image_path(c) else {
                         return c[0].to_owned();
                     };
-                    let path = format!(" ({})", path.display());
-                    let named = c
-                        .get(0)
-                        .is_some_and(|chip| expanded[chip.end()..].starts_with(&path));
-                    format!("{}{}", &c[0], if named { "" } else { &path })
+                    chip_expansion(c, &expanded, &path)
                 })
                 .into_owned();
             expanded = next;
         }
-        expanded
+        MARKER
+            .replace_all(&expanded, |c: &regex_lite::Captures<'_>| {
+                self.content(c).unwrap_or(&c[0]).to_owned()
+            })
+            .into_owned()
     }
 
     fn contains_id(text: &str, target: usize) -> bool {
@@ -2354,7 +2379,8 @@ impl Editor {
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
         };
-        if viewport.diff_pane_pointer(mouse) {
+        // Over the diff pane the wheel scrolls the diff, not the conversation.
+        if mouse.wheel().is_some() && viewport.diff_pane_pointer(mouse) {
             return Ok(());
         }
         if let Some(direction) = mouse.wheel() {
@@ -2367,7 +2393,7 @@ impl Editor {
             viewport.search_touch();
             return Ok(());
         }
-        if viewport.scrollbar_pointer(mouse) {
+        if viewport.scrollbar_pointer(mouse) || viewport.diff_pane_pointer(mouse) {
             return Ok(());
         }
         // Selection only starts on the primary button, like upstream. Other
@@ -3001,6 +3027,8 @@ impl Editor {
                     && let Some(aside) = &editor.aside
                     && aside.take_dirty()
                 {
+                    // The footer counts Aside's cost too.
+                    editor.rebuild_widgets();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if editor.turn.is_none()
@@ -4401,6 +4429,34 @@ mod tests {
     const ICON: &[u8] = include_bytes!("../docs/brand/icon-512.png");
 
     #[cfg(unix)]
+    #[test]
+    fn image_chips_reach_commands_as_paths_and_leave_other_text_alone() {
+        let dir = std::env::temp_dir().join(format!("typo-chip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("new shot (1).png");
+        std::fs::write(&file, b"x").unwrap();
+        let path = file.display().to_string();
+        let mut pastes = Pastes::default();
+        let chip = pastes.insert(path.clone());
+        assert!(chip.starts_with("[image "), "{chip}");
+
+        assert_eq!(pastes.expand(&format!("!ls -l {chip}")), format!("!ls -l '{path}'"));
+        assert_eq!(pastes.expand(&format!("/mine {chip} x")), format!("/mine \"{path}\" x"));
+        let prompt = format!("/tmp/a.txt and {chip}");
+        assert_eq!(pastes.expand(&prompt), format!("{prompt} ({path})"));
+
+        // Recalled from an earlier run, the number names another file.
+        for old in [format!("{chip} (/else/old.png)"), format!("{chip} (/else/a (2).PNG) x")] {
+            assert_eq!(pastes.expand(&old), old);
+        }
+        assert_eq!(pastes.expand(&format!("{chip} (the login)")), format!("{chip} ({path}) (the login)"));
+
+        let block = format!("{}{chip} log line", "line\n".repeat(12));
+        let marker = pastes.insert(block.clone());
+        assert_eq!(pastes.expand(&marker), block);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_external_edit_that_is_not_utf8_keeps_the_rest_of_the_text() {
         let dir = std::env::temp_dir().join(format!("typo-latin1-{}", std::process::id()));

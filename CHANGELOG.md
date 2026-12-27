@@ -1,5 +1,31 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- The diff pane counts removed lines that start with `--`.
+- Opening a diff no longer runs programs named by the repository's git config (filters, hooks, fsmonitor).
+- A diff of a FIFO or device no longer freezes Typo, and a long diff says how many lines are not shown.
+- Below 80 columns, clicking a `Write` or `Edit` row says to widen the window, and a pane that no longer fits closes. A click on the scrollbar beside such a row scrolls.
+- Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
+- A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
+- A project's `.pi/coordinators.json` needs the project to be trusted.
+- `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
+- `/coordinator` fits small terminals: its keys are listed below the list, long messages wrap, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
+- In regular mode, and below 80 columns, a `Write` row shows the first lines of the file again instead of `click for diff`.
+- A long relative path on a `Write` or `Edit` row opens its diff.
+- `/aside` no longer runs programs named in the repository's git config, or takes git's index lock while the agent works.
+- `/aside` never picks a model from another provider on its own, and reports a configured `asideModel` that is not available instead of using a different one.
+- A failed `/aside` question shows the error instead of `Thinking...`, a long answer is marked and `/aside show` prints all of it, and `/aside on`, `off` and `interval` typed during a turn are saved.
+- `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
+- A file or tool name chosen by the model can no longer send escape codes to the terminal through the working line, and a long one no longer pushes the time and `Esc` hint off it.
+- Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
+- A long `bash` description no longer hides the command in the tool header.
+- A dropped image in a `!` command or a slash command is sent as its path, not `[image 1] (path)`. A recalled prompt or a pasted block that contains `[image 1]` is no longer rewritten to name a newer image.
+- `/feedback` redacts many more kinds of secrets, and no longer blanks ordinary words such as `skills_loader_test`.
+- `/feedback` shows the working line and `Esc` cancels it, its requests count in the cost and the spending limit, extended thinking no longer cuts the answer short, and a failed skill draft returns to the report.
+- A skill created by `/feedback` loads when its description has a backslash, and a symlinked `.pi` folder is refused.
+- `cd / && rm -rf *`, and some indirect ways of naming a folder above the agent folder for `rm -r`, `chmod -R` or `chown -R`, are refused again.
+
 ## 0.1.51
 
 - Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.

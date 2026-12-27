@@ -312,10 +312,6 @@ pub struct Agent {
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
     pub(crate) freehand: crate::freehand::FreehandState,
-    /// A reply limit raised past the one Typo guessed, after a model spent the whole guess
-    /// without finishing. Zero until that happens, so the first request of any session carries
-    /// the conservative figure and no server is asked for more than it offered.
-    output_boost: u64,
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
@@ -1634,7 +1630,6 @@ impl Agent {
             reply_cancel: Default::default(),
             unasked_notice: Vec::new(),
             freehand,
-            output_boost: 0,
         };
         if subagent_cfg.is_child() {
             agent.spend_baseline = agent.session_spent();
@@ -4449,24 +4444,6 @@ impl Agent {
                 .map_err(|_| "RPC output closed")?;
         }
         Ok(())
-    }
-
-    /// How much the next request may ask for, once a model has spent a whole reply limit that
-    /// Typo guessed without finishing.
-    ///
-    /// The guess is Typo's, not the model's: a model that can write more is otherwise cut off
-    /// and the session ends advising a smaller task, which cannot help. So the limit is raised
-    /// and the turn retried. It is raised only on that evidence and only to twice what the
-    /// server has already delivered, never beyond the model's own context, so the first request
-    /// of a session is unchanged and no server is asked for more than it has shown it can give.
-    /// A limit that is known, configured or discovered, is never raised.
-    fn raised_output_limit(model: &Value, asked: u64, produced: u64) -> Option<u64> {
-        if model["maxTokensGuessed"] != true || asked == 0 || produced < asked {
-            return None;
-        }
-        let window = model["contextWindow"].as_u64().unwrap_or(0);
-        let raised = asked.saturating_mul(2).min(window.saturating_sub(produced).max(1));
-        (raised > asked).then_some(raised)
     }
 
     fn omit_last_attempt(&mut self, sink: &Events) -> Result<(), Error> {
@@ -11544,15 +11521,6 @@ impl Agent {
                     &policy,
                     Some(&self.prompt_resources.providers),
                 );
-                // A raise applies only to the guess itself. Anything that already asked for less
-                // than the guess was reduced on purpose, by the window's remaining room or by a
-                // policy, and that decision stands: raising it here would undo the reduction.
-                let guess = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
-                let output_limit = if self.output_boost > output_limit && output_limit >= guess {
-                    self.output_boost
-                } else {
-                    output_limit
-                };
                 if policy.telemetry {
                     let _ = sink.emit(budget_report.to_event());
                 }
@@ -11905,29 +11873,8 @@ impl Agent {
                 && !self.definitions.is_empty()
                 && !assistant["content"].is_empty()
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
-            // A model that spent the whole guessed limit without finishing is asking for more
-            // room, not for a smaller task. Raise the limit and let the turn be retried; the
-            // reasoning-only path below keeps its own retry and now gets the room as well.
-            let raised = (stop == "length" && silent.is_none() && reply["tool_calls"].is_empty())
-                .then(|| {
-                    Self::raised_output_limit(
-                        &conn.descriptor,
-                        asked_output,
-                        assistant["usage"]["output"].as_u64().unwrap_or(0),
-                    )
-                })
-                .flatten();
-            if let Some(limit) = raised {
-                self.output_boost = limit;
-            }
-            // A server that refuses the larger figure must not be sent it again: drop back to
-            // the limit that was working, so a raise can never leave a session unable to ask.
-            if stop == "error" {
-                self.output_boost = 0;
-            }
             let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
-                && (crate::compaction::is_recoverable_length(&assistant, desired)
-                    || raised.is_some());
+                && crate::compaction::is_recoverable_length(&assistant, desired);
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
@@ -12802,28 +12749,5 @@ mod replacement_permission_tests {
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
         assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod raised_output_limit_tests {
-    use super::*;
-    use json::object;
-
-    /// terminal-bench 2.1: a model spent the whole guessed 16,384 and Typo ended the turn
-    /// advising a smaller task, while Claude Code asked for more and finished the work.
-    #[test]
-    fn a_spent_guess_is_raised_and_a_known_limit_never_is() {
-        let guessed = object! {contextWindow:128000,maxTokens:16384,maxTokensGuessed:true};
-        // Spent in full: ask for twice what the server has already shown it can deliver.
-        assert_eq!(Agent::raised_output_limit(&guessed, 16_384, 16_384), Some(32_768));
-        // Stopped short of the limit: the limit was not what cut the reply off.
-        assert_eq!(Agent::raised_output_limit(&guessed, 16_384, 9_000), None);
-        // A configured or discovered limit is the model's own, so it is asked for as given.
-        let known = object! {contextWindow:128000,maxTokens:16384};
-        assert_eq!(Agent::raised_output_limit(&known, 16_384, 16_384), None);
-        // Raising stops at the context, so escalation cannot run away.
-        let tight = object! {contextWindow:40000,maxTokens:32768,maxTokensGuessed:true};
-        assert_eq!(Agent::raised_output_limit(&tight, 32_768, 32_768), None);
     }
 }

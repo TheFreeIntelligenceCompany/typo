@@ -218,6 +218,20 @@ fn scalar(value: &Value) -> String {
 }
 
 /// Fill `{{body}}`, `{{body.a.b}}`, `{{header.x}}` and `{{query.x}}` from the request.
+/// How deep a JSON text nests, counting brackets inside strings too.
+fn depth(json: &str) -> usize {
+    let (mut now, mut most) = (0usize, 0);
+    for byte in json.bytes() {
+        match byte {
+            b'[' | b'{' => now += 1,
+            b']' | b'}' => now = now.saturating_sub(1),
+            _ => {}
+        }
+        most = most.max(now);
+    }
+    most
+}
+
 fn render(template: &str, request: &Request) -> String {
     let text = String::from_utf8_lossy(&request.body).into_owned();
     let body = json::parse(&text).ok();
@@ -232,7 +246,9 @@ fn render(template: &str, request: &Request) -> String {
         };
         let key = expression.trim();
         let value = if key == "body" {
-            body.as_ref().map_or_else(|| text.clone(), |b| b.pretty(2))
+            // Indentation grows with depth: a deeply nested body goes in as it was sent.
+            body.as_ref().filter(|_| text.len().saturating_mul(depth(&text)) <= 4 << 20)
+                .map_or_else(|| text.clone(), |b| b.pretty(2))
         } else if let Some(path) = key.strip_prefix("body.") {
             body.as_ref().map(|b| scalar(lookup_path(b, path))).unwrap_or_default()
         } else if let Some(name) = key.strip_prefix("header.") {
@@ -759,11 +775,28 @@ fn list() -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The trigger's name and `--data` value, read in order so that the value is never taken for the name.
+fn fire_arguments(args: &[String]) -> Result<(&String, Option<&str>), Error> {
+    const USAGE: &str = "Usage: typo trigger fire <name> [--data <text|->]";
+    let (mut name, mut data) = (None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--data" && data.is_none() {
+            data = Some(rest.next().ok_or(USAGE)?.as_str());
+        } else if !arg.starts_with('-') && name.is_none() {
+            name = Some(arg);
+        } else {
+            return Err(format!("Unexpected `{arg}`. {USAGE}").into());
+        }
+    }
+    Ok((name.ok_or("Give a trigger name")?, data))
+}
+
 fn fire(args: &[String]) -> Result<ExitCode, Error> {
-    let name = args.iter().find(|a| !a.starts_with("--") && *a != "-").ok_or("Give a trigger name")?;
-    let data = match args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)) {
-        Some(d) if d == "-" => std::io::read_to_string(std::io::stdin())?,
-        Some(d) => d.clone(),
+    let (name, data) = fire_arguments(args)?;
+    let data = match data {
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        Some(d) => d.to_owned(),
         None => String::new(),
     };
     let trigger = load()?.into_iter().find(|t| &t.name == name).ok_or_else(|| format!("No trigger `{name}`"))?;
@@ -830,6 +863,20 @@ mod tests {
             headers: HashMap::from([("x-github-event".to_owned(), "push".to_owned())]),
             body: body.as_bytes().to_vec(),
         }
+    }
+
+    #[test]
+    fn a_fired_triggers_data_is_not_its_name_and_a_nested_body_stays_small() {
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let given = args(&["--data", "hi", "deploy"]);
+        let (name, data) = fire_arguments(&given).unwrap();
+        assert_eq!((name.as_str(), data), ("deploy", Some("hi")));
+        for wrong in [&["deploy", "--data"][..], &["deploy", "--dat", "x"], &["deploy", "extra"]] {
+            assert!(fire_arguments(&args(wrong)).is_err(), "{wrong:?}");
+        }
+        let body = format!("{}{}{}", "[".repeat(500), "1,".repeat(20_000) + "1", "]".repeat(500));
+        let request = Request { method: "POST".into(), path: String::new(), query: HashMap::new(), headers: HashMap::new(), body: body.clone().into_bytes() };
+        assert_eq!(render("{{body}}", &request), body);
     }
 
     #[test]

@@ -19,6 +19,13 @@
 - `/resume`, `/fork`, `/clone`, `/import` and `/agent` say when they stopped running agents.
 - Todo titles, notes, loop prompts and goals print no terminal control codes.
 - `/goal --max` shows the limit in force; `/todo` and `/loop` say what is missing.
+- Requests waiting in the shared line start as soon as there is room for all ahead of them, instead of one at a time.
+- A suspended Typo no longer holds the request line, and a locked line can be left with Esc.
+- Very long agent roles and message topics are cut to 200 characters instead of losing the message.
+- A message can no longer arrive before the bus has accepted a connection.
+- `typo trigger fire` no longer takes the `--data` value for the trigger name, and refuses unknown options; a deeply nested body is put in as sent.
+- The footer no longer copies all background shell output on each redraw.
+- The live token count never hides what an agent is doing.
 
 ## 0.1.51
 

@@ -1729,6 +1729,8 @@ mod unix_uds {
         address.trust_tier = TrustTier::Subagent;
         let agent_id = address.agent_id.clone();
 
+        // Held from before others can find the writer: nothing may arrive ahead of `auth_ok`.
+        let mut out = writer.lock().unwrap();
         let (next_seq, pending_envelopes) = {
             let mut st = hub.lock().unwrap();
             let prev_transport = st.peers.get(&agent_id).map(|p| p.transport.clone());
@@ -1766,7 +1768,7 @@ mod unix_uds {
             (next_seq, pending)
         };
         if write_json_line(
-            &mut writer.lock().unwrap(),
+            &mut out,
             &object! {"type":"auth_ok","nextSeq":next_seq},
         )
         .is_err()
@@ -1779,10 +1781,11 @@ mod unix_uds {
                 "type": "deliver",
                 "envelope": env.to_json(),
             };
-            if write_json_line(&mut writer.lock().unwrap(), &frame).is_err() {
+            if write_json_line(&mut out, &frame).is_err() {
                 return;
             }
         }
+        drop(out);
 
         while !shutdown.load(Ordering::Relaxed) {
             let line = match read_bounded_line(&mut reader, MAX_PAYLOAD_BYTES + 16 * 1024) {

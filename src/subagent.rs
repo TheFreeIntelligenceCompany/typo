@@ -643,6 +643,11 @@ pub(crate) fn turn_limit_message(max: usize) -> String {
     format!("Subagent stopped at its limit of {max} {turns} before finishing (max_turns). Raise max_turns to let it finish.")
 }
 
+/// A role or topic, at most 200 characters.
+fn short_label(text: &str) -> String {
+    text.chars().take(200).collect()
+}
+
 /// `max_turns` as an agent counts it from its events.
 pub(crate) struct TurnLimit {
     max: Option<usize>,
@@ -2694,7 +2699,8 @@ impl SubagentManager {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("send_message requires non-empty `message`")?;
-        let topic = args["topic"].as_str().map(str::to_owned);
+        // Role and topic travel beside the message: long ones would push a frame past what is read.
+        let topic = args["topic"].as_str().map(short_label);
         let expect_reply = args["expect_reply"] == true;
         let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(30).clamp(1, 300);
         let recipient = Recipient::parse_target(to_raw);
@@ -3495,8 +3501,7 @@ impl SubagentManager {
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(&handle)
-            .to_owned();
+            .map_or_else(|| handle.clone(), short_label);
         let (external_harness, harness_explicit_model) = crate::harness::parse_harness_shorthand(
             args["harness"].as_str(),
             args["provider"].as_str(),
@@ -5942,9 +5947,12 @@ mod tests {
         before.held.lock().unwrap().push(MessageEnvelope::new(
             before.self_address.clone(), Recipient::Coordinator, MessageKind::Direct, 1, None, None, "not read yet".into(),
         ).unwrap());
+        before.set_peer_bus_enabled(true, None).unwrap();
         let handoff = before.detach_for_reload().unwrap().unwrap();
+        assert!(before.workspace_bus.lock().unwrap().is_none(), "its socket must not outlive the switch");
         let after = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-reload-state".into(), None).unwrap();
         after.reattach_session(&handoff, None).unwrap();
+        assert!(after.workspace_bus.lock().unwrap().is_some(), "/peers on is still on");
         assert_eq!(after.take_finished_notice(), None, "already announced");
         assert_eq!(after.bus_messages.lock().unwrap()[0].text, "found it");
         assert_eq!(after.drain_inbox()[0].payload_text(), "not read yet");
@@ -6009,6 +6017,19 @@ mod tests {
         assert_eq!([&reply("toolUse"), &end, &reply("toolUse"), &end].map(|e| limit.reached(e)), [None, None, None, Some(2)]);
         let mut limit = TurnLimit::new(Some(1));
         assert_eq!([&reply("stop"), &end].map(|e| limit.reached(e)), [None, None]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_role_of_any_length_still_fits_in_a_bus_frame() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::temp_dir(), "sess-role".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let args = object! { task: "hi", role: "r".repeat(3000) };
+        let _ = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {});
+        let kept = mgr.records.lock().unwrap()[0].role.len();
+        assert_eq!(kept, 200);
+        mgr.shutdown();
     }
 
     #[test]

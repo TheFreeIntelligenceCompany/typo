@@ -575,6 +575,18 @@ impl BackgroundShellManager {
             .collect()
     }
 
+    /// The label and command of each running shell, newest first, without copying any output.
+    pub fn running_commands(&self) -> Vec<(String, String)> {
+        let Ok(entries) = self.entries.lock() else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .rev()
+            .filter_map(|e| e.inner.lock().ok().filter(|st| st.status.is_running()).map(|st| (st.label.clone(), st.command.clone())))
+            .collect()
+    }
+
     /// Count currently running background shells.
     pub fn running_count(&self) -> usize {
         let Ok(entries) = self.entries.lock() else {

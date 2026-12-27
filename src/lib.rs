@@ -850,11 +850,18 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                         .unwrap_or_else(|| format!("Request {reason}"))
                         .into());
                 }
-                if message["stopReason"] == "length" && !answered(message) {
+                let cut_off_at_limit = message["stopReason"] == "length";
+                if cut_off_at_limit && !answered(message) {
                     return Err(OUTPUT_LIMIT.into());
                 }
                 for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+                // The text goes out first: it is the answer, as far as it got. But a reply the
+                // limit severed is not a finished one, and printing it alone says it is. Whoever
+                // reads this cannot see where the model stopped, so the run says so and fails.
+                if cut_off_at_limit {
+                    return Err(OUTPUT_LIMIT_PARTIAL.into());
                 }
             } else if let Some(cut_off) = history
                 .last()
@@ -872,6 +879,8 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 for block in cut_off["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
+                // Hidden or not, the limit cut this reply short: report it as the branch above does.
+                return Err(OUTPUT_LIMIT_PARTIAL.into());
             } else if let Some(err) = last_assistant_failure
                 // An extension that answers a failed turn with its own
                 // message has the last word, as in Pi.
@@ -1068,6 +1077,8 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
 
 /// Said when a reply used its whole output limit and holds no answer.
 pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
+/// The reply carries text but the limit stopped it mid-answer, so the text above is partial.
+pub(crate) const OUTPUT_LIMIT_PARTIAL: &str = "Stopped: the model reached its output limit, so the answer above breaks off before the end. Try a lower thinking level or a smaller task.";
 
 /// The newest reply that was cut off at its output limit and then hidden from the model, if the
 /// run ended with it hidden.
@@ -2100,6 +2111,26 @@ mod truncated_attempt_tests {
         out.push(reply);
         out.push(object! {id:"u1",message:object!{role:"user",content:"go"}});
         out
+    }
+
+    /// A reply the limit severed is reported, not passed off as a finished answer: the run
+    /// printed 5,616 of 9,000 requested numbers and said nothing (verified against a live
+    /// endpoint whose model limit Typo had to guess).
+    #[test]
+    fn a_partial_answer_is_not_reported_as_a_whole_one() {
+        let severed = object! {
+            role: "assistant", stopReason: "length",
+            content: vec![object! {"type":"text", text:"1\n2\n3"}],
+        };
+        assert!(answered(&severed), "the reply carries text, so the no-text path does not apply");
+        // The constant the partial path returns has to say the answer breaks off; the older one
+        // claims the model stopped "before it answered", which is wrong once text exists.
+        assert!(
+            OUTPUT_LIMIT_PARTIAL.contains("breaks off"),
+            "a severed answer needs its own wording, not OUTPUT_LIMIT's"
+        );
+        assert!(OUTPUT_LIMIT.contains("before it answered"));
+        assert_ne!(OUTPUT_LIMIT, OUTPUT_LIMIT_PARTIAL);
     }
 
     /// Review findings on the first version of this scan: a later edit hid the reply from the

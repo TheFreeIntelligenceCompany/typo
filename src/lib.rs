@@ -857,11 +857,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
-                // The text goes out first: it is the answer, as far as it got. But a reply the
-                // limit severed is not a finished one, and printing it alone says it is. Whoever
-                // reads this cannot see where the model stopped, so the run says so and fails.
-                if cut_off_at_limit {
-                    return Err(OUTPUT_LIMIT_PARTIAL.into());
+                // Printing a cut-off reply alone presents it as the whole answer. Say that it may
+                // not be, on stderr so the answer on stdout stays usable as it is. The exit stays
+                // 0: `length` is not a failed request in Pi, and tests/events.rs `settled()`
+                // holds Typo to that, so only the notice is new.
+                if cut_off_at_limit && asked {
+                    eprintln!("{OUTPUT_LIMIT_PARTIAL}");
                 }
             } else if let Some(cut_off) = history
                 .last()
@@ -880,7 +881,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
                 // Hidden or not, the limit cut this reply short: report it as the branch above does.
-                return Err(OUTPUT_LIMIT_PARTIAL.into());
+                if asked {
+                    eprintln!("{OUTPUT_LIMIT_PARTIAL}");
+                }
             } else if let Some(err) = last_assistant_failure
                 // An extension that answers a failed turn with its own
                 // message has the last word, as in Pi.
@@ -1077,8 +1080,10 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
 
 /// Said when a reply used its whole output limit and holds no answer.
 pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
-/// The reply carries text but the limit stopped it mid-answer, so the text above is partial.
-pub(crate) const OUTPUT_LIMIT_PARTIAL: &str = "Stopped: the model reached its output limit, so the answer above breaks off before the end. Try a lower thinking level or a smaller task.";
+/// The reply carries text but stopped at the output limit, so it may be missing its end. A
+/// reply can also finish on the last permitted token, and Bedrock reports an overrun context
+/// the same way, so this says "may be" rather than claiming the answer certainly breaks off.
+pub(crate) const OUTPUT_LIMIT_PARTIAL: &str = "The model reached its output limit, so the answer above may be incomplete. Try a lower thinking level or a smaller task.";
 
 /// The newest reply that was cut off at its output limit and then hidden from the model, if the
 /// run ended with it hidden.
@@ -2126,7 +2131,7 @@ mod truncated_attempt_tests {
         // The constant the partial path returns has to say the answer breaks off; the older one
         // claims the model stopped "before it answered", which is wrong once text exists.
         assert!(
-            OUTPUT_LIMIT_PARTIAL.contains("breaks off"),
+            OUTPUT_LIMIT_PARTIAL.contains("may be incomplete"),
             "a severed answer needs its own wording, not OUTPUT_LIMIT's"
         );
         assert!(OUTPUT_LIMIT.contains("before it answered"));

@@ -17,6 +17,8 @@
 - `/aside` never picks a model from another provider on its own, and reports a configured `asideModel` that is not available instead of using a different one.
 - A failed `/aside` question shows the error instead of `Thinking...`, a long answer is marked and `/aside show` prints all of it, and `/aside on`, `off` and `interval` typed during a turn are saved.
 - `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
+- A file or tool name chosen by the model can no longer send escape codes to the terminal through the working line, and a long one no longer pushes the time and `Esc` hint off it.
+- Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
 
 ## 0.1.51
 

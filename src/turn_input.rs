@@ -922,6 +922,7 @@ pub(crate) fn run(
     hooks.stream().extend(pending);
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
+    crate::working_indicator::hide_thinking(agent.settings.hide_thinking);
     let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
     let view = hooks.clone();
     if shell {
@@ -1125,6 +1126,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 EditorEvent::ToggleThinking => {
                     let hidden = !hooks.hide_thinking.load(Ordering::SeqCst);
                     hooks.hide_thinking.store(hidden, Ordering::SeqCst);
+                    crate::working_indicator::hide_thinking(hidden);
                     let _ = crate::resources::update_global_settings(|s| {
                         s["hideThinkingBlock"] = hidden.into();
                         Ok(())

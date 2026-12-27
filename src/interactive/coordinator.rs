@@ -425,7 +425,7 @@ fn open_manager(
                 Vec::new()
             } else {
                 modal::text(
-                    "s save   n new   d duplicate   x remove   o off",
+                    "s save, n new, d duplicate, x remove, o off",
                     inner_w,
                     crate::canvas::dim,
                 )

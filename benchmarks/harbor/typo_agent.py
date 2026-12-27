@@ -4,11 +4,12 @@ Typo takes Pi's flags, settings folder and JSON events, so Harbor's Pi agent doe
 except the installation. The `pi` command in the task's container is Typo.
 """
 
+import json
 import shlex
 from typing import override
 
 from harbor.agents.installed.node_install import nvm_node_install_snippet
-from harbor.agents.installed.pi import Pi, PiOptions
+from harbor.agents.installed.pi import _REMOTE_PI_CONFIG_DIR, Pi, PiOptions
 from harbor.environments.base import BaseEnvironment
 from pydantic import Field
 
@@ -21,11 +22,51 @@ class TypoOptions(PiOptions):
             "released build before baking it into one."
         ),
     )
+    vision: bool = Field(
+        default=False,
+        description=(
+            "Declare that the endpoint's model takes images, so Typo sends them instead of "
+            "dropping them. Harbor writes a minimal model entry for a custom endpoint and "
+            "cannot know this; set it only for a model you have confirmed accepts images."
+        ),
+    )
+    settings: dict[str, object] | None = Field(
+        default=None,
+        description=(
+            "Entries for Typo's settings.json, to measure a setting's effect against a "
+            "released build. Harbor's isolated config directory holds the file, so the "
+            "task's own machine keeps none of it."
+        ),
+    )
 
 
 class Typo(Pi):
     options_model = TypoOptions
     options: TypoOptions
+
+    @override
+    async def _write_custom_models_json(self, environment, models_json) -> None:
+        await super()._write_custom_models_json(environment, models_json)
+        if not self.options.settings:
+            return
+        path = (_REMOTE_PI_CONFIG_DIR / "settings.json").as_posix()
+        await self._upload_config_text(
+            environment,
+            content=json.dumps(self.options.settings, indent=2) + "\n",
+            remote_path=path,
+            filename="settings.json",
+        )
+        await self.exec_as_agent(environment, command=f"chmod 600 {shlex.quote(path)}")
+
+    @override
+    def _build_custom_models_json(self, access, model_id):
+        models_json = super()._build_custom_models_json(access, model_id)
+        if models_json is None or not self.options.vision:
+            return models_json
+        for provider in models_json.get("providers", {}).values():
+            for model in provider.get("models", []):
+                model["input"] = ["text", "image"]
+        return models_json
 
     @staticmethod
     @override

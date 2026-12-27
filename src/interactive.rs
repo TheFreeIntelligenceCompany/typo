@@ -1037,6 +1037,12 @@ fn continues_with(agent: &Agent) -> (Option<String>, std::path::PathBuf) {
 }
 
 /// `said`, and in the same line what `/resume` or `/fork` changed, if anything.
+/// What to add to a notice for a command that leaves the session: its agents end with it.
+fn agents_stopped_by_leaving(agent: &Agent) -> &'static str {
+    let asked = agent.subagents.take_stopped_for_session_reset();
+    if agent.subagents.has_running() || asked { " Running agents were stopped." } else { "" }
+}
+
 fn and_what_changed(said: &str, before: (Option<String>, std::path::PathBuf), after: (Option<String>, std::path::PathBuf)) -> String {
     let mut changed = String::new();
     if let Some(model) = after.0.filter(|model| before.0.as_ref() != Some(model)) {
@@ -2125,6 +2131,15 @@ pub(crate) fn unknown_command(word: &str, others: &[&str]) -> Option<String> {
 
 /// The first `@path` in a message that names no file. Handles, e-mail addresses and npm scopes
 /// are not paths.
+/// A file the user's own message names and that is not there. A `/loop` tick or a goal's prompt
+/// is nobody's to correct: held in the box, it would also hold every later tick.
+fn typed_missing_attachment(line: &str, generated: Option<&str>, cwd: &std::path::Path) -> Option<String> {
+    if line.starts_with(['/', '!']) || !crate::tasks_loop::lifts_goal_pause(line) || generated == Some(line) {
+        return None;
+    }
+    missing_attachment(line, cwd)
+}
+
 fn missing_attachment(text: &str, cwd: &std::path::Path) -> Option<String> {
     const EXTENSIONS: &str = " txt md json jsonl yaml yml toml csv tsv log xml html css js mjs cjs ts tsx jsx rs py go rb java kt swift c h cpp hpp sh zsh sql png jpg jpeg gif webp apng svg heic pdf mp3 wav mp4 mov zip lock env conf ini ";
     let mut before = ' ';
@@ -2551,13 +2566,14 @@ fn command(
             let directory = Session::directory(args, &cwd.to_string_lossy())?;
             let (session, left_out) = import::import(&histories[index], &cwd, &directory)?;
             if let Some((imported, _)) = reopen(startup_args, session, decisions)? {
+                let stopped = agents_stopped_by_leaving(agent);
                 agent.replace_session(imported, "resume", sink)?;
                 if !fullscreen { show_document(agent); }
                 let older = match left_out {
                     0 => String::new(),
                     n => format!(" The {n} oldest did not fit and were left out."),
                 };
-                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.{older}", source.label()));
+                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.{older}{stopped}", source.label()));
             }
         }
         "/import" => {
@@ -2610,6 +2626,7 @@ fn command(
                 emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             };
+            let stopped = agents_stopped_by_leaving(agent);
             agent.replace_session(imported, "resume", sink)?;
             keep_mode(agent, fullscreen);
             if !fullscreen {
@@ -2617,7 +2634,7 @@ fn command(
             }
             emit_notice(
                 fullscreen,
-                format!("Session imported from: {}", printable(input)),
+                format!("Session imported from: {}{stopped}", printable(input)),
             );
         }
         #[cfg(any(unix, windows))]
@@ -2794,6 +2811,7 @@ fn command(
                     return Ok(true);
                 };
                 let before = continues_with(agent);
+                let stopped = agents_stopped_by_leaving(agent);
                 agent.replace_session(resumed, "resume", sink)?;
                 if !fullscreen {
                     show_document(agent);
@@ -2802,7 +2820,7 @@ fn command(
                     SessionDirectory::Stored => "Resumed session",
                     SessionDirectory::Fallback => "Resumed session in current cwd",
                 };
-                emit_notice(fullscreen, and_what_changed(said, before, continues_with(agent)));
+                emit_notice(fullscreen, and_what_changed(said, before, continues_with(agent)) + stopped);
                 keep_mode(agent, fullscreen);
             }
         }
@@ -2953,6 +2971,8 @@ fn command(
                     let _ = session.append_custom(crate::tasks_loop::TODO_CUSTOM_TYPE, snapshot);
                 }
                 emit_notice(fullscreen, printable(&summary));
+            } else if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("list") {
+                return Err("Usage: /todo [list] | /todo add <title> | /todo clear".into());
             } else {
                 let list = agent.todos.lock().unwrap();
                 let mut summary = list.format_summary();
@@ -3005,6 +3025,7 @@ fn command(
                 }
                 let state = crate::tasks_loop::GoalState::new(objective.to_owned(), max_cont);
                 let prompt = state.initial_prompt();
+                let max_cont = state.max_continuations;
                 if agent.goal.lock().unwrap().is_none() {
                     agent.todos.lock().unwrap().remember_before_goal();
                 }
@@ -3263,6 +3284,7 @@ fn command(
                 forked.model = None;
                 forked.thinking = None;
                 let before = continues_with(agent);
+                let stopped = agents_stopped_by_leaving(agent);
                 agent.replace_session(Agent::load(&forked, Some(branch))?, "fork", sink)?;
                 let mut draft = text
                     .replace("\r\n", "\n")
@@ -3270,7 +3292,7 @@ fn command(
                     .replace('\t', "    ");
                 draft.retain(|c| c == '\n' || !c.is_control());
                 sink.edit_draft(crate::events::EditorChange::Set(draft));
-                emit_notice(fullscreen, and_what_changed("Forked to a new session.", before, continues_with(agent)));
+                emit_notice(fullscreen, and_what_changed("Forked to a new session.", before, continues_with(agent)) + stopped);
             }
         }
         "/clone" if arg.is_empty() => {
@@ -3286,8 +3308,9 @@ fn command(
                 cloned.provider = None;
                 cloned.model = None;
                 cloned.thinking = None;
+                let stopped = agents_stopped_by_leaving(agent);
                 agent.replace_session(Agent::load(&cloned, Some(branch))?, "fork", sink)?;
-                emit_notice(fullscreen, "Cloned to a new session.");
+                emit_notice(fullscreen, format!("Cloned to a new session.{stopped}"));
             } else {
                 emit_notice(fullscreen, "Nothing to clone yet");
             }
@@ -3325,14 +3348,9 @@ fn command(
                 Some(s) => s,
                 None => Session::memory(None)?,
             };
-            let had_running =
-                agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
+            let stopped = agents_stopped_by_leaving(agent);
             agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
-            if had_running {
-                emit_notice(fullscreen, "New session started. Running agents were stopped.");
-            } else {
-                emit_notice(fullscreen, "New session started.");
-            }
+            emit_notice(fullscreen, format!("New session started.{stopped}"));
         }
         "/name" | "/rename" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
@@ -4338,6 +4356,7 @@ fn agent_command(
         next_agent.hook_context.push(brief.clone());
     }
     let activated = next_agent.active_agent.clone();
+    let stopped = agents_stopped_by_leaving(agent);
     agent.replace_session(next_agent, "new", sink)?;
 
     let ctx_note = if handoff.is_some() {
@@ -4360,7 +4379,7 @@ fn agent_command(
             if m.description.is_empty() { "active" } else { m.description.as_str() }
         )),
     };
-    emit_notice(fullscreen, notice);
+    emit_notice(fullscreen, notice + stopped);
     if let Some(prompt) = trailing_prompt {
         agent.pending_goal_prompt = Some(prompt);
     } else if target.is_some() && agent.connection.is_some() {
@@ -5455,6 +5474,9 @@ pub fn run(
         if let Some(saved) = &handoff.scheduled {
             *agent.crons.lock().unwrap() = crate::tasks_loop::CronScheduler::from_handoff(saved);
         }
+        if let Some(saved) = &handoff.goal {
+            *agent.goal.lock().unwrap() = crate::tasks_loop::GoalState::from_json(saved);
+        }
         if !handoff.composer_draft.is_empty() {
             handoff_draft = Some(handoff.composer_draft);
         }
@@ -5631,6 +5653,9 @@ pub fn run(
     let mut decisions = TrustDecisions::new();
     // A command submitted mid-turn runs as soon as the turn is over.
     let mut pending_commands = std::collections::VecDeque::<String>::new();
+    // A prompt Typo wrote itself, which nobody is there to correct.
+    #[cfg(any(unix, windows))]
+    let mut generated = None::<String>;
     #[cfg(any(unix, windows))]
     let mut herdr = None::<crate::freepi::herdr::Reporter>;
     if let Some(source) = &args.import_source {
@@ -6455,6 +6480,7 @@ pub fn run(
                                 editor.markdown = Some(md);
                             }
                             if let Some(goal_prompt) = agent.pending_goal_prompt.take() {
+                                generated = Some(canonical_command(goal_prompt.trim_end_matches(['\r', '\n'])).to_string());
                                 pending_commands.push_front(goal_prompt);
                             }
                             let needs_redraw = sync_theme
@@ -6549,6 +6575,7 @@ pub fn run(
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
                                 scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
+                                goal: agent.goal.lock().unwrap().as_ref().map(crate::tasks_loop::GoalState::to_json),
                             };
                             // The new process reads the session file: write waiting entries first.
                             agent.flush_extension_entries(&sink)?;
@@ -6690,9 +6717,8 @@ pub fn run(
                             continue;
                         }
                         #[cfg(any(unix, windows))]
-                        if !line.starts_with(['/', '!'])
-                            && unsent_path.as_deref() != Some(line)
-                            && let Some(path) = missing_attachment(line, &agent.settings.shell.cwd)
+                        if unsent_path.as_deref() != Some(line)
+                            && let Some(path) = typed_missing_attachment(line, generated.as_deref(), &agent.settings.shell.cwd)
                         {
                             unsent_path = Some(line.to_owned());
                             sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
@@ -7058,6 +7084,7 @@ pub fn run(
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
                         scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
+                                goal: agent.goal.lock().unwrap().as_ref().map(crate::tasks_loop::GoalState::to_json),
                     };
                     // The new process reads the session file: write waiting entries first.
                     agent.flush_extension_entries(&sink)?;
@@ -7250,7 +7277,16 @@ mod help_layout_tests {
 
 #[cfg(test)]
 mod command_words_tests {
-    use super::{canonical_command, closest, exit_word, missing_attachment, shell_script};
+    use super::{canonical_command, closest, exit_word, missing_attachment, shell_script, typed_missing_attachment};
+
+    #[test]
+    fn a_prompt_typo_wrote_is_never_held_for_a_missing_file() {
+        let dir = std::env::temp_dir();
+        assert!(typed_missing_attachment("check @no-such/build.log", None, &dir).is_some());
+        assert_eq!(typed_missing_attachment("[loop cron-1] check @no-such/build.log", None, &dir), None);
+        let goal = "[Goal Mode Active]\nObjective: write @no-such/report.md";
+        assert_eq!(typed_missing_attachment(goal, Some(goal), &dir), None);
+    }
 
     #[test]
     fn a_command_takes_one_file_name_and_refuses_more_words() {

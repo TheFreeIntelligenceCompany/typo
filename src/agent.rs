@@ -9406,6 +9406,10 @@ impl Agent {
     /// Esc, an error or a Deny stops the turn, not the goal: only `/goal clear`, completion
     /// or the turn cap end it. Say so, since the next prompt carries on with the goal.
     fn note_goal_still_active(&mut self, stopped: bool, sink: &Events) -> Result<(), Error> {
+        if (sink.cancel.aborted() || stopped) && let Some(goal) = self.goal.lock().unwrap().as_mut() {
+            // No follow-ups on its own, also after a `/loop` tick, until the user writes again.
+            goal.user_stopped = true;
+        }
         if (sink.cancel.aborted() || stopped) && self.goal.lock().unwrap().is_some() {
             let markdown = crate::interactive::markdown::Markdown::for_agent(self);
             sink.notice(&crate::interactive::notice_text(
@@ -12766,6 +12770,17 @@ mod replacement_permission_tests {
         };
         let session = session::Session::fresh(None, cwd, None, None).unwrap();
         Agent::load(&args, Some(session)).unwrap()
+    }
+
+    #[test]
+    fn a_stopped_goal_turn_sends_no_follow_ups_after_a_loop_tick() {
+        let root = std::env::temp_dir().join(format!("typo-goal-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut agent = load(&root);
+        *agent.goal.lock().unwrap() = Some(crate::tasks_loop::GoalState::new("ship".into(), 5));
+        agent.note_goal_still_active(true, &Events::new(false)).unwrap();
+        assert!(agent.goal.lock().unwrap().as_ref().unwrap().user_stopped);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -89,13 +89,13 @@ impl TodoItem {
             .or_else(|| v["text"].as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or("Todo item requires a non-empty `title`")?
-            .to_owned();
+            .ok_or("Todo item requires a non-empty `title`")?;
+        let title = printed(title);
         let id = v["id"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            .map(printed)
             .or_else(|| v["id"].as_u64().map(|n| n.to_string()))
             .unwrap_or(fallback_id);
         let status = match v["status"].as_str() {
@@ -106,7 +106,7 @@ impl TodoItem {
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(printed);
         let verified = v["verified"].as_bool().unwrap_or(false);
         Ok(Self {
             id,
@@ -296,14 +296,14 @@ impl TodoList {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    item.title = title.to_owned();
+                    item.title = printed(title);
                 }
                 if let Some(status) = args["status"].as_str() {
                     item.status = TodoStatus::parse(status)?;
                 }
                 if let Some(note) = args["note"].as_str() {
                     let trimmed = note.trim();
-                    item.note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                    item.note = (!trimmed.is_empty()).then(|| printed(trimmed));
                 }
                 if let Some(verified) = args["verified"].as_bool() {
                     item.verified = verified;
@@ -560,10 +560,34 @@ pub fn is_goal_clear(arg: &str) -> bool {
     matches!(arg.trim().to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel")
 }
 
+/// Text the model or a file gave, which lists and notices print: newlines stay, control codes go.
+fn printed(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, true)
+}
+
 impl GoalState {
+    /// What a reload carries over.
+    pub(crate) fn to_json(&self) -> Value {
+        object! {
+            objective: self.objective.as_str(),
+            max: self.max_continuations,
+            used: self.continuations_used,
+            asked: self.verification_requested,
+            stopped: self.user_stopped,
+        }
+    }
+
+    pub(crate) fn from_json(saved: &Value) -> Option<Self> {
+        let mut goal = Self::new(saved["objective"].as_str()?.to_owned(), saved["max"].as_usize()?);
+        goal.continuations_used = saved["used"].as_usize().unwrap_or(0);
+        goal.verification_requested = saved["asked"] == true;
+        goal.user_stopped = saved["stopped"] == true;
+        Some(goal)
+    }
+
     pub fn new(objective: String, max_continuations: usize) -> Self {
         Self {
-            objective,
+            objective: printed(&objective),
             max_continuations: max_continuations.clamp(1, 50),
             continuations_used: 0,
             verification_requested: false,
@@ -1081,7 +1105,7 @@ impl CronScheduler {
             job.spec = spec;
         }
         if let Some(p) = prompt {
-            job.prompt = p.trim().to_owned();
+            job.prompt = printed(p.trim());
         }
         if let Some(en) = enabled {
             job.enabled = en;
@@ -1353,6 +1377,13 @@ pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
             return Ok((expr, prompt));
         }
     }
+    if tokens.len() == 5 && CronExpr::parse(trimmed).is_ok() {
+        return Err(format!("Missing prompt after the schedule (e.g. `/loop {trimmed} check git status`)").into());
+    }
+    if matches!(trimmed, "delete" | "stop" | "remove" | "pause" | "resume") {
+        let ids = if matches!(trimmed, "pause" | "resume") { "<id>" } else { "<id|all>" };
+        return Err(format!("Usage: /loop {trimmed} {ids} · /loop list shows the ids").into());
+    }
     Err(format!(
         "Could not parse loop schedule from `{trimmed}`. Use `/loop 5m <prompt>` or `/loop */5 * * * * <prompt>`."
     )
@@ -1362,6 +1393,34 @@ pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_goal_is_carried_over_a_reload() {
+        let mut goal = GoalState::new("make the build pass".into(), 5);
+        goal.continuations_used = 2;
+        goal.user_stopped = true;
+        let back = GoalState::from_json(&json::parse(&goal.to_json().dump()).unwrap()).unwrap();
+        assert_eq!((back.objective.as_str(), back.max_continuations, back.continuations_used, back.user_stopped), ("make the build pass", 5, 2, true));
+    }
+
+    #[test]
+    fn saved_tasks_and_goals_print_no_control_codes() {
+        let code = "a\u{1b}]0;x\u{7}\u{1b}[41mb";
+        let mut list = TodoList::default();
+        list.execute(&json::object! { action: "add", title: code, id: code }).unwrap();
+        let id = list.items[0].id.clone();
+        list.execute(&json::object! { action: "update", id: id, title: code, note: code }).unwrap();
+        assert!(!list.format_summary().contains('\u{1b}'), "{:?}", list.format_summary());
+        assert_eq!(GoalState::new(code.into(), 1).objective, "ab");
+    }
+
+    #[test]
+    fn a_loop_command_missing_something_says_what() {
+        let said = |arg: &str| parse_loop_command(arg).unwrap_err().to_string();
+        assert!(said("*/5 * * * *").contains("Missing prompt"));
+        assert!(said("delete").starts_with("Usage: /loop delete <id|all>"));
+        assert!(said("pause").starts_with("Usage: /loop pause <id>"));
+    }
 
     #[test]
     fn interval_units_have_exact_values() {

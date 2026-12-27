@@ -13,6 +13,12 @@
 - Agents' compaction costs count towards the session cost and spending limit.
 - A child's parallel tool calls are marked on the right call.
 - An agent whose parent is gone is told nobody can approve, not that you denied it.
+- A `/loop` tick or goal prompt that names a missing `@file` is sent, instead of sitting in the input box and stopping every loop.
+- After Esc or an error, a later `/loop` tick no longer restarts a goal's automatic follow-ups.
+- A hot reload keeps the active `/goal`.
+- `/resume`, `/fork`, `/clone`, `/import` and `/agent` say when they stopped running agents.
+- Todo titles, notes, loop prompts and goals print no terminal control codes.
+- `/goal --max` shows the limit in force; `/todo` and `/loop` say what is missing.
 
 ## 0.1.51
 

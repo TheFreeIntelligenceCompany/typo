@@ -69,6 +69,8 @@ pub struct HandoffState {
     pub last_error_diagnostic: Option<String>,
     /// `/loop` and `cron_*` jobs, which live only in this process.
     pub scheduled: Option<Value>,
+    /// The active `/goal`, which lives only in this process too.
+    pub goal: Option<Value>,
 }
 
 impl HandoffState {
@@ -94,6 +96,7 @@ impl HandoffState {
             lastErrorDiagnostic: self.last_error_diagnostic.clone(),
             mcpHttpSessions: json::array![],
             scheduled: self.scheduled.clone(),
+            goal: self.goal.clone(),
         }
     }
 
@@ -126,6 +129,7 @@ impl HandoffState {
             reload_window_start_ms: v["reloadWindowStartMs"].as_u64().unwrap_or(0),
             last_error_diagnostic: v["lastErrorDiagnostic"].as_str().map(str::to_owned),
             scheduled: Some(v["scheduled"].clone()).filter(|saved| !saved.is_null()),
+            goal: Some(v["goal"].clone()).filter(|saved| !saved.is_null()),
         })
     }
 
@@ -933,6 +937,7 @@ mod tests {
             reload_window_start_ms: 123456,
             last_error_diagnostic: None,
             scheduled: None,
+            goal: None,
         };
         let parsed = HandoffState::from_json(&state.to_json()).expect("round trip");
         assert_eq!(parsed.active_agent.as_deref(), Some("reviewer"));

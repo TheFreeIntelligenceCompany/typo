@@ -856,7 +856,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
-            } else if let Some(cut_off) = truncated_attempt_kept_from_the_model(session.branch_entries()) {
+            } else if let Some(cut_off) = history
+                .last()
+                .is_none_or(|m| m["role"] != "custom")
+                .then(|| truncated_attempt_kept_from_the_model(session.branch_entries()))
+                .flatten()
+            {
                 // Recovery hides a cut-off reply from the model before it finds out whether it
                 // can compact, and gives up with the reply already hidden when it cannot. The
                 // text still belongs to whoever asked, so a run never ends silently: without
@@ -1075,18 +1080,26 @@ pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output lim
 fn truncated_attempt_kept_from_the_model<'a>(
     entries: impl Iterator<Item = &'a JsonValue>,
 ) -> Option<JsonValue> {
-    let mut hidden: Option<JsonValue> = None;
-    // Newest first, so the first assistant reply reached is the one the run ended on.
+    let mut hidden: Vec<&JsonValue> = Vec::new();
+    // Newest first. Only the attempt the run ended on counts, so the scan stops at the first
+    // message of any kind: anything older belongs to an earlier turn, which has had its say.
     for entry in entries {
-        if entry["type"] == "context_edit" && entry["replacement"].is_null() {
-            hidden = Some(entry["targetId"].clone());
-        } else if entry["message"]["role"] == "assistant" {
-            // Only a reply hidden by recovery, and only one cut off at its limit: a reply the
-            // model can still see is reported from the projected history as before.
-            return (hidden.is_some_and(|id| id == entry["id"])
-                && entry["message"]["stopReason"] == "length")
-                .then(|| entry["message"].clone());
+        if entry["type"] == "context_edit" {
+            // Every hidden id, not just the newest: a turn-end extension can hide something of
+            // its own after recovery hides the reply, and that must not mask it.
+            if entry["replacement"].is_null() {
+                hidden.push(&entry["targetId"]);
+            }
+            continue;
         }
+        if entry["message"]["role"].is_null() {
+            continue;
+        }
+        let reply = &entry["message"];
+        return (reply["role"] == "assistant"
+            && reply["stopReason"] == "length"
+            && hidden.iter().any(|id| **id == entry["id"]))
+        .then(|| reply.clone());
     }
     None
 }
@@ -2087,6 +2100,31 @@ mod truncated_attempt_tests {
         out.push(reply);
         out.push(object! {id:"u1",message:object!{role:"user",content:"go"}});
         out
+    }
+
+    /// Review findings on the first version of this scan: a later edit hid the reply from the
+    /// scan, and the scan wandered into earlier turns.
+    #[test]
+    fn a_later_edit_does_not_mask_the_reply_and_older_turns_are_left_alone() {
+        // A turn-end extension hides something of its own after recovery hid the reply.
+        // Recovery's edit is the newer of the two, so a scan that keeps only the newest id it
+        // sees ends up holding the extension's and never matches the reply.
+        let mut later = vec![
+            object! {"type":"context_edit",targetId:"a1",replacement:JsonValue::Null},
+            object! {"type":"context_edit",targetId:"x9",replacement:JsonValue::Null},
+        ];
+        later.extend(entries("length", "half an answer", false));
+        assert!(
+            truncated_attempt_kept_from_the_model(later.iter()).is_some(),
+            "a newer unrelated edit masked the reply"
+        );
+        // A newer request came after the hidden reply: that older turn has had its say.
+        let mut older = vec![object! {id:"u2",message:object!{role:"user",content:"next"}}];
+        older.extend(entries("length", "half an answer", true));
+        assert!(
+            truncated_attempt_kept_from_the_model(older.iter()).is_none(),
+            "the scan crossed into an earlier turn"
+        );
     }
 
     #[test]

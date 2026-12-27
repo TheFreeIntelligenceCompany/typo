@@ -155,11 +155,23 @@ fn openrouter_cost(pricing: &Value) -> Option<Value> {
 /// reply ceiling under the text output. Typo read neither, so a model advertising a 1,048,576
 /// token window and the same again of output was taken for an unknown one and given a guess.
 fn modality_limit(modalities: &Value, kind: &str, read: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
+    // `find_map`, not `find`: a listing may carry more than one entry of a kind, and the first
+    // need not be the one that states the limit.
     modalities
         .members()
-        .find(|m| m["type"] == kind)
-        .and_then(|m| read(m))
+        .filter(|m| m["type"] == kind)
+        .find_map(|m| read(m))
         .filter(|&n| n > 0)
+}
+
+/// A limit counted in anything but tokens is not a token limit. An endpoint that measures a
+/// reply in characters would otherwise have that number stored as a token count, which claims
+/// capacity the model does not have. A missing unit is taken as tokens, which is what every
+/// listing Typo reads means by a bare number.
+fn tokens(measure: &Value) -> Option<u64> {
+    (measure["unit"].is_null() || measure["unit"] == "token" || measure["unit"] == "tokens")
+        .then(|| crate::model_config::whole(&measure["value"]))
+        .flatten()
 }
 
 fn sanitize_model_id(raw: &str) -> Option<&str> {
@@ -298,25 +310,25 @@ pub(crate) fn parse_provider_models(
                         .or_else(|| item["name"].as_str())
                         .and_then(sanitize_model_id)
                         .map(str::to_owned),
+                    // A zero is not a limit, and must not stop a later spelling from being read.
                     context_window: crate::model_config::whole(&item["context_window"])
-                        .or_else(|| crate::model_config::whole(&item["context_length"]))
-                        .or_else(|| crate::model_config::whole(&item["max_model_len"]))
+                        .filter(|&n| n > 0)
+                        .or_else(|| crate::model_config::whole(&item["context_length"]).filter(|&n| n > 0))
+                        .or_else(|| crate::model_config::whole(&item["max_model_len"]).filter(|&n| n > 0))
                         .or_else(|| {
                             modality_limit(&item["input_modalities"], "text", |m| {
-                                crate::model_config::whole(&m["supported_inputs"]["max_context_length"]["value"])
+                                tokens(&m["supported_inputs"]["max_context_length"])
                             })
                         }),
                     max_tokens: crate::model_config::whole(&item["max_output_tokens"])
-                        .or_else(|| crate::model_config::whole(&item["max_tokens"]))
+                        .filter(|&n| n > 0)
+                        .or_else(|| crate::model_config::whole(&item["max_tokens"]).filter(|&n| n > 0))
                         .or_else(|| crate::model_config::whole(&item["top_provider"]["max_completion_tokens"]).filter(|&n| n > 0))
                         .or_else(|| {
-                            modality_limit(&item["output_modalities"], "text", |m| {
-                                // What the model can write, else the largest the endpoint will
-                                // accept for the field that asks for it.
-                                crate::model_config::whole(&m["max_length"]["value"]).or_else(|| {
-                                    crate::model_config::whole(&m["supported_parameters"]["max_tokens"]["max"])
-                                })
-                            })
+                            // Only what the model can write. The largest value the `max_tokens`
+                            // field accepts is a different number, and asking for that much
+                            // gets the request refused when the model writes less.
+                            modality_limit(&item["output_modalities"], "text", |m| tokens(&m["max_length"]))
                         }),
                     cost: None,
                 });
@@ -865,9 +877,11 @@ mod tests {
         );
     }
 
-    /// The reply ceiling can be stated only as the largest value the field will take.
+    /// The largest value the `max_tokens` field accepts says what the endpoint will take, not
+    /// what the model will write. Asking for the former gets the request refused when the model
+    /// writes less, so it is not read as a ceiling.
     #[test]
-    fn the_largest_accepted_output_request_stands_in_for_a_missing_ceiling() {
+    fn the_largest_accepted_request_is_not_taken_for_the_models_own_ceiling() {
         let listed = super::parse_provider_models(
             "particle",
             r#"{"data":[{"id":"a/b","output_modalities":[{"type":"text",
@@ -875,7 +889,34 @@ mod tests {
             &Default::default(),
         )
         .unwrap();
-        assert_eq!(listed[0].max_tokens, Some(32_768));
+        assert_eq!(listed[0].max_tokens, None);
+    }
+
+    /// A length counted in characters is not a token count.
+    #[test]
+    fn a_limit_measured_in_anything_but_tokens_is_left_alone() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","output_modalities":[{"type":"text","max_length":{"value":1048576,"unit":"character"}}],
+               "input_modalities":[{"type":"text","supported_inputs":{"max_context_length":{"value":9000,"unit":"byte"}}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!((listed[0].context_window, listed[0].max_tokens), (None, None));
+    }
+
+    /// A zero in one spelling must not hide a real limit in another.
+    #[test]
+    fn a_zero_does_not_block_a_later_spelling() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","context_window":0,"max_output_tokens":0,
+               "input_modalities":[{"type":"text","supported_inputs":{"max_context_length":{"value":262144,"unit":"token"}}}],
+               "output_modalities":[{"type":"image"},{"type":"text","max_length":{"value":65536,"unit":"token"}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!((listed[0].context_window, listed[0].max_tokens), (Some(262_144), Some(65_536)));
     }
 
     /// An image-only output entry says nothing about how much text a model may write.

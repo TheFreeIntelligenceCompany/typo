@@ -856,6 +856,17 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                 for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
                     println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
+            } else if let Some(cut_off) = truncated_attempt_kept_from_the_model(session.branch_entries()) {
+                // Recovery hides a cut-off reply from the model before it finds out whether it
+                // can compact, and gives up with the reply already hidden when it cannot. The
+                // text still belongs to whoever asked, so a run never ends silently: without
+                // this, a long reply in a short session prints nothing and reports nothing.
+                if !answered(&cut_off) {
+                    return Err(OUTPUT_LIMIT.into());
+                }
+                for block in cut_off["content"].members().filter(|b| !json_mode && b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
             } else if let Some(err) = last_assistant_failure
                 // An extension that answers a failed turn with its own
                 // message has the last word, as in Pi.
@@ -1052,6 +1063,33 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
 
 /// Said when a reply used its whole output limit and holds no answer.
 pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
+
+/// The newest reply that was cut off at its output limit and then hidden from the model, if the
+/// run ended with it hidden.
+///
+/// Recovery hides such a reply before it learns whether it can compact, and returns with the
+/// reply already hidden when it cannot: a single long reply in a short conversation leaves
+/// nothing to compact, so nothing is retried. The reply is gone from the projected history that
+/// print mode reads, which is why the run would otherwise end having said nothing at all. The
+/// model is still not shown it; this is only for reporting back to whoever asked.
+fn truncated_attempt_kept_from_the_model<'a>(
+    entries: impl Iterator<Item = &'a JsonValue>,
+) -> Option<JsonValue> {
+    let mut hidden: Option<JsonValue> = None;
+    // Newest first, so the first assistant reply reached is the one the run ended on.
+    for entry in entries {
+        if entry["type"] == "context_edit" && entry["replacement"].is_null() {
+            hidden = Some(entry["targetId"].clone());
+        } else if entry["message"]["role"] == "assistant" {
+            // Only a reply hidden by recovery, and only one cut off at its limit: a reply the
+            // model can still see is reported from the projected history as before.
+            return (hidden.is_some_and(|id| id == entry["id"])
+                && entry["message"]["stopReason"] == "length")
+                .then(|| entry["message"].clone());
+        }
+    }
+    None
+}
 
 pub(crate) fn answered(message: &JsonValue) -> bool {
     message["content"].members().any(|b| b["type"] == "text" && b["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
@@ -2028,5 +2066,42 @@ mod documentation_tests {
             }
         }
         assert!(!include_str!("../docs/distribution.md").contains("pi-port"));
+    }
+}
+
+#[cfg(test)]
+mod truncated_attempt_tests {
+    use super::*;
+    use json::object;
+
+    /// The shape recovery leaves behind: `Session::omit_last_attempt` appends a `context_edit`
+    /// with a null replacement aimed at the reply, which `projected_messages` then drops.
+    fn entries(stop: &str, text: &str, hidden: bool) -> Vec<JsonValue> {
+        let reply = object! {id:"a1",message:object!{role:"assistant",stopReason:stop,
+            content:[object!{"type":"text",text:text}]}};
+        // Newest first, as `branch_entries` yields them.
+        let mut out = Vec::new();
+        if hidden {
+            out.push(object! {"type":"context_edit",targetId:"a1",replacement:JsonValue::Null});
+        }
+        out.push(reply);
+        out.push(object! {id:"u1",message:object!{role:"user",content:"go"}});
+        out
+    }
+
+    #[test]
+    fn a_reply_cut_off_and_hidden_is_still_reported_to_whoever_asked() {
+        // Hidden and cut off with nothing to show: the run must say so, not end silently.
+        let empty = entries("length", "", true);
+        let found = truncated_attempt_kept_from_the_model(empty.iter()).expect("should be found");
+        assert!(!answered(&found));
+        // Hidden and cut off mid-answer: the text is the caller's, so it is printed.
+        let partial = entries("length", "half an answer", true);
+        let found = truncated_attempt_kept_from_the_model(partial.iter()).expect("should be found");
+        assert!(answered(&found));
+        // Still visible to the model: the projected history reports it, as before.
+        assert!(truncated_attempt_kept_from_the_model(entries("length", "x", false).iter()).is_none());
+        // Hidden for another reason, not an output limit: not this path's business.
+        assert!(truncated_attempt_kept_from_the_model(entries("error", "x", true).iter()).is_none());
     }
 }

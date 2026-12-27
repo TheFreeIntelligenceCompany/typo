@@ -1027,12 +1027,8 @@ impl Footer {
     /// Render a dedicated Claude-Code-style status row under the input bar
     /// whenever background shells or background subagents are actively running.
     fn background_tasks_line(&self, theme: &Markdown) -> Option<String> {
-        let running_shells: Vec<crate::background_shells::ShellSnapshot> =
-            crate::background_shells::manager()
-                .list()
-                .into_iter()
-                .filter(|s| s.status.is_running())
-                .collect();
+        // Drawn often: not `list`, which copies every line of every shell.
+        let running_shells = crate::background_shells::manager().running_commands();
         let running_subagents = self
             .subagents
             .as_ref()
@@ -1044,12 +1040,8 @@ impl Footer {
 
         let mut parts = Vec::new();
         if !running_shells.is_empty() {
-            let latest = &running_shells[0];
-            let label = clean(if !latest.label.trim().is_empty() {
-                &latest.label
-            } else {
-                &latest.command
-            });
+            let (name, command) = &running_shells[0];
+            let label = clean(if !name.trim().is_empty() { name } else { command });
             let label = label.trim();
             let short_cmd: String = label.chars().take(36).collect();
             let short_cmd = if label.chars().count() > 36 {

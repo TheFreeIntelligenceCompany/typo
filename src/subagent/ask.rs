@@ -59,6 +59,11 @@ pub(crate) fn parent_gone() {
     *waiting() = None;
 }
 
+/// This process is an agent that could ask its parent, and the parent is gone.
+pub(crate) fn lost_parent() -> bool {
+    std::env::var_os(ENV_SUBAGENT_ASK).is_some() && waiting().is_none()
+}
+
 /// The child's approval prompt.
 pub(crate) fn child_prompter() -> PermissionPrompter {
     Arc::new(|_, tool, arguments, reason, cancel| {

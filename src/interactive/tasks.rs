@@ -445,7 +445,8 @@ fn agent_row(r: &SubagentRecord, name: &str, marker: &str, name_w: usize, width:
     // Reserve space for tok_slot only when width permits, so long activity never clips it.
     let tok_w = UnicodeWidthStr::width(tok_slot.as_str());
     let base_fixed = 2 + crate::width::visible_width(&glyph) + 1 + 4 + 9 + time.len() + 1;
-    let show_tok = !tok_slot.is_empty() && width >= base_fixed + name_w.min(12) + tok_w + 10;
+    // Only where what the agent does still shows beside its whole name and the badge.
+    let show_tok = !tok_slot.is_empty() && width >= base_fixed + name_w.max(4) + tok_w + 12;
     let fixed = base_fixed + if show_tok { tok_w } else { 0 };
     let name_w = name_w.min(width.saturating_sub(fixed)).max(4);
     let room = width.saturating_sub(fixed + name_w);
@@ -1515,6 +1516,25 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn the_token_badge_never_takes_the_place_of_what_an_agent_does() {
+        let manager = crate::subagent::SubagentManager::new(Default::default(), std::env::temp_dir(), "sess-badge".into(), None).unwrap();
+        let entry = json::object! { customType: crate::subagent::STOPPED_ENTRY, data: { records: [{ id: "sa-1" }] } };
+        manager.restore_stopped(std::iter::once(&entry));
+        let mut record = manager.snapshot().records[0].clone();
+        record.status = crate::subagent::SubagentStatus::Running;
+        record.active_tool = Some("read src/main.rs".into());
+        let mut quiet = record.clone();
+        record.usage.output_tokens = 1200;
+        quiet.usage.output_tokens = 0;
+        for name_w in [12, 20, 30, 48] {
+            for width in 20..120 {
+                let row = |r| super::agent_row(r, "researcher", " ", name_w, width, 0, true).contains("Read");
+                assert_eq!(row(&record), row(&quiet), "name {name_w}, width {width}");
+            }
+        }
+    }
+
+    #[test]
     fn agents_turned_off_names_every_cause_and_the_way_out() {
         let text = empty_lines(false, false, 200, 24).join("\n");
         assert!(text.contains("--tools,") && text.contains("with --subagents"), "{text}");
@@ -1525,6 +1545,7 @@ mod tests {
         let snap = sample_snapshot();
         let mut record = snap.records[0].clone();
         record.tool_calls = vec![crate::subagent::SubagentToolTrace {
+            call_id: String::new(),
             name: "bash\x1b]0;PWNED\x07\x1b[2J\r\nX".into(),
             summary: String::new(),
             status: "ok".into(),
@@ -1582,6 +1603,8 @@ mod tests {
             resumable: Default::default(),
             records: vec![
                 SubagentRecord {
+                    usage_before: Default::default(),
+                    deadline_ms: None,
                     sent: None,
                     in_line: false,
                     stream_chars: 0,
@@ -1621,6 +1644,8 @@ mod tests {
                     result_file: None,
                 },
                 SubagentRecord {
+                    usage_before: Default::default(),
+                    deadline_ms: None,
                     sent: None,
                     in_line: false,
                     stream_chars: 0,

@@ -38,6 +38,11 @@ const FAST: usize = 4;
 /// ponytail: a request made while an extension of the same process holds the only slot would wait
 /// for itself. It goes ahead when no request started for this long; track the owner if that matters.
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
+/// A waiting request asks at least every 2 s. One that has not for this long is stopped
+/// (Ctrl+Z), and nobody waits behind it until it asks again.
+const ASLEEP: u64 = 10 * SECOND;
+/// The lock is held for moments. Longer means its holder is stopped.
+const LONGEST_LOCK: Duration = Duration::from_secs(5);
 
 /// No credit left. Some providers send this as a 429 too, so it is looked for first.
 static NO_CREDIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -183,6 +188,8 @@ struct Waiting {
     name: String,
     lead: bool,
     lanes: Vec<String>,
+    /// When it last asked; none from a Typo that does not say.
+    seen: Option<u64>,
 }
 
 #[derive(Default)]
@@ -213,6 +220,7 @@ impl Line {
                 name: entry["name"].as_str().unwrap_or_default().to_owned(),
                 lead: entry["lead"] == true,
                 lanes: names(&entry["lanes"]),
+                seen: entry["seen"].as_u64(),
             }).collect(),
             swept: value["swept"].as_u64().unwrap_or_default(),
         }
@@ -226,7 +234,7 @@ impl Line {
         object! {
             lanes: lanes, swept: self.swept,
             waiting: self.waiting.iter().map(|entry| object! {
-                name: entry.name.as_str(), lead: entry.lead, lanes: entry.lanes.clone(),
+                name: entry.name.as_str(), lead: entry.lead, lanes: entry.lanes.clone(), seen: entry.seen,
             }).collect::<Vec<_>>(),
         }
     }
@@ -239,10 +247,14 @@ impl Line {
                 // Sessions the user talks to go before agents; otherwise first come, first served.
                 // A session asks for its next request only after the last one, so all take turns.
                 let place = if lead { self.waiting.iter().take_while(|entry| entry.lead).count() } else { self.waiting.len() };
-                self.waiting.insert(place, Waiting { name: name.to_owned(), lead, lanes: keys.to_vec() });
+                self.waiting.insert(place, Waiting { name: name.to_owned(), lead, lanes: keys.to_vec(), seen: Some(now) });
                 place
             }
         };
+        // Written only every couple of seconds, so that looking does not rewrite the file.
+        if self.waiting[place].seen.is_some_and(|seen| now.saturating_sub(seen) >= 2 * SECOND) {
+            self.waiting[place].seen = Some(now);
+        }
         for key in keys {
             self.lanes.entry(key.clone()).or_default();
         }
@@ -251,7 +263,15 @@ impl Line {
         if open.is_empty() {
             open = keys.iter().collect();
         }
-        let taken = |key: &String| self.waiting[..place].iter().any(|entry| entry.lanes.contains(key));
+        // A key is taken when those ahead would fill it; while starts are spaced, when anyone is ahead.
+        let taken = |key: &String| {
+            let ahead = self.waiting[..place].iter()
+                .filter(|entry| entry.seen.is_none_or(|seen| now.saturating_sub(seen) < ASLEEP) && entry.lanes.contains(key))
+                .count();
+            let lane = &self.lanes[key.as_str()];
+            let room = if lane.gap > 0.0 { 1 } else { lane.most(cap).saturating_sub(lane.active.len()) };
+            ahead > 0 && ahead >= room
+        };
         let free = open.iter().filter(|key| !taken(key))
             .filter_map(|key| self.lanes[key.as_str()].opens(cap).map(|at| (*key, at)));
         let ready = free.clone().filter(|(_, at)| *at <= now)
@@ -305,14 +325,28 @@ impl Store {
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Line, u64) -> T) -> Result<T, Error> {
+        self.change_until(&Cancellation::default(), change)
+    }
+
+    fn change_until<T>(&self, cancel: &Cancellation, change: impl FnOnce(&mut Line, u64) -> T) -> Result<T, Error> {
         let lock = private(&self.file("lock"))?;
-        lock.lock()?;
+        let since = Instant::now();
+        while let Err(error) = lock.try_lock() {
+            if let fs::TryLockError::Error(error) = error {
+                return Err(error.into());
+            }
+            if cancel.aborted() || since.elapsed() > LONGEST_LOCK {
+                return Err("The line is locked".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let path = self.file("json");
         let now = crate::session::millis();
         // A state that cannot be read is started again: it holds nothing worth keeping.
         let before = fs::read_to_string(&path).unwrap_or_default();
         let mut line = json::parse(&before).map_or_else(|_| Line::default(), |value| Line::read(&value));
         line.swept = line.swept.min(now);
+        line.waiting.iter_mut().for_each(|entry| entry.seen = entry.seen.map(|seen| seen.min(now)));
         line.lanes.values_mut().for_each(|lane| lane.no_later_than(now));
         if now.saturating_sub(line.swept) > 2 * SECOND {
             line.swept = now;
@@ -413,13 +447,18 @@ impl Turn {
             if cancel.aborted() {
                 return Ok(false);
             }
-            let (next, started) = self.store.change(|line, now| {
+            let asked = self.store.change_until(cancel, |line, now| {
                 let next = line.ask(&self.name, lead, keys, last.as_deref(), cap, now);
                 if matches!(next, Next::Go(_)) {
                     self.started = now;
                 }
                 (next, keys.iter().map(|key| line.lanes[key].used).max().unwrap_or_default())
-            })?;
+            });
+            let (next, started) = match asked {
+                Ok(asked) => asked,
+                Err(_) if cancel.aborted() => return Ok(false),
+                Err(error) => return Err(error),
+            };
             if started != moved.0 {
                 moved = (started, Instant::now());
             }
@@ -616,6 +655,35 @@ mod tests {
         // Somebody who waits for a full key does not hold up a request for another one.
         assert!(matches!(line.ask("w", false, &keys(&["two"]), None, Some(1), 6000), Next::Wait(..)));
         assert_eq!(line.ask("v", false, &keys(&["three"]), None, Some(1), 6000), Next::Go("three".into()));
+    }
+
+    #[test]
+    fn free_slots_are_used_by_all_who_fit_and_a_stopped_request_holds_nobody() {
+        let (mut line, k) = (Line::default(), keys(&["k"]));
+        assert_eq!(line.ask("a", false, &k, None, Some(1), 0), Next::Go("k".into()));
+        for name in ["b", "c", "d"] {
+            assert!(matches!(line.ask(name, false, &k, None, Some(1), 1000), Next::Wait(..)));
+        }
+        // Three slots: the third in line need not wait for the two ahead to wake.
+        assert_eq!(line.ask("d", false, &k, None, Some(4), 2000), Next::Go("k".into()));
+        line.lanes.get_mut("k").unwrap().active.clear();
+        // `b` was stopped: it no longer asks, and `c` does not wait for it.
+        assert_eq!(line.ask("c", false, &k, None, Some(1), 1000 + ASLEEP), Next::Go("k".into()));
+    }
+
+    #[test]
+    fn a_held_lock_ends_the_wait_when_the_user_stops_it() {
+        let dir = std::env::temp_dir().join(format!("typo-line-lock-{}", std::process::id()));
+        let store = Store { dir: dir.clone(), id: "p".into() };
+        let mut turn = Turn::new(store.clone()).unwrap();
+        let held = private(&store.file("lock")).unwrap();
+        held.lock().unwrap();
+        let since = Instant::now();
+        assert!(!turn.wait(&keys(&["k"]), None, &Cancellation::with_timeout(Duration::from_millis(200))).unwrap());
+        assert!(since.elapsed() < LONGEST_LOCK);
+        drop(held);
+        drop(turn);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

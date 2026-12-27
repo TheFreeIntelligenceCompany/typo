@@ -1,5 +1,32 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- An agent limit such as `read_only: "true"` is no longer dropped when the call shares a reply with `todo` or `cron_*`.
+- `cron_create`, `cron_update`, `scheduled_job`, `todo` and `workflow_run` read or refuse wrongly typed arguments instead of running with the defaults.
+- `wait_subagent` abort with a misnamed or empty id stops nothing instead of every agent.
+- A follow-up to a finished agent no longer keeps an "allow all file changes" approval you have taken back.
+- Agent ids from a session file print no control codes.
+- Stopping all agents while a background group is still launching stops the rest of it.
+- After `/reload-app`: running agents keep their time and turn limits, a failed one is reported as failed, unread agent messages, `/peers on` and session ids are kept, finished agents are not announced again, external-harness agents are stopped and say so, and spending is not lost.
+- Agents run in-process (Windows, SDK) now stop at `max_turns` and at their time limit.
+- Agents' compaction costs count towards the session cost and spending limit.
+- A child's parallel tool calls are marked on the right call.
+- An agent whose parent is gone is told nobody can approve, not that you denied it.
+- A `/loop` tick or goal prompt that names a missing `@file` is sent, instead of sitting in the input box and stopping every loop.
+- After Esc or an error, a later `/loop` tick no longer restarts a goal's automatic follow-ups.
+- A hot reload keeps the active `/goal`.
+- `/resume`, `/fork`, `/clone`, `/import` and `/agent` say when they stopped running agents.
+- Todo titles, notes, loop prompts and goals print no terminal control codes.
+- `/goal --max` shows the limit in force; `/todo` and `/loop` say what is missing.
+- Requests waiting in the shared line start as soon as there is room for all ahead of them, instead of one at a time.
+- A suspended Typo no longer holds the request line, and a locked line can be left with Esc.
+- Very long agent roles and message topics are cut to 200 characters instead of losing the message.
+- A message can no longer arrive before the bus has accepted a connection.
+- `typo trigger fire` no longer takes the `--data` value for the trigger name, and refuses unknown options; a deeply nested body is put in as sent.
+- The footer no longer copies all background shell output on each redraw.
+- The live token count never hides what an agent is doing.
+
 ## 0.1.51
 
 - Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.

@@ -312,6 +312,12 @@ pub struct Agent {
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
     pub(crate) freehand: crate::freehand::FreehandState,
+    /// A reply limit a model earned this prompt by spending the whole limit Typo guessed, with
+    /// the provider and model that earned it: `(provider, model, limit)`.
+    ///
+    /// It lasts one prompt. The next starts from the guess again, so a figure one model earned
+    /// is never sent to another, and a server that refuses it is never asked twice.
+    output_boost: Option<(String, String, u64)>,
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
@@ -1630,6 +1636,7 @@ impl Agent {
             reply_cancel: Default::default(),
             unasked_notice: Vec::new(),
             freehand,
+            output_boost: None,
         };
         if subagent_cfg.is_child() {
             agent.spend_baseline = agent.session_spent();
@@ -4446,6 +4453,32 @@ impl Agent {
         Ok(())
     }
 
+    /// The raised reply ceiling for this request, if the model in use earned one this prompt.
+    ///
+    /// Tied to the provider and model that earned it, and only ever to a limit Typo guessed, so
+    /// switching model cannot carry a figure to one whose real maximum is lower.
+    fn earned_output_room(
+        boost: &Option<(String, String, u64)>,
+        connection: &Connection,
+    ) -> Option<u64> {
+        if connection.descriptor["maxTokensGuessed"] != true {
+            return None;
+        }
+        let (provider, model, room) = boost.as_ref()?;
+        (*provider == connection.provider && *model == connection.model).then_some(*room)
+    }
+
+    /// How much room to ask for after a model spent a whole guessed limit without finishing.
+    ///
+    /// The guess is Typo's, not the model's: held to it, a model that can write more is cut off
+    /// and the session ends advising a smaller task, which cannot help. Twice what the server
+    /// has already delivered is asked for next, so the figure follows what that server has
+    /// shown it serves rather than anything Typo invented, and the planner bounds it from there.
+    fn raised_output_limit(model: &Value, asked: u64, produced: u64) -> Option<u64> {
+        (model["maxTokensGuessed"] == true && asked > 0 && produced >= asked)
+            .then(|| asked.saturating_mul(2))
+    }
+
     fn omit_last_attempt(&mut self, sink: &Events) -> Result<(), Error> {
         if let Some(session) = self.session.as_mut() {
             session.omit_last_attempt()?;
@@ -4462,6 +4495,39 @@ impl Agent {
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }
         Ok(())
+    }
+
+    /// Retry a turn that was cut off only because the limit Typo guessed was too small.
+    ///
+    /// Deliberately not [`Agent::recover_overflow`]: that compacts first, and returns without
+    /// retrying when there is nothing to compact. A single long reply in a short conversation is
+    /// exactly that case, and exactly the one worth retrying, since the room is there and only
+    /// the guess stood in the way. The transcript is not the problem here, so it is left alone.
+    fn retry_with_more_room(
+        &mut self,
+        sink: &mut Events,
+        turn_index: &mut usize,
+        new_messages: &mut Value,
+    ) -> Result<bool, Error> {
+        self.end_agent_run(
+            std::mem::replace(new_messages, Value::new_array()),
+            false,
+            sink,
+        )?;
+        if sink.cancel.aborted() {
+            return Ok(false);
+        }
+        // Drop the cut-off attempt so the model starts the reply again with the room it earned,
+        // rather than continuing from half an answer.
+        self.omit_last_attempt(sink)?;
+        let pending = self.dequeue_checked(sink, false)?;
+        self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+        *turn_index = 0;
+        self.start_turn(turn_index, sink)?;
+        for input in pending {
+            self.append_turn_input(input, sink, new_messages)?;
+        }
+        Ok(true)
     }
 
     fn recover_overflow(
@@ -11256,6 +11322,8 @@ impl Agent {
         allow_follow: bool,
     ) -> Result<String, Error> {
         self.reply_cancel = sink.cancel.clone();
+        // Room earned by a reply belongs to the prompt that earned it.
+        self.output_boost = None;
         let providers = &self.prompt_resources.providers;
         if providers.has_virtual_models()
             && let (Some(session), Some(selected)) = (&mut self.session, &self.connection)
@@ -11333,6 +11401,10 @@ impl Agent {
         let mut attempts = 0;
         let mut refused_keys = 0;
         let mut overflow_attempted = false;
+        // Retries spent raising a guessed reply limit. Each step doubles, and each needs the
+        // model to spend the larger limit in full, so three steps reach sixteen times the guess
+        // on the evidence of the server having served every token of it.
+        let mut room_retries = 0u8;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11513,11 +11585,26 @@ impl Agent {
                     .filter(|_| !self.freehand.enabled).and_then(|m| m.tools.as_deref());
                 let agent_filtered_defs = hosted_skills::scoped_tools(definitions, allowed);
                 let definitions = agent_filtered_defs.as_ref();
-                let policy = self.settings.compaction.resolve_policy(&conn)?;
+                // Room this model earned goes in as the ceiling the planner starts from, never
+                // over the figure it arrives at: the window, the retained history, an explicit
+                // `outputHeadroomTokens` and the safety margin all still bound the result, and
+                // a budget chosen deliberately smaller stays smaller.
+                let descriptor = match Self::earned_output_room(&self.output_boost, &conn) {
+                    Some(room) => {
+                        let mut raised = conn.descriptor.clone();
+                        raised["maxTokens"] = room.into();
+                        std::borrow::Cow::Owned(raised)
+                    }
+                    None => std::borrow::Cow::Borrowed(&conn.descriptor),
+                };
+                let policy = self
+                    .settings
+                    .compaction
+                    .resolve_policy_for(&conn, &descriptor)?;
                 let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
                     messages,
                     definitions,
-                    &conn.descriptor,
+                    &descriptor,
                     &policy,
                     Some(&self.prompt_resources.providers),
                 );
@@ -11873,8 +11960,24 @@ impl Agent {
                 && !self.definitions.is_empty()
                 && !assistant["content"].is_empty()
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
+            // A model that spent the whole guessed limit without finishing wants room, not a
+            // smaller task. Record what it earned, for this prompt and this model only, and let
+            // the turn be retried; the reasoning-only retry below gets the room as well.
+            let raised = (stop == "length" && silent.is_none() && reply["tool_calls"].is_empty())
+                .then(|| {
+                    Self::raised_output_limit(
+                        &conn.descriptor,
+                        asked_output,
+                        assistant["usage"]["output"].as_u64().unwrap_or(0),
+                    )
+                })
+                .flatten();
+            if let Some(room) = raised {
+                self.output_boost = Some((conn.provider.clone(), conn.model.clone(), room));
+            }
             let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
-                && crate::compaction::is_recoverable_length(&assistant, desired);
+                && (crate::compaction::is_recoverable_length(&assistant, desired)
+                    || raised.is_some());
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
@@ -11913,6 +12016,21 @@ impl Agent {
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
+                // Room earned on a reply that nothing else was wrong with: retry it straight
+                // away, before the overflow path can spend the one compact-and-retry attempt on
+                // a transcript that was never the problem. One retry per raise, and each raise
+                // needs the model to spend the larger limit too, so this cannot spin.
+                if raised.is_some()
+                    && !overflow
+                    && room_retries < 3
+                    && self.retry_with_more_room(sink, &mut turn_index, &mut new_messages)?
+                {
+                    room_retries += 1;
+                    if virtual_model {
+                        failed_route = Some((conn.clone(), assistant.clone()));
+                    }
+                    continue;
+                }
                 if cut_short || overflow {
                     if self.recover_overflow(
                         sink,
@@ -12749,5 +12867,51 @@ mod replacement_permission_tests {
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
         assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod earned_output_room_tests {
+    use super::*;
+    use json::object;
+
+    fn connection(id: &str, guessed: bool) -> Connection {
+        let mut entry = object! {provider:"test",id:id,api:"openai-completions",
+            baseUrl:"http://127.0.0.1/v1",contextWindow:128000,maxTokens:16384};
+        if guessed {
+            entry["maxTokensGuessed"] = true.into();
+        }
+        Connection::for_upstream_test(entry, "off", None)
+    }
+
+    /// terminal-bench 2.1: a model spent the whole guessed 16,384 and Typo ended the turn
+    /// advising a smaller task, while Claude Code asked for more and finished the work.
+    #[test]
+    fn room_is_earned_by_spending_a_guess_in_full_and_never_by_a_known_limit() {
+        let guessed = connection("m", true);
+        assert_eq!(
+            Agent::raised_output_limit(&guessed.descriptor, 16_384, 16_384),
+            Some(32_768)
+        );
+        // Stopped short: the limit was not what cut the reply off, so there is nothing to earn.
+        assert_eq!(Agent::raised_output_limit(&guessed.descriptor, 16_384, 9_000), None);
+        // Configured or discovered: the limit is the model's own and is asked for as given.
+        let known = connection("m", false);
+        assert_eq!(Agent::raised_output_limit(&known.descriptor, 16_384, 16_384), None);
+    }
+
+    /// Attempt three sent a figure one model had earned to another whose real maximum was
+    /// lower. Room is tied to the model that earned it, and to a guess.
+    #[test]
+    fn earned_room_does_not_follow_a_model_switch() {
+        let mut agent_boost = Some(("test".to_owned(), "m".to_owned(), 32_768));
+        let check = Agent::earned_output_room;
+        assert_eq!(check(&agent_boost, &connection("m", true)), Some(32_768));
+        // Another model, even on the same provider, starts from its own limit.
+        assert_eq!(check(&agent_boost, &connection("other", true)), None);
+        // The same model with a limit Typo knows is never raised.
+        assert_eq!(check(&agent_boost, &connection("m", false)), None);
+        agent_boost = None;
+        assert_eq!(check(&agent_boost, &connection("m", true)), None);
     }
 }

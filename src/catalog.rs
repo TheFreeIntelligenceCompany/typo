@@ -591,7 +591,10 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
                     "openai-completions"
                 },
             );
-        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384};
+        // Nothing is known about this model, so `contextWindow` and `maxTokens` here are
+        // guesses for planning a request, not facts. `maxTokensGuessed` says so, and keeps
+        // the guess off the wire where the server can answer with its own true maximum.
+        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384,maxTokensGuessed:true};
         if let Some(url) = defaults.and_then(|m| m["baseUrl"].as_str()) {
             model["baseUrl"] = url.into();
         }

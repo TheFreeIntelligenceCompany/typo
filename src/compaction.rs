@@ -67,13 +67,19 @@ impl Settings {
         &self,
         connection: &Connection,
     ) -> Result<crate::context_budget::ResolvedPolicy, Error> {
+        self.resolve_policy_for(connection, &connection.descriptor)
+    }
+
+    /// Resolve against a descriptor other than the connection's own, for a request whose reply
+    /// ceiling has been raised: the policy is derived from the descriptor, so the raise has to
+    /// reach it here to be bounded by the same window, headroom and margin as any other.
+    pub fn resolve_policy_for(
+        &self,
+        connection: &Connection,
+        descriptor: &Value,
+    ) -> Result<crate::context_budget::ResolvedPolicy, Error> {
         let model = format!("{}/{}", connection.provider, connection.model);
-        crate::context_budget::resolve(
-            &self.context_budget,
-            &self.compaction,
-            &model,
-            &connection.descriptor,
-        )
+        crate::context_budget::resolve(&self.context_budget, &self.compaction, &model, descriptor)
     }
 
     pub fn tokens(&self, field: &str, connection: &Connection) -> Result<u64, Error> {

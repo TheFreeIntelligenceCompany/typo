@@ -188,7 +188,11 @@ def running(pid):
 
 
 def eventually(check):
-    end = time.monotonic() + 30
+    # A cold start of the debug binary, plus the proxy's own startup, plus the four seconds the
+    # "slow" server sleeps, has overrun 30s on a loaded macOS runner: it failed twice in a row
+    # there on a branch whose change it cannot reach, and passed on the third attempt. The wait
+    # still ends, so a real hang still fails the test, only later.
+    end = time.monotonic() + 120
     while not check():
         assert time.monotonic() < end, "timed out"
         time.sleep(0.05)

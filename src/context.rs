@@ -422,15 +422,7 @@ impl Estimate {
     }
 
     pub fn output_limit(&self, model: &Value) -> u64 {
-        // A guessed limit is Typo's own invention, so it must not be the ceiling: a model that
-        // can write more than the guess would be cut off mid-answer and told to shrink the
-        // task. Only the context window really bounds it, and that bound is applied below.
-        // A limit Typo knows, configured or discovered, is respected as given.
-        let max = if model["maxTokensGuessed"] == true {
-            u64::MAX
-        } else {
-            model["maxTokens"].as_u64().unwrap_or(16384).max(1)
-        };
+        let max = model["maxTokens"].as_u64().unwrap_or(16384).max(1);
         match model["contextWindow"].as_u64() {
             Some(window) if window > 0 => max.min(
                 window
@@ -438,9 +430,7 @@ impl Estimate {
                     .saturating_sub(4096)
                     .max(1),
             ),
-            // With no window either, there is nothing to bound a guess by, and `u64::MAX` is
-            // not a figure any server would take: fall back to the conservative guess.
-            _ => max.min(16_384),
+            _ => max,
         }
     }
 }
@@ -609,30 +599,5 @@ mod tests {
                 expected
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod guessed_output_limit_tests {
-    use super::*;
-    use json::object;
-
-    /// terminal-bench 2.1 lost whole answers to a guessed 16,384 on an endpoint whose model
-    /// could write far more, and Typo's advice on that stop is to shrink the task. A guess
-    /// must bound planning, never the model.
-    #[test]
-    fn a_guessed_limit_yields_to_the_window_and_a_known_one_is_honoured() {
-        let estimate = Estimate::system("sys", &Value::new_array());
-        let guessed = object! {contextWindow:128000,maxTokens:16384,maxTokensGuessed:true};
-        assert!(
-            estimate.output_limit(&guessed) > 100_000,
-            "a guessed limit still capped the reply: {}",
-            estimate.output_limit(&guessed)
-        );
-        let known = object! {contextWindow:128000,maxTokens:16384};
-        assert_eq!(estimate.output_limit(&known), 16_384);
-        // Without a window there is nothing to bound a guess by, so it stays conservative
-        // rather than becoming a figure no server would accept.
-        assert_eq!(estimate.output_limit(&object! {maxTokensGuessed:true}), 16_384);
     }
 }

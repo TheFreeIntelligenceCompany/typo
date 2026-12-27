@@ -247,8 +247,6 @@ Use `https` for an address on the internet: with `http`, the key and your messag
 
 `cost` is in US dollars per million tokens and drives the footer's running total. Without it, a model added to a provider that charges shows `cost unknown`.
 
-`maxTokens` is how much the model may write in one reply. Set it to the model's real limit: Typo sends it with every request and plans the context around it. When neither the entry nor discovery supplies one, Typo has only a guess, and will not hold the model to it: it asks for as much as the context window still allows, so a model that can write more than the guess is not cut off mid-answer. Give a real `maxTokens` where you know it, and Typo asks for exactly that instead.
-
 Supported `api` values: `openai-completions`, `openai-responses`, `openai-codex-responses`, `anthropic-messages`, `google-generative-ai`, `google-vertex`, `bedrock-converse-stream`, `azure-openai-responses`, `mistral-conversations`, and `pi-messages`.
 
 Header precedence (lowest to highest, case-insensitive):

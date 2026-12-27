@@ -591,10 +591,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
                     "openai-completions"
                 },
             );
-        // Nothing is known about this model, so `contextWindow` and `maxTokens` here are
-        // guesses for planning a request, not facts. `maxTokensGuessed` says so, and keeps
-        // the guess off the wire where the server can answer with its own true maximum.
-        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384,maxTokensGuessed:true};
+        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384};
         if let Some(url) = defaults.and_then(|m| m["baseUrl"].as_str()) {
             model["baseUrl"] = url.into();
         }
@@ -609,13 +606,6 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
         m.remove("headers");
     }
     apply_model_override(&mut m, &config["modelOverrides"][id]);
-    // A definition or an override that names the limit replaces the guess with a fact, and
-    // the request is planned around that figure, not the window.
-    if definition.is_some_and(|entry| entry.has_key("maxTokens"))
-        || config["modelOverrides"][id].has_key("maxTokens")
-    {
-        m.remove("maxTokensGuessed");
-    }
     if !m.has_key("api") {
         m["api"] = "openai-completions".into()
     }

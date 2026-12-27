@@ -24,6 +24,7 @@
 - `/feedback` redacts many more kinds of secrets, and no longer blanks ordinary words such as `skills_loader_test`.
 - `/feedback` shows the working line and `Esc` cancels it, its requests count in the cost and the spending limit, extended thinking no longer cuts the answer short, and a failed skill draft returns to the report.
 - A skill created by `/feedback` loads when its description has a backslash, and a symlinked `.pi` folder is refused.
+- `cd / && rm -rf *`, and some indirect ways of naming a folder above the agent folder for `rm -r`, `chmod -R` or `chown -R`, are refused again.
 
 ## 0.1.51
 

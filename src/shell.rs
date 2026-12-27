@@ -1393,10 +1393,9 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
 
         let resources = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();
-        assert_eq!(
-            Settings::load(&resources).tool_timeout,
-            Some(DEFAULT_TOOL_TIMEOUT_SECONDS)
-        );
+        // The literal, not the constant: comparing the constant to itself would pass for any value.
+        assert_eq!(Settings::load(&resources).tool_timeout, Some(600.0));
+        assert_eq!(DEFAULT_TOOL_TIMEOUT_SECONDS, 600.0);
 
         std::fs::write(agent.join("settings.json"), r#"{"shellToolTimeoutSeconds":5}"#).unwrap();
         let configured = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();

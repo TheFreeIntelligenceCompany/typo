@@ -61,6 +61,14 @@ class Typo(Pi):
     @override
     def _build_custom_models_json(self, access, model_id):
         models_json = super()._build_custom_models_json(access, model_id)
+        if models_json is None and (self.options.vision or self.options.settings):
+            # Harbor writes a models.json only for an endpoint with its own base URL. Without one
+            # the run would quietly use the stock configuration, and an A/B would compare a build
+            # with itself.
+            raise ValueError(
+                "vision and settings need a custom endpoint: give the agent a base URL "
+                "(OPENAI_BASE_URL or the provider's) and model_api, or drop these options"
+            )
         if models_json is None or not self.options.vision:
             return models_json
         for provider in models_json.get("providers", {}).values():

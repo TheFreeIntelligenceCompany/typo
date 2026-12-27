@@ -21,6 +21,9 @@
 - Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
 - A long `bash` description no longer hides the command in the tool header.
 - A dropped image in a `!` command or a slash command is sent as its path, not `[image 1] (path)`. A recalled prompt or a pasted block that contains `[image 1]` is no longer rewritten to name a newer image.
+- `/feedback` redacts many more kinds of secrets, and no longer blanks ordinary words such as `skills_loader_test`.
+- `/feedback` shows the working line and `Esc` cancels it, its requests count in the cost and the spending limit, extended thinking no longer cuts the answer short, and a failed skill draft returns to the report.
+- A skill created by `/feedback` loads when its description has a backslash, and a symlinked `.pi` folder is refused.
 
 ## 0.1.51
 

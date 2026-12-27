@@ -3,7 +3,9 @@
 //! lets the user copy/share the document or preview & save a prevention skill.
 
 use super::{Agent, Error, Events, emit_notice, provider_setup, strip_ansi_and_controls};
+use json::JsonValue as Value;
 use crate::{
+    provider::Cancellation,
     feedback::{
         DraftSkill, TriageReport, draft_prevention_skill, resolve_skill_path, sanitize_skill_name,
         triage_session, write_prevention_skill,
@@ -67,12 +69,15 @@ pub(super) fn run(
         FeedbackMode::Triage(focus) => focus,
     };
 
-    let report = triage_session(agent, focus, &sink.cancel)?;
+    let report = request(agent, sink, "Triaging the session · Esc to cancel", |agent, cancel, usage| {
+        triage_session(agent, focus, cancel, usage)
+    })?;
 
     #[cfg(any(unix, windows))]
     {
+        let mut note = None;
         loop {
-            match show_report_modal(&report)? {
+            match show_report_modal(&report, note.take().as_deref())? {
                 ReportAction::Share => {
                     let copied = crate::clipboard::copy(&report.markdown).is_ok();
                     let copy_note = if copied {
@@ -121,9 +126,20 @@ pub(super) fn run(
                         continue;
                     };
                     let project_scope = scope_choice.starts_with("Project");
-                    let dest = resolve_skill_path(agent, &skill_name, project_scope)?;
-                    let draft =
-                        draft_prevention_skill(agent, &report, &skill_name, &sink.cancel)?;
+                    // A failure here returns to the report, which is already paid for.
+                    let drafted = resolve_skill_path(agent, &skill_name, project_scope).and_then(|dest| {
+                        let draft = request(agent, sink, "Drafting the skill · Esc to cancel", |agent, cancel, usage| {
+                            draft_prevention_skill(agent, &report, &skill_name, cancel, usage)
+                        })?;
+                        Ok((dest, draft))
+                    });
+                    let (dest, draft) = match drafted {
+                        Ok(drafted) => drafted,
+                        Err(error) => {
+                            note = Some(skill_failed(&error));
+                            continue;
+                        }
+                    };
 
                     if !show_skill_preview_modal(&draft, &dest)? {
                         continue;
@@ -137,7 +153,10 @@ pub(super) fn run(
                     {
                         continue;
                     }
-                    write_prevention_skill(&dest, &draft.content, exists)?;
+                    if let Err(error) = write_prevention_skill(&dest, &draft.content, exists) {
+                        note = Some(skill_failed(&error));
+                        continue;
+                    }
                     emit_notice(
                         fullscreen,
                         crate::canvas::success(&format!(
@@ -175,6 +194,49 @@ pub(super) fn run(
     }
 }
 
+/// One model request: within the spending limit, its cost saved, with the working line shown
+/// and Esc or Ctrl+C stopping it.
+fn request<T>(
+    agent: &mut Agent,
+    sink: &Events,
+    label: &str,
+    work: impl FnOnce(&Agent, &Cancellation, &mut Vec<Value>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    agent.new_spend_run();
+    agent.check_spend_limit(sink)?;
+    let mut usage = Vec::new();
+    // Its own, so an earlier cancel cannot stop this one.
+    let cancel = Cancellation::default();
+    let done = waiting(label, &cancel, || work(agent, &cancel, &mut usage));
+    if let Some(session) = agent.session.as_mut() {
+        for entry in usage {
+            session.append_entry(entry)?;
+        }
+    }
+    done
+}
+
+fn waiting<T>(label: &str, cancel: &Cancellation, work: impl FnOnce() -> T) -> T {
+    #[cfg(any(unix, windows))]
+    let before = crate::working_indicator::swap_message(label);
+    #[cfg(any(unix, windows))]
+    let _ = crate::working_indicator::active(true);
+    let done = super::cancellable(cancel, work);
+    #[cfg(any(unix, windows))]
+    {
+        let _ = crate::working_indicator::active(false);
+        crate::working_indicator::swap_message(&before);
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = label;
+    done
+}
+
+#[cfg(any(unix, windows))]
+fn skill_failed(error: &Error) -> String {
+    format!("The skill was not saved: {error} Press s to try again.")
+}
+
 #[cfg(any(unix, windows))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReportAction {
@@ -184,7 +246,7 @@ enum ReportAction {
 }
 
 #[cfg(any(unix, windows))]
-fn show_report_modal(report: &TriageReport) -> Result<ReportAction, Error> {
+fn show_report_modal(report: &TriageReport, note: Option<&str>) -> Result<ReportAction, Error> {
     let mut scroll = 0usize;
     loop {
         let (key, max_scroll, page) = {
@@ -203,6 +265,11 @@ fn show_report_modal(report: &TriageReport) -> Result<ReportAction, Error> {
             );
             for line in crate::wrap::wrap_text_with_ansi(&meta, inner_w) {
                 all_rows.push(crate::canvas::muted(&line));
+            }
+            if let Some(note) = note {
+                for line in crate::wrap::wrap_text_with_ansi(&strip_ansi_and_controls(note, false), inner_w) {
+                    all_rows.push(crate::canvas::warning(&line));
+                }
             }
             all_rows.push(String::new());
 
@@ -344,6 +411,14 @@ fn fit_hint(items: &[&str], width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_feedback_request_shows_the_working_line() {
+        let shown = waiting("Triaging", &Cancellation::default(), || {
+            crate::working_indicator::current_phase_summary()
+        });
+        assert!(shown.is_some_and(|line| line.contains("Triaging")));
+    }
 
     #[test]
     fn parses_feedback_routing_cleanly() {

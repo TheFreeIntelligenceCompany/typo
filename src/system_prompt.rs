@@ -13,10 +13,8 @@ pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "- Before spawning subagents or starting a multi-file edit batch, give the user a one-sentence heads-up on what you are about to do, and pass a short plain-English `description` on bash calls.\n",
     "- For bulk work, process inputs on disk in one pass with a single process, and try a slow transformation on a small copy first.\n",
     "- If a required runtime is missing, use a temporary standalone one when practical.\n",
-    "- Check each requirement with the smallest conclusive test: run the program or its tests on a small example and one edge case, ",
-    "calling it the way the caller will. Run stress tests only when asked. Report anything you could not run.\n",
-    "- Before reporting success, re-read the request and confirm each name, signature, format and limit it states in what you produced. ",
-    "A check you designed can pass while the requirement fails, so prefer ground truth and distrust a result that disagrees with a known value.\n",
+    "- Check each requirement with the smallest conclusive test: run the program or its tests on a small example and one edge case. ",
+    "Run stress tests only when asked. Report anything you could not run.\n",
     "- Stop once the request is done and checked.",
 );
 
@@ -473,18 +471,8 @@ mod tests {
 
     #[test]
     fn the_default_preamble_is_short_and_names_no_other_product() {
-        // A guard against bloat, not a budget to fill: every line here has to earn its place.
-        assert!(DEFAULT_PREAMBLE.len() < 1450, "{}", DEFAULT_PREAMBLE.len());
+        assert!(DEFAULT_PREAMBLE.len() < 1200, "{}", DEFAULT_PREAMBLE.len());
         assert!(DEFAULT_PREAMBLE.starts_with("You are an expert coding assistant operating inside Typo"));
         assert!(!DEFAULT_PREAMBLE.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("pi")));
-    }
-
-    /// terminal-bench 2.1 (2026-12-27): Typo claimed success on 9 of its 10 losses to Claude Code,
-    /// because each self-written check tested its own idea of the task, not the task's words.
-    #[test]
-    fn the_default_preamble_tells_the_model_to_check_the_request_and_not_its_own_proxy() {
-        assert!(DEFAULT_PREAMBLE.contains("Before reporting success, re-read the request"));
-        assert!(DEFAULT_PREAMBLE.contains("A check you designed can pass while the requirement fails"));
-        assert!(DEFAULT_PREAMBLE.contains("calling it the way the caller will"));
     }
 }

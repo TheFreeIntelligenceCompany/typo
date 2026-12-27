@@ -149,6 +149,31 @@ fn openrouter_cost(pricing: &Value) -> Option<Value> {
     })
 }
 
+
+/// An endpoint that describes its models per modality states its limits inside those entries,
+/// not beside them: Particle AI's schema 2.4 puts the context window under the text input and the
+/// reply ceiling under the text output. Typo read neither, so a model advertising a 1,048,576
+/// token window and the same again of output was taken for an unknown one and given a guess.
+fn modality_limit(modalities: &Value, kind: &str, read: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
+    // `find_map`, not `find`: a listing may carry more than one entry of a kind, and the first
+    // need not be the one that states the limit.
+    modalities
+        .members()
+        .filter(|m| m["type"] == kind)
+        .find_map(|m| read(m))
+        .filter(|&n| n > 0)
+}
+
+/// A limit counted in anything but tokens is not a token limit. An endpoint that measures a
+/// reply in characters would otherwise have that number stored as a token count, which claims
+/// capacity the model does not have. A missing unit is taken as tokens, which is what every
+/// listing Typo reads means by a bare number.
+fn tokens(measure: &Value) -> Option<u64> {
+    (measure["unit"].is_null() || measure["unit"] == "token" || measure["unit"] == "tokens")
+        .then(|| crate::model_config::whole(&measure["value"]))
+        .flatten()
+}
+
 fn sanitize_model_id(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 512 || raw.chars().any(char::is_control) {
@@ -285,12 +310,26 @@ pub(crate) fn parse_provider_models(
                         .or_else(|| item["name"].as_str())
                         .and_then(sanitize_model_id)
                         .map(str::to_owned),
+                    // A zero is not a limit, and must not stop a later spelling from being read.
                     context_window: crate::model_config::whole(&item["context_window"])
-                        .or_else(|| crate::model_config::whole(&item["context_length"]))
-                        .or_else(|| crate::model_config::whole(&item["max_model_len"])),
+                        .filter(|&n| n > 0)
+                        .or_else(|| crate::model_config::whole(&item["context_length"]).filter(|&n| n > 0))
+                        .or_else(|| crate::model_config::whole(&item["max_model_len"]).filter(|&n| n > 0))
+                        .or_else(|| {
+                            modality_limit(&item["input_modalities"], "text", |m| {
+                                tokens(&m["supported_inputs"]["max_context_length"])
+                            })
+                        }),
                     max_tokens: crate::model_config::whole(&item["max_output_tokens"])
-                        .or_else(|| crate::model_config::whole(&item["max_tokens"]))
-                        .or_else(|| crate::model_config::whole(&item["top_provider"]["max_completion_tokens"]).filter(|&n| n > 0)),
+                        .filter(|&n| n > 0)
+                        .or_else(|| crate::model_config::whole(&item["max_tokens"]).filter(|&n| n > 0))
+                        .or_else(|| crate::model_config::whole(&item["top_provider"]["max_completion_tokens"]).filter(|&n| n > 0))
+                        .or_else(|| {
+                            // Only what the model can write. The largest value the `max_tokens`
+                            // field accepts is a different number, and asking for that much
+                            // gets the request refused when the model writes less.
+                            modality_limit(&item["output_modalities"], "text", |m| tokens(&m["max_length"]))
+                        }),
                     cost: None,
                 });
             }
@@ -816,6 +855,82 @@ pub(crate) fn refresh_if_supported(
 
 #[cfg(test)]
 mod tests {
+    /// Field names and values taken from a live Particle AI listing (`schema_version` 2.4),
+    /// which states both limits inside the modality entries. Before this was read, a model
+    /// advertising 1,048,576 tokens of context and the same again of output was treated as
+    /// unknown and handed a guess of 16,384.
+    #[test]
+    fn limits_stated_inside_the_modality_entries_are_read() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"object":"list","data":[{"schema_version":"2.4","id":"z-ai/glm-5.3-flash",
+               "input_modalities":[{"type":"text","supported_inputs":{"max_context_length":{"value":1048576,"unit":"token"}}},
+                                   {"type":"image","supported_inputs":{"sources":{"type":"enum","values":["url"]}}}],
+               "output_modalities":[{"type":"text","max_length":{"value":1048576,"unit":"token"},
+                 "supported_parameters":{"max_tokens":{"type":"integer","min":1,"max":1048576,"unit":"token"}}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            (listed[0].context_window, listed[0].max_tokens),
+            (Some(1_048_576), Some(1_048_576))
+        );
+    }
+
+    /// The largest value the `max_tokens` field accepts says what the endpoint will take, not
+    /// what the model will write. Asking for the former gets the request refused when the model
+    /// writes less, so it is not read as a ceiling.
+    #[test]
+    fn the_largest_accepted_request_is_not_taken_for_the_models_own_ceiling() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","output_modalities":[{"type":"text",
+               "supported_parameters":{"max_tokens":{"type":"integer","min":1,"max":32768}}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(listed[0].max_tokens, None);
+    }
+
+    /// A length counted in characters is not a token count.
+    #[test]
+    fn a_limit_measured_in_anything_but_tokens_is_left_alone() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","output_modalities":[{"type":"text","max_length":{"value":1048576,"unit":"character"}}],
+               "input_modalities":[{"type":"text","supported_inputs":{"max_context_length":{"value":9000,"unit":"byte"}}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!((listed[0].context_window, listed[0].max_tokens), (None, None));
+    }
+
+    /// A zero in one spelling must not hide a real limit in another.
+    #[test]
+    fn a_zero_does_not_block_a_later_spelling() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","context_window":0,"max_output_tokens":0,
+               "input_modalities":[{"type":"text","supported_inputs":{"max_context_length":{"value":262144,"unit":"token"}}}],
+               "output_modalities":[{"type":"image"},{"type":"text","max_length":{"value":65536,"unit":"token"}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!((listed[0].context_window, listed[0].max_tokens), (Some(262_144), Some(65_536)));
+    }
+
+    /// An image-only output entry says nothing about how much text a model may write.
+    #[test]
+    fn a_non_text_modality_does_not_supply_a_text_limit() {
+        let listed = super::parse_provider_models(
+            "particle",
+            r#"{"data":[{"id":"a/b","output_modalities":[{"type":"image","max_length":{"value":4096}}]}]}"#,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(listed[0].max_tokens, None);
+    }
+
     #[test]
     fn a_model_list_may_write_its_limits_as_floats() {
         let listed = super::parse_provider_models(

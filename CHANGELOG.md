@@ -20,6 +20,7 @@
 - A file or tool name chosen by the model can no longer send escape codes to the terminal through the working line, and a long one no longer pushes the time and `Esc` hint off it.
 - Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
 - A long `bash` description no longer hides the command in the tool header.
+- A dropped image in a `!` command or a slash command is sent as its path, not `[image 1] (path)`. A recalled prompt or a pasted block that contains `[image 1]` is no longer rewritten to name a newer image.
 
 ## 0.1.51
 

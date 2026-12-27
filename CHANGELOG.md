@@ -1,5 +1,10 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- An agent limit such as `read_only: "true"` is no longer dropped when the call shares a reply with `todo` or `cron_*`.
+- `cron_create`, `cron_update`, `scheduled_job`, `todo` and `workflow_run` read or refuse wrongly typed arguments instead of running with the defaults.
+
 ## 0.1.51
 
 - Per-model vs. session cost in footer: after switching models in a session where earlier models accrued spend, the footer now separates the active model's spend from the cumulative session total (e.g. `free ($9.865 session)`, `sub ($9.865 session)`, or `$0.042 ($9.907 session)`), while single-model sessions stay compact.

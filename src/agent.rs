@@ -6538,6 +6538,10 @@ impl Agent {
             return self.dispatch_tool(&delegated, "subagent", input, sink);
         }
         if crate::subagent::is_subagent_tool(name) {
+            // The batch takes a started call as checked. One that came here was not: a limit
+            // such as `read_only: "true"` must be read, never dropped.
+            let definition = crate::subagent::definition_for(name).ok_or_else(|| format!("Tool {name} not found"))?;
+            let arguments = crate::tool_arguments::validate(name, arguments, &definition["function"]["parameters"])?;
             let mut call = call.clone();
             call["function"]["arguments"] = arguments.dump().into();
             let calls = json::array![call];
@@ -6789,6 +6793,10 @@ impl Agent {
         arguments: Value,
         sink: &Events,
     ) -> Result<Value, Error> {
+        let arguments = match name {
+            "workflow_run" | "workflow_status" => typed_arguments(name, arguments, crate::workflows::tool_definitions())?,
+            _ => arguments,
+        };
         let agent_dir = resources::agent_dir()?;
         let cwd = self.settings.shell.cwd.clone();
         let trusted = self.prompt_resources.trusted;
@@ -6933,6 +6941,11 @@ impl Agent {
     }
 
     fn execute_tasks_loop_tool(&mut self, name: &str, arguments: Value) -> Result<Value, Error> {
+        let arguments = typed_arguments(name, arguments, crate::tasks_loop::tool_definitions())?;
+        // A negative count would otherwise read as no limit at all.
+        if !arguments["max_runs"].is_null() && arguments["max_runs"].as_u64().is_none() {
+            return Err(format!("{name}: `max_runs` must be a whole number of 0 or more").into());
+        }
         let now_ms = crate::session::millis();
         let text = match name {
             "todo" => {
@@ -12715,6 +12728,26 @@ sys.stdout.buffer.write(out)
     }
 }
 
+/// The arguments of a tool that reaches its code without the batch's validation, read as the
+/// types its schema names. Enums are left to the tool, which takes more spellings than listed.
+fn typed_arguments(name: &str, arguments: Value, definitions: Vec<Value>) -> Result<Value, Error> {
+    fn without_enums(schema: &mut Value) {
+        schema.remove("enum");
+        if schema.is_object() {
+            for (_, inner) in schema.entries_mut() {
+                without_enums(inner);
+            }
+        }
+    }
+    let mut schema = definitions
+        .into_iter()
+        .find(|tool| tool["function"]["name"] == name)
+        .ok_or_else(|| format!("Tool {name} not found"))?["function"]["parameters"]
+        .clone();
+    without_enums(&mut schema);
+    crate::tool_arguments::validate(name, arguments, &schema)
+}
+
 #[cfg(test)]
 mod replacement_permission_tests {
     use super::*;
@@ -12729,6 +12762,34 @@ mod replacement_permission_tests {
         };
         let session = session::Session::fresh(None, cwd, None, None).unwrap();
         Agent::load(&args, Some(session)).unwrap()
+    }
+
+    #[test]
+    fn a_wrongly_typed_argument_is_read_or_refused_and_never_dropped() {
+        let root = std::env::temp_dir().join(format!("typo-typed-arguments-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let args = Args { offline: true, no_context_files: true, no_extensions: true, subagents: true, ..Args::default() };
+        let session = session::Session::fresh(None, &root, None, None).unwrap();
+        let mut agent = Agent::load(&args, Some(session)).unwrap();
+        for tool in crate::tasks_loop::tool_definitions().into_iter().chain(crate::workflows::tool_definitions()) {
+            let _ = agent.definitions.push(tool);
+        }
+        let sink = Events::new(false);
+        let mut run = |name: &str, arguments: Value| {
+            let call = object! { id: "c1", function: { name: name, arguments: arguments.dump() } };
+            agent.dispatch_tool(&call, name, arguments, &sink).map(|r| r["content"][0]["text"].to_string())
+        };
+        // A limit that cannot be read starts nothing, also beside a tool that runs on its own.
+        let refused = run("subagent", object! { task: "x", read_only: { yes: true } }).unwrap_or_else(|e| e.to_string());
+        assert!(refused.contains("Validation failed"), "{refused}");
+        run("cron_create", object! { schedule: "1h", prompt: "p" }).unwrap();
+        let paused = run("cron_update", object! { id: "cron-1", enabled: "false" }).unwrap();
+        assert!(paused.contains("paused"), "{paused}");
+        assert!(run("cron_create", object! { schedule: "1h", prompt: "p", max_runs: -1 }).is_err());
+        // The spellings the task list accepts beyond its schema still work.
+        run("todo", object! { action: "add", text: "t", status: "completed" }).unwrap();
+        assert!(run("workflow_run", object! { name: "w", inputs: "staging" }).unwrap_err().to_string().contains("inputs"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

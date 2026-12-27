@@ -4,6 +4,15 @@
 
 - An agent limit such as `read_only: "true"` is no longer dropped when the call shares a reply with `todo` or `cron_*`.
 - `cron_create`, `cron_update`, `scheduled_job`, `todo` and `workflow_run` read or refuse wrongly typed arguments instead of running with the defaults.
+- `wait_subagent` abort with a misnamed or empty id stops nothing instead of every agent.
+- A follow-up to a finished agent no longer keeps an "allow all file changes" approval you have taken back.
+- Agent ids from a session file print no control codes.
+- Stopping all agents while a background group is still launching stops the rest of it.
+- After `/reload-app`: running agents keep their time and turn limits, a failed one is reported as failed, unread agent messages, `/peers on` and session ids are kept, finished agents are not announced again, external-harness agents are stopped and say so, and spending is not lost.
+- Agents run in-process (Windows, SDK) now stop at `max_turns` and at their time limit.
+- Agents' compaction costs count towards the session cost and spending limit.
+- A child's parallel tool calls are marked on the right call.
+- An agent whose parent is gone is told nobody can approve, not that you denied it.
 
 ## 0.1.51
 

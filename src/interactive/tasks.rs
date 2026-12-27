@@ -1525,6 +1525,7 @@ mod tests {
         let snap = sample_snapshot();
         let mut record = snap.records[0].clone();
         record.tool_calls = vec![crate::subagent::SubagentToolTrace {
+            call_id: String::new(),
             name: "bash\x1b]0;PWNED\x07\x1b[2J\r\nX".into(),
             summary: String::new(),
             status: "ok".into(),
@@ -1582,6 +1583,8 @@ mod tests {
             resumable: Default::default(),
             records: vec![
                 SubagentRecord {
+                    usage_before: Default::default(),
+                    deadline_ms: None,
                     sent: None,
                     in_line: false,
                     stream_chars: 0,
@@ -1621,6 +1624,8 @@ mod tests {
                     result_file: None,
                 },
                 SubagentRecord {
+                    usage_before: Default::default(),
+                    deadline_ms: None,
                     sent: None,
                     in_line: false,
                     stream_chars: 0,

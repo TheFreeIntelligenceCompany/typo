@@ -2462,6 +2462,12 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
         .map(std::path::PathBuf::from);
     let mut detached_stdin_eof = false;
     let mut detached_last_text = String::new();
+    // Why the last reply failed: the run's own error leaves this to the message.
+    let mut detached_failure: Option<String> = None;
+    let mut turn_limit = crate::subagent::TurnLimit::new(
+        std::env::var(crate::subagent::ENV_SUBAGENT_MAX_TURNS).ok().and_then(|v| v.parse().ok()),
+    );
+    let mut cut_off = None;
     let mut detached_in_tokens = 0u64;
     let mut detached_out_tokens = 0u64;
     let mut detached_total_tokens = 0u64;
@@ -2527,8 +2533,28 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                 {
                     s.preflight_dialog = true;
                 }
+                if e["type"] == "compaction_end" && result_file.is_some() {
+                    let u = &e["result"]["usage"];
+                    detached_in_tokens += u["input"].as_u64().unwrap_or(0);
+                    detached_out_tokens += u["output"].as_u64().unwrap_or(0);
+                    detached_total_tokens += u["totalTokens"].as_u64().unwrap_or(0);
+                    detached_cost += u["cost"]["total"].as_f64().unwrap_or(0.0);
+                }
+                // With the parent there, it counts and stops the child itself.
+                if result_file.is_some()
+                    && let Some(max) = turn_limit.reached(&e)
+                    && detached_stdin_eof
+                {
+                    cut_off = Some(max);
+                    s.cancel.abort();
+                }
                 if e["type"] == "message_end" {
                     if result_file.is_some() && e["message"]["role"] == "assistant" {
+                        let reply = &e["message"];
+                        detached_failure = reply["errorMessage"].as_str().filter(|m| !m.is_empty()).map(str::to_owned).or_else(|| {
+                            matches!(reply["stopReason"].as_str(), Some("error" | "aborted"))
+                                .then(|| "Subagent stopped before finishing".to_owned())
+                        });
                         let mut text = String::new();
                         for part in e["message"]["content"].members() {
                             if part["type"] == "text"
@@ -2952,17 +2978,22 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
                     write(object! {"type":"agent_settled"})?;
                 }
                 if let Some(ref res_path) = result_file {
-                    let status = if s.cancel.aborted() {
+                    let failure = cut_off
+                        .map(crate::subagent::turn_limit_message)
+                        .or_else(|| error.clone())
+                        .or_else(|| detached_failure.clone());
+                    let status = if s.cancel.aborted() && cut_off.is_none() {
                         "aborted"
-                    } else if error.is_some() {
+                    } else if failure.is_some() {
                         "failed"
                     } else {
                         "completed"
                     };
                     let payload = object! {
                         status: status,
-                        output: detached_last_text.as_str(),
-                        error: error.clone(),
+                        // Text from before a failure is not the answer.
+                        output: if status == "completed" { detached_last_text.as_str() } else { "" },
+                        error: failure,
                         usage: {
                             inputTokens: detached_in_tokens,
                             outputTokens: detached_out_tokens,

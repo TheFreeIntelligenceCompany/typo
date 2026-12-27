@@ -89,6 +89,8 @@ const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
 /// See [`SubagentManager::rule_anchor`].
 const ENV_SUBAGENT_RULE_ANCHOR: &str = "TYPO_SUBAGENT_RULE_ANCHOR";
 pub(crate) const ENV_SUBAGENT_ALLOW_EDITS: &str = "TYPO_SUBAGENT_ALLOW_EDITS";
+/// The child holds its own turn limit after a reload, when nothing else can.
+pub(crate) const ENV_SUBAGENT_MAX_TURNS: &str = "TYPO_SUBAGENT_MAX_TURNS";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
 pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
@@ -498,6 +500,8 @@ impl SubagentStatus {
 
 #[derive(Clone, Debug)]
 pub struct SubagentToolTrace {
+    /// The call this is, so that its end marks it and no other of the same tool.
+    pub call_id: String,
     pub name: String,
     pub summary: String,
     pub status: String,
@@ -600,11 +604,28 @@ impl BusMessageRecord {
             "trustTier": self.trust_tier.as_str(),
             "to": self.to_label.as_str(),
             "text": self.text.as_str(),
+            "read": self.read,
         };
         if let Some(t) = &self.topic {
             obj["topic"] = t.as_str().into();
         }
         obj
+    }
+
+    fn from_json(item: &Value) -> Self {
+        let text = |key: &str| item[key].as_str().unwrap_or("").to_owned();
+        Self {
+            id: text("id"),
+            timestamp_ms: item["timestampMs"].as_u64().unwrap_or(0),
+            from_id: text("fromId"),
+            from_handle: text("fromHandle"),
+            from_depth: item["fromDepth"].as_u32().unwrap_or(0),
+            trust_tier: text("trustTier"),
+            to_label: text("to"),
+            topic: item["topic"].as_str().map(str::to_owned),
+            text: text("text"),
+            read: item["read"] == true,
+        }
     }
 }
 
@@ -617,13 +638,46 @@ fn stopped_at_turns(cut_off: Option<usize>, unfinished: bool) -> Option<String> 
     cut_off.filter(|_| unfinished).map(turn_limit_message)
 }
 
-fn turn_limit_message(max: usize) -> String {
+pub(crate) fn turn_limit_message(max: usize) -> String {
     let turns = if max == 1 { "turn" } else { "turns" };
     format!("Subagent stopped at its limit of {max} {turns} before finishing (max_turns). Raise max_turns to let it finish.")
 }
 
+/// `max_turns` as an agent counts it from its events.
+pub(crate) struct TurnLimit {
+    max: Option<usize>,
+    turns: usize,
+    wanted_tool: bool,
+}
+
+impl TurnLimit {
+    pub(crate) fn new(max: Option<usize>) -> Self {
+        Self { max, turns: 0, wanted_tool: false }
+    }
+
+    /// The limit, once a turn ends at it with a reply that still asked for a tool.
+    pub(crate) fn reached(&mut self, event: &Value) -> Option<usize> {
+        match event["type"].as_str() {
+            Some("message_end") if event["message"]["role"] == "assistant" => {
+                self.wanted_tool = event["message"]["stopReason"] == "toolUse";
+                None
+            }
+            Some("turn_end") => {
+                self.turns += 1;
+                self.max.filter(|max| self.turns >= *max && self.wanted_tool)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SubagentRecord {
+    /// What earlier runs of a continued agent spent.
+    pub usage_before: SubagentUsage,
+    /// When a background agent's time is up, in epoch milliseconds: kept for a reload, which
+    /// ends the thread that watches the clock.
+    pub deadline_ms: Option<u64>,
     pub id: String,
     pub handle: String,
     pub role: String,
@@ -924,6 +978,14 @@ fn record_json(r: &SubagentRecord) -> Value {
         error: r.error.clone(),
         pid: r.pid,
         resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        persistentSessionId: r.persistent_session_id.clone(),
+        deadlineMs: r.deadline_ms,
+        usageBefore: {
+            inputTokens: r.usage_before.input_tokens,
+            outputTokens: r.usage_before.output_tokens,
+            totalTokens: r.usage_before.total_tokens,
+            cost: r.usage_before.cost,
+        },
     }
 }
 
@@ -1391,7 +1453,8 @@ impl SubagentManager {
     /// forwarded to RPC/UI subscribers, or `None` if the descendant is already
     /// in a terminal state (e.g. coordinator already aborted it).
     fn upsert_descendant_from_details(&self, d: &Value) -> Option<Value> {
-        let id = d["subagentId"].as_str().filter(|s| !s.is_empty())?;
+        let id = crate::interactive::strip_ansi_and_controls(d["subagentId"].as_str().filter(|s| !s.is_empty())?, false);
+        let id = id.as_str();
         let status = match d["status"].as_str().unwrap_or("running") {
             "queued" => SubagentStatus::Queued,
             "completed" => SubagentStatus::Completed,
@@ -1442,6 +1505,7 @@ impl SubagentManager {
                 existing.tool_calls = d["toolCalls"]
                     .members()
                     .map(|tc| SubagentToolTrace {
+                        call_id: String::new(),
                         name: tc["name"].as_str().unwrap_or("tool").to_owned(),
                         summary: tc["summary"].as_str().unwrap_or("").to_owned(),
                         status: tc["status"].as_str().unwrap_or("ok").to_owned(),
@@ -1451,7 +1515,7 @@ impl SubagentManager {
             }
             Some(existing.progress_details(d["textDelta"].as_str()))
         } else {
-            let parent_id = d["parentId"].as_str().unwrap_or("coordinator").to_owned();
+            let parent_id = crate::interactive::strip_ansi_and_controls(d["parentId"].as_str().unwrap_or("coordinator"), false);
             let transcript = d["transcript"]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -1459,6 +1523,8 @@ impl SubagentManager {
                 .unwrap_or("")
                 .to_owned();
             let rec = SubagentRecord {
+                usage_before: SubagentUsage::default(),
+                deadline_ms: None,
                 sent: None,
                 in_line: false,
                 stream_chars: 0,
@@ -2108,7 +2174,9 @@ impl SubagentManager {
             .members()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect();
-        let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
+        // Ids come from a session file and are printed: they hold no control codes.
+        let clean = |text: &str| crate::interactive::strip_ansi_and_controls(text, false);
+        let id = clean(item["id"].as_str().unwrap_or("sa-1"));
         let pid = item["pid"].as_u32();
         let result_file = item["resultFile"].as_str().map(PathBuf::from);
         SubagentRecord {
@@ -2118,7 +2186,7 @@ impl SubagentManager {
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
-            parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+            parent_id: clean(item["parentId"].as_str().unwrap_or("coordinator")),
             depth: item["depth"].as_u32().unwrap_or(1),
             max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
             background: item["background"] == true,
@@ -2143,7 +2211,9 @@ impl SubagentManager {
             final_output: item["finalOutput"].as_str().map(str::to_owned),
             error: item["error"].as_str().map(str::to_owned),
             pid,
-            persistent_session_id: None,
+            persistent_session_id: item["persistentSessionId"].as_str().map(str::to_owned),
+            usage_before: SubagentUsage::from_json(&item["usageBefore"]),
+            deadline_ms: item["deadlineMs"].as_u64(),
             result_file,
         }
     }
@@ -2254,8 +2324,19 @@ impl SubagentManager {
     /// in-place `exec()` hot-reload so children keep running uninterrupted and
     /// reconnect to the new Typo binary.
     #[cfg(unix)]
-    pub fn detach_for_reload(&self) -> Result<Option<PathBuf>, Error> {
+    pub fn detach_for_reload(self: &Arc<Self>) -> Result<Option<PathBuf>, Error> {
+        // Taken before the buses go: the senders were told these arrived.
+        let mut held = Value::new_array();
+        for envelope in self.drain_inbox() {
+            let _ = held.push(envelope.to_json());
+        }
         self.detached.store(true, Ordering::SeqCst);
+        self.stop_external_agents();
+        // `exec` runs no destructors: an entry left behind would look alive, as the pid is kept.
+        let peers = self.workspace_bus.lock().unwrap().take();
+        if let Some(bus) = &peers {
+            bus.shutdown();
+        }
         let (bus_socket, bus_token) = if let Some(server) = self.tree_server.lock().unwrap().take() {
             let sock = server.socket_path().to_path_buf();
             let tok = server.token_hex().to_owned();
@@ -2272,6 +2353,7 @@ impl SubagentManager {
             for r in records.iter() {
                 let mut item = record_json(r);
                 item["told"] = told.contains(&r.id).into();
+                item["reported"] = self.reported_finished.lock().unwrap().contains(&r.id).into();
                 let _ = arr.push(item);
             }
             arr
@@ -2286,7 +2368,7 @@ impl SubagentManager {
             arr
         };
 
-        if bus_socket.is_none() && records_json.is_empty() && bus_msgs_json.is_empty() {
+        if bus_socket.is_none() && records_json.is_empty() && bus_msgs_json.is_empty() && held.is_empty() && peers.is_none() {
             return Ok(None);
         }
 
@@ -2297,6 +2379,8 @@ impl SubagentManager {
             totalSpawned: self.total_spawned.load(Ordering::Relaxed),
             records: records_json,
             busMessages: bus_msgs_json,
+            held: held,
+            peers: peers.is_some(),
             conversations: self.conversations.get().cloned().flatten().map(|p| p.to_string_lossy().into_owned()),
         };
         let root = crate::bus::runtime_root()?;
@@ -2311,8 +2395,33 @@ impl SubagentManager {
         Ok(Some(path))
     }
 
+    /// An agent on another vendor's program talks through pipes that `exec` closes, and leaves
+    /// no result file: it is stopped, and said to be.
+    #[cfg(unix)]
+    fn stop_external_agents(&self) {
+        let ids: Vec<String> = self.records.lock().unwrap().iter()
+            .filter(|r| !r.status.is_terminal() && r.harness != "typo")
+            .map(|r| r.id.clone())
+            .collect();
+        for id in ids {
+            let child = self.running.lock().unwrap().get(&id).cloned();
+            if let Some(pid) = child.and_then(|c| *c.pid.lock().unwrap()) {
+                crate::harness::process::terminate_process_group(pid, Duration::from_millis(800));
+            }
+            if let Some(rec) = self.records.lock().unwrap().iter_mut().find(|r| r.id == id) {
+                rec.status = SubagentStatus::Failed;
+                rec.finished_at = Some(Instant::now());
+                rec.active_tool = None;
+                rec.error = Some(format!(
+                    "Stopped for the reload: a `{}` agent cannot be carried over. Start it again.",
+                    rec.harness
+                ));
+            }
+        }
+    }
+
     #[cfg(not(unix))]
-    pub fn detach_for_reload(&self) -> Result<Option<PathBuf>, Error> {
+    pub fn detach_for_reload(self: &Arc<Self>) -> Result<Option<PathBuf>, Error> {
         self.detached.store(true, Ordering::SeqCst);
         Ok(None)
     }
@@ -2335,6 +2444,15 @@ impl SubagentManager {
             dir.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sa-conv-"))
         }) {
             let _ = self.conversations.set(Some(dir));
+        }
+
+        for item in parsed["busMessages"].members() {
+            self.add_message(BusMessageRecord::from_json(item));
+        }
+        self.held.lock().unwrap().extend(parsed["held"].members().filter_map(|item| MessageEnvelope::from_json(item).ok()));
+        if parsed["peers"] == true {
+            // A bus that cannot start again leaves the agents as they are.
+            let _ = self.set_peer_bus_enabled(true, model.clone());
         }
 
         if let (Some(sock), Some(tok)) = (
@@ -2367,12 +2485,15 @@ impl SubagentManager {
         }
 
         let mut restored_records = Vec::new();
-        let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>)> = Vec::new();
+        let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>, Option<u64>)> = Vec::new();
         for item in parsed["records"].members() {
             let rec = self.record_from_json(item);
             let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
-                to_watch.push((id, pid, result_file));
+                to_watch.push((id, pid, result_file, rec.deadline_ms));
+            }
+            if item["reported"] == true {
+                self.reported_finished.lock().unwrap().insert(rec.id.clone());
             }
             if item["told"] == true {
                 self.told.lock().unwrap().insert(rec.id.clone());
@@ -2384,7 +2505,7 @@ impl SubagentManager {
         *self.records.lock().unwrap() = restored_records;
 
         let mut surviving = 0usize;
-        for (id, pid, result_file) in to_watch {
+        for (id, pid, result_file, deadline_ms) in to_watch {
             // Check if the child already finished while we were exec'ing.
             if let Some(ref rf) = result_file
                 && rf.is_file()
@@ -2406,6 +2527,10 @@ impl SubagentManager {
                 let mgr = Arc::clone(self);
                 let watch_id = id.clone();
                 let watch_rf = result_file.clone();
+                // At least a minute, so that a reload is not itself what ends the agent.
+                let deadline = deadline_ms.map(|at| {
+                    Instant::now() + Duration::from_millis(at.saturating_sub(crate::session::millis()).max(60_000))
+                });
                 let _ = std::thread::Builder::new()
                     .name(format!("typo-sa-reattach-{id}"))
                     .spawn(move || {
@@ -2460,6 +2585,18 @@ impl SubagentManager {
                                 }
                                 break;
                             }
+                            if deadline.is_some_and(|at| Instant::now() >= at) {
+                                terminate_pid_gracefully(child_pid);
+                                if let Some(rec) = mgr.records.lock().unwrap().iter_mut().find(|r| r.id == watch_id)
+                                    && !rec.status.is_terminal()
+                                {
+                                    rec.status = SubagentStatus::Failed;
+                                    rec.finished_at = Some(Instant::now());
+                                    rec.active_tool = None;
+                                    rec.error = Some("Subagent timed out: it reached its time limit after the reload".to_owned());
+                                }
+                                break;
+                            }
                             std::thread::sleep(Duration::from_millis(50));
                         }
                         mgr.active_count.fetch_sub(1, Ordering::SeqCst);
@@ -2501,7 +2638,7 @@ impl SubagentManager {
                 rec.status = st;
                 rec.finished_at = Some(Instant::now());
                 rec.active_tool = None;
-                if let Some(out) = parsed["output"].as_str() {
+                if let Some(out) = parsed["output"].as_str().filter(|out| st == SubagentStatus::Completed || !out.is_empty()) {
                     rec.final_output = Some(out.to_owned());
                     if rec.transcript.is_empty() && !out.is_empty() {
                         rec.transcript = out.to_owned();
@@ -2511,18 +2648,12 @@ impl SubagentManager {
                     rec.error = Some(err.to_owned());
                 }
                 if parsed["usage"].is_object() {
-                    rec.usage.input_tokens = parsed["usage"]["inputTokens"]
-                        .as_u64()
-                        .unwrap_or(rec.usage.input_tokens);
-                    rec.usage.output_tokens = parsed["usage"]["outputTokens"]
-                        .as_u64()
-                        .unwrap_or(rec.usage.output_tokens);
-                    rec.usage.total_tokens = parsed["usage"]["totalTokens"]
-                        .as_u64()
-                        .unwrap_or(rec.usage.total_tokens);
-                    rec.usage.cost = parsed["usage"]["cost"]
-                        .as_f64()
-                        .unwrap_or(rec.usage.cost);
+                    // The file holds this run alone: a continued agent keeps what it spent before.
+                    let (run, before) = (SubagentUsage::from_json(&parsed["usage"]), &rec.usage_before);
+                    rec.usage.input_tokens = before.input_tokens + run.input_tokens;
+                    rec.usage.output_tokens = before.output_tokens + run.output_tokens;
+                    rec.usage.total_tokens = before.total_tokens + run.total_tokens;
+                    rec.usage.cost = before.cost + run.cost;
                 }
                 rec.progress_details(None)
             })
@@ -2797,6 +2928,10 @@ impl SubagentManager {
         let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
 
         if action == "abort" {
+            // Leaving the name out means all. A name that was given and not understood does not.
+            if target.is_none() && (args.has_key("id") || !args["subagent_id"].is_null()) {
+                return Err("wait_subagent abort: give the agent's `subagent_id` to stop one, or leave it (and `id`) out to stop all.".into());
+            }
             if let Some(t) = target {
                 let aborted = self.abort_one(t);
                 let text = if aborted {
@@ -3472,6 +3607,8 @@ impl SubagentManager {
         };
 
         let record = SubagentRecord {
+            usage_before: SubagentUsage::default(),
+            deadline_ms: background.then(|| now_ms().saturating_add(timeout_secs.saturating_mul(1000))),
             sent: None,
             in_line: false,
             stream_chars: 0,
@@ -3762,7 +3899,7 @@ impl SubagentManager {
                 || (spec.persistent_session_id.is_some() && spec.conversation.is_none())
         });
         let Some(mut spec) = spec else {
-            return refuse("its conversation is no longer available. Start a new `subagent` and put the earlier report in its task.");
+            return refuse("its conversation is no longer available (a follow-up cannot reach an agent from before a reload or restart). Start a new `subagent` and put the earlier report in its task.");
         };
 
         if let Some((provider, tools)) = &*self.parent_scope.lock().unwrap()
@@ -3814,6 +3951,8 @@ impl SubagentManager {
         let now = *self.parent_policy.lock().unwrap();
         spec.policy.can_ask &= now.can_ask;
         spec.policy.has_rules |= now.has_rules;
+        // An approval taken back since the first run is gone.
+        spec.policy.allow_edits = now.allow_edits;
         // A follow-up is a new run, with the rights the session has now.
         spec.policy.mode = now.mode.or(spec.policy.mode);
         if now.mode == Some(crate::permissions::PermissionMode::ReadOnly) && !spec.read_only {
@@ -3840,6 +3979,8 @@ impl SubagentManager {
                 rec.final_output = None;
                 rec.error = None;
                 rec.result_file.clone_from(&spec.result_file);
+                rec.usage_before = rec.usage.clone();
+                rec.deadline_ms = Some(crate::session::millis().saturating_add(spec.timeout_secs.saturating_mul(1000)));
                 rec.transcript.push('\n');
                 self.running.lock().unwrap().insert(id.clone(), running_child.clone());
                 rec.progress_details(None)
@@ -4299,6 +4440,7 @@ impl SubagentManager {
                     name,
                     summary,
                 } => {
+                    let traced = call_id.clone();
                     if !call_id.is_empty() {
                         tool_starts
                             .lock()
@@ -4315,6 +4457,7 @@ impl SubagentManager {
                                 format!("{name} {summary}")
                             });
                             r.tool_calls.push(SubagentToolTrace {
+                                call_id: traced,
                                 name,
                                 summary,
                                 status: "running".to_owned(),
@@ -4344,7 +4487,7 @@ impl SubagentManager {
                         |r| {
                             r.active_tool = None;
                             if let Some(trace) = r.tool_calls.iter_mut().rev().find(|tc| {
-                                tc.status == "running" && (name.is_empty() || tc.name == name)
+                                tc.status == "running" && (name.is_empty() || tc.name == name) && (call_id.is_empty() || tc.call_id == call_id)
                             }) {
                                 trace.status = if is_error { "error" } else { "ok" }.to_owned();
                                 trace.duration_ms = dur;
@@ -4554,7 +4697,11 @@ impl SubagentManager {
         };
         // Never let a foreground grandchild write its parent's recovery file.
         cmd.env_remove("TYPO_SUBAGENT_DETACHED")
-            .env_remove("TYPO_SUBAGENT_RESULT_FILE");
+            .env_remove("TYPO_SUBAGENT_RESULT_FILE")
+            .env_remove(ENV_SUBAGENT_MAX_TURNS);
+        if let Some(max) = spec.max_turns {
+            cmd.env(ENV_SUBAGENT_MAX_TURNS, max.to_string());
+        }
         if spec.background {
             use std::os::unix::process::CommandExt;
             // Isolate background subagents in their own process group so they
@@ -4856,6 +5003,7 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
+                    let traced = call_id.clone();
                     tool_starts.insert(call_id, Instant::now());
                     self.update_record_and_emit(
                         &spec.id,
@@ -4867,6 +5015,7 @@ impl SubagentManager {
                                 format!("{tname} {summary}")
                             });
                             r.tool_calls.push(SubagentToolTrace {
+                                call_id: traced,
                                 name: tname,
                                 summary,
                                 status: "running".to_owned(),
@@ -4893,7 +5042,7 @@ impl SubagentManager {
                                 .tool_calls
                                 .iter_mut()
                                 .rev()
-                                .find(|tc| tc.name == tname && tc.status == "running")
+                                .find(|tc| tc.name == tname && tc.status == "running" && (tc.call_id.is_empty() || tc.call_id == call_id))
                             {
                                 trace.status = if is_err { "error" } else { "ok" }.to_owned();
                                 trace.duration_ms = dur;
@@ -4901,6 +5050,11 @@ impl SubagentManager {
                         },
                         on_update,
                     );
+                }
+                // Summarizing a long conversation is paid for too.
+                Some("compaction_end") => {
+                    let usage = event["result"]["usage"].clone();
+                    self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
                 }
                 Some("message_end") if event["message"]["role"] == "assistant" => {
                     let msg = &event["message"];
@@ -5129,8 +5283,34 @@ impl SubagentManager {
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
         let plan = spec.plan.clone();
-        let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
+        // The child process holds the time and turn limits; here they are held by hand.
+        let run = Cancellation::default();
+        let (done, expired) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let watch = {
+            let (outer, run, done, expired) = (cancel.clone(), run.clone(), done.clone(), expired.clone());
+            let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+            std::thread::Builder::new()
+                .name(format!("typo-sa-limit-{}", spec.id))
+                .spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        let late = Instant::now() >= deadline;
+                        if outer.aborted() || late {
+                            expired.store(late && !outer.aborted(), Ordering::Relaxed);
+                            run.abort();
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                })?
+        };
+        let cut_off = Arc::new(Mutex::new(None));
+        let (cut, stop, mut turns) = (cut_off.clone(), run.clone(), TurnLimit::new(spec.max_turns));
+        let response = session.prompt_with_raw_events(&spec.task, run, move |event| {
             let cb = |d: Value| on_update(d);
+            if let Some(max) = turns.reached(&event) {
+                *cut.lock().unwrap() = Some(max);
+                stop.abort();
+            }
             match event["type"].as_str() {
                 Some("message_start") if event["message"]["role"] == "assistant" => {
                     mgr_ref.update_record_and_emit(
@@ -5161,6 +5341,7 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
+                    let traced = call_id.clone();
                     tool_starts.insert(call_id, Instant::now());
                     mgr_ref.update_record_and_emit(
                         &spec_id,
@@ -5172,6 +5353,7 @@ impl SubagentManager {
                                 format!("{tname} {summary}")
                             });
                             r.tool_calls.push(SubagentToolTrace {
+                                call_id: traced,
                                 name: tname,
                                 summary,
                                 status: "running".to_owned(),
@@ -5198,7 +5380,7 @@ impl SubagentManager {
                                 .tool_calls
                                 .iter_mut()
                                 .rev()
-                                .find(|tc| tc.name == tname && tc.status == "running")
+                                .find(|tc| tc.name == tname && tc.status == "running" && (tc.call_id.is_empty() || tc.call_id == call_id))
                             {
                                 trace.status = if is_err { "error" } else { "ok" }.to_owned();
                                 trace.duration_ms = dur;
@@ -5206,6 +5388,10 @@ impl SubagentManager {
                         },
                         &cb,
                     );
+                }
+                Some("compaction_end") => {
+                    let usage = event["result"]["usage"].clone();
+                    mgr_ref.update_record_and_emit(&spec_id, None, |r| r.usage.add_from_value(&usage), &cb);
                 }
                 Some("message_end") if event["message"]["role"] == "assistant" => {
                     let usage = event["message"]["usage"].clone();
@@ -5221,7 +5407,18 @@ impl SubagentManager {
                 }
                 _ => {}
             }
-        })?;
+        });
+        done.store(true, Ordering::Relaxed);
+        let _ = watch.join();
+        if !cancel.aborted() {
+            if expired.load(Ordering::Relaxed) {
+                return Err(format!("Subagent timed out after {}s", spec.timeout_secs).into());
+            }
+            if let Some(max) = *cut_off.lock().unwrap() {
+                return Err(turn_limit_message(max).into());
+            }
+        }
+        let response = response?;
 
         bus.update_status(&spec.id, "completed", None);
         Ok(response.text)
@@ -5652,6 +5849,166 @@ mod tests {
         assert_eq!(mgr.total_spawned.load(Ordering::Relaxed), spawned);
         mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A manager with one finished agent, `sa-1`, whose program was `/bin/false`.
+    #[cfg(unix)]
+    fn manager_with_a_finished_agent(name: &str, background: bool) -> (std::sync::Arc<super::SubagentManager>, std::path::PathBuf) {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("typo-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), format!("sess-{name}"), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let mut args = object! { task: "hi", background: background };
+        // A background agent gets a session of its own, which a follow-up does not use.
+        if background {
+            args["session_id"] = "w".into();
+        }
+        let _ = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {});
+        for _ in 0..500 {
+            if !mgr.has_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        (mgr, dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_abort_that_names_nothing_readable_stops_nothing() {
+        use super::*;
+        let (mgr, dir) = manager_with_a_finished_agent("abort-name", false);
+        for args in [object! { action: "abort", id: "one" }, object! { action: "abort", subagent_id: " " }] {
+            assert!(mgr.wait_subagent_until(&args, &Cancellation::default(), || false).is_err(), "{args}");
+        }
+        assert!(mgr.wait_subagent_until(&object! { action: "abort" }, &Cancellation::default(), || false).is_ok());
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_follow_up_has_only_the_approvals_the_user_still_gives() {
+        use super::*;
+        let (mgr, dir) = manager_with_a_finished_agent("follow-up-rights", false);
+        mgr.resumable.lock().unwrap().get_mut("sa-1").unwrap().policy.allow_edits = true;
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+        mgr.records.lock().unwrap()[0].usage.cost = 1.0;
+        let (script, seen) = (dir.join("child.sh"), dir.join("seen"));
+        std::fs::write(&script, format!("#!/bin/sh\necho \"allow=$TYPO_SUBAGENT_ALLOW_EDITS\" > '{}'\n", seen.display())).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(script);
+        mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, None, "again").unwrap();
+        for _ in 0..500 {
+            if !mgr.has_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&seen).unwrap().trim(), "allow=");
+        // What it spent before stays counted beside what this run reports.
+        let file = dir.join("result.json");
+        std::fs::write(&file, r#"{"status":"failed","output":"","error":"429","usage":{"cost":0.25}}"#).unwrap();
+        mgr.apply_detached_result_file("sa-1", &file);
+        let record = mgr.records.lock().unwrap()[0].clone();
+        assert!((record.usage.cost - 1.25).abs() < 1e-9, "{}", record.usage.cost);
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_agents_number_prints_no_control_codes() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::temp_dir(), "sess-codes".into(), None).unwrap();
+        let entry = object! { customType: STOPPED_ENTRY, data: { records: [{ id: "\u{1b}]0;x\u{7}sa-9", parentId: "\u{1b}[2J" }] } };
+        mgr.restore_stopped(std::iter::once(&entry));
+        let record = mgr.records.lock().unwrap()[0].clone();
+        assert_eq!((record.id.as_str(), record.parent_id.as_str()), ("sa-9", ""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reload_keeps_what_was_told_unread_and_in_use() {
+        use super::*;
+        let (before, dir) = manager_with_a_finished_agent("reload-state", true);
+        assert!(before.take_finished_notice().is_some());
+        before.add_message(BusMessageRecord {
+            id: "m1".into(), timestamp_ms: 1, from_id: "sa-1".into(), from_handle: "sa-1".into(), from_depth: 1,
+            trust_tier: "child".into(), to_label: "coordinator".into(), topic: None, text: "found it".into(), read: false,
+        });
+        before.held.lock().unwrap().push(MessageEnvelope::new(
+            before.self_address.clone(), Recipient::Coordinator, MessageKind::Direct, 1, None, None, "not read yet".into(),
+        ).unwrap());
+        let handoff = before.detach_for_reload().unwrap().unwrap();
+        let after = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-reload-state".into(), None).unwrap();
+        after.reattach_session(&handoff, None).unwrap();
+        assert_eq!(after.take_finished_notice(), None, "already announced");
+        assert_eq!(after.bus_messages.lock().unwrap()[0].text, "found it");
+        assert_eq!(after.drain_inbox()[0].payload_text(), "not read yet");
+        let record = after.records.lock().unwrap()[0].clone();
+        assert_eq!(record.persistent_session_id.as_deref(), Some("w"));
+        assert!(record.deadline_ms.is_some(), "the time limit");
+        after.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reload_stops_an_agent_it_cannot_carry_over_and_says_so() {
+        use super::*;
+        use std::os::unix::process::CommandExt;
+        let (mgr, dir) = manager_with_a_finished_agent("reload-harness", true);
+        let mut child = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        {
+            let mut records = mgr.records.lock().unwrap();
+            records[0].status = SubagentStatus::Running;
+            records[0].harness = "codex".into();
+        }
+        let running = Arc::new(RunningChild::new(Cancellation::default(), None));
+        *running.pid.lock().unwrap() = Some(child.id());
+        mgr.running.lock().unwrap().insert("sa-1".into(), running);
+        let handoff = mgr.detach_for_reload().unwrap().unwrap();
+        assert!(!child.wait().unwrap().success());
+        let record = mgr.records.lock().unwrap()[0].clone();
+        assert_eq!(record.status, SubagentStatus::Failed);
+        assert!(record.error.unwrap().contains("cannot be carried over"));
+        let _ = std::fs::remove_file(handoff);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_all_during_a_background_group_starts_no_more_of_it() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("typo-stop-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-stop-launch".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let args = object! { tasks: [{ agent: "scout", task: "a" }, { agent: "scout", task: "b" }, { agent: "scout", task: "c" }], background: true };
+        let stopper = mgr.clone();
+        let once = std::sync::atomic::AtomicBool::new(false);
+        let result = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), move |_| {
+            if !once.swap(true, Ordering::SeqCst) {
+                stopper.abort_all();
+            }
+        }).unwrap();
+        assert_eq!(mgr.records.lock().unwrap().len(), 1, "{result}");
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_turn_limit_is_reached_only_by_a_reply_that_wanted_to_go_on() {
+        use super::*;
+        let reply = |reason: &str| object! { type: "message_end", message: { role: "assistant", stopReason: reason } };
+        let end = object! { type: "turn_end" };
+        let mut limit = TurnLimit::new(Some(2));
+        assert_eq!([&reply("toolUse"), &end, &reply("toolUse"), &end].map(|e| limit.reached(e)), [None, None, None, Some(2)]);
+        let mut limit = TurnLimit::new(Some(1));
+        assert_eq!([&reply("stop"), &end].map(|e| limit.reached(e)), [None, None]);
     }
 
     #[test]

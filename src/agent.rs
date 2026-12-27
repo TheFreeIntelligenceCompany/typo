@@ -7862,6 +7862,10 @@ impl Agent {
                 self.sync_delegation_policy();
                 Ok(None)
             }
+            // Nobody said no: there is nobody to ask.
+            PromptChoice::Deny if crate::subagent::ask::lost_parent() => Ok(Some(format!(
+                "Tool `{tool_name}` did not run: nobody can approve it, as the Typo that started this agent was reloaded or closed. Do not retry it or work around it; finish without it and say that it did not run."
+            ))),
             // Tell the model what a Deny means: retrying, or reaching the same goal
             // through another tool, would get around the user's decision.
             PromptChoice::Deny => {

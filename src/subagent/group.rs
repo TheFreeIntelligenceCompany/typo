@@ -317,8 +317,15 @@ pub(super) fn start_background(
     let mut started = Value::new_array();
     let mut said = Vec::new();
     let mut running = 0;
+    // "Stop all" during the launches ends them, and stops one it arrived too early to see.
+    let generation = manager.stop_generation();
     for task in tasks {
         let name = task.title.as_deref().unwrap_or(&task.agent);
+        if manager.stop_generation() != generation {
+            said.push(format!("Not started: '{name}'. All agents were stopped."));
+            let _ = started.push(object! {handle: name, error: "All agents were stopped."});
+            continue;
+        }
         let mut args = member_args(manager, parent_tools, limits, &task.agent, task.title.as_deref(), &task.task, task.read_only);
         args["background"] = true.into();
         let update = update.clone();
@@ -328,6 +335,9 @@ pub(super) fn start_background(
                 running += 1;
                 let handle = result["details"]["handle"].as_str().unwrap_or(name);
                 let id = result["details"]["subagentId"].as_str().unwrap_or("");
+                if manager.stop_generation() != generation {
+                    manager.abort_one(id);
+                }
                 said.push(format!("Started '{name}' (handle={handle}, id={id})."));
                 object! {handle: handle, role: name, subagentId: id}
             }

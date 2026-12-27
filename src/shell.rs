@@ -307,6 +307,11 @@ fn capture_snapshot(
     }
     result
 }
+/// How long a model's own bash or PowerShell call may run when it names no timeout and
+/// `shellToolTimeoutSeconds` is unset. Generous enough for an ordinary install or build, short
+/// enough that a command which never returns does not take the whole session with it.
+pub(crate) const DEFAULT_TOOL_TIMEOUT_SECONDS: f64 = 600.0;
+
 #[derive(Clone, Default)]
 pub struct Settings {
     pub cwd: PathBuf,
@@ -394,7 +399,15 @@ impl Settings {
         Self {
             shell,
             prefix,
-            tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
+            // Unbounded by default lost whole sessions to one blocked call: on terminal-bench 2.1
+            // three runs ended on a command that never returned (`service postfix start`, a chess
+            // engine waiting on stdin, a runaway query) after a median call of 6.7s. A timeout
+            // returns the output so far, so the model can retry with its own longer `timeout` or
+            // `background: true`; losing one call beats losing the session.
+            tool_timeout: resources
+                .setting("shellToolTimeoutSeconds")
+                .as_f64()
+                .or(Some(DEFAULT_TOOL_TIMEOUT_SECONDS)),
             shared_session: false,
         deny: Vec::new(),
             cwd: resources.cwd.clone(),
@@ -1364,6 +1377,31 @@ mod tests {
             run(&settings, command, None, &cancel, |_| {}).unwrap()["output"],
             "done"
         );
+    }
+
+    /// terminal-bench 2.1 (2026-12-27): with no bound, three runs ended on a command that never
+    /// returned and lost the whole session, against a median call of 6.7 seconds.
+    #[test]
+    fn a_model_shell_call_is_bounded_even_when_no_timeout_is_configured() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-shell-timeout-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        let (agent, cwd) = (root.join("agent"), root.join("project"));
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let resources = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();
+        // The literal, not the constant: comparing the constant to itself would pass for any value.
+        assert_eq!(Settings::load(&resources).tool_timeout, Some(600.0));
+        assert_eq!(DEFAULT_TOOL_TIMEOUT_SECONDS, 600.0);
+
+        std::fs::write(agent.join("settings.json"), r#"{"shellToolTimeoutSeconds":5}"#).unwrap();
+        let configured = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();
+        assert_eq!(Settings::load(&configured).tool_timeout, Some(5.0));
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

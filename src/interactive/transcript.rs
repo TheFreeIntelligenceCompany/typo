@@ -508,6 +508,17 @@ fn format_compact_tokens(n: u64) -> String {
     crate::usage::format_tokens(n)
 }
 
+/// `description · $ command` in `width` cells. The description is the model's own claim, so it
+/// gives way first: the command keeps its whole length, or two thirds of the line.
+fn intent_and_command(desc: &str, command: &str, width: usize) -> String {
+    let command = format!("$ {command}");
+    let room = width
+        .saturating_sub(crate::width::visible_width(&command) + 3)
+        .max(width / 3);
+    let desc = crate::session_picker::clipped_ellipsis(desc, room);
+    format!("{desc} · {command}")
+}
+
 fn short_tool_label(name: &str, args: &Value) -> Option<String> {
     let raw = match name {
         // The path as the model gave it, not the bare file name: with parallel
@@ -531,7 +542,7 @@ fn short_tool_label(name: &str, args: &Value) -> Option<String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             match (desc, cmd) {
-                (Some(d), Some(c)) => Some(format!("{d} · $ {c}")),
+                (Some(d), Some(c)) => Some(intent_and_command(d, c, 32)),
                 (Some(d), None) => Some(d.to_owned()),
                 (None, Some(c)) => Some(c.to_owned()),
                 (None, None) => None,
@@ -1245,15 +1256,13 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .filter(|s| !s.is_empty());
             // Keep both the plain-English description and the actual command on line 1
             // so collapsed ToolRows, denied headers, and result headers always show what ran.
+            let room = max_w.saturating_sub(title.chars().count() + 3);
             let combined = match (desc, detail.is_empty()) {
-                (Some(d), false) => format!("{d} · $ {detail}"),
+                (Some(d), false) => intent_and_command(&d, &detail, room),
                 (Some(d), true) => d,
                 (None, _) => detail,
             };
-            let clip = crate::session_picker::clipped_ellipsis(
-                &combined,
-                max_w.saturating_sub(title.chars().count() + 3),
-            );
+            let clip = crate::session_picker::clipped_ellipsis(&combined, room);
             Some(format!(
                 " {} {}",
                 crate::canvas::accent(title),
@@ -4557,6 +4566,17 @@ mod renderer_text_tests {
         let plain_hdr = super::super::strip_ansi_and_controls(&bash_hdr, false);
         assert_eq!(plain_hdr.lines().count(), 1, "{plain_hdr:?}");
         assert!(plain_hdr.contains("● Bash Run unit tests · $ pytest -q"), "{plain_hdr:?}");
+
+        // A long description gives way to the command, in the header and the short label.
+        let args = json::object! {
+            command: "rm -rf build",
+            description: "List the files in the project directory so we can see what is there before going on",
+        };
+        let long = super::render_bus_tool_call("bash", &args, 80).expect("bash header");
+        let long = super::super::strip_ansi_and_controls(&long, false);
+        assert!(long.contains("… · $ rm -rf build"), "{long:?}");
+        let short = super::short_tool_label("bash", &args).expect("label");
+        assert!(short.contains("$ rm -rf build"), "{short:?}");
 
         // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
         assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());

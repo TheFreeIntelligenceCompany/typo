@@ -19,6 +19,7 @@
 - `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
 - A file or tool name chosen by the model can no longer send escape codes to the terminal through the working line, and a long one no longer pushes the time and `Esc` hint off it.
 - Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
+- A long `bash` description no longer hides the command in the tool header.
 
 ## 0.1.51
 

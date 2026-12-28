@@ -560,6 +560,10 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
             m["name"] = id.into();
             m["id"] = id.into();
             apply_model_override(&mut m, &config["modelOverrides"][id]);
+            // The figure came from another model and says nothing about this one, so it is not a
+            // guess this model earned and must never be raised on its behalf. That holds whether
+            // the template's own limit was invented or the override just stated one here.
+            m.remove("maxTokensGuessed");
             return m;
         }
     }
@@ -1926,6 +1930,23 @@ pub fn exact_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model nobody listed inherits a template's descriptor. The limit that arrives with it was
+    /// invented for a different model, so it is no evidence about this one.
+    #[test]
+    fn a_limit_borrowed_from_another_model_is_not_this_models_guess() {
+        let mut config = object! {baseUrl:"https://fixture.invalid/v1", api:"openai-completions"};
+        config["models"] = Value::new_array();
+        config["models"].push(object! {id:"template-model"}).unwrap();
+        // The template itself has an invented limit.
+        assert_eq!(resolve("local", "template-model", &config)["maxTokensGuessed"], true);
+        let borrowed = resolve("local", "never-listed-anywhere", &config);
+        assert_eq!(borrowed["maxTokens"], 16384);
+        assert!(
+            !borrowed.has_key("maxTokensGuessed"),
+            "a figure borrowed from another model was marked as this model's guess"
+        );
+    }
 
     /// Escalation may raise a limit Typo invented and must never touch one that was stated, so
     /// the two have to stay distinguishable. By the time the turn loop reads the descriptor, an

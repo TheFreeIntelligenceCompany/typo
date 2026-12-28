@@ -857,6 +857,9 @@ impl Connection {
         if fallback_template.is_some() {
             entry["id"] = model.into();
             entry["name"] = model.into();
+            // Borrowed from the template, so it is no evidence about this model: see
+            // `catalog::resolve`. This path does not apply this id's override either.
+            entry.remove("maxTokensGuessed");
         }
         let api = entry["api"].as_str().unwrap_or("openai-completions");
         let stored = &auth[provider];

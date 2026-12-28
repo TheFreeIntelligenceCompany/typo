@@ -14,6 +14,20 @@ import termios
 import threading
 import time
 
+
+# The developer's own credentials and settings must not reach this fixture.
+# `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below (`resources::agent_dir`) and
+# `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped
+# rather than pinned. Names are matched by shape, not listed: thirty key-shaped variables
+# exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / "extension.mjs").write_text('''import fs from "node:fs";
@@ -56,7 +70,7 @@ pi.registerTool({
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
     proc = subprocess.Popen([sys.argv[1], "--tui-mode", "fullscreen", "--no-session", "--provider", "local", "--model", "test", "-e", str(root / "extension.mjs")],
-        cwd=root, env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1", PI_CODING_AGENT_DIR=tmp,
+        cwd=root, env=dict(_inherited(), TERM="xterm-256color", NO_COLOR="1", PI_CODING_AGENT_DIR=tmp,
                            OPENROUTER_API_KEY="fixture", PI_OFFLINE="1", PATH=tmp+os.pathsep+os.environ["PATH"]),
         stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)

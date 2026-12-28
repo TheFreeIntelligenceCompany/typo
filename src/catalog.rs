@@ -560,6 +560,10 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
             m["name"] = id.into();
             m["id"] = id.into();
             apply_model_override(&mut m, &config["modelOverrides"][id]);
+            // The figure came from another model and says nothing about this one, so it is not a
+            // guess this model earned and must never be raised on its behalf. That holds whether
+            // the template's own limit was invented or the override just stated one here.
+            m.remove("maxTokensGuessed");
             return m;
         }
     }
@@ -591,7 +595,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
                     "openai-completions"
                 },
             );
-        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384};
+        let mut model = object! {name:id,api:api,reasoning:false,input:vec!["text"],cost:object!{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:16384,maxTokensGuessed:true};
         if let Some(url) = defaults.and_then(|m| m["baseUrl"].as_str()) {
             model["baseUrl"] = url.into();
         }
@@ -601,11 +605,22 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
     if config["compat"].is_object() {
         overlay(&mut m["compat"], &config["compat"]);
     }
+    // The invented figure stops being a guess the moment another source states the limit: the
+    // model's own definition or a `modelOverrides` entry. Both are merged over the synthesised
+    // base below, which would otherwise leave the mark on a limit the user chose.
+    // A definition that marks its own figure as invented is passing on a guess, not stating a
+    // limit: the inherited custom provider carries both the figure and the mark.
+    let stated = (definition.is_some_and(|entry| entry.has_key("maxTokens"))
+        && !definition.is_some_and(|entry| entry["maxTokensGuessed"] == true))
+        || config["modelOverrides"][id].has_key("maxTokens");
     if let Some(entry) = definition {
         overlay(&mut m, entry);
         m.remove("headers");
     }
     apply_model_override(&mut m, &config["modelOverrides"][id]);
+    if stated {
+        m.remove("maxTokensGuessed");
+    }
     if !m.has_key("api") {
         m["api"] = "openai-completions".into()
     }
@@ -1915,6 +1930,51 @@ pub fn exact_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model nobody listed inherits a template's descriptor. The limit that arrives with it was
+    /// invented for a different model, so it is no evidence about this one.
+    #[test]
+    fn a_limit_borrowed_from_another_model_is_not_this_models_guess() {
+        let mut config = object! {baseUrl:"https://fixture.invalid/v1", api:"openai-completions"};
+        config["models"] = Value::new_array();
+        config["models"].push(object! {id:"template-model"}).unwrap();
+        // The template itself has an invented limit.
+        assert_eq!(resolve("local", "template-model", &config)["maxTokensGuessed"], true);
+        let borrowed = resolve("local", "never-listed-anywhere", &config);
+        assert_eq!(borrowed["maxTokens"], 16384);
+        assert!(
+            !borrowed.has_key("maxTokensGuessed"),
+            "a figure borrowed from another model was marked as this model's guess"
+        );
+    }
+
+    /// Escalation may raise a limit Typo invented and must never touch one that was stated, so
+    /// the two have to stay distinguishable. By the time the turn loop reads the descriptor, an
+    /// invented 16,384 and a chosen 16,384 are the same number.
+    #[test]
+    fn an_invented_output_limit_is_marked_and_a_stated_one_is_not() {
+        let config = object! {baseUrl:"https://fixture.invalid/v1", api:"openai-completions"};
+        let guessed = resolve("local", "nobody-has-heard-of-this", &config);
+        assert_eq!(guessed["maxTokens"], 16384);
+        assert_eq!(guessed["maxTokensGuessed"], true, "an invented limit lost its mark");
+
+        // The model's own definition states the limit.
+        let mut stated = config.clone();
+        stated["models"] = Value::new_array();
+        stated["models"]
+            .push(object! {id:"nobody-has-heard-of-this", maxTokens:2})
+            .unwrap();
+        let chosen = resolve("local", "nobody-has-heard-of-this", &stated);
+        assert_eq!(chosen["maxTokens"], 2);
+        assert!(!chosen.has_key("maxTokensGuessed"), "a stated limit was marked as a guess");
+
+        // So does a `modelOverrides` entry, which is merged after the definition.
+        let mut overridden = config.clone();
+        overridden["modelOverrides"]["nobody-has-heard-of-this"] = object! {maxTokens:65536};
+        let forced = resolve("local", "nobody-has-heard-of-this", &overridden);
+        assert_eq!(forced["maxTokens"], 65536);
+        assert!(!forced.has_key("maxTokensGuessed"), "an overridden limit was marked as a guess");
+    }
 
     #[test]
     fn explicit_free_choice_does_not_use_personal_credit() {

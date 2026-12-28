@@ -1109,6 +1109,11 @@ fn inherited_credentials(
     }
 }
 
+/// How many times one run may ask for more room after a reply filled its budget exactly. Each
+/// attempt costs a whole generation, and doubling twice turns a guessed 16,384 into 65,536,
+/// which is past what the endpoints that state nothing have been seen to refuse.
+const MOST_OUTPUT_ESCALATIONS: u32 = 2;
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1175,7 +1180,8 @@ impl Agent {
                     id: model_id.as_str(),
                     name: model_id.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: 16_384u64,
+                    maxTokensGuessed: true
                 }]
             };
             resources.register_inline_provider(&provider_id, config);
@@ -2950,7 +2956,8 @@ impl Agent {
                     id: conn.model.as_str(),
                     name: conn.model.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: 16_384u64,
+                    maxTokensGuessed: true
                 }]
             };
             resources.register_inline_provider(&conn.provider, config);
@@ -4462,6 +4469,35 @@ impl Agent {
             sink.emit(object! {"type":"entry_appended",entry:entry})?;
         }
         Ok(())
+    }
+
+    /// Retry the attempt that just filled its budget, asking for more room. No compaction: the
+    /// context did not squeeze this reply, the budget did, so throwing history away would lose
+    /// the task for nothing. The truncated attempt is hidden exactly as the overflow path hides
+    /// it, which keeps the model from answering its own severed text.
+    fn retry_with_more_room(
+        &mut self,
+        sink: &mut Events,
+        turn_index: &mut usize,
+        new_messages: &mut Value,
+    ) -> Result<bool, Error> {
+        self.end_agent_run(
+            std::mem::replace(new_messages, Value::new_array()),
+            false,
+            sink,
+        )?;
+        if sink.cancel.aborted() {
+            return Ok(false);
+        }
+        self.omit_last_attempt(sink)?;
+        let pending = self.dequeue_checked(sink, false)?;
+        self.emit_lifecycle(object! {"type":"agent_start"}, sink)?;
+        *turn_index = 0;
+        self.start_turn(turn_index, sink)?;
+        for input in pending {
+            self.append_turn_input(input, sink, new_messages)?;
+        }
+        Ok(true)
     }
 
     fn recover_overflow(
@@ -11333,6 +11369,15 @@ impl Agent {
         let mut attempts = 0;
         let mut refused_keys = 0;
         let mut overflow_attempted = false;
+        // How many times this run has asked for more room than the model's stated maximum after
+        // a reply filled it exactly. Bounded: each attempt costs a whole generation.
+        let mut output_escalations: u32 = 0;
+        // Which model earned the raised figure. A switch, a reroute or a refresh brings a model
+        // whose own limit may be lower and may not be a guess at all, so the count starts over.
+        let mut escalated_for: Option<String> = None;
+        // A ceiling the endpoint enforces for itself, learned when it answered a raised ask with
+        // less than was asked for. Belongs to the same model as the escalation count.
+        let mut enforced_cap: Option<u64> = None;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11513,11 +11558,32 @@ impl Agent {
                     .filter(|_| !self.freehand.enabled).and_then(|m| m.tools.as_deref());
                 let agent_filtered_defs = hosted_skills::scoped_tools(definitions, allowed);
                 let definitions = agent_filtered_defs.as_ref();
-                let policy = self.settings.compaction.resolve_policy(&conn)?;
+                let mut policy = self.settings.compaction.resolve_policy(&conn)?;
+                // A reply that filled its budget exactly showed the budget to be the binding
+                // constraint, so ask for more. Both the fitter and the unprojected path must see
+                // the same figure: the first reads `policy.max_tokens`, the second the
+                // descriptor's `maxTokens`. `conn.descriptor` itself is left alone, so `desired`
+                // below still holds the model's stated maximum and the choice between escalating
+                // again and compacting stays honest.
+                let earned_by = format!("{}/{}", conn.provider, conn.descriptor["id"]);
+                if escalated_for.as_deref() != Some(earned_by.as_str()) {
+                    output_escalations = 0;
+                    enforced_cap = None;
+                    escalated_for = Some(earned_by);
+                }
+                let asked = if output_escalations > 0 {
+                    let room = |n: u64| n.saturating_mul(1 << output_escalations).max(1);
+                    policy.max_tokens = room(policy.max_tokens);
+                    let mut raised = conn.descriptor.clone();
+                    raised["maxTokens"] = room(conn.descriptor["maxTokens"].as_u64().unwrap_or(0)).into();
+                    std::borrow::Cow::Owned(raised)
+                } else {
+                    std::borrow::Cow::Borrowed(&conn.descriptor)
+                };
                 let (messages, output_limit, budget_report) = self.estimate.request_with_policy(
                     messages,
                     definitions,
-                    &conn.descriptor,
+                    asked.as_ref(),
                     &policy,
                     Some(&self.prompt_resources.providers),
                 );
@@ -11613,6 +11679,14 @@ impl Agent {
                         "length" => "length",
                         // A reply of exactly the size asked for ran into the limit, whatever the
                         // provider calls it. Some even complete the JSON of the call they cut off.
+                        // A reply of exactly the size asked for ran into the limit, whatever the
+                        // provider calls it. Some even complete the JSON of the call they cut off.
+                        //
+                        // An endpoint that quietly caps BELOW the request reports a figure that
+                        // matches neither, so a call it cut off is still run as if whole. That is
+                        // issue #123, and comparing against the enforced ceiling here does not fix
+                        // it: a `length` stop carrying tool calls is not terminal in this loop and
+                        // the turn spins. The loop has to learn to end first.
                         "function_call" | "tool_calls"
                             if asked_output > 0 && assistant["usage"]["output"].as_u64() == Some(asked_output) => "length",
                         "function_call" | "tool_calls" => "toolUse",
@@ -11875,6 +11949,40 @@ impl Agent {
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
             let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
+            // `is_recoverable_length` holds only while the reply stayed under the budget, which
+            // means the context squeezed it. A reply that wrote the budget in full was bound by
+            // the budget instead, and matched nothing at all before this: the turn ended with a
+            // severed answer. The two are mutually exclusive, so compaction is untouched.
+            let filled_its_budget = stop == "length"
+                && silent.is_none()
+                && !reasoning_only
+                && reply["tool_calls"].is_empty()
+                && desired > 0
+                && assistant["usage"]["output"].as_u64().is_some_and(|written| written >= desired);
+            // Only a figure Typo invented. A limit the user set in `models.json`, or one an
+            // endpoint stated for itself, is the answer rather than a starting point: filling it
+            // shows it working, not that it was a guess.
+            // Asking for more and getting less back, at a length stop, tells us the endpoint
+            // enforces a ceiling of its own. Only read that from a raised ask: the context plainly
+            // had room, since the ask had just been doubled. A length stop below an unraised ask
+            // is the ambiguous case `is_recoverable_length` already owns, and Bedrock reports a
+            // context overrun the same way, so reading a ceiling from it would mark working tool
+            // calls as cut off.
+            if output_escalations > 0
+                && stop == "length"
+                && asked_output > 0
+                && let Some(written) = assistant["usage"]["output"].as_u64()
+                && written > 0
+                && written < asked_output
+            {
+                enforced_cap = Some(written);
+            }
+            let escalate = filled_its_budget
+                && enforced_cap.is_none()
+                && conn.descriptor["maxTokensGuessed"] == true
+                && output_escalations < MOST_OUTPUT_ESCALATIONS
+                && !self.freehand.enabled
+                && self.settings.auto_compaction.get();
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
@@ -11913,6 +12021,12 @@ impl Agent {
             }
             if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
+                if escalate {
+                    output_escalations += 1;
+                    if self.retry_with_more_room(sink, &mut turn_index, &mut new_messages)? {
+                        continue;
+                    }
+                }
                 if cut_short || overflow {
                     if self.recover_overflow(
                         sink,

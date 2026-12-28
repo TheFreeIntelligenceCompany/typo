@@ -30,7 +30,11 @@ with open(os.environ["INSTALLS"],"a") as f: f.write(spec+"\\n")
     user={"packages":["npm:startup-user@1.0.0"],"npmCommand":[str(npm)],"defaultProjectTrust":"never"}
     settings.write_text(json.dumps(user))
     (workspace/".pi"/"settings.json").write_text(json.dumps({"packages":["npm:startup-project@1.0.0"]}))
-    env=dict(os.environ,PI_CODING_AGENT_DIR=str(agent),HOME=name,INSTALLS=str(root/"installs"),OPENROUTER_API_KEY="fixture")
+    # Keys and tokens are left out, and `TYPO_AGENT_DIR` pinned, or the fixture runs against
+    # the developer's own credentials and settings: `resources::agent_dir` prefers that
+    # variable over the `PI_CODING_AGENT_DIR` set here. Naming single keys does not hold:
+    # there are thirty, and another arrives with every provider.
+    env=dict({k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))},TYPO_AGENT_DIR=str(agent),PI_CODING_AGENT_DIR=str(agent),HOME=name,USERPROFILE=name,INSTALLS=str(root/"installs"),OPENROUTER_API_KEY="fixture")
     env.pop("RADIUS_API_KEY",None)
     env.pop("PI_OFFLINE",None)
     def commands(offline=False):

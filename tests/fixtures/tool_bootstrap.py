@@ -91,7 +91,12 @@ def main():
 
         master, slave = pty.openpty()
         env = dict(
-            os.environ,
+            # Keys and tokens are left out, and `TYPO_AGENT_DIR` pinned, or the fixture runs against
+            # the developer's own credentials and settings: `resources::agent_dir` prefers that
+            # variable over the `PI_CODING_AGENT_DIR` set here. Naming single keys does not hold:
+            # there are thirty, and another arrives with every provider.
+            {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))},
+            TYPO_AGENT_DIR=str(root / "agent"),
             PI_CODING_AGENT_DIR=str(root / "agent"),
             HOME=str(root / "home"),
             PATH=str(root),

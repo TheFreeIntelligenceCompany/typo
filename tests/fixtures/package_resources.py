@@ -32,7 +32,11 @@ with tempfile.TemporaryDirectory() as td:
                 return {item["name"]:item for item in record["data"]["commands"]
                         if item["sourceInfo"]["source"] != "builtin"}
         raise AssertionError(process.stdout)
-    env=dict(os.environ,HOME=td,PI_CODING_AGENT_DIR=str(agent))
+    # Keys and tokens are left out, and `TYPO_AGENT_DIR` pinned, or the fixture runs against
+    # the developer's own credentials and settings: `resources::agent_dir` prefers that
+    # variable over the `PI_CODING_AGENT_DIR` set here. Naming single keys does not hold:
+    # there are thirty, and another arrives with every provider.
+    env=dict({k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))},HOME=td,USERPROFILE=td,TYPO_AGENT_DIR=str(agent),PI_CODING_AGENT_DIR=str(agent))
     package=agent/"pkgs"/"manifest"
     put(package,"package.json",{"pi":{"extensions":["actions/*.{js,ts,jsx}","!actions/@(unused|scratch).ts"],
         "prompts":["docs/**/*.md","!internal.md"],"skills":["guides"],"themes":["colors/*.json"]}})

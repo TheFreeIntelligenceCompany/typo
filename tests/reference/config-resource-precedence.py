@@ -31,9 +31,16 @@ from pathlib import Path
 
 def run(binary, root, args, env_extra=None):
     agent = root / "agent"
+    # Keys and tokens are left out, and `TYPO_AGENT_DIR` pinned, or this runs against the
+    # developer's own credentials and settings: `resources::agent_dir` prefers that variable
+    # over the `PI_CODING_AGENT_DIR` set here, so popping names one at a time, as the two
+    # lines below do, never catches up - there are thirty keys and more every release.
     env = dict(
-        os.environ,
+        {k: v for k, v in os.environ.items()
+         if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))},
         HOME=str(root),
+        USERPROFILE=str(root),
+        TYPO_AGENT_DIR=str(agent),
         PI_CODING_AGENT_DIR=str(agent),
         PI_OFFLINE="1",
         PI_SKIP_VERSION_CHECK="1",

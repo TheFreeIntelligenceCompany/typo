@@ -2,12 +2,9 @@
 # credentials, `TYPO_AGENT_DIR` and `TYPO_OFFLINE` reach them. Tracked in #140. This list only
 # shrinks: `fixture_env_hygiene` fails when a file not named here starts inheriting, so the
 # defect cannot spread while the backlog is worked through. Delete a line when you fix one.
-tests/fixtures/deprecated_extensions.py
 tests/fixtures/extension_custom_editor.py
 tests/fixtures/extension_custom_ui.py
 tests/fixtures/extension_public_editor.py
-tests/fixtures/extension_themes.py
-tests/fixtures/reload_binary.py
 tests/fixtures/startup_listing.py
 tests/fixtures/terminal_signals.py
 tests/fixtures/theme_resources.py

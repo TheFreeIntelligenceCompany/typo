@@ -404,20 +404,24 @@ impl Estimate {
         policy: &crate::context_budget::ResolvedPolicy,
         providers: Option<&crate::catalog::ProviderRegistrations>,
     ) -> (std::borrow::Cow<'a, Value>, u64, crate::context_budget::FitReport) {
-        let (projected, limit, report) =
+        let (projected, limit, mut report) =
             crate::context_budget::fit_outbound_request(messages, tools, policy, providers);
         match projected {
             Some(preview) => (std::borrow::Cow::Owned(preview), limit, report),
             None => {
-                // Both paths stand on the fitter's figure. `fit_outbound_request` sizes input with
+                // One agreed input estimate. `fit_outbound_request` sizes input with
                 // `bytes_per_tool_token`; `output_limit` sizes it at roughly four characters per
-                // token. They disagree on the same request, and recomputing here discarded the
-                // fitter's reservation for the looser of the two, so input plus output could
-                // exceed the window the fitter believed it was planning within. A server that
-                // validates the sum, as vLLM does, rejects that outright instead of truncating -
-                // and `budget_report`, emitted beside this call, still carried the fitter's
-                // number, so the request and the telemetry disagreed invisibly.
-                let effective_limit = if report.mandatory_overflow {
+                // token. They disagree on the same request, and recomputing here ignored the
+                // fitter's figure, so input plus output could exceed the window the fitter
+                // believed it was planning within. A server that validates the sum, as vLLM does,
+                // rejects that outright instead of truncating.
+                //
+                // The bound is the window minus the fitter's own input estimate, NOT the fitter's
+                // `output_limit`. That figure is a tool-preview reservation capped at a quarter of
+                // the window (`context_budget.rs`), which has nothing to do with how long a reply
+                // may safely be: clamping to it would cut a 16,384-token reply to 8,192 on a
+                // 32,768-token model that asked for no tool results at all.
+                let mut effective_limit = if report.mandatory_overflow {
                     limit
                 } else {
                     let ceiling = if let Some(explicit) = policy.output_headroom_tokens {
@@ -425,9 +429,22 @@ impl Estimate {
                     } else {
                         self.output_limit(model)
                     };
-                    // The lower of the two, so the ask is never larger than either estimate allows.
-                    ceiling.min(limit.max(1))
+                    // Mirrors `fit_outbound_request`: margin is a fraction of the window, capped.
+                    let margin = ((policy.context_window as f64) * policy.safety_margin_fraction)
+                        .round()
+                        .min(1024.0) as u64;
+                    let room = policy
+                        .context_window
+                        .saturating_sub(report.estimated_total_tokens)
+                        .saturating_sub(margin);
+                    // An unknown window (0) tells us nothing, so it must not clamp to nothing.
+                    if policy.context_window == 0 { ceiling } else { ceiling.min(room.max(1)) }
                 };
+                if effective_limit == 0 {
+                    effective_limit = 1;
+                }
+                // The report is emitted beside this call, so it has to describe what was sent.
+                report.output_limit = effective_limit;
                 (std::borrow::Cow::Borrowed(messages), effective_limit, report)
             }
         }
@@ -452,42 +469,72 @@ mod tests {
     use super::*;
     use json::{array, object};
 
-    /// `request_with_policy` returns one output limit when the fitter shortened something and
-    /// another when it did not, and the two were computed from different input estimates:
-    /// `fit_outbound_request` sizes input with `bytes_per_tool_token`, `output_limit` at roughly
-    /// four characters per token. On multibyte content those disagree widely, and the no-shortening
-    /// path took the looser figure, so input plus output could exceed the window the fitter planned
-    /// within. A server that validates the sum, as vLLM does, rejects such a request outright.
+    /// `request_with_policy` sized the reply from `Estimate::output_limit`, which knows only the
+    /// running `self.tokens`, while `fit_outbound_request` measures the actual outbound payload.
+    /// When the measured input is the larger of the two, the reply limit has to come down with it,
+    /// or input plus output exceeds the window and a server that validates the sum - vLLM does -
+    /// rejects the request outright instead of truncating it.
     #[test]
-    fn the_reply_limit_never_exceeds_the_window_the_fitter_planned_within() {
-        // Three bytes per character, one token or so each: the estimates diverge by about 3x.
-        let multibyte = "表".repeat(2_000);
-        let messages = array![
-            object! {role:"user",content:"inspect"},
-            object! {role:"tool",tool_call_id:"wide",content:multibyte.as_str()}
-        ];
+    fn a_large_measured_input_brings_the_reply_limit_down_with_it() {
+        // ~20k tokens of real message the fitter measures but `self.tokens` has not been told about.
+        let bulky = "the quick brown fox jumps over the lazy dog. ".repeat(1_800);
+        let messages = array![object! {role:"user",content:bulky.as_str()}];
         let tools = array![];
-        // A window big enough that nothing has to be shortened, which is the path that recomputed.
-        let model = object! {contextWindow:128000,maxTokens:32768};
+        // No tool results, so nothing can be shortened: this is the recomputing branch.
+        let model = object! {contextWindow:32768,maxTokens:16384};
         let policy = crate::context_budget::resolve(&object! {}, &object! {}, "probe", &model)
             .expect("policy resolves");
-        let estimate = Estimate::system("you are a careful assistant", &tools);
-        let (projected, limit, report) =
+        let estimate = Estimate::system("short system prompt", &tools);
+        let (projected, _, report) =
             estimate.request_with_policy(&messages, &tools, &model, &policy, None);
 
-        // Precondition: this must exercise the no-shortening path, or it proves nothing.
-        assert!(matches!(projected, std::borrow::Cow::Borrowed(_)), "fixture must not be shortened");
-        assert!(!report.mandatory_overflow, "fixture must not be in mandatory overflow");
-
-        // What the fitter itself would allow for the same request.
-        let (_, planned, _) =
-            crate::context_budget::fit_outbound_request(&messages, &tools, &policy, None);
+        // Preconditions, or the case proves nothing about this branch.
+        assert!(matches!(projected, std::borrow::Cow::Borrowed(_)), "must not be shortened");
+        assert!(!report.mandatory_overflow, "must not be in mandatory overflow");
         assert!(
-            limit <= planned.max(1),
-            "asked for {limit} output tokens where the fitter planned {planned}: \
-             input plus output can exceed the window and the server may reject the request"
+            report.estimated_fixed_tokens > 16_000,
+            "fixture must actually be bulky, measured {}",
+            report.estimated_fixed_tokens
         );
-        assert!(limit > 0, "a reply still has to be allowed some room");
+
+        let asked = report.output_limit;
+        assert!(
+            report.estimated_total_tokens + asked <= 32_768,
+            "input {} plus output {} exceeds the 32768 window: the server may reject this",
+            report.estimated_total_tokens,
+            asked
+        );
+        assert!(asked > 0, "a reply still has to be allowed some room");
+    }
+
+    /// The companion to the test above, and the more important of the two: the bound must come from
+    /// the window, never from the fitter's `output_limit`. That figure is a tool-preview
+    /// reservation capped at a quarter of the window, so clamping a reply to it would cut this
+    /// model's 16,384-token reply to 8,192 on a request that asked for no tool results at all.
+    /// Typo is meant to use every output token a model offers.
+    #[test]
+    fn a_small_request_keeps_the_models_whole_output_allowance() {
+        let messages = array![object! {role:"user",content:"hello"}];
+        let tools = array![];
+        let model = object! {contextWindow:32768,maxTokens:16384};
+        let policy = crate::context_budget::resolve(&object! {}, &object! {}, "probe", &model)
+            .expect("policy resolves");
+        let estimate = Estimate::system("short system prompt", &tools);
+        let (_, _, report) =
+            estimate.request_with_policy(&messages, &tools, &model, &policy, None);
+
+        // The fitter reserves only window/4 here; the reply must not inherit that.
+        let (_, fitter_reservation, _) =
+            crate::context_budget::fit_outbound_request(&messages, &tools, &policy, None);
+        assert_eq!(
+            fitter_reservation, 8_192,
+            "fixture assumes the quarter-window reservation; the cap moved"
+        );
+        assert_eq!(
+            report.output_limit, 16_384,
+            "a tiny request must keep the model's whole 16384-token allowance, not the fitter's \
+             {fitter_reservation}-token tool reservation"
+        );
     }
 
     #[test]

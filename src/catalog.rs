@@ -410,10 +410,12 @@ pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("xiaomi-token-plan-cn", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-ams", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-sgp", "mimo-v2.5-pro"),
-    ("timp", crate::timp::DEFAULT_MODEL),
 ];
 
 pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
+    if provider == crate::timp::ID {
+        return Some(crate::timp::default_model());
+    }
     DEFAULT_MODELS
         .iter()
         .find(|(p, _)| *p == provider)

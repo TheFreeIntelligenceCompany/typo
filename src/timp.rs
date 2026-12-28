@@ -6,13 +6,13 @@
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::{path::Path, sync::Mutex};
+use std::{path::Path, sync::{LazyLock, Mutex}};
 
 pub(crate) const ID: &str = "timp";
 pub(crate) const ALIAS: &str = "tee";
 pub(crate) const DISPLAY_NAME: &str = "TIMP (TEE Inference)";
 pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
-pub(crate) const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
+const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
 /// Stands for "the user chose no token", also in `auth.json`. A proxy that Typo starts has a
 /// random token instead.
 pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
@@ -406,6 +406,25 @@ pub(crate) fn format_usdc(micro: u64) -> String {
     text[..keep].to_owned()
 }
 
+/// The models that a market policy approves. Nobody can sell this buyer another one.
+fn policy_models(policy: &str) -> Vec<String> {
+    json::parse(policy).map_or(Vec::new(), |p| p["models"].entries().map(|(id, _)| id.to_owned()).collect())
+}
+
+/// The models that Typo offers: those of the file in `TIMP_MARKET_POLICY`, else one built-in default. Never empty.
+fn models() -> &'static [String] {
+    static MODELS: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let policy = setting("TIMP_MARKET_POLICY").and_then(|path| std::fs::read_to_string(path).ok());
+        let approved = policy.map_or(Vec::new(), |text| policy_models(&text));
+        if approved.is_empty() { vec![DEFAULT_MODEL.into()] } else { approved }
+    });
+    &MODELS
+}
+
+pub(crate) fn default_model() -> &'static str {
+    &models()[0]
+}
+
 /// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
 pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
     object! {
@@ -454,10 +473,10 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
         .filter(|m| m["id"].is_string())
         .cloned()
         .collect();
-    if !models.iter().any(|m| m["id"] == DEFAULT_MODEL)
-        && !cfg["models"].members().any(|m| m["id"] == DEFAULT_MODEL)
-    {
-        models.insert(0, model_entry(&active_base, DEFAULT_MODEL));
+    for id in self::models().iter().rev() {
+        if !models.iter().chain(cfg["models"].members()).any(|m| m["id"] == id.as_str()) {
+            models.insert(0, model_entry(&active_base, id));
+        }
     }
     models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
     for m in &mut models {
@@ -476,6 +495,14 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_market_policy_names_the_models() {
+        assert_eq!(policy_models(r#"{"models": {"A/One": {}, "B/Two": {}}}"#), ["A/One", "B/Two"]);
+        for text in ["", "{}", r#"{"models": []}"#, "no json"] {
+            assert!(policy_models(text).is_empty(), "{text}");
+        }
+    }
 
     #[test]
     fn a_request_keeps_its_key_until_it_is_answered() {

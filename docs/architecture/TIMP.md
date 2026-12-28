@@ -25,7 +25,8 @@ Typo knows two networks. `TIMP_EXPECTED_CHAIN_ID` (8453 or 84532) chooses one. W
 `typo timp` and `/timp`, `/proof` and `/keeper` use the USDC and the explorer of that network. `typo timp withdraw`
 refuses when the node is on another chain.
 
-The default model is `Qwen/Qwen4-35B-A3B-FP8`. Choose another with `--model timp/<id>`, or add it under
+`/model` lists the models that the file in `TIMP_MARKET_POLICY` approves, and the first one is the default. Without that
+file the default is `Qwen/Qwen4-35B-A3B-FP8`. Choose another with `--model timp/<id>`, or add it under
 `providers.timp.models` in `models.json` to see it in `/model`. Typo does not read the model list from the proxy;
 `/timp` prints the proxy's list.
 

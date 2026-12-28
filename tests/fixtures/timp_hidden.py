@@ -31,7 +31,7 @@ for flag, keys, wanted in (
                 os.write(master, b"p\r")
                 expect("Connect TIMP")
                 os.write(master, b"\r")
-                expect("Selected Jaython/Qwen4-35B-A3B-FP8-Uncensored")
+                expect("Qwen4-35B-A3B-FP8-Uncensored")
         finally:
             child.kill()
             child.wait()

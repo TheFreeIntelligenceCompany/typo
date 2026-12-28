@@ -1161,7 +1161,7 @@ pub fn select_trust(cwd: &Path, current: Option<bool>, use_theme: Option<&str>) 
     // At first start Esc carries on without trusting; from /trust it cancels.
     let _esc = current.is_none().then(|| crate::modal::esc_says("skip"));
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
-    // No agent, and so no theme, exists yet: paint in the user's configured theme (default obsidian).
+    // No agent, and so no theme, exists yet: paint in the user's configured theme (default freepi).
     let configured = crate::resources::config(&dir, "settings.json").ok().and_then(|s| s["theme"].as_str().map(str::to_owned));
     let _ = crate::interactive::markdown::Markdown::startup(use_theme.or(configured.as_deref()));
     loop {

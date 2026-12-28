@@ -471,7 +471,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
             .or_else(|| settings.theme.clone())
             .unwrap_or_else(|| {
                 if settings.fullscreen {
-                    "obsidian".into()
+                    "freepi".into()
                 } else {
                     "system".into()
                 }

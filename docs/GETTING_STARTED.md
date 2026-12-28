@@ -48,17 +48,17 @@ On the first ordinary interactive launch, Typo asks how to start. Choose **Free 
 
 **My own account or API key** skips automatic FreePi selection and opens the provider list. Use `/login` later to connect another provider or `/model` to choose one you already have. To find a provider, type its name: hyphens, dots, spaces and one wrong letter do not matter. An existing personal default works with Free Mode at startup enabled. You can change the preference in `/settings` and use `/free` to switch just the current session. Signing in to Freepi with `/login` also [adds web search to any model](FREEPI.md#web-search-with-any-model).
 
-On your first interactive fullscreen launch, Typo displays a live-preview theme picker (defaulting to **Obsidian**: full-screen pure black `#000000` with crisp warm off-white text and cyan accents):
+On your first interactive fullscreen launch, Typo displays a live-preview theme picker (defaulting to **FreePi**: night canvas `#09090c` with off-white text, blue accents, and a bot for each subagent):
 
-- **Obsidian** *(default)* — Pure black canvas with off-white text & electric cyan accents
+- **Freepi** *(default)* and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
+- **Obsidian** — Pure black canvas with off-white text & electric cyan accents
 - **Ember** — Deep espresso dark canvas with warm cream text & amber accents
 - **Nord** — Cool polar night slate with frost white text & glacier blue accents
 - **Paper** — Clean warm off-white daylight canvas with charcoal ink & cobalt accents
 - **Dark** and **Light** (`dark`, `light`) — The classic palettes
 - **System** — Inherit your terminal's native background and color palette
-- **Freepi** and **Freepi day** (`freepi`, `freepi-day`) — Night or white with blue accents, and a bot for each subagent
 
-Switch themes anytime inside the TUI with `/theme` (or `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme freepi`, `/theme freepi-day`, `/theme dark`, `/theme light`, `/theme system`). The automatic choice saves a light/dark pair such as `"paper/obsidian"`. A custom theme file that does not load is named in a warning at start.
+Switch themes anytime inside the TUI with `/theme` (or `/theme freepi`, `/theme freepi-day`, `/theme obsidian`, `/theme ember`, `/theme nord`, `/theme paper`, `/theme dark`, `/theme light`, `/theme system`). The automatic choice saves a light/dark pair such as `"freepi-day/freepi"`. A custom theme file that does not load is named in a warning at start.
 
 ### Adding or repairing a provider
 

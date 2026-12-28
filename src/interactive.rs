@@ -5016,7 +5016,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
     row(&mut out, "/model", "Choose or add a model");
     row(&mut out, "/favourites", "Choose the models Ctrl+P switches between");
-    row(&mut out, "/theme [name]", "Colors (obsidian, freepi, freepi-day, ember, nord, paper, system, dark, light, <light>/<dark>)");
+    row(&mut out, "/theme [name]", "Colors (freepi, freepi-day, obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)");
     row(&mut out, "/settings", "Open the settings menu");
     row(&mut out, "/trust", "Manage trust for this project folder");
     let scroll = "More above: scroll up with the mouse wheel, or PgUp in full screen.";
@@ -5130,8 +5130,8 @@ fn builtin_header(agent: &Agent) -> String {
         .active_theme()
         .or_else(|| agent.settings.theme.clone())
         .unwrap_or_else(|| {
-            if agent.settings.default_obsidian {
-                "obsidian".into()
+            if agent.settings.default_freepi {
+                "freepi".into()
             } else {
                 "system".into()
             }
@@ -6463,9 +6463,9 @@ pub fn run(
                                     && agent.settings.theme.is_none()
                                     && std::env::var_os("PI_CODING_AGENT_DIR").is_none()
                                 {
-                                    agent.settings.default_obsidian = true;
+                                    agent.settings.default_freepi = true;
                                 } else if !fullscreen {
-                                    agent.settings.default_obsidian = false;
+                                    agent.settings.default_freepi = false;
                                 }
                                 let _ = markdown::Markdown::for_agent(&agent);
                                 sink.set_fullscreen(fullscreen);

@@ -691,7 +691,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         && !agent.has_theme(name)
     {
         agent.shutdown_mcp();
-        return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as obsidian, dark or light, or load its file with --theme.").into());
+        return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as freepi, obsidian, dark or light, or load its file with --theme.").into());
     }
     // The terminal lists these at start; print mode has nowhere else to show them.
     if !interactive && args.mode.as_deref() != Some("rpc") {

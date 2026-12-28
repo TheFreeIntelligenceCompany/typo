@@ -1,8 +1,8 @@
 //! Active terminal color theme and fullscreen canvas painting.
 //!
-//! Typo's curated color modes (`obsidian`, `freepi`, `freepi-day`, `ember`, `nord`, `paper`) paint a
+//! Typo's curated color modes (`freepi`, `freepi-day`, `obsidian`, `ember`, `nord`, `paper`) paint a
 //! consistent full-screen background and foreground canvas (defaulting to
-//! `obsidian`: pure black `#000000` with crisp warm off-white `#eceae4` text)
+//! `freepi`: night `#09090c` with crisp off-white `#f5f5f3` text and blue accents)
 //! while preserving terminal-native rendering for `system`, `dark`, and `light`.
 
 use std::sync::{LazyLock, Mutex};
@@ -79,9 +79,19 @@ static ACTIVE: LazyLock<Mutex<CanvasTheme>> = LazyLock::new(|| Mutex::new(Canvas
 /// Curated Typo color modes shown in first-run onboarding and `/theme`.
 pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
     (
+        "freepi",
+        "FreePi",
+        "Night canvas, blue accents, and a bot for each agent (default)",
+    ),
+    (
+        "freepi-day",
+        "FreePi Day",
+        "White canvas, blue accents, and a bot for each agent",
+    ),
+    (
         "obsidian",
         "Obsidian",
-        "Pure black canvas with crisp off-white text & cyan accents (default)",
+        "Pure black canvas with crisp off-white text & cyan accents",
     ),
     (
         "ember",
@@ -102,16 +112,6 @@ pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
         "system",
         "System",
         "Inherit your terminal's native background and color palette",
-    ),
-    (
-        "freepi",
-        "FreePi",
-        "Night canvas, blue accents, and a bot for each agent",
-    ),
-    (
-        "freepi-day",
-        "FreePi Day",
-        "White canvas, blue accents, and a bot for each agent",
     ),
 ];
 
@@ -211,7 +211,7 @@ fn distance(a: [u8; 3], b: [u8; 3]) -> u32 {
 
 /// Resolve the effective theme name for interactive rendering.
 ///
-/// Fullscreen interactive mode defaults to `"obsidian"` (pure black + off-white)
+/// Fullscreen interactive mode defaults to `"freepi"` (night + blue accents)
 /// when the user has not saved an explicit theme preference yet. Regular mode
 /// and non-interactive/extension queries keep `"system"` for Pi compatibility.
 pub(crate) fn effective_theme_name<'a>(
@@ -220,7 +220,7 @@ pub(crate) fn effective_theme_name<'a>(
 ) -> Option<&'a str> {
     match explicit {
         Some(name) => Some(name),
-        None if fullscreen => Some("obsidian"),
+        None if fullscreen => Some("freepi"),
         None => None,
     }
 }
@@ -484,6 +484,14 @@ pub(crate) fn border_pair() -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freepi_is_the_default_fullscreen_theme() {
+        assert_eq!(effective_theme_name(None, true), Some("freepi"));
+        assert_eq!(effective_theme_name(None, false), None);
+        assert_eq!(effective_theme_name(Some("obsidian"), true), Some("obsidian"));
+        assert_eq!(CURATED_THEMES[0].0, "freepi");
+    }
 
     #[test]
     fn bundled_themes_keep_borders_and_text_readable() {

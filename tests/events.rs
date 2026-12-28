@@ -10993,6 +10993,45 @@ printf 'data: [DONE]\n\n'
 
 #[cfg(unix)]
 #[test]
+fn a_call_cut_off_at_the_limit_ends_the_turn_instead_of_asking_again() {
+    // The endpoint answers with a tool call of exactly the size it was allowed, and closes the
+    // JSON, so the arguments parse and the call looks whole. That is the case the size check
+    // exists for. Before this, the reply ended neither the turn nor the run and the same request
+    // went out again: 52 of them in 45 seconds.
+    let fixture = Fixture::new("truncated-call-storm", r#"#!/bin/sh
+set -eu
+cat > request
+asked=$(tr -d '\\' < request | grep -o '"max_completion_tokens":[0-9]*\|"max_tokens":[0-9]*' | head -1 | cut -d: -f2)
+echo "$asked" >> asked
+printf 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\\"path\\":\\"a\\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":%s}}\n\n' "$asked"
+printf 'data: [DONE]\n\n'
+"#);
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"unlisted-model"}]}}}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["--provider", "local", "--model", "unlisted-model"])
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .output()
+        .unwrap();
+    let asked = fs::read_to_string(fixture.0.join("asked")).unwrap_or_default();
+    assert_eq!(
+        asked.lines().filter(|line| !line.trim().is_empty()).count(),
+        1,
+        "the same request went out again instead of the turn ending"
+    );
+    assert_ne!(out.status.code(), Some(0), "a call that was never finished was passed off as an answer");
+}
+
+#[cfg(unix)]
+#[test]
 fn text_from_a_child_process_is_never_taken_for_a_host_frame() {
     let f = Fixture::new("forged-frame", "#!/bin/sh\nexit 1\n");
     f.enable_node();

@@ -1109,6 +1109,12 @@ fn inherited_credentials(
     }
 }
 
+/// A tool call that stopped at the output limit. Its arguments may still parse, because some
+/// providers close the JSON of a call they cut off, so this says what happened rather than
+/// letting a half-written call stand as the answer.
+const TRUNCATED_CALL: &str =
+    "The model reached its output limit while writing a tool call, so the call was incomplete and was not run. Try a lower thinking level or a smaller task.";
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -11875,6 +11881,16 @@ impl Agent {
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
             let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
+            // A call the model did not finish writing must not run, and the turn must end. Without
+            // this the reply satisfies neither arm of the completion check below, so the turn
+            // neither finishes nor recovers and the loop sends the same request again: an endpoint
+            // that reports a call of exactly the size it was allowed drew 52 requests in 45
+            // seconds. The size check that sets `length` here exists because some providers close
+            // the JSON of a call they cut off, so the arguments parse and look whole.
+            let truncated_call = stop == "length" && !reply["tool_calls"].is_empty();
+            if truncated_call && assistant["errorMessage"].as_str().unwrap_or_default().is_empty() {
+                assistant["errorMessage"] = TRUNCATED_CALL.into();
+            }
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
@@ -11911,9 +11927,9 @@ impl Agent {
             if !matches!(stop.as_str(), "error" | "aborted") {
                 self.check_ollama_context(sink, &mut told_small_context)?;
             }
-            if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
+            if reply["tool_calls"].is_empty() || truncated_call || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
-                if cut_short || overflow {
+                if cut_short || overflow || truncated_call {
                     if self.recover_overflow(
                         sink,
                         &mut overflow_attempted,
@@ -11929,6 +11945,9 @@ impl Agent {
                     return if cut_short {
                         Ok(reply["content"].as_str().unwrap_or("").to_owned())
                     } else {
+                        // Includes a call cut off at the limit: its arguments may parse, so
+                        // saying nothing would let the caller treat a half-written call as the
+                        // answer.
                         Err(AssistantFailure(assistant["errorMessage"].to_string()).into())
                     };
                 }

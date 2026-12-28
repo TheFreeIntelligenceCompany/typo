@@ -4991,9 +4991,9 @@ fn slash_help_text() -> String {
     row(&mut out, "/quit", "Exit Typo (or Ctrl+D on an empty box)");
     if crate::timp::enabled() {
         section(&mut out, "TIMP (TEE Inference)");
-        row(&mut out, "/wallet [qr]", "TIMP wallet, Base Sepolia balances, proxy health, or QR code");
+        row(&mut out, "/wallet [qr]", "TIMP wallet, balances, proxy health, or QR code");
         row(&mut out, "/proof", "TEE attestation, pinned provider, active channel, and latest receipt");
-        row(&mut out, "/keeper", "Settlement keeper telemetry or Base Sepolia contract events");
+        row(&mut out, "/keeper", "Settlement keeper telemetry or contract events");
     }
     section(&mut out, "FreePi");
     row(&mut out, "/free [on|off|model]", "Switch between FreePi and your own provider for this session");

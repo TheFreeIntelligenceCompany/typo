@@ -310,11 +310,16 @@ fn start(
     }
     // Secrets stay out of the arguments, and the address of the blockchain node can hold one.
     if !is_set("TIMP_RPC_URL") {
-        command.env("TIMP_RPC_URL", timp::DEFAULT_RPC_URL);
+        command.env("TIMP_RPC_URL", timp::rpc_url());
     }
-    if !is_set("TIMP_CONTRACT_ADDRESS") && !is_set("TIMP_MARKET_ADDRESS") {
-        command.env("TIMP_CONTRACT_ADDRESS", timp::BASE_SEPOLIA_DELIVERY_CHANNEL);
-    }
+    // Only Base Sepolia has a default contract.
+    let contract = timp::proxy_contract(
+        timp::setting("TIMP_CONTRACT_ADDRESS").as_deref(),
+        is_set("TIMP_MARKET_ADDRESS"),
+        crate::timp_command::network,
+    )
+    .map_err(|why| format!("{FINAL}{why}."))?;
+    command.envs(contract);
     command
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONSTARTUP")

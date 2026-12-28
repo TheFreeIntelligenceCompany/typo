@@ -869,8 +869,8 @@ impl PromptResources {
                 "<timp_confidential_execution>\n",
                 "This session is running through TIMP (TEE Inference Marketplace Protocol) inside a hardware-attested confidential GPU enclave (Intel TDX + NVIDIA Confidential Computing).\n",
                 "- Before sending prompts, the user's local TIMP proxy verified the enclave's Intel TDX DCAP quote against Intel PCS, pinned its MRTD/RTMR3 measurements and TLS SPKI public key (end-to-end TLS terminating inside the enclave), and verified the loaded model manifest.\n",
-                "- Usage is metered in Base Sepolia USDC via off-chain EIP-712 micropayment vouchers over a DeliveryChannel contract with enclave-signed receipts. Live session spend is shown in USDC in the Typo footer.\n",
-                "- Users can inspect live proofs, pinned TLS SPKI, active channel balance, and receipts via `/proof`, check wallet/balances via `/timp`, or run `timp-demo verify` / `timp-demo reclaim` / `timp-demo withdraw`.\n",
+                "- Usage is metered in USDC via off-chain EIP-712 micropayment vouchers over a DeliveryChannel contract with enclave-signed receipts. Live session spend is shown in USDC in the Typo footer.\n",
+                "- Users can inspect live proofs, pinned TLS SPKI, active channel balance, and receipts via `/proof`, check wallet/balances via `/timp`, or run `typo timp status`. The user alone can take money out, with `typo timp withdraw <0xDestination>` in a terminal.\n",
                 "- Honest trust boundary: confidential hardware removes trust in the infrastructure operator, not in Intel/NVIDIA silicon or measured open-source enclave code; metadata (timing, token counts, ciphertext sizes, on-chain channel funding) is outside TEE guarantees.\n",
                 "- Never claim you are NOT running inside a confidential TEE/H200 enclave when asked; explain the verified TIMP guarantees accurately and invite the user to inspect `/proof`.\n",
                 "</timp_confidential_execution>"

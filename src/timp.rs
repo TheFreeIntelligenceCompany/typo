@@ -411,18 +411,17 @@ fn policy_models(policy: &str) -> Vec<String> {
     json::parse(policy).map_or(Vec::new(), |p| p["models"].entries().map(|(id, _)| id.to_owned()).collect())
 }
 
-/// The models that Typo offers: those of the file in `TIMP_MARKET_POLICY`, else one built-in default. Never empty.
-fn models() -> &'static [String] {
+/// The models of the file in `TIMP_MARKET_POLICY`. Empty without a usable one; the proxy explains what is wrong with it.
+fn approved_models() -> &'static [String] {
     static MODELS: LazyLock<Vec<String>> = LazyLock::new(|| {
         let policy = setting("TIMP_MARKET_POLICY").and_then(|path| std::fs::read_to_string(path).ok());
-        let approved = policy.map_or(Vec::new(), |text| policy_models(&text));
-        if approved.is_empty() { vec![DEFAULT_MODEL.into()] } else { approved }
+        policy.map_or(Vec::new(), |text| policy_models(&text))
     });
     &MODELS
 }
 
 pub(crate) fn default_model() -> &'static str {
-    &models()[0]
+    approved_models().first().map_or(DEFAULT_MODEL, String::as_str)
 }
 
 /// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
@@ -453,6 +452,20 @@ pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
     }
 }
 
+/// The remembered models that the market sells, and an entry for each that is not remembered yet.
+/// Without a market (`approved` is empty), all remembered models and the built-in default.
+fn offered<'a>(remembered: impl Iterator<Item = &'a Value>, approved: &[String], base_url: &str) -> Vec<Value> {
+    let sold = |m: &Value| approved.is_empty() || approved.iter().any(|id| m["id"] == id.as_str());
+    let mut models: Vec<Value> = remembered.filter(|m| m["id"].is_string() && sold(m)).cloned().collect();
+    let built_in = [DEFAULT_MODEL.to_owned()];
+    for id in if approved.is_empty() { &built_in } else { approved }.iter().rev() {
+        if !models.iter().any(|m| m["id"] == id.as_str()) {
+            models.insert(0, model_entry(base_url, id));
+        }
+    }
+    models
+}
+
 /// Register the built-in `timp` provider and default/cached models into the catalog config.
 pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
     let url = base_url();
@@ -468,16 +481,7 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
     }
     let active_base = cfg["baseUrl"].as_str().unwrap_or(&url).to_owned();
 
-    let mut models: Vec<Value> = store[ID]["models"]
-        .members()
-        .filter(|m| m["id"].is_string())
-        .cloned()
-        .collect();
-    for id in self::models().iter().rev() {
-        if !models.iter().chain(cfg["models"].members()).any(|m| m["id"] == id.as_str()) {
-            models.insert(0, model_entry(&active_base, id));
-        }
-    }
+    let mut models = offered(store[ID]["models"].members(), approved_models(), &active_base);
     models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
     for m in &mut models {
         crate::catalog::literal_remote_headers(m);
@@ -502,6 +506,16 @@ mod tests {
         for text in ["", "{}", r#"{"models": []}"#, "no json"] {
             assert!(policy_models(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_model_that_the_market_does_not_sell_is_forgotten() {
+        let remembered = [model_entry("http://x", DEFAULT_MODEL), model_entry("http://x", "B/Two")];
+        let ids = |approved: &[String]| -> Vec<String> {
+            offered(remembered.iter(), approved, "http://x").iter().map(|m| m["id"].to_string()).collect()
+        };
+        assert_eq!(ids(&["A/One".into(), "B/Two".into()]), ["A/One", "B/Two"]);
+        assert_eq!(ids(&[]), [DEFAULT_MODEL, "B/Two"]);
     }
 
     #[test]

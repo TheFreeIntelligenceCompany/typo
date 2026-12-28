@@ -481,11 +481,14 @@ pub fn startup_default(
     let automatic = || models.iter().find(|m| m["provider"] != crate::claude_code::PROVIDER);
     let selected = provider.zip(id)
         .and_then(|(p, id)| find((p, id)).or_else(|| {
+            // The market no longer sells the saved model. Stay private: offer the one that it does sell.
+            if p == crate::timp::ID { return find((p, crate::timp::default_model())); }
             if p != crate::freepi::PROVIDER_ID { return None; }
             find((p, crate::freepi::catalog::alias_target(id)?))
         }))
         .or_else(|| {
-            DEFAULT_MODELS.iter().copied().find_map(|(provider, id)| {
+            let timp = (crate::timp::ID, crate::timp::default_model());
+            DEFAULT_MODELS.iter().copied().chain([timp]).find_map(|(provider, id)| {
                 // A FreePi user whose cached catalog lacks the built-in
                 // default still starts on FreePi, not on an env-key provider.
                 find((provider, id)).or_else(|| {

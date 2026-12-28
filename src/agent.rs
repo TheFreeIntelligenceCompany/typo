@@ -381,9 +381,9 @@ pub struct AgentSettings {
     pub tree_filter_mode: String,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
     pub theme: Option<String>,
-    /// Use Typo's full-screen pure-black `obsidian` canvas by default when no
+    /// Use Typo's full-screen `freepi` canvas by default when no
     /// theme is saved in settings.json and `--tui-mode` was not forced.
-    pub(crate) default_obsidian: bool,
+    pub(crate) default_freepi: bool,
     /// Transient theme shown while the settings theme selector previews a
     /// choice. Unlike `theme`, this is never written to settings.
     pub(crate) theme_preview: Option<String>,
@@ -485,7 +485,7 @@ impl AgentSettings {
                 .unwrap_or(false),
             theme_files: crate::export::theme_files(resources, args),
             theme: resources.initial_theme(args).map(str::to_owned),
-            default_obsidian: *resources.setting("tuiMode") != "regular"
+            default_freepi: *resources.setting("tuiMode") != "regular"
                 && args.tui_mode.is_none()
                 && args.extension.is_empty()
                 && std::env::var_os("PI_CODING_AGENT_DIR").is_none(),

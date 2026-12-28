@@ -68,15 +68,14 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
-        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B")  # Down -> Ember
-        wait_for(b"\x1b[48;2;11;9;8m")
+        os.write(m, b"\x1b[1;1:1B\x1b[1;1:3B")  # Down -> FreePi Day
+        wait_for(b"\x1b[48;2;255;255;255m")
         buf.clear()
-        os.write(m, b"\x1b[1;1:1A\x1b[1;1:3A")  # Up -> Obsidian
-        wait_for(b"\x1b[48;2;0;0;0m")
+        os.write(m, b"\x1b[1;1:1A\x1b[1;1:3A")  # Up -> FreePi
+        wait_for(b"\x1b[48;2;9;9;12m")
         buf.clear()
-        os.write(m, b"\x1b[13;1:1u")            # Enter -> save Obsidian
-        wait_for(b"Welcome to Typo!")
-        wait_for(("╭" + "─" * 116 + "╮").encode())
+        os.write(m, b"\x1b[13;1:1u")            # Enter -> save FreePi
+        wait_for(b"Freepi")
 
         # /help
         buf.clear()
@@ -255,14 +254,14 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         wait_for("Welcome to Typo · Theme".encode())
         buf.clear()
-        os.write(m, b"4")  # Paper
+        os.write(m, b"6")  # Paper
         wait_for(b"\x1b[48;2;248;246;241m")
         buf.clear()
-        os.write(m, b"5")  # System
+        os.write(m, b"7")  # System
         wait_for(b"\x1b[0m\x1b[H\x1b[J")
         buf.clear()
         os.write(m, b"\x1b[100;5:1u")  # Kitty Ctrl+D dismisses onboarding
-        wait_for(b"Welcome to Typo!")
+        wait_for(b"Freepi")
 
         # /logout with empty auth.json shows visible notice (not wiped by redraw)
         buf.clear()
@@ -331,13 +330,13 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_for(b"proxy-m2")  # the [ my-proxy ] tab drops the provider prefix
         os.write(m, b"\x1b[27;1:1u")  # Esc
 
-        # /trust save redraws Welcome Card cleanly + shows confirmation
+        # /trust save redraws header cleanly + shows confirmation
         buf.clear()
         os.write(m, b"/trust\r")
         wait_for(b"Project trust")
         buf.clear()
         os.write(m, b"\x1b[13;1:1u")
-        wait_for(b"Welcome to Typo!")
+        wait_for(b"Freepi")
         wait_for(b"Saved trust decision: trusted")
 
         os.write(m, b"/exit\r")

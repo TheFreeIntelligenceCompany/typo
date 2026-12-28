@@ -181,7 +181,7 @@ impl Markdown {
             .unwrap_or_default()
     }
 
-    /// The configured (default: obsidian) theme, for screens shown before an agent exists, such as the
+    /// The configured (default: freepi) theme, for screens shown before an agent exists, such as the
     /// trust prompt. It also makes the canvas colors available to the shared painting helpers.
     pub(crate) fn startup(theme: Option<&str>) -> Self {
         let colorfgbg = env::var("COLORFGBG").ok();
@@ -201,7 +201,7 @@ impl Markdown {
         let explicit = selected.as_deref().or(agent.settings.theme.as_deref());
         let setting = crate::canvas::effective_theme_name(
             explicit,
-            agent.settings.fullscreen && agent.settings.default_obsidian,
+            agent.settings.fullscreen && agent.settings.default_freepi,
         );
         let colorfgbg = env::var("COLORFGBG").ok();
         let palette = crate::export::terminal_theme_vars(

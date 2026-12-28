@@ -44,7 +44,7 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     // Pi only lists themes that load successfully. Built-ins always do.
     names.retain(|name| crate::export::theme_vars(Some(name), colorfgbg.as_deref(), files).is_ok());
     // Put curated Typo themes first (with `system` at top for Pi compatibility).
-    for pinned in ["freepi-day", "freepi", "paper", "nord", "ember", "obsidian", "system"] {
+    for pinned in ["paper", "nord", "ember", "obsidian", "freepi-day", "freepi", "system"] {
         if let Some(index) = names.iter().position(|name| name == pinned) {
             let item = names.remove(index);
             names.insert(0, item);
@@ -494,9 +494,11 @@ pub(super) fn select(
             if name == "system" {
                 (name.clone(), name)
             } else {
-                let is_light = matches!(name.as_str(), "paper" | "light");
+                let is_light = matches!(name.as_str(), "freepi-day" | "paper" | "light");
                 let light = if is_light {
                     name.clone()
+                } else if available.iter().any(|t| t == "freepi-day") {
+                    "freepi-day".to_owned()
                 } else if available.iter().any(|t| t == "paper") {
                     "paper".to_owned()
                 } else {
@@ -504,8 +506,8 @@ pub(super) fn select(
                 };
                 let dark = if !is_light {
                     name
-                } else if available.iter().any(|t| t == "obsidian") {
-                    "obsidian".to_owned()
+                } else if available.iter().any(|t| t == "freepi") {
+                    "freepi".to_owned()
                 } else {
                     name
                 };
@@ -645,7 +647,7 @@ pub(super) fn command(
 
 /// First-run color mode chooser shown once on a fresh fullscreen launch.
 ///
-/// Pre-selects `obsidian` (full-screen pure black + crisp off-white text) and
+/// Pre-selects `freepi` (night canvas, blue accents, and a bot per agent) and
 /// live-previews every color mode as the user moves the selection cursor.
 pub(super) fn onboarding_picker(
     agent: &mut Agent,
@@ -697,11 +699,11 @@ pub(super) fn onboarding_picker(
         };
         match key {
             Key::Cancel if !modal::quit_requested() => {
-                // Esc: keep the fullscreen default (obsidian) and save it, so the
+                // Esc: keep the fullscreen default (freepi) and save it, so the
                 // picker does not come back on every launch.
                 agent.settings.theme_preview = None;
                 agent.settings.color_blind = color_blind_at_start;
-                let _ = apply(agent, sink, setting, "obsidian")?;
+                let _ = apply(agent, sink, setting, "freepi")?;
                 let _ = Markdown::for_agent(agent);
                 return Ok(());
             }

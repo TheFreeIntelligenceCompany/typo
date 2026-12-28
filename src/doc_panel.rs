@@ -951,7 +951,7 @@ struct CompanionDocReply {
 }
 
 fn run_companion_comment(
-    aside_cfg: &crate::aside::AsideConfig,
+    _aside_cfg: &crate::aside::AsideConfig,
     aside_ctx: Option<&crate::aside::AsideRuntimeContext>,
     title: &str,
     full_markdown: &str,
@@ -960,7 +960,12 @@ fn run_companion_comment(
     user_comment: &str,
 ) -> Result<CompanionDocReply, Error> {
     let ctx = aside_ctx.ok_or("No active model connection available to reply to inline comments.")?;
-    let conn = crate::aside::resolve_aside_connection(aside_cfg, ctx)?;
+    // Always use the exact same model/connection as the main thread so plan
+    // entitlements, provider auth, and model behavior stay consistent.
+    let conn = ctx
+        .fallback_connection
+        .clone()
+        .ok_or("No active model connection available to reply to inline comments.")?;
     let system = concat!(
         "You are a fast inline document editor responding to a user's comment on a live shared Markdown document.\n",
         "Return ONLY valid JSON with two keys:\n",

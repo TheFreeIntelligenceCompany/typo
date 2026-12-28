@@ -3963,6 +3963,7 @@ pub fn run(
                                 editor.set_bottom_margin(agent.settings.fullscreen_bottom_margin);
                                 editor.markdown = Some(md.clone());
                                 agent.doc_panel.set_markdown_theme(md);
+                                editor.set_aside_idle_context(agent.aside_runtime_context(None));
                             }
                             if let Some(goal_prompt) = agent.pending_goal_prompt.take() {
                                 pending_commands.push_front(goal_prompt);

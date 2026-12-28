@@ -120,12 +120,12 @@ pub(super) fn run(
 
     #[cfg(any(unix, windows))]
     {
-        let initial_focus = if !rest.is_empty() {
-            Some(rest)
+        let initial_focus: Option<String> = if !rest.is_empty() {
+            Some(rest.to_owned())
         } else {
-            agent.active_coordinator.as_ref().map(|c| c.name.as_str())
+            agent.active_coordinator.as_ref().map(|c| c.name.clone())
         };
-        open_manager(agent, fullscreen, initial_focus, sink)
+        open_manager(agent, fullscreen, initial_focus.as_deref(), sink)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -386,14 +386,16 @@ fn open_manager(
                         .iter()
                         .map(|p| p.name.clone())
                         .collect();
+                    let mut profile_copy = store.profiles[profile_idx].clone();
                     let changed = edit_specialist_agent(
                         agent,
                         &store,
-                        &mut store.profiles[profile_idx],
+                        &mut profile_copy,
                         spec_idx,
                         &all_profiles,
                     )?;
                     if changed {
+                        store.profiles[profile_idx] = profile_copy;
                         dirty = true;
                     }
                 }
@@ -1285,7 +1287,7 @@ fn show_audit_screen(report: &AuditReport, profile_name: &str) -> Result<bool, E
 }
 
 fn render_tabs(active: EditorTab) -> String {
-    let gen = if active == EditorTab::General {
+    let general = if active == EditorTab::General {
         crate::canvas::selected_row(" General ")
     } else {
         crate::canvas::muted(" General ")
@@ -1295,7 +1297,7 @@ fn render_tabs(active: EditorTab) -> String {
     } else {
         crate::canvas::muted(" Advanced (Tools) ")
     };
-    format!("{gen}  {adv}")
+    format!("{general}  {adv}")
 }
 
 fn toggle_tool(tools: &mut Vec<String>, name: &str) {

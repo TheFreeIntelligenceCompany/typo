@@ -2649,7 +2649,7 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
             agent.doc_panel.scroll_by(n, 100, 36);
         }
         _ => {
-            let doc = agent.doc_panel.open_file(&agent.cwd, trimmed, None)?;
+            let doc = agent.doc_panel.open_file(&agent.settings.shell.cwd, trimmed, None)?;
             emit_notice(
                 fullscreen,
                 crate::canvas::success(&format!(

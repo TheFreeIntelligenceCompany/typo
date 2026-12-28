@@ -324,6 +324,20 @@ pub(crate) fn selected_row(text: &str) -> String {
     )
 }
 
+/// Apply the active theme's `selected_bg` token across a row while preserving
+/// any embedded foreground/diff styling inside `text`.
+pub(crate) fn selected_bg_row(text: &str) -> String {
+    let theme = current();
+    if !theme.styled || theme.selected_bg.is_empty() {
+        return text.to_owned();
+    }
+    let bg = &theme.selected_bg;
+    let body = text
+        .replace("\x1b[0m", &format!("\x1b[0m{bg}{}", theme.fg))
+        .replace("\x1b[49m", bg);
+    format!("{bg}{body}{}", theme.reset_to_base())
+}
+
 /// Editor border while the prompt starts with `!` (bash mode); falls back to the normal border.
 pub(crate) fn bash_border_pair() -> Option<(String, String)> {
     let theme = current();

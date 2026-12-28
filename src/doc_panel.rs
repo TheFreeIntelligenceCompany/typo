@@ -1124,8 +1124,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                 let raw_row = format!("{gutter}{line}");
                 let vis = crate::width::visible_width(&raw_row);
                 let fill = " ".repeat(inner_w.saturating_sub(vis));
-                // Subtle highlight bar across the selected block.
-                format!("\x1b[48;2;46;46;50m{raw_row}{fill}\x1b[49m")
+                crate::canvas::selected_bg_row(&format!("{raw_row}{fill}"))
             } else {
                 format!("{gutter}{line}")
             };

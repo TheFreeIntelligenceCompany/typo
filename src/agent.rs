@@ -1363,7 +1363,7 @@ impl Agent {
             }
         }
         let project_trusted = prompt_resources.trusted;
-        let agent = Self {
+        let mut agent = Self {
             args: args.clone(),
             session,
             connection,
@@ -1720,7 +1720,7 @@ impl Agent {
                     (
                         c.provider.clone(),
                         c.model.clone(),
-                        self.thinking().map(str::to_owned),
+                        Some(self.thinking().to_owned()),
                     )
                 });
                 self.coordinator_saved = Some(CoordinatorSavedState {
@@ -5535,7 +5535,7 @@ impl Agent {
             return self.execute_tasks_loop_tool(name, arguments);
         }
         if crate::doc_panel::is_doc_panel_tool(name) {
-            let text = self.doc_panel.execute_tool(&self.cwd, &arguments)?;
+            let text = self.doc_panel.execute_tool(&self.settings.shell.cwd, &arguments)?;
             return Ok(object! {
                 isError: false,
                 content: [{ "type": "text", text: text.as_str() }],

@@ -338,6 +338,14 @@ pub(crate) fn selected_bg_row(text: &str) -> String {
     format!("{bg}{body}{}", theme.reset_to_base())
 }
 
+/// True when the active theme has a light canvas background (e.g. `paper`).
+pub(crate) fn is_light_canvas() -> bool {
+    let theme = current();
+    theme.canvas_rgb.is_some_and(|[r, g, b]| {
+        (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 >= 140
+    })
+}
+
 /// Editor border while the prompt starts with `!` (bash mode); falls back to the normal border.
 pub(crate) fn bash_border_pair() -> Option<(String, String)> {
     let theme = current();

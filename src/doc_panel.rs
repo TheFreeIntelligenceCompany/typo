@@ -318,6 +318,7 @@ impl DocPanelManager {
         let display_title = title
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty())
+            .or_else(|| first_h1_heading(&content))
             .unwrap_or_else(|| {
                 resolved
                     .file_name()
@@ -662,8 +663,12 @@ impl DocPanelManager {
         let all_rows = render_all_rows(&mut st, width);
         let total = all_rows.len();
 
-        // Reserve 1 column on the right for the vertical scrollbar when overflowed.
-        let has_scrollbar = total > body_budget;
+        // Outer box sits inset by 1 cell on left & right (` ╭───...───╮ `) so it
+        // aligns to the exact cell with Typo's Welcome card and footer text.
+        let box_w = width.saturating_sub(2).max(MIN_PANEL_WIDTH);
+        // Show the right-edge vertical scrollbar only when focused and overflowed,
+        // keeping unfocused reading clean (matching Claude's document panel).
+        let has_scrollbar = focused && total > body_budget;
         let inner_w = inner_content_width(width);
         let max_scroll = max_scroll_offset(total, body_budget);
 
@@ -698,21 +703,22 @@ impl DocPanelManager {
         let mut rows = Vec::new();
         let mut row_blocks: Vec<Option<usize>> = Vec::new();
 
-        // Top border: `╭───────────────────────────────×─╮`
-        let left_dashes = width.saturating_sub(4);
+        // Top border: ` ╭───────────────────────────────×─╮ `
+        let left_dashes = box_w.saturating_sub(4);
         let x_glyph = if close_hovered {
             crate::canvas::error("×")
         } else {
             crate::canvas::muted("×")
         };
         rows.push(format!(
-            "{}{}{}",
+            " {}{}{} ",
             border_paint(&format!("╭{}", "─".repeat(left_dashes))),
             x_glyph,
             border_paint("─╮"),
         ));
         row_blocks.push(None);
-        let x_col = 1 + left_dashes;
+        // ` ` (1) + `╭` (1) + left_dashes -> column of `×`
+        let x_col = 2 + left_dashes;
         let close_cols = x_col.saturating_sub(1)..(x_col + 2).min(width);
 
         // Reserve indicator row if overflowed.
@@ -734,8 +740,9 @@ impl DocPanelManager {
             let clipped = crate::footer::truncate(content, inner_w, "");
             let vis = crate::width::visible_width(&clipped);
             let pad = inner_w.saturating_sub(vis);
+            // ` │ ` (3) + inner_w + ` ` (1) + scroll_glyph (1) + ` │ ` (3) = width
             format!(
-                "{} {}{} {}{}",
+                " {} {}{} {} {} ",
                 border_paint("│"),
                 clipped,
                 " ".repeat(pad),
@@ -794,11 +801,14 @@ impl DocPanelManager {
         rows.push(frame_row(&crate::canvas::muted(hint), " "));
         row_blocks.push(None);
 
-        // Bottom border: `╰─────────────────────────────────╯`
-        rows.push(border_paint(&format!(
-            "╰{}╯",
-            "─".repeat(width.saturating_sub(2))
-        )));
+        // Bottom border: ` ╰─────────────────────────────────╯ `
+        rows.push(format!(
+            " {} ",
+            border_paint(&format!("╰{}╯", "─".repeat(box_w.saturating_sub(2))))
+        ));
+        row_blocks.push(None);
+        // 1-row floating gap above the editor's top rule.
+        rows.push(" ".repeat(width));
         row_blocks.push(None);
 
         Some(RenderedDocPanel {
@@ -995,8 +1005,18 @@ fn parse_companion_reply(raw: &str) -> CompanionDocReply {
 }
 
 fn inner_content_width(width: usize) -> usize {
-    // `│ ` (2) + inner + ` ` (1) + scrollbar (1) + `│` (1) = width
-    width.saturating_sub(5).max(16)
+    // ` │ ` (3) + inner_w + ` ` (1) + scroll_glyph (1) + ` │ ` (3) = width
+    width.saturating_sub(8).max(16)
+}
+
+fn first_h1_heading(markdown: &str) -> Option<String> {
+    markdown
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .and_then(|l| l.strip_prefix("# "))
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty())
 }
 
 fn max_body_rows(term_height: usize) -> usize {
@@ -1064,15 +1084,13 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
 
     let mut out = Vec::new();
 
-    // Document title header if not already matching the first block heading.
-    let first_is_matching_heading = st
+    // Document title header only when the document does not already begin with an `# H1` heading.
+    let first_is_h1 = st
         .blocks
         .first()
-        .and_then(|b| b.raw.trim().strip_prefix('#'))
-        .map(|h| h.trim_start_matches('#').trim())
-        .is_some_and(|h| !doc.title.is_empty() && h.eq_ignore_ascii_case(&doc.title));
+        .is_some_and(|b| b.raw.trim().starts_with("# "));
 
-    if !doc.title.is_empty() && !first_is_matching_heading {
+    if !doc.title.is_empty() && !first_is_h1 {
         let styled_title = crate::canvas::success(&doc.title);
         for row in crate::display_rows::display_rows(&styled_title, text_w) {
             out.push(RenderedRow {
@@ -1140,15 +1158,14 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         let thread_bar = crate::canvas::accent("│");
         let thread_w = text_w.saturating_sub(4).max(8);
         for comment in &block.comments {
-            let user_prefix = format!("  {thread_bar} > ");
             for (ci, chunk) in wrap_plain_lines(&comment.user_text, thread_w)
                 .into_iter()
                 .enumerate()
             {
                 let prefix = if ci == 0 {
-                    user_prefix.as_str()
+                    format!("  {thread_bar} > ")
                 } else {
-                    "  │   "
+                    format!("  {thread_bar}   ")
                 };
                 out.push(RenderedRow {
                     text: format!("{prefix}{chunk}"),
@@ -1231,7 +1248,11 @@ fn render_block_lines(
             for raw_line in block.raw.lines() {
                 for chunk in wrap_plain_lines(raw_line, text_w) {
                     if styled {
-                        lines.push(format!("\x1b[48;2;115;35;42m\x1b[9m{chunk}\x1b[29m\x1b[49m"));
+                        if crate::canvas::is_light_canvas() {
+                            lines.push(format!("\x1b[48;2;252;220;222m\x1b[38;2;140;24;34m\x1b[9m{chunk}\x1b[29m\x1b[39m\x1b[49m"));
+                        } else {
+                            lines.push(format!("\x1b[48;2;115;35;42m\x1b[97m\x1b[9m{chunk}\x1b[29m\x1b[39m\x1b[49m"));
+                        }
                     } else {
                         lines.push(format!("-{chunk}"));
                     }
@@ -1261,7 +1282,11 @@ fn render_block_lines(
             for raw_line in block.raw.lines() {
                 for chunk in wrap_plain_lines(raw_line, text_w) {
                     if styled {
-                        lines.push(format!("\x1b[48;2;32;96;48m{chunk}\x1b[49m"));
+                        if crate::canvas::is_light_canvas() {
+                            lines.push(format!("\x1b[48;2;214;245;222m\x1b[38;2;20;90;38m{chunk}\x1b[39m\x1b[49m"));
+                        } else {
+                            lines.push(format!("\x1b[48;2;32;96;48m\x1b[97m{chunk}\x1b[39m\x1b[49m"));
+                        }
                     } else {
                         lines.push(format!("+{chunk}"));
                     }
@@ -1552,9 +1577,13 @@ fn push_removed(out: &mut String, tok: &str, styled: bool) {
         return;
     }
     if styled {
-        out.push_str("\x1b[48;2;115;35;42m\x1b[9m");
+        if crate::canvas::is_light_canvas() {
+            out.push_str("\x1b[48;2;252;220;222m\x1b[38;2;140;24;34m\x1b[9m");
+        } else {
+            out.push_str("\x1b[48;2;115;35;42m\x1b[97m\x1b[9m");
+        }
         out.push_str(tok);
-        out.push_str("\x1b[29m\x1b[49m");
+        out.push_str("\x1b[29m\x1b[39m\x1b[49m");
     } else {
         out.push_str("[-");
         out.push_str(tok);
@@ -1568,9 +1597,13 @@ fn push_added(out: &mut String, tok: &str, styled: bool) {
         return;
     }
     if styled {
-        out.push_str("\x1b[48;2;32;96;48m");
+        if crate::canvas::is_light_canvas() {
+            out.push_str("\x1b[48;2;214;245;222m\x1b[38;2;20;90;38m");
+        } else {
+            out.push_str("\x1b[48;2;32;96;48m\x1b[97m");
+        }
         out.push_str(tok);
-        out.push_str("\x1b[49m");
+        out.push_str("\x1b[39m\x1b[49m");
     } else {
         out.push_str("{+");
         out.push_str(tok);
@@ -1794,7 +1827,7 @@ mod tests {
         let res = mgr
             .execute_tool(&tmp, &object! { action: "open", path: "spec.md" })
             .unwrap();
-        assert!(res.contains("spec.md"));
+        assert!(res.contains("Spec"));
         assert!(mgr.is_open());
 
         let res = mgr

@@ -15,6 +15,22 @@ import termios
 import threading
 import time
 
+def _inherited():
+    """The developer's own credentials and settings must not reach this fixture.
+    `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` these fixtures set
+    (`resources::agent_dir`) and `TYPO_OFFLINE` is honoured beside `PI_OFFLINE`
+    (`resources::offline`), so both are dropped rather than pinned. Names are matched by
+    shape, not listed: thirty key-shaped variables exist today. Tracked in #140."""
+    import os as _os
+    return {k: v for k, v in _os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
+
 
 def run(cols, rows, hint):
     with tempfile.TemporaryDirectory() as tmp:
@@ -51,7 +67,7 @@ def run(cols, rows, hint):
         proc = subprocess.Popen(
             [sys.argv[1], "--no-session", "--offline", "--no-extensions", "--provider", "local", "--model", "test",
              "--permission-mode", "ask"],
-            cwd=root, env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1", PI_CODING_AGENT_DIR=tmp, PI_OFFLINE="1"),
+            cwd=root, env=dict(_inherited(), TERM="xterm-256color", NO_COLOR="1", PI_CODING_AGENT_DIR=tmp, PI_OFFLINE="1"),
             stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         output = bytearray()

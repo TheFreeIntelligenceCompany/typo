@@ -15,6 +15,22 @@ import tempfile
 import termios
 import time
 
+def _inherited():
+    """The developer's own credentials and settings must not reach this fixture.
+    `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` these fixtures set
+    (`resources::agent_dir`) and `TYPO_OFFLINE` is honoured beside `PI_OFFLINE`
+    (`resources::offline`), so both are dropped rather than pinned. Names are matched by
+    shape, not listed: thirty key-shaped variables exist today. Tracked in #140."""
+    import os as _os
+    return {k: v for k, v in _os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
+
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     (root / "settings.json").write_text(json.dumps({"defaultProvider": "fixture", "defaultModel": "a"}))
@@ -26,7 +42,7 @@ with tempfile.TemporaryDirectory() as folder:
     modes.mkdir()
     (modes / "wordy.md").write_text("---\nname: wordy\ndescription: " + "goes on and on " * 8 +
                                     "until the very last-word\n---\nBe brief.\n")
-    environment = dict(os.environ, HOME=folder, PI_CODING_AGENT_DIR=folder, PI_OFFLINE="1", NO_PROXY="127.0.0.1")
+    environment = dict(_inherited(), HOME=folder, PI_CODING_AGENT_DIR=folder, PI_OFFLINE="1", NO_PROXY="127.0.0.1")
 
     printed = subprocess.run([sys.argv[1], "--no-session", "--no-extensions", "-p", "say hi"], cwd=root,
                              env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)

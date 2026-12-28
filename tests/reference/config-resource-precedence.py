@@ -31,16 +31,20 @@ from pathlib import Path
 
 def run(binary, root, args, env_extra=None):
     agent = root / "agent"
-    # Keys and tokens are left out, and `TYPO_AGENT_DIR` pinned, or this runs against the
-    # developer's own credentials and settings: `resources::agent_dir` prefers that variable
-    # over the `PI_CODING_AGENT_DIR` set here, so popping names one at a time, as the two
-    # lines below do, never catches up - there are thirty keys and more every release.
     env = dict(
+        # The developer's own credentials and settings must not reach this fixture.
+        # `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set here (`resources::agent_dir`)
+        # and `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are
+        # dropped rather than pinned: a case may set its own agent dir, and pinning overrode it.
+        # Names are matched by shape, not listed: thirty key-shaped variables exist today.
         {k: v for k, v in os.environ.items()
-         if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))},
-        HOME=str(root),
+                 if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                     "_CREDENTIALS", "_BASE_URL"))
+                         or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                          "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                         or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))},
         USERPROFILE=str(root),
-        TYPO_AGENT_DIR=str(agent),
+        HOME=str(root),
         PI_CODING_AGENT_DIR=str(agent),
         PI_OFFLINE="1",
         PI_SKIP_VERSION_CHECK="1",

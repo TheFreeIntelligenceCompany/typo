@@ -458,7 +458,8 @@ fn offered<'a>(remembered: impl Iterator<Item = &'a Value>, approved: &[String],
     let sold = |m: &Value| approved.is_empty() || approved.iter().any(|id| m["id"] == id.as_str());
     let mut models: Vec<Value> = remembered.filter(|m| m["id"].is_string() && sold(m)).cloned().collect();
     let built_in = [DEFAULT_MODEL.to_owned()];
-    for id in if approved.is_empty() { &built_in } else { approved }.iter().rev() {
+    let wanted = if approved.is_empty() { &built_in[..] } else { approved };
+    for id in wanted.iter().rev() {
         if !models.iter().any(|m| m["id"] == id.as_str()) {
             models.insert(0, model_entry(base_url, id));
         }

@@ -319,7 +319,7 @@ def tui(home, *args, **env):
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     def expect(text):
-        end = time.monotonic() + 30
+        end = time.monotonic() + PATIENCE
         while (at := seen.find(text.encode())) < 0:
             assert time.monotonic() < end, (text, bytes(seen[-3000:]))
             time.sleep(0.02)

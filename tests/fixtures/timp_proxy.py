@@ -143,7 +143,7 @@ class Home:
 
     def ask(self, *args, **env):
         child = self.start(*args, **env)
-        out, err = child.communicate(timeout=60)
+        out, err = child.communicate(timeout=PATIENCE)
         self.output = out + err
         return child.returncode
 
@@ -186,6 +186,11 @@ def running(pid):
     except OSError:
         return not Path("/proc/self").exists()
 
+
+# How long a wait for something to succeed may take. A cold start of the debug binary plus the
+# proxy's own startup has overrun 60s on a loaded macOS runner, failing `lost_answer_is_not_paid_twice`
+# in `Home.ask`. Every wait here expects success, so a longer allowance only delays a real hang.
+PATIENCE = 180
 
 def eventually(check):
     # A cold start of the debug binary, plus the proxy's own startup, plus the four seconds the
@@ -290,8 +295,8 @@ def second_typo_uses_the_running_proxy():
         second = home.start()
         eventually(lambda: len(home.posts()) == 2)
         assert len(home.starts()) == 1
-        assert "forty-two" in first.communicate(timeout=30)[0]
-        second.communicate(timeout=60)
+        assert "forty-two" in first.communicate(timeout=PATIENCE)[0]
+        second.communicate(timeout=PATIENCE)
         assert second.returncode == 0
         home.wait_stopped()
 
@@ -375,8 +380,8 @@ def proxy_runs_until_its_last_user_ends():
         time.sleep(2)
         second = home.start()
         eventually(lambda: len(home.posts()) == 2)
-        assert "forty-two" in first.communicate(timeout=30)[0] and second.poll() is None
-        assert "forty-two" in second.communicate(timeout=30)[0]
+        assert "forty-two" in first.communicate(timeout=PATIENCE)[0] and second.poll() is None
+        assert "forty-two" in second.communicate(timeout=PATIENCE)[0]
         assert len(home.starts()) == 1 and len(home.posts()) == 2, home.posts()
         home.wait_stopped()
 
@@ -470,9 +475,9 @@ def withdraw_needs_a_confirmation_on_the_terminal():
         env = {**home.env, "TIMP_PYTHON": str(python)}
         command = [TYPO, "timp", "withdraw", to]
         # Without a terminal, whatever stdin says.
-        done = subprocess.run(command, cwd=home.path, env=env, input="withdraw\n", capture_output=True, text=True, start_new_session=True, timeout=60)
+        done = subprocess.run(command, cwd=home.path, env=env, input="withdraw\n", capture_output=True, text=True, start_new_session=True, timeout=PATIENCE)
         assert done.returncode != 0 and "confirmation" in done.stderr and not sent.exists(), done
-        done = subprocess.run([*command, "--dry-run"], cwd=home.path, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, timeout=60)
+        done = subprocess.run([*command, "--dry-run"], cwd=home.path, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, timeout=PATIENCE)
         assert done.returncode == 0 and "1.5" in done.stdout and not sent.exists(), done
         def on_terminal(answer, prefix=(), **more):
             pid, master = pty.fork()
@@ -520,7 +525,7 @@ def other_settings_get_their_own_proxy():
         eventually(lambda: len(home.posts()) == 2)
         assert len(home.starts()) == 2
         for child in (first, second):
-            assert "forty-two" in child.communicate(timeout=30)[0]
+            assert "forty-two" in child.communicate(timeout=PATIENCE)[0]
         home.wait_stopped()
 
 

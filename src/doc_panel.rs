@@ -104,6 +104,9 @@ struct DocPanelState {
     selected_block: usize,
     ensure_selected_visible: bool,
     close_hovered: bool,
+    /// Terminal size (columns, rows) of the last rendered frame, so scroll
+    /// commands issued without one still use the real wrapping.
+    view_size: (usize, usize),
     markdown: Option<crate::interactive::markdown::Markdown>,
     started_at: Instant,
 }
@@ -121,6 +124,7 @@ impl Default for DocPanelState {
             selected_block: 0,
             ensure_selected_visible: false,
             close_hovered: false,
+            view_size: (100, 36),
             markdown: None,
             started_at: Instant::now(),
         }
@@ -179,6 +183,11 @@ impl DocPanelManager {
             .active
             .as_ref()
             .map(|d| d.title.clone())
+    }
+
+    /// Terminal size (columns, rows) the panel was last rendered at.
+    pub fn view_size(&self) -> (usize, usize) {
+        self.state.lock().unwrap().view_size
     }
 
     pub fn active_snapshot(&self) -> Option<SharedDocument> {
@@ -649,7 +658,8 @@ impl DocPanelManager {
     /// terminal dimensions, or `None` if no document is currently open.
     pub fn render_panel(&self, width: usize, term_height: usize) -> Option<RenderedDocPanel> {
         let mut st = self.state.lock().unwrap();
-        let _doc = st.active.clone()?;
+        st.active.as_ref()?;
+        st.view_size = (width, term_height);
         let width = width.max(MIN_PANEL_WIDTH);
         let body_budget = max_body_rows(term_height);
         let focused = st.focus != DocFocus::Unfocused;
@@ -680,11 +690,13 @@ impl DocPanelManager {
                     .rposition(|r| r.selected)
                     .unwrap_or(first_sel);
                 let window = body_budget.saturating_sub(2).max(1);
-                if first_sel < st.scroll {
-                    st.scroll = first_sel;
-                } else if last_sel >= st.scroll + window {
-                    st.scroll = last_sel.saturating_add(1).saturating_sub(window);
-                }
+                st.scroll = scroll_to_selection(
+                    st.scroll,
+                    first_sel,
+                    last_sel,
+                    window,
+                    composing || selected_has_comments,
+                );
             }
             st.ensure_selected_visible = false;
         }
@@ -793,8 +805,10 @@ impl DocPanelManager {
             }
         } else if inner_w >= 54 {
             "  → to comment · Shift+↑↓/wheel scroll · Alt+X close"
-        } else if inner_w >= 32 {
-            "  → to comment · Shift+↑↓ · Alt+X"
+        } else if inner_w >= 48 {
+            "  → to comment · Shift+↑↓ scroll · Alt+X close"
+        } else if inner_w >= 34 {
+            "  → to comment · Alt+X close"
         } else {
             "  → to comment"
         };
@@ -1031,6 +1045,24 @@ fn max_scroll_offset(total_lines: usize, body_budget: usize) -> usize {
     total_lines.saturating_sub(visible_when_overflow)
 }
 
+/// Scroll offset that brings the selected rows into a `window`-row view. When
+/// they are taller than the view, `keep_end` decides which end stays visible:
+/// the composer / newest reply at the bottom, or the start of the block.
+fn scroll_to_selection(
+    scroll: usize,
+    first: usize,
+    last: usize,
+    window: usize,
+    keep_end: bool,
+) -> usize {
+    let end_visible = (last + 1).saturating_sub(window);
+    if end_visible > first {
+        if keep_end { end_visible } else { first }
+    } else {
+        scroll.clamp(end_visible, first)
+    }
+}
+
 fn build_scrollbar(
     visible_len: usize,
     scroll: usize,
@@ -1215,14 +1247,13 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         if is_selected
             && let Some(draft) = draft_opt
         {
-            let cursor = if styled { "\x1b[7m \x1b[27m" } else { "_" };
-            let send_hint = crate::canvas::muted(" ↵ send");
-            let composer_line = format!("  {thread_bar} > {draft}{cursor}{send_hint}");
-            out.push(RenderedRow {
-                text: composer_line,
-                block_idx: Some(idx),
-                selected: true,
-            });
+            for text in composer_rows(draft, &thread_bar, thread_w, styled) {
+                out.push(RenderedRow {
+                    text,
+                    block_idx: Some(idx),
+                    selected: true,
+                });
+            }
         }
     }
 
@@ -1234,6 +1265,28 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         });
     }
     out
+}
+
+/// Rows of the inline comment composer: the wrapped draft, the cursor after its
+/// last character, and the send hint (on its own row when it does not fit).
+fn composer_rows(draft: &str, thread_bar: &str, thread_w: usize, styled: bool) -> Vec<String> {
+    const SEND_HINT: &str = " ↵ send";
+    let cursor = if styled { "\x1b[7m \x1b[27m" } else { "_" };
+    // Keep one cell free on every row so the cursor is never clipped.
+    let mut chunks = wrap_plain_lines(draft, thread_w.saturating_sub(1).max(1));
+    let last = chunks.pop().unwrap_or_default();
+    let used = crate::width::visible_width(&last) + 1;
+    let mut rows: Vec<String> = chunks;
+    if used + crate::width::visible_width(SEND_HINT) <= thread_w {
+        rows.push(format!("{last}{cursor}{}", crate::canvas::muted(SEND_HINT)));
+    } else {
+        rows.push(format!("{last}{cursor}"));
+        rows.push(crate::canvas::muted(SEND_HINT.trim_start()));
+    }
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, row)| format!("  {thread_bar} {} {row}", if i == 0 { ">" } else { " " }))
+        .collect()
 }
 
 fn render_block_lines(
@@ -1780,6 +1833,58 @@ mod tests {
         let diffed = mgr.render_panel(80, 30).unwrap();
         assert!(diffed.rows.iter().any(|r| r.contains("[-Questions-]") && r.contains("{+Question+}")));
         assert!(diffed.rows.iter().any(|r| r.contains("- - Do you already have a pendant?") || r.contains("-- Do you already have a pendant?")));
+    }
+
+    #[test]
+    fn long_comment_draft_wraps_and_keeps_cursor_and_send_hint_visible() {
+        let mgr = plain_mgr();
+        mgr.open("Plan".into(), format!("{}\n\n- last", "long paragraph ".repeat(40)), None);
+        assert!(mgr.enter_focus(None));
+        // The block alone is taller than the panel, so every keystroke has to
+        // keep the composer's end in view, whatever the draft length.
+        let mut typed = String::new();
+        for ch in "yes I have a pendant already and it is charged and paired with my phone now".chars() {
+            typed.push(ch);
+            assert!(mgr.push_comment_char(ch));
+            let panel = mgr.render_panel(60, 26).unwrap();
+            assert!(panel.rows.iter().any(|r| r.contains("↵ send")), "hint lost at {typed:?}");
+            assert!(panel.rows.iter().any(|r| r.contains('_')), "cursor lost at {typed:?}");
+            assert_eq!(panel.rows.len(), 13, "height changed at {typed:?}");
+            for row in &panel.rows {
+                assert_eq!(crate::width::visible_width(row), 60, "{row:?}");
+            }
+        }
+        let panel = mgr.render_panel(60, 26).unwrap();
+        let shown = panel.rows.join(" ");
+        assert!(shown.contains("yes I have a pendant") && shown.contains("phone now_"));
+    }
+
+    #[test]
+    fn view_size_tracks_last_render_so_bottom_reaches_the_end() {
+        let mgr = plain_mgr();
+        let body = (1..=20)
+            .map(|i| format!("- Item {i} with enough words that it wraps on a narrow terminal but not a wide one"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        mgr.open("Plan".into(), body, None);
+        mgr.render_panel(60, 26).unwrap();
+        assert_eq!(mgr.view_size(), (60, 26));
+        let (w, h) = mgr.view_size();
+        assert!(mgr.scroll_to_bottom(w, h));
+        let end = mgr.render_panel(60, 26).unwrap();
+        assert!(!end.rows.iter().any(|r| r.contains("more") && r.contains("↓ ")));
+    }
+
+    #[test]
+    fn selection_scroll_keeps_requested_end_of_tall_blocks() {
+        // Fits: only move as far as needed.
+        assert_eq!(scroll_to_selection(0, 2, 4, 6, false), 0);
+        assert_eq!(scroll_to_selection(9, 2, 4, 6, false), 2);
+        assert_eq!(scroll_to_selection(0, 8, 9, 6, false), 4);
+        // Taller than the view: stable at the start or at the end.
+        assert_eq!(scroll_to_selection(0, 3, 14, 6, false), 3);
+        assert_eq!(scroll_to_selection(3, 3, 14, 6, true), 9);
+        assert_eq!(scroll_to_selection(9, 3, 14, 6, true), 9);
     }
 
     #[test]

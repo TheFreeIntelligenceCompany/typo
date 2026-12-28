@@ -1,5 +1,11 @@
 # Typo (`pi-port`) Changelog
 
+## Unreleased
+
+- **Fixed:** a long inline comment in the shared document panel now wraps, with its cursor and `↵ send` hint always in view, instead of running off the right edge. Commenting on a block taller than the panel keeps the composer visible.
+- **Fixed:** `/doc bottom`, `/doc up` and `/doc down` use the real terminal size, so `/doc bottom` reaches the end of the document on narrow terminals.
+- **Changed:** the document panel's footer names each shortcut's action on narrow terminals, and opening a file prints a one-line notice.
+
 ## 0.1.4
 
 - **Added:** a built-in `typo` skill that shows the agent how to use, configure and extend Typo (changing settings, choosing between a setting, MCP server, skill, hook, schedule or extension, the secrets rule). Its guide topics, including the new `settings` topic, are written beside it so the agent reads text for the running version.

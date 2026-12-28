@@ -2638,24 +2638,25 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
             agent.doc_panel.scroll_to_top();
         }
         "bottom" => {
-            agent.doc_panel.scroll_to_bottom(100, 36);
+            let (w, h) = agent.doc_panel.view_size();
+            agent.doc_panel.scroll_to_bottom(w, h);
         }
         "up" => {
             let n = rest.trim().parse::<i64>().unwrap_or(5).max(1);
-            agent.doc_panel.scroll_by(-n, 100, 36);
+            let (w, h) = agent.doc_panel.view_size();
+            agent.doc_panel.scroll_by(-n, w, h);
         }
         "down" => {
             let n = rest.trim().parse::<i64>().unwrap_or(5).max(1);
-            agent.doc_panel.scroll_by(n, 100, 36);
+            let (w, h) = agent.doc_panel.view_size();
+            agent.doc_panel.scroll_by(n, w, h);
         }
         _ => {
             let doc = agent.doc_panel.open_file(&agent.settings.shell.cwd, trimmed, None)?;
             emit_notice(
                 fullscreen,
-                crate::canvas::success(&format!(
-                    "Opened \"{}\" in shared document panel (Shift+↑↓/wheel scroll · Alt+X close).",
-                    doc.title
-                )),
+                // The panel's own footer already lists the shortcuts.
+                crate::canvas::success(&format!("Opened \"{}\".", doc.title)),
             );
         }
     }

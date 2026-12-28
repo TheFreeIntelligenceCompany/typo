@@ -2178,7 +2178,8 @@ mod tests {
         let (mut term, mut master) = pty_terminal();
         send(&mut master, b"\x1bx");
         let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
-        assert!(key == Some(Key::Ignore));
+        // Alt+X closes the shared document panel.
+        assert!(key == Some(Key::Edit(EditKey::DocClose)));
         assert_eq!(bytes, b"\x1bx");
     }
 

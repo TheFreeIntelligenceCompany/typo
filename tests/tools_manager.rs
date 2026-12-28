@@ -231,6 +231,12 @@ impl Fixture {
         }
         let out = command
             .arg("hello")
+            // Hermetic, like `Fixture::command` in tests/events.rs: an inherited provider key makes
+            // Typo pick a provider whose wire format this fixture does not speak, and an inherited
+            // `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below. `PATH` is put back
+            // because the binary needs a shell and `curl`; a chain setting its own overrides this.
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env_remove("PI_OFFLINE")
             .env("PI_SKIP_VERSION_CHECK", "1")
             .env("PATH", &path)

@@ -474,44 +474,54 @@ mod tests {
     /// When the measured input is the larger of the two, the reply limit has to come down with it,
     /// or input plus output exceeds the window and a server that validates the sum - vLLM does -
     /// rejects the request outright instead of truncating it.
+    /// `request_with_policy` sized the reply from `Estimate::output_limit`, which knows only the
+    /// estimate's running token count, while `fit_outbound_request` measures the actual outbound
+    /// payload. When the measured input is the larger of the two the reply limit has to come down
+    /// with it, or input plus output exceeds the window and a server that validates the sum -
+    /// vLLM does - rejects the request outright instead of truncating it.
+    ///
+    /// Asserts the limit RETURNED to the caller, which is what reaches the provider. Asserting
+    /// `report.output_limit` instead would be circular: this change sets that field.
     #[test]
     fn a_large_measured_input_brings_the_reply_limit_down_with_it() {
-        // ~20k tokens of real message the fitter measures but `self.tokens` has not been told about.
-        let bulky = "the quick brown fox jumps over the lazy dog. ".repeat(1_800);
-        let messages = array![object! {role:"user",content:bulky.as_str()}];
+        let bulky = "the quick brown fox jumps over the lazy dog. ".repeat(1_500);
+        // Small enough that the fitter shortens nothing, large enough that leaving its tokens out
+        // of the input figure would change the answer (14853 instead of 12453).
+        let toolish = "x".repeat(2_400);
+        let messages = array![
+            object! {role:"user",content:bulky.as_str()},
+            object! {role:"tool",tool_call_id:"t1",content:toolish.as_str()}
+        ];
         let tools = array![];
-        // No tool results, so nothing can be shortened: this is the recomputing branch.
         let model = object! {contextWindow:32768,maxTokens:16384};
         let policy = crate::context_budget::resolve(&object! {}, &object! {}, "probe", &model)
             .expect("policy resolves");
         let estimate = Estimate::system("short system prompt", &tools);
-        let (projected, _, report) =
+        let (projected, limit, report) =
             estimate.request_with_policy(&messages, &tools, &model, &policy, None);
 
         // Preconditions, or the case proves nothing about this branch.
         assert!(matches!(projected, std::borrow::Cow::Borrowed(_)), "must not be shortened");
         assert!(!report.mandatory_overflow, "must not be in mandatory overflow");
-        assert!(
-            report.estimated_fixed_tokens > 16_000,
-            "fixture must actually be bulky, measured {}",
-            report.estimated_fixed_tokens
-        );
+        assert!(report.estimated_fixed_tokens > 16_000, "fixture must be bulky");
+        assert!(report.estimated_total_tokens > report.estimated_fixed_tokens,
+            "the tool result must contribute, or this cannot pin the input figure");
 
-        let asked = report.output_limit;
-        assert!(
-            report.estimated_total_tokens + asked <= 32_768,
-            "input {} plus output {} exceeds the 32768 window: the server may reject this",
-            report.estimated_total_tokens,
-            asked
-        );
-        assert!(asked > 0, "a reply still has to be allowed some room");
+        // window 32768 - measured input 19291 - margin 1024. Before this change the caller got
+        // 16384, and 19291 + 16384 overruns the window by 2907 tokens.
+        assert_eq!(limit, 12_453, "reply must fit the window beside the measured input");
+        assert!(report.estimated_total_tokens + limit <= 32_768, "input plus output must fit");
+        assert_eq!(report.output_limit, limit, "telemetry must describe what was sent");
     }
 
-    /// The companion to the test above, and the more important of the two: the bound must come from
-    /// the window, never from the fitter's `output_limit`. That figure is a tool-preview
-    /// reservation capped at a quarter of the window, so clamping a reply to it would cut this
-    /// model's 16,384-token reply to 8,192 on a request that asked for no tool results at all.
-    /// Typo is meant to use every output token a model offers.
+    /// The companion guard, and the reason the bound is the window and not the fitter's own
+    /// `output_limit`: that figure is a tool-preview reservation capped at a quarter of the window,
+    /// so clamping a reply to it would cut this model's 16,384-token reply to 8,192 on a request
+    /// that asked for no tool results at all. Typo uses every output token a model offers.
+    ///
+    /// Against `origin/main` this fails on the telemetry assertion - the report said 8192 while
+    /// the request carried 16384, the invisible mismatch #113 describes - and it failed the first
+    /// version of this fix on the limit itself, which clamped the reply to that 8192 reservation.
     #[test]
     fn a_small_request_keeps_the_models_whole_output_allowance() {
         let messages = array![object! {role:"user",content:"hello"}];
@@ -520,21 +530,14 @@ mod tests {
         let policy = crate::context_budget::resolve(&object! {}, &object! {}, "probe", &model)
             .expect("policy resolves");
         let estimate = Estimate::system("short system prompt", &tools);
-        let (_, _, report) =
+        let (_, limit, report) =
             estimate.request_with_policy(&messages, &tools, &model, &policy, None);
 
-        // The fitter reserves only window/4 here; the reply must not inherit that.
         let (_, fitter_reservation, _) =
             crate::context_budget::fit_outbound_request(&messages, &tools, &policy, None);
-        assert_eq!(
-            fitter_reservation, 8_192,
-            "fixture assumes the quarter-window reservation; the cap moved"
-        );
-        assert_eq!(
-            report.output_limit, 16_384,
-            "a tiny request must keep the model's whole 16384-token allowance, not the fitter's \
-             {fitter_reservation}-token tool reservation"
-        );
+        assert_eq!(fitter_reservation, 8_192, "fixture assumes the quarter-window reservation");
+        assert_eq!(limit, 16_384, "a tiny request keeps the whole allowance, not the reservation");
+        assert_eq!(report.output_limit, limit, "telemetry must describe what was sent");
     }
 
     #[test]

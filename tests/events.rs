@@ -10993,6 +10993,89 @@ printf 'data: [DONE]\n\n'
 
 #[cfg(unix)]
 #[test]
+fn a_reply_that_fills_its_budget_is_asked_for_again_with_more_room() {
+    // The endpoint reports writing exactly as many tokens as it was allowed, and stops at the
+    // limit: the budget bound the reply, not the context. Each request's `max_tokens` is recorded
+    // so the test can see what was asked for the second time.
+    let fixture = Fixture::new("output-escalation", r#"#!/bin/sh
+set -eu
+cat > request
+asked=$(tr -d '\\' < request | grep -o '"max_completion_tokens":[0-9]*\|"max_tokens":[0-9]*' | head -1 | cut -d: -f2)
+echo "$asked" >> asked
+if test -f answered; then
+    printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}],"usage":{"completion_tokens":3}}'
+else
+    : > answered
+    printf 'data: %s\n\n' "{\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}],\"usage\":{\"completion_tokens\":$asked}}"
+fi
+printf 'data: [DONE]\n\n'
+"#);
+    // Hermetic: an inherited provider credential would pick that provider's wire format instead,
+    // and this fixture speaks the OpenAI-compatible one. It also keeps a real key out of the
+    // captured request.
+    let out = fixture
+        .command()
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .output()
+        .unwrap();
+    let asked: Vec<u64> = fs::read_to_string(fixture.0.join("asked"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect();
+    // Never widen this to print the request: it carries the account's credential headers.
+    assert!(asked.len() >= 2, "the filled budget was not asked for again: {asked:?}");
+    assert!(
+        asked[1] > asked[0],
+        "the retry asked for no more room than the attempt that filled it: {asked:?}"
+    );
+    let end = last_agent_end(out.stdout);
+    let last = end["messages"].members().last().unwrap();
+    assert_eq!(last["stopReason"], "stop", "the retry did not finish the answer");
+}
+
+#[cfg(unix)]
+#[test]
+fn asking_for_more_room_gives_up_rather_than_doubling_forever() {
+    // Every reply fills whatever it is given, so there is no figure that would satisfy this
+    // endpoint. Each attempt costs a whole generation, so the run must stop asking.
+    let fixture = Fixture::new("output-escalation-bound", r#"#!/bin/sh
+set -eu
+cat > request
+asked=$(tr -d '\\' < request | grep -o '"max_completion_tokens":[0-9]*\|"max_tokens":[0-9]*' | head -1 | cut -d: -f2)
+echo "$asked" >> asked
+printf 'data: %s\n\n' "{\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}],\"usage\":{\"completion_tokens\":$asked}}"
+printf 'data: [DONE]\n\n'
+"#);
+    let out = fixture
+        .command()
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .output()
+        .unwrap();
+    let asked: Vec<u64> = fs::read_to_string(fixture.0.join("asked"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect();
+    assert_eq!(asked.len(), 3, "the run did not stop after two escalations: {asked:?}");
+    // Each ask is at least the last, and never more than the context window leaves for a reply,
+    // so a doubled figure that no longer fits is clamped rather than sent.
+    assert!(asked[1] >= asked[0] && asked[2] >= asked[1], "an ask shrank: {asked:?}");
+    assert!(asked[1] > asked[0], "the first retry asked for no more room: {asked:?}");
+    // A reply that was cut off is still reported rather than passed off as whole.
+    let said = String::from_utf8_lossy(&out.stderr);
+    let end = last_agent_end(out.stdout);
+    assert_eq!(end["messages"].members().last().unwrap()["stopReason"], "length", "{said}");
+}
+
+#[cfg(unix)]
+#[test]
 fn text_from_a_child_process_is_never_taken_for_a_host_frame() {
     let f = Fixture::new("forged-frame", "#!/bin/sh\nexit 1\n");
     f.enable_node();

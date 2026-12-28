@@ -61,8 +61,9 @@ To run the proxy yourself, set `TIMP_PROXY_URL` and `TIMP_API_KEY`. With only `T
 port 8787 if it accepts that token, and starts its own if not.
 
 The agent's tools cannot read or change the wallet key, the wallet database, the reader key or the proxy token, and
-cannot run `typo timp withdraw`. That command shows the amount and the address and asks you to type `withdraw` in the
-terminal. It reads no answer from standard input, and refuses to run without a terminal or inside Typo. See "Tool Permissions" in [CONFIGURATION.md](../CONFIGURATION.md) for what the shell
+cannot run `typo timp withdraw`. That command shows the network, the free amount and the address and asks you to type
+`withdraw` in the terminal, once, before it closes deposits or sends anything. If it cannot close the deposits, it sends
+the free balance, says that money may still be locked, and ends with an error. It reads no answer from standard input, and refuses to run without a terminal or inside Typo. See "Tool Permissions" in [CONFIGURATION.md](../CONFIGURATION.md) for what the shell
 check covers.
 
 ## Cost

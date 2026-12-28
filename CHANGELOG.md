@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Fixed: TIMP wallet screens and commands work on Base.** `/timp`, `/proof`, `/keeper` and `typo timp` used Base Sepolia also when the proxy paid on Base, so balances failed and `typo timp withdraw` refused. The network now comes from `TIMP_EXPECTED_CHAIN_ID` or the chain of `TIMP_RPC_URL`. On Base, set `TIMP_CONTRACT_ADDRESS`.
+- **Fixed: TIMP wallet screens and commands work on Base.** `/timp`, `/proof`, `/keeper` and `typo timp` used Base Sepolia also when the proxy paid on Base, so balances failed and `typo timp withdraw` refused. The network now comes from `TIMP_EXPECTED_CHAIN_ID` or the chain of `TIMP_RPC_URL`. On Base, set `TIMP_CONTRACT_ADDRESS`. `typo timp withdraw` asks once, before it closes deposits, and ends with an error if money may still be locked.
 
 ## 0.1.52
 

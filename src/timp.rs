@@ -89,6 +89,35 @@ impl Network {
     }
 }
 
+/// What Typo adds to the environment of a proxy that it starts, for the payment contract. `set` is
+/// `TIMP_CONTRACT_ADDRESS`, `market` whether an open market is set. `network` is asked only if needed.
+pub(crate) fn proxy_contract(
+    set: Option<&str>,
+    market: bool,
+    network: impl FnOnce() -> Result<&'static Network, String>,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let sepolia = |address: &str| {
+        BASE_SEPOLIA.default_contract.is_some_and(|known| known.eq_ignore_ascii_case(address))
+    };
+    match set {
+        Some(address) => {
+            if sepolia(address) && network()? == &BASE {
+                return Err("TIMP_CONTRACT_ADDRESS is the Base Sepolia contract. Set it to the payment contract on Base".into());
+            }
+            Ok(Vec::new())
+        }
+        None if market => Ok(Vec::new()),
+        None => {
+            let network = network()?;
+            // The proxy must refuse a node on another chain than the one of this contract.
+            Ok(vec![
+                ("TIMP_CONTRACT_ADDRESS", network.default_contract()?.to_owned()),
+                ("TIMP_EXPECTED_CHAIN_ID", network.chain_id.to_string()),
+            ])
+        }
+    }
+}
+
 /// The value of an environment variable, without one that is empty.
 pub(crate) fn setting(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
@@ -513,6 +542,21 @@ mod tests {
         assert_eq!(BASE_SEPOLIA.contract(Some(&set)), Ok(set));
         assert!(BASE_SEPOLIA.contract(Some("junk")).is_err());
         assert!(BASE_SEPOLIA.contract(None).unwrap().starts_with("0xA545"));
+    }
+
+    #[test]
+    fn a_proxy_gets_the_contract_and_the_chain_of_its_network() {
+        let sepolia = "0xA54538446Add7a6cCbb62087eA9a433eA712806e";
+        assert_eq!(
+            proxy_contract(None, false, || Ok(&BASE_SEPOLIA)),
+            Ok(vec![("TIMP_CONTRACT_ADDRESS", sepolia.to_owned()), ("TIMP_EXPECTED_CHAIN_ID", "84532".to_owned())])
+        );
+        assert!(proxy_contract(None, false, || Ok(&BASE)).is_err());
+        assert!(proxy_contract(Some(sepolia), false, || Ok(&BASE)).unwrap_err().contains("Base Sepolia contract"));
+        assert!(proxy_contract(Some(&sepolia.to_lowercase()), true, || Ok(&BASE)).is_err());
+        assert_eq!(proxy_contract(Some(sepolia), false, || Ok(&BASE_SEPOLIA)), Ok(Vec::new()));
+        assert_eq!(proxy_contract(Some("0x1"), false, || Err("not asked".to_owned())), Ok(Vec::new()));
+        assert_eq!(proxy_contract(None, true, || Err("not asked".to_owned())), Ok(Vec::new()));
     }
 
     #[test]

@@ -312,13 +312,14 @@ fn start(
     if !is_set("TIMP_RPC_URL") {
         command.env("TIMP_RPC_URL", timp::rpc_url());
     }
-    if !is_set("TIMP_CONTRACT_ADDRESS") && !is_set("TIMP_MARKET_ADDRESS") {
-        // Only Base Sepolia has a default contract.
-        let contract = crate::timp_command::network()
-            .and_then(|network| network.default_contract())
-            .map_err(|why| format!("{FINAL}{why}."))?;
-        command.env("TIMP_CONTRACT_ADDRESS", contract);
-    }
+    // Only Base Sepolia has a default contract.
+    let contract = timp::proxy_contract(
+        timp::setting("TIMP_CONTRACT_ADDRESS").as_deref(),
+        is_set("TIMP_MARKET_ADDRESS"),
+        crate::timp_command::network,
+    )
+    .map_err(|why| format!("{FINAL}{why}."))?;
+    command.envs(contract);
     command
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONSTARTUP")

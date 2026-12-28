@@ -546,13 +546,29 @@ fn title(text: &str, network: Option<&Network>) -> String {
     network.map_or_else(|| text.to_owned(), |n| format!("{text} ({})", n.name))
 }
 
+/// Refuse a node on another chain than `network`. Not asked again when [`network`] just took the
+/// chain from this node.
+fn check_node(network: &Network, rpc_url: &str) -> Result<(), Error> {
+    if timp::setting("TIMP_EXPECTED_CHAIN_ID").is_none() && timp::setting("TIMP_RPC_URL").is_some() {
+        return Ok(());
+    }
+    network.check_chain(rpc_chain_id(rpc_url)?, &timp::redact_rpc_url(rpc_url))?;
+    Ok(())
+}
+
+/// [`network`] without a request: `None` when only the node could say.
+fn network_without_node() -> Option<&'static Network> {
+    let node = timp::setting("TIMP_RPC_URL").map(|_| || Err(String::new()));
+    timp::choose_network(timp::setting("TIMP_EXPECTED_CHAIN_ID").as_deref(), node).ok()
+}
+
 struct Balances {
     eth_wei: u128,
     usdc_units: u128,
 }
 
 fn fetch_balances(rpc_url: &str, address: &str, network: &Network) -> Result<Balances, Error> {
-    network.check_chain(rpc_chain_id(rpc_url)?, &timp::redact_rpc_url(rpc_url))?;
+    check_node(network, rpc_url)?;
     let eth_res = http_json_rpc(rpc_url, "eth_getBalance", json::array![address, "latest"])?;
     let eth_wei = parse_rpc_hex_u128(&eth_res, "eth_getBalance")?;
 
@@ -653,6 +669,11 @@ fn run_setup() -> Result<ExitCode, Error> {
     }
     println!("Address:                {address}");
     println!();
+    // Without a network nobody can say where to send money.
+    if let Err(why) = &network {
+        println!("Do not fund this wallet yet, the network is unknown: {why}");
+        return Ok(ExitCode::FAILURE);
+    }
 
     match qr_encode_terminal(&address) {
         Ok(qr) => {
@@ -798,11 +819,20 @@ fn confirmation_terminal() -> Result<(fs::File, fs::File), Error> {
     Ok(terminal)
 }
 
-fn confirm_withdraw((input, output): &mut (fs::File, fs::File), amount: &str, destination: &str) -> Result<(), Error> {
+fn confirm_withdraw(
+    (input, output): &mut (fs::File, fs::File),
+    network: &str,
+    amount: &str,
+    destination: &str,
+    deposits: &str,
+) -> Result<(), Error> {
     // Only keys pressed after the question count.
     #[cfg(unix)]
     rustix::termios::tcflush(&*input, rustix::termios::QueueSelector::IFlush)?;
-    write!(output, "\nSend {amount} USDC to {destination}?\nThis cannot be undone. Type \"withdraw\" to send it: ")?;
+    write!(
+        output,
+        "\nWithdraw on {network} to {destination}?\nFree USDC now: {amount}. {deposits}\nThis cannot be undone. Type \"withdraw\" to send it: "
+    )?;
     output.flush()?;
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(input), &mut line)?;
@@ -873,6 +903,30 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
     }
     println!();
 
+    // The one question comes before anything is sent, so that "no" means that nothing was.
+    let balances = fetch_balances(&rpc_url, &source, network)?;
+    let contract = contract(network);
+    if let Some(terminal) = &mut terminal {
+        if balances.eth_wei == 0 {
+            return Err(format!(
+                "Cannot withdraw: wallet {source} has 0 {} ETH for gas.",
+                network.name
+            )
+            .into());
+        }
+        let deposits = match &contract {
+            Ok(_) => "Open deposits are closed and their money is sent too.".to_owned(),
+            Err(why) => format!("Open deposits are not closed: {why}."),
+        };
+        confirm_withdraw(
+            terminal,
+            network.name,
+            &format_units(balances.usdc_units, 6, 6),
+            &destination,
+            &deposits,
+        )?;
+    }
+
     // Step 1: Attempt `timp reclaim` via Python module if installed, using the exact single-read key buffer.
     let reclaim_script = r#"
 import os, subprocess, sys
@@ -902,20 +956,24 @@ else:
     err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
     print("ERR:" + err)
 "#;
-    let mut reclaim_err: Option<String> = None;
+    // What the user has to do before the money in open deposits can come out, if it could not now.
+    let mut locked: Option<String> = None;
     let expected_chain_str = network.chain_id.to_string();
-    let reclaim = match contract(network) {
+    let reclaim = match &contract {
         Ok(contract) => run_python_helper_with_env(
             reclaim_script,
             &key,
             &[
                 ("TIMP_DRY_RUN", if dry_run { "1" } else { "0" }),
                 ("TIMP_RPC_URL", &rpc_url),
-                ("TIMP_CONTRACT", &contract),
+                ("TIMP_CONTRACT", contract),
                 ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
             ],
         ),
-        Err(why) => Ok(format!("SKIP:{why}")),
+        Err(why) => {
+            locked = Some(why.clone());
+            Ok(format!("SKIP:{why}"))
+        }
     };
     match reclaim {
         Ok(reclaim_out) => {
@@ -925,20 +983,28 @@ else:
                 println!("Channel reclaim: {}", redact_in_text(msg, &rpc_url));
             } else if let Some(msg) = reclaim_out.strip_prefix("SKIP:") {
                 println!("Channel reclaim: skipped ({msg})");
+                locked.get_or_insert_with(|| "install the `timp` package in the Python of TIMP_PYTHON".into());
             } else if let Some(msg) = reclaim_out.strip_prefix("ERR:") {
-                let redacted = redact_in_text(msg, &rpc_url);
-                eprintln!("Channel reclaim failed: {redacted}");
-                reclaim_err = Some(redacted);
+                eprintln!("Channel reclaim failed: {}", redact_in_text(msg, &rpc_url));
+                locked = Some("solve the error above".into());
             } else if !reclaim_out.is_empty() {
                 println!("Channel reclaim: {}", redact_in_text(&reclaim_out, &rpc_url));
             }
         }
         Err(e) => {
-            let redacted = redact_in_text(&e.to_string(), &rpc_url);
-            eprintln!("Channel reclaim failed: {redacted}");
-            reclaim_err = Some(redacted);
+            eprintln!("Channel reclaim failed: {}", redact_in_text(&e.to_string(), &rpc_url));
+            locked = Some("solve the error above".into());
         }
     }
+    let done = match &locked {
+        None => ExitCode::SUCCESS,
+        Some(fix) => {
+            eprintln!(
+                "Money in open deposits may still be locked. To get it out, {fix}, then run `typo timp withdraw {destination}` again."
+            );
+            ExitCode::FAILURE
+        }
+    };
 
     // Step 2: Check balance and transfer remaining USDC via web3/eth_account.
     let balances = fetch_balances(&rpc_url, &source, network)?;
@@ -948,31 +1014,15 @@ else:
         format_units(balances.usdc_units, 6, 6),
     );
     if balances.usdc_units == 0 {
-        if let Some(err) = reclaim_err {
-            return Err(format!(
-                "Channel reclaim failed ({err}) and wallet USDC balance is 0. Resolve the reclaim error before withdrawing."
-            )
-            .into());
-        }
-        println!("Nothing to withdraw (USDC balance is 0).");
-        return Ok(ExitCode::SUCCESS);
+        println!("No free USDC to send.");
+        return Ok(done);
     }
     if dry_run {
         println!(
             "Dry run complete: would transfer {} USDC from {source} to {destination}.",
             format_units(balances.usdc_units, 6, 6)
         );
-        return Ok(ExitCode::SUCCESS);
-    }
-    if balances.eth_wei == 0 {
-        return Err(format!(
-            "Cannot send USDC transfer: wallet {source} has 0 {} ETH for gas.",
-            network.name
-        )
-        .into());
-    }
-    if let Some(terminal) = &mut terminal {
-        confirm_withdraw(terminal, &format_units(balances.usdc_units, 6, 6), &destination)?;
+        return Ok(done);
     }
 
     let transfer_script = r#"
@@ -1075,7 +1125,7 @@ except Exception as e:
             println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
         }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(done)
 }
 
 fn run_python_helper_with_env(
@@ -1617,6 +1667,30 @@ fn normalize_tx_hash(raw: &str) -> String {
     }
 }
 
+/// `/timp fund`: without a network only the address and the reason, nothing to send money to.
+fn funding_text(network: Result<&Network, &str>, key: &str, address: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = funding_head(network.ok(), address);
+    let _ = writeln!(out, "{key}");
+    if let Err(why) = network {
+        let why = format!("Do not fund this wallet yet, the network is unknown: {why}");
+        let _ = writeln!(out, "  {}", crate::canvas::warning(&why));
+        return out;
+    }
+    let _ = writeln!(out);
+    match qr_encode_terminal(address) {
+        Ok(qr) => {
+            for line in qr.lines() {
+                let _ = writeln!(out, "  {line}");
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  {}", crate::canvas::warning(&format!("Could not render QR code: {e}")));
+        }
+    }
+    out
+}
+
 /// The first lines of `/timp fund`.
 fn funding_head(network: Option<&Network>, address: &str) -> String {
     use std::fmt::Write as _;
@@ -1755,42 +1829,27 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                     return out.trim_end().to_owned();
                 }
             };
-            out.push_str(&funding_head(network.as_ref().ok().copied(), &address));
-            if created {
-                let _ = writeln!(out, "  Created key:  {}", key_path.display());
-            } else {
-                let _ = writeln!(out, "  Wallet key:   {}", key_path.display());
-            }
-            let _ = writeln!(out);
-            match qr_encode_terminal(&address) {
-                Ok(qr) => {
-                    for line in qr.lines() {
-                        let _ = writeln!(out, "  {line}");
-                    }
+            let key = if created { "  Created key: " } else { "  Wallet key:  " };
+            let key = format!("{key} {}", key_path.display());
+            let network = match network {
+                Ok(network) => network,
+                Err(why) => return funding_text(Err(&why), &key, &address).trim_end().to_owned(),
+            };
+            out.push_str(&funding_text(Ok(network), &key, &address));
+            let rpc_url = timp::rpc_url();
+            match fetch_balances(&rpc_url, &address, network) {
+                Err(why) => {
+                    let why = format!("unavailable ({why})");
+                    let _ = writeln!(out, "  Balances:     {}", crate::canvas::warning(&why));
                 }
-                Err(e) => {
+                Ok(b) => {
                     let _ = writeln!(
                         out,
-                        "  {}",
-                        crate::canvas::warning(&format!("Could not render QR code: {e}"))
+                        "  Balances:     {} ETH  |  {} USDC",
+                        format_units(b.eth_wei, 18, 6),
+                        format_units(b.usdc_units, 6, 6),
                     );
                 }
-            }
-            let rpc_url = timp::rpc_url();
-            let balances = match &network {
-                Ok(network) => fetch_balances(&rpc_url, &address, network),
-                Err(why) => Err(why.as_str().into()),
-            };
-            if let Err(why) = &balances {
-                let _ = writeln!(out, "  Balances:     {}", crate::canvas::warning(&format!("unavailable ({why})")));
-            }
-            if let Ok(b) = balances {
-                let _ = writeln!(
-                    out,
-                    "  Balances:     {} ETH  |  {} USDC",
-                    format_units(b.eth_wei, 18, 6),
-                    format_units(b.usdc_units, 6, 6),
-                );
             }
             out.trim_end().to_owned()
         }
@@ -2011,16 +2070,15 @@ pub(crate) fn render_tui_proof() -> String {
     out.trim_end().to_owned()
 }
 
+fn events_line(network: Option<&Network>) -> Option<String> {
+    let network = network?;
+    let contract = contract(network).ok()?;
+    Some(format!("  BaseScan Events: {}/address/{contract}#events", network.explorer))
+}
+
 /// Interactive TUI handler for `/keeper`.
 pub(crate) fn render_tui_keeper() -> String {
     use std::fmt::Write as _;
-    let network = network();
-    let net = network.as_ref().ok().copied();
-    let configured = net.and_then(|n| contract(n).ok());
-    let events = net
-        .zip(configured.as_ref())
-        .map(|(n, contract)| format!("  BaseScan Events: {}/address/{contract}#events", n.explorer));
-
     if let Ok(raw_url) = std::env::var("TIMP_KEEPER_STATUS_URL") {
         let trimmed = raw_url.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
@@ -2047,6 +2105,12 @@ pub(crate) fn render_tui_keeper() -> String {
                     if let Some(keeper_addr) = parsed["keeper_address"].as_str() {
                         let _ = writeln!(out, "  Keeper address:  {keeper_addr}");
                     }
+                    // A keeper that answers must not cost a request to the node.
+                    let net = parsed["chain_id"]
+                        .as_u64()
+                        .and_then(|id| Network::of(u128::from(id)))
+                        .or_else(network_without_node);
+                    let configured = net.and_then(|n| contract(n).ok());
                     let contract = json_str_or(
                         &parsed["contract_address"],
                         configured.as_deref().unwrap_or("n/a"),
@@ -2107,7 +2171,7 @@ pub(crate) fn render_tui_keeper() -> String {
                             );
                             let _ = writeln!(out, "  {link}{suffix}");
                         }
-                    } else if let Some(events) = &events {
+                    } else if let Some(events) = events_line(net) {
                         let _ = writeln!(out, "{events}");
                     }
                 }
@@ -2120,7 +2184,7 @@ pub(crate) fn render_tui_keeper() -> String {
                             if raw.is_empty() { "(empty body)" } else { raw.as_str() }
                         ))
                     );
-                    if let Some(events) = &events {
+                    if let Some(events) = events_line(network().ok()) {
                         let _ = writeln!(out, "{events}");
                     }
                 }
@@ -2130,7 +2194,7 @@ pub(crate) fn render_tui_keeper() -> String {
                         "  {}",
                         crate::canvas::warning(&format!("Could not reach keeper: {e}"))
                     );
-                    if let Some(events) = &events {
+                    if let Some(events) = events_line(network().ok()) {
                         let _ = writeln!(out, "{events}");
                     }
                 }
@@ -2142,8 +2206,12 @@ pub(crate) fn render_tui_keeper() -> String {
     // Fallback when TIMP_KEEPER_STATUS_URL is not configured: query the node.
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
+    let network = network().and_then(|network| {
+        check_node(network, &rpc_url).map_err(|e| e.to_string())?;
+        Ok(network)
+    });
     let mut out = String::new();
-    let heading = title("TIMP Settlement Keeper", net);
+    let heading = title("TIMP Settlement Keeper", network.as_ref().ok().copied());
     let _ = writeln!(out, "{}", crate::canvas::bold_accent(&heading));
     let _ = writeln!(out, "  RPC:             {rpc_display}");
     let network = match network {
@@ -2154,7 +2222,8 @@ pub(crate) fn render_tui_keeper() -> String {
         }
     };
     let _ = writeln!(out, "  DeliveryChannel: {}", contract_line(network));
-    let Some(contract) = configured else {
+    let events = events_line(Some(network));
+    let Ok(contract) = contract(network) else {
         return out.trim_end().to_owned();
     };
 
@@ -2236,9 +2305,23 @@ mod tests {
     #[test]
     fn base_screens_use_the_usdc_and_explorer_of_base() {
         let text = funding_head(Some(&timp::BASE), "0xabc");
-        for part in ["TIMP Wallet Funding (Base)", "https://basescan.org/address/0xabc", timp::BASE.usdc, "8453"] {
+        for part in [
+            "TIMP Wallet Funding (Base)",
+            "https://basescan.org/address/0xabc",
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "8453",
+        ] {
             assert!(text.contains(part), "{text}");
         }
-        assert!(!text.contains("Sepolia") && !text.contains("sepolia") && !text.contains(timp::BASE_SEPOLIA.usdc), "{text}");
+        assert!(!text.contains("sepolia") && !text.contains("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), "{text}");
+    }
+
+    #[test]
+    fn an_unknown_network_offers_nothing_to_fund() {
+        let address = "0x1111111111111111111111111111111111111111";
+        let text = funding_text(Err("node is down"), "key", address);
+        assert!(text.contains(address) && text.contains("node is down"), "{text}");
+        assert!(text.lines().count() < 6 && !text.contains("USDC"), "{text}");
+        assert!(funding_text(Ok(&timp::BASE), "key", address).lines().count() > 15);
     }
 }

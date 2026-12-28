@@ -30,7 +30,17 @@ with open(os.environ["INSTALLS"],"a") as f: f.write(spec+"\\n")
     user={"packages":["npm:startup-user@1.0.0"],"npmCommand":[str(npm)],"defaultProjectTrust":"never"}
     settings.write_text(json.dumps(user))
     (workspace/".pi"/"settings.json").write_text(json.dumps({"packages":["npm:startup-project@1.0.0"]}))
-    env=dict(os.environ,PI_CODING_AGENT_DIR=str(agent),HOME=name,INSTALLS=str(root/"installs"),OPENROUTER_API_KEY="fixture")
+    # The developer's own credentials and settings must not reach this fixture.
+    # `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set here (`resources::agent_dir`)
+    # and `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are
+    # dropped rather than pinned: a case may set its own agent dir, and pinning overrode it.
+    # Names are matched by shape, not listed: thirty key-shaped variables exist today.
+    env=dict({k: v for k, v in os.environ.items()
+             if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                 "_CREDENTIALS", "_BASE_URL"))
+                     or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                      "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                     or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))},USERPROFILE=name,PI_CODING_AGENT_DIR=str(agent),HOME=name,INSTALLS=str(root/"installs"),OPENROUTER_API_KEY="fixture")
     env.pop("RADIUS_API_KEY",None)
     env.pop("PI_OFFLINE",None)
     def commands(offline=False):

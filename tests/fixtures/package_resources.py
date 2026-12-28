@@ -32,7 +32,17 @@ with tempfile.TemporaryDirectory() as td:
                 return {item["name"]:item for item in record["data"]["commands"]
                         if item["sourceInfo"]["source"] != "builtin"}
         raise AssertionError(process.stdout)
-    env=dict(os.environ,HOME=td,PI_CODING_AGENT_DIR=str(agent))
+    # The developer's own credentials and settings must not reach this fixture.
+    # `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set here (`resources::agent_dir`)
+    # and `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are
+    # dropped rather than pinned: a case may set its own agent dir, and pinning overrode it.
+    # Names are matched by shape, not listed: thirty key-shaped variables exist today.
+    env=dict({k: v for k, v in os.environ.items()
+             if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                 "_CREDENTIALS", "_BASE_URL"))
+                     or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                      "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                     or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))},USERPROFILE=td,HOME=td,PI_CODING_AGENT_DIR=str(agent))
     package=agent/"pkgs"/"manifest"
     put(package,"package.json",{"pi":{"extensions":["actions/*.{js,ts,jsx}","!actions/@(unused|scratch).ts"],
         "prompts":["docs/**/*.md","!internal.md"],"skills":["guides"],"themes":["colors/*.json"]}})

@@ -1180,7 +1180,8 @@ impl Agent {
                     id: model_id.as_str(),
                     name: model_id.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: 16_384u64,
+                    maxTokensGuessed: true
                 }]
             };
             resources.register_inline_provider(&provider_id, config);
@@ -2955,7 +2956,8 @@ impl Agent {
                     id: conn.model.as_str(),
                     name: conn.model.as_str(),
                     contextWindow: 128_000u64,
-                    maxTokens: 16_384u64
+                    maxTokens: 16_384u64,
+                    maxTokensGuessed: true
                 }]
             };
             resources.register_inline_provider(&conn.provider, config);
@@ -11938,7 +11940,11 @@ impl Agent {
                 && reply["tool_calls"].is_empty()
                 && desired > 0
                 && assistant["usage"]["output"].as_u64().is_some_and(|written| written >= desired);
+            // Only a figure Typo invented. A limit the user set in `models.json`, or one an
+            // endpoint stated for itself, is the answer rather than a starting point: filling it
+            // shows it working, not that it was a guess.
             let escalate = filled_its_budget
+                && conn.descriptor["maxTokensGuessed"] == true
                 && output_escalations < MOST_OUTPUT_ESCALATIONS
                 && !self.freehand.enabled
                 && self.settings.auto_compaction.get();

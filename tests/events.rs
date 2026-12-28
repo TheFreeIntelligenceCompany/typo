@@ -11013,12 +11013,21 @@ printf 'data: [DONE]\n\n'
     // Hermetic: an inherited provider credential would pick that provider's wire format instead,
     // and this fixture speaks the OpenAI-compatible one. It also keeps a real key out of the
     // captured request.
+    // A model the catalog does not know, with no stated limit, so Typo invents one. That is the
+    // only case escalation may act on.
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"unlisted-model"}]}}}"#,
+    )
+    .unwrap();
     let out = fixture
         .command()
+        .args(["--provider", "local", "--model", "unlisted-model"])
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("OPENAI_API_KEY")
         .env_remove("GEMINI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
         .output()
         .unwrap();
     let asked: Vec<u64> = fs::read_to_string(fixture.0.join("asked"))
@@ -11026,6 +11035,7 @@ printf 'data: [DONE]\n\n'
         .lines()
         .filter_map(|line| line.trim().parse().ok())
         .collect();
+    // Never widen this to print the request: it carries the account's credential headers.
     // Never widen this to print the request: it carries the account's credential headers.
     assert!(asked.len() >= 2, "the filled budget was not asked for again: {asked:?}");
     assert!(
@@ -11050,12 +11060,21 @@ echo "$asked" >> asked
 printf 'data: %s\n\n' "{\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}],\"usage\":{\"completion_tokens\":$asked}}"
 printf 'data: [DONE]\n\n'
 "#);
+    // A model the catalog does not know, with no stated limit, so Typo invents one. That is the
+    // only case escalation may act on.
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"unlisted-model"}]}}}"#,
+    )
+    .unwrap();
     let out = fixture
         .command()
+        .args(["--provider", "local", "--model", "unlisted-model"])
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("OPENAI_API_KEY")
         .env_remove("GEMINI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
         .output()
         .unwrap();
     let asked: Vec<u64> = fs::read_to_string(fixture.0.join("asked"))

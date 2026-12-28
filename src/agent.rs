@@ -1109,11 +1109,15 @@ fn inherited_credentials(
     }
 }
 
-/// A tool call that stopped at the output limit. Its arguments may still parse, because some
-/// providers close the JSON of a call they cut off, so this says what happened rather than
-/// letting a half-written call stand as the answer.
+/// How many times running a tool call may be refused for being cut off at the output limit before
+/// the run stops asking. The model is told what went wrong each time and can send the call again,
+/// which usually works; what this bounds is the model that never manages it.
+const MOST_TRUNCATED_CALL_RETRIES: u32 = 3;
+
+/// Said when those attempts run out. Some providers close the JSON of a call they cut off, so the
+/// arguments can parse and the call look whole; this says what actually happened.
 const TRUNCATED_CALL: &str =
-    "The model reached its output limit while writing a tool call, so the call was incomplete and was not run. Try a lower thinking level or a smaller task.";
+    "The model kept reaching its output limit while writing a tool call, so the call was never complete and was not run. Try a lower thinking level or a smaller task.";
 
 impl Agent {
     fn model_scope(
@@ -11339,6 +11343,11 @@ impl Agent {
         let mut attempts = 0;
         let mut refused_keys = 0;
         let mut overflow_attempted = false;
+        // Consecutive replies whose tool call stopped at the output limit. The call is not run and
+        // the model is told to send it again, which is right, but nothing counted the attempts: a
+        // model that keeps truncating kept being asked, 52 paid requests in 45 seconds against an
+        // endpoint that always reports a call of exactly the size it was allowed.
+        let mut truncated_calls_in_a_row: u32 = 0;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11349,6 +11358,13 @@ impl Agent {
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
+            if truncated_calls_in_a_row >= MOST_TRUNCATED_CALL_RETRIES {
+                // Telling it again costs another request and has not worked twice already. The
+                // results explaining each cut-off call are in the session, so the model's own
+                // attempts and the reason they failed are on the record.
+                self.end_agent_run(std::mem::replace(&mut new_messages, Value::new_array()), false, sink)?;
+                return Err(AssistantFailure(TRUNCATED_CALL.to_owned()).into());
+            }
             let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             self.sync_rpc_selection();
             if let Err(reason) = self.check_freepi_limits(sink) {
@@ -11872,6 +11888,12 @@ impl Agent {
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
             }
+            if reply["tool_calls"].is_empty() {
+            } else if stop == "length" {
+                truncated_calls_in_a_row += 1;
+            } else {
+                truncated_calls_in_a_row = 0;
+            }
             let silent = if crate::freepi::is_freepi_provider(&conn.provider) {
                 crate::freepi::recovery::silent_reply(&assistant)
             } else { None };
@@ -11881,16 +11903,6 @@ impl Agent {
                 && assistant["content"].members().all(|block| block["type"] == "thinking");
             let cut_short = silent.is_none() && !reasoning_only && reply["tool_calls"].is_empty()
                 && crate::compaction::is_recoverable_length(&assistant, desired);
-            // A call the model did not finish writing must not run, and the turn must end. Without
-            // this the reply satisfies neither arm of the completion check below, so the turn
-            // neither finishes nor recovers and the loop sends the same request again: an endpoint
-            // that reports a call of exactly the size it was allowed drew 52 requests in 45
-            // seconds. The size check that sets `length` here exists because some providers close
-            // the JSON of a call they cut off, so the arguments parse and look whole.
-            let truncated_call = stop == "length" && !reply["tool_calls"].is_empty();
-            if truncated_call && assistant["errorMessage"].as_str().unwrap_or_default().is_empty() {
-                assistant["errorMessage"] = TRUNCATED_CALL.into();
-            }
             let overflow = matches!(stop.as_str(), "error" | "length")
                 && crate::compaction::is_context_overflow(
                     &assistant,
@@ -11927,9 +11939,9 @@ impl Agent {
             if !matches!(stop.as_str(), "error" | "aborted") {
                 self.check_ollama_context(sink, &mut told_small_context)?;
             }
-            if reply["tool_calls"].is_empty() || truncated_call || matches!(stop.as_str(), "error" | "aborted") {
+            if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted") {
                 let requested = self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), results, sink)?;
-                if cut_short || overflow || truncated_call {
+                if cut_short || overflow {
                     if self.recover_overflow(
                         sink,
                         &mut overflow_attempted,
@@ -11945,9 +11957,6 @@ impl Agent {
                     return if cut_short {
                         Ok(reply["content"].as_str().unwrap_or("").to_owned())
                     } else {
-                        // Includes a call cut off at the limit: its arguments may parse, so
-                        // saying nothing would let the caller treat a half-written call as the
-                        // answer.
                         Err(AssistantFailure(assistant["errorMessage"].to_string()).into())
                     };
                 }

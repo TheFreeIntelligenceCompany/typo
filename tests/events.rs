@@ -10993,11 +10993,11 @@ printf 'data: [DONE]\n\n'
 
 #[cfg(unix)]
 #[test]
-fn a_call_cut_off_at_the_limit_ends_the_turn_instead_of_asking_again() {
-    // The endpoint answers with a tool call of exactly the size it was allowed, and closes the
-    // JSON, so the arguments parse and the call looks whole. That is the case the size check
-    // exists for. Before this, the reply ended neither the turn nor the run and the same request
-    // went out again: 52 of them in 45 seconds.
+fn a_call_that_is_never_finished_stops_being_asked_for() {
+    // The endpoint always answers with a tool call of exactly the size it was allowed, and closes
+    // the JSON, so the arguments parse and the call looks whole. Typo correctly refuses to run it
+    // and tells the model to send it again, but nothing counted the attempts, so a model that
+    // never manages a complete call was asked for ever: 52 paid requests in 45 seconds.
     let fixture = Fixture::new("truncated-call-storm", r#"#!/bin/sh
 set -eu
 cat > request
@@ -11022,12 +11022,24 @@ printf 'data: [DONE]\n\n'
         .output()
         .unwrap();
     let asked = fs::read_to_string(fixture.0.join("asked")).unwrap_or_default();
-    assert_eq!(
-        asked.lines().filter(|line| !line.trim().is_empty()).count(),
-        1,
-        "the same request went out again instead of the turn ending"
+    let requests = asked.lines().filter(|line| !line.trim().is_empty()).count();
+    // The model is told what went wrong and may send the call again, which is the behaviour
+    // `truncated_tool_calls_are_not_executed_and_the_model_can_retry` pins. What must not happen
+    // is being asked for ever: this endpoint never writes a complete call, and on `main` it drew
+    // 52 requests in 45 seconds and would not have stopped.
+    assert!(
+        (1..=4).contains(&requests),
+        "the run asked {requests} times for a call this endpoint never finishes"
     );
     assert_ne!(out.status.code(), Some(0), "a call that was never finished was passed off as an answer");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let end = last_agent_end(out.stdout);
+    // The reason each attempt failed stays in the session, so the record shows what was tried.
+    assert!(
+        end["messages"].members().any(|m| m["role"] == "toolResult"
+            && m["content"].dump().contains("cut off by the output token limit")),
+        "the session lost the results explaining why the call was refused: {said}"
+    );
 }
 
 #[cfg(unix)]

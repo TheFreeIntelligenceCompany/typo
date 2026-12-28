@@ -66,6 +66,12 @@ impl Fixture {
             "--no-session",
             "hello",
         ])
+        // Start from nothing. The fixture speaks one provider's wire format, so an ambient
+        // ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY made Typo pick a different one and
+        // the test failed for a reason that had nothing to do with it: 51 of this suite's tests
+        // failed that way on a developer machine while CI was green, which hid a genuinely broken
+        // change. Clearing beats listing the keys, since the list grows with every provider.
+        .env_clear()
         .env("PATH", format!("{}:/bin:/usr/bin", self.0.display()))
         .env("HOME", &self.0)
         .env("PI_CODING_AGENT_DIR", &self.0)
@@ -1705,6 +1711,9 @@ fi
                 "transcripts/chat.jsonl",
                 prompt,
             ])
+            // Cleared for the reason in `Fixture::command`: an ambient provider key
+            // makes Typo speak a wire format this fixture does not.
+            .env_clear()
             .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
             .env("PI_CODING_AGENT_DIR", &f.0)
             .env("OPENROUTER_API_KEY", "fixture")
@@ -5203,6 +5212,9 @@ esac
     fs::write(f.0.join("auth.json"), r#"{"cloudflare-workers-ai":{"type":"api_key","env":{"CLOUDFLARE_ACCOUNT_ID":"worker-account"}},"cloudflare-ai-gateway":{"type":"api_key","key":"gateway-fixture","env":{"CLOUDFLARE_ACCOUNT_ID":"stored-account"}}}"#).unwrap();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_typo"));
     command
+        // Cleared for the reason in `Fixture::command`: an ambient provider key
+        // makes Typo speak a wire format this fixture does not.
+        .env_clear()
         .env("PI_CODING_AGENT_DIR", &f.0)
         .env("CLOUDFLARE_API_KEY", "ambient-key")
         .env("CLOUDFLARE_ACCOUNT_ID", "ambient-account")
@@ -9308,6 +9320,9 @@ export default pi => {
             "--no-builtin-tools",
             "hello",
         ])
+        // Cleared for the reason in `Fixture::command`: an ambient provider key
+        // makes Typo speak a wire format this fixture does not.
+        .env_clear()
         .env("PATH", format!("{}:/bin:/usr/bin", fixture.0.display()))
         .env("HOME", &fixture.0)
         .env("PI_CODING_AGENT_DIR", &fixture.0)

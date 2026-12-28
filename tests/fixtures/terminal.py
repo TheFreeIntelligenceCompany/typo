@@ -76,7 +76,19 @@ module.exports = pi => {
     (project_extensions / "trusted.js").write_text(
         'import fs from "node:fs"; export default () => { fs.writeFileSync("trusted-loaded","yes"); };')
     master, slave = pty.openpty()
-    env = dict(os.environ, PI_CODING_AGENT_DIR=temp, PI_PACKAGE_DIR=temp, OPENROUTER_API_KEY="dummy",
+    # The fixture answers in one provider's wire format and asserts OpenRouter below, so it must
+    # not inherit a key for another: `anthropic` and `openai` come before `openrouter` in
+    # `DEFAULT_MODELS`, so an ambient key wins the automatic choice. `HOME` and `TYPO_AGENT_DIR`
+    # point at the temp root for the same reason - locally installed skills add `search_skills` to
+    # the declared tools and fail the comparison of that set, and `TYPO_AGENT_DIR` is preferred
+    # over `PI_CODING_AGENT_DIR` (`src/resources.rs`), so without it a developer's real settings,
+    # credentials and trust decisions reach a fixture that goes on to change trust.
+    inherited = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN"))
+    }
+    env = dict(inherited, HOME=temp, USERPROFILE=temp, TYPO_AGENT_DIR=temp, PI_CODING_AGENT_DIR=temp, PI_PACKAGE_DIR=temp, OPENROUTER_API_KEY="dummy",
                PI_OFFLINE="1", WAYLAND_DISPLAY="clipboard-fixture", PATH=temp + os.pathsep + os.environ["PATH"])
     proc = subprocess.Popen([sys.argv[1], "--no-session", "-e", str(extension), "first question"], env=env,
                             cwd=temp, stdin=slave, stdout=slave, stderr=slave)

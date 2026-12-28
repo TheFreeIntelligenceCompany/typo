@@ -20,9 +20,6 @@ tests/fixtures/theme_resources.py
 tests/fixtures/transcript.py
 tests/fixtures/tree.py
 tests/fixtures/tree_summary_errors.py
-tests/fixtures/user_bash.py
-tests/fixtures/viewport.py
-tests/fixtures/widgets.py
 tests/fixtures/working_indicator.py
 tests/reference/abort-tool-preparation.py
 tests/reference/agent-loop-followups.py

@@ -57,6 +57,8 @@ fi
     fn execute(&self, args: &[&str]) -> Vec<JsonValue> {
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env(
                 "PATH",
                 format!(

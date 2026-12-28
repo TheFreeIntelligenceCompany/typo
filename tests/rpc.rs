@@ -158,6 +158,8 @@ fn a_compact_still_waiting_when_input_ends_is_answered() {
     let dir = std::env::temp_dir().join(format!("typo-rpc-compact-eof-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .args(["--mode", "rpc", "--offline", "--no-session", "--no-extensions"])
         .env("HOME", &dir)
         .env("PI_CODING_AGENT_DIR", &dir)
@@ -185,6 +187,8 @@ fn after_new_session_the_peer_bus_speaks_for_the_new_one() {
     let dir = std::path::PathBuf::from(format!("/tmp/typo-rpc-peer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .args(["--mode", "rpc", "--offline", "--no-extensions", "--peer-bus"])
         .env("HOME", &dir)
         .env("PI_CODING_AGENT_DIR", &dir)
@@ -3368,6 +3372,8 @@ printf 'data: {"error":{"message":"503 unavailable"}}\n\n'
     assert_eq!(persisted["other"], "keep");
 
     let fresh = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .args(["-p", "--no-session", "after restart"])
         .env("PI_CODING_AGENT_DIR", &client.dir)
         .env("OPENROUTER_API_KEY", "fixture")

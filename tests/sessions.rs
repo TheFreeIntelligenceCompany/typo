@@ -351,6 +351,8 @@ fn cross_project_session_confirmation_routes_the_question_to_stderr() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--offline", "--mode", "rpc", "--session", "source-session"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", project.0.join("agent"))
         .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
         .current_dir(destination)

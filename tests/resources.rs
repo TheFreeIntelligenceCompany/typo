@@ -562,6 +562,8 @@ export default pi => pi.on('message_update', ({message, assistantMessageEvent}) 
                 prompt,
             ])
             .current_dir(&p.cwd)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .output()
             .unwrap();
@@ -1594,6 +1596,8 @@ fn mcp_shell_preserves_command_arguments_and_reports_scope_and_option_errors() {
         Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .current_dir(&p.cwd)
             .output()
@@ -1693,6 +1697,8 @@ for line in sys.stdin:
     fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
         .output()
@@ -1729,6 +1735,8 @@ fn mcp_shell_edits_selected_scope_without_starting_session() {
         Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .current_dir(&p.cwd)
             .output()
@@ -1822,6 +1830,8 @@ fn mcp_list_discovers_stdio_tools_and_respects_project_trust() {
     let list = || {
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .current_dir(&p.cwd)
             .output()
@@ -1861,6 +1871,8 @@ fn mcp_list_reports_timed_out_and_missing_servers() {
     let start = std::time::Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
         .output()
@@ -1939,6 +1951,8 @@ for line in sys.stdin:
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
         .output()
@@ -1975,6 +1989,8 @@ for line in sys.stdin:
     let output = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
         .current_dir(&p.cwd)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .output()
         .unwrap();
@@ -2450,6 +2466,8 @@ fn mcp_list_distinguishes_sign_in_challenges_and_invalid_provider_auth() {
     fs::write(p.agent.join("mcp.json"),r#"{"mcpServers":{"challenge":{"url":"https://mcp.invalid/challenge"},"fixed":{"url":"https://mcp.invalid/challenge","headers":{"Authorization":"Bearer fixture"}},"invalid":{"url":"http://localhost.example/challenge","auth":{"provider":"openrouter"},"enabled":false}}}"#).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
         .current_dir(&p.cwd)
@@ -2490,6 +2508,8 @@ fn mcp_oauth_legacy_state_is_claimed_once_and_logout_is_scoped() {
         Command::new(env!("CARGO_BIN_EXE_typo"))
             .arg("mcp")
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
             .current_dir(&p.cwd)
@@ -2613,6 +2633,8 @@ fn mcp_oauth_discards_only_credentials_rejected_by_the_issuer() {
         .unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
             .current_dir(&p.cwd)
@@ -2711,6 +2733,8 @@ fn mcp_oauth_discovers_and_validates_the_token_issuer() {
         fs::write(p.agent.join("mcp.json"), cfg.dump()).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["mcp", "list", "--json"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
             .current_dir(&p.cwd)
@@ -2876,6 +2900,8 @@ fn command_registry_is_available_after_extension_initialization() {
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--no-session", "-p", "hello"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
         .env("OPENROUTER_API_KEY", "fixture")
@@ -2913,6 +2939,8 @@ fn mcp_list_reports_invalid_entries_without_discarding_valid_neighbors() {
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["mcp", "list", "--json"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .current_dir(&p.cwd)
         .output()
@@ -3594,8 +3622,6 @@ fi
     fs::remove_file(p.cwd.join("revalidate")).unwrap();
     let mut rpc = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &p.dir)
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))

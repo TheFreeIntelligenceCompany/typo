@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: the reply limit never exceeds the window the request was planned within.** `Estimate::request_with_policy` returned one output limit when tool results had to be shortened and another when they did not, computed from different input estimates: the fitter sizes input with `bytes_per_tool_token`, `output_limit` at roughly four characters per token. On multibyte content those disagree widely, and the no-shortening path took the looser figure, so a request the fitter planned with a 32,000-token reservation was sent asking for 32,768. A server that validates input plus output, as vLLM does, rejects that outright instead of truncating. Both paths now take the lower of the two, and the request matches the `budget_report` emitted beside it.
+
 - **Fixed: TIMP wallet screens and commands work on Base.** `/timp`, `/proof`, `/keeper` and `typo timp` used Base Sepolia also when the proxy paid on Base, so balances failed and `typo timp withdraw` refused. The network now comes from `TIMP_EXPECTED_CHAIN_ID` or the chain of `TIMP_RPC_URL`. On Base, set `TIMP_CONTRACT_ADDRESS`. `typo timp withdraw` asks once, before it closes deposits, and ends with an error if money may still be locked.
 
 ## 0.1.52

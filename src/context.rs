@@ -409,12 +409,24 @@ impl Estimate {
         match projected {
             Some(preview) => (std::borrow::Cow::Owned(preview), limit, report),
             None => {
+                // Both paths stand on the fitter's figure. `fit_outbound_request` sizes input with
+                // `bytes_per_tool_token`; `output_limit` sizes it at roughly four characters per
+                // token. They disagree on the same request, and recomputing here discarded the
+                // fitter's reservation for the looser of the two, so input plus output could
+                // exceed the window the fitter believed it was planning within. A server that
+                // validates the sum, as vLLM does, rejects that outright instead of truncating -
+                // and `budget_report`, emitted beside this call, still carried the fitter's
+                // number, so the request and the telemetry disagreed invisibly.
                 let effective_limit = if report.mandatory_overflow {
                     limit
-                } else if let Some(explicit) = policy.output_headroom_tokens {
-                    self.output_limit(model).min(explicit.max(1))
                 } else {
-                    self.output_limit(model)
+                    let ceiling = if let Some(explicit) = policy.output_headroom_tokens {
+                        self.output_limit(model).min(explicit.max(1))
+                    } else {
+                        self.output_limit(model)
+                    };
+                    // The lower of the two, so the ask is never larger than either estimate allows.
+                    ceiling.min(limit.max(1))
                 };
                 (std::borrow::Cow::Borrowed(messages), effective_limit, report)
             }
@@ -439,6 +451,44 @@ impl Estimate {
 mod tests {
     use super::*;
     use json::{array, object};
+
+    /// `request_with_policy` returns one output limit when the fitter shortened something and
+    /// another when it did not, and the two were computed from different input estimates:
+    /// `fit_outbound_request` sizes input with `bytes_per_tool_token`, `output_limit` at roughly
+    /// four characters per token. On multibyte content those disagree widely, and the no-shortening
+    /// path took the looser figure, so input plus output could exceed the window the fitter planned
+    /// within. A server that validates the sum, as vLLM does, rejects such a request outright.
+    #[test]
+    fn the_reply_limit_never_exceeds_the_window_the_fitter_planned_within() {
+        // Three bytes per character, one token or so each: the estimates diverge by about 3x.
+        let multibyte = "表".repeat(2_000);
+        let messages = array![
+            object! {role:"user",content:"inspect"},
+            object! {role:"tool",tool_call_id:"wide",content:multibyte.as_str()}
+        ];
+        let tools = array![];
+        // A window big enough that nothing has to be shortened, which is the path that recomputed.
+        let model = object! {contextWindow:128000,maxTokens:32768};
+        let policy = crate::context_budget::resolve(&object! {}, &object! {}, "probe", &model)
+            .expect("policy resolves");
+        let estimate = Estimate::system("you are a careful assistant", &tools);
+        let (projected, limit, report) =
+            estimate.request_with_policy(&messages, &tools, &model, &policy, None);
+
+        // Precondition: this must exercise the no-shortening path, or it proves nothing.
+        assert!(matches!(projected, std::borrow::Cow::Borrowed(_)), "fixture must not be shortened");
+        assert!(!report.mandatory_overflow, "fixture must not be in mandatory overflow");
+
+        // What the fitter itself would allow for the same request.
+        let (_, planned, _) =
+            crate::context_budget::fit_outbound_request(&messages, &tools, &policy, None);
+        assert!(
+            limit <= planned.max(1),
+            "asked for {limit} output tokens where the fitter planned {planned}: \
+             input plus output can exceed the window and the server may reject the request"
+        );
+        assert!(limit > 0, "a reply still has to be allowed some room");
+    }
 
     #[test]
     fn tool_context_budget_preserves_call_ids_images_and_short_results() {

@@ -683,7 +683,24 @@ mod tests {
         );
         crate::freepi::tools::configure_turn(&mut tools, &args, Some(&catalog), false);
         crate::freepi::tools::set_active(&mut tools, &args, false);
-        assert!(tools.is_empty());
+        // Not `assert!(tools.is_empty())`. Switching off the hosted account deliberately keeps
+        // Freepi web search when the developer has a web account, and that check reads the real
+        // signed-in token, so the array emptied only on a machine with no account - CI - and kept
+        // two entries for everyone signed in. Same cause as the sibling test in `freepi::tools`.
+        // What this test is about is the video tools going away, so assert that.
+        let left: Vec<String> = tools
+            .members()
+            .map(|t| t["function"]["name"].to_string())
+            .collect();
+        for gone in ["create_video", "resume_video"] {
+            assert!(!left.contains(&gone.to_string()), "{gone} survived the switch: {left:?}");
+        }
+        for name in &left {
+            assert!(
+                matches!(name.as_str(), "web_search" | "docs_lookup"),
+                "switching off left {name} behind: {left:?}"
+            );
+        }
     }
 
     #[test]

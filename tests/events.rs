@@ -11027,7 +11027,7 @@ printf 'data: [DONE]\n\n'
     // it is entitled to; more, that nothing ended the sequence — on `main` this endpoint drew 52
     // requests in 45 seconds and would not have stopped.
     assert_eq!(requests, 3, "the run made {requests} attempts, not the three allowed");
-    assert_ne!(out.status.code(), Some(0), "a call that was never finished was passed off as an answer");
+    assert_eq!(out.status.code(), Some(1), "a call that was never finished was passed off as an answer");
     let said = String::from_utf8_lossy(&out.stderr);
     let end = last_agent_end(out.stdout);
     let messages = &end["messages"];
@@ -11051,8 +11051,7 @@ printf 'data: [DONE]\n\n'
         .expect("an assistant message");
     assert_eq!(last["stopReason"], "error", "the run gave up without saying so: {said}");
     assert!(
-        last["errorMessage"].as_str().unwrap_or_default().contains("output limit while writing a tool call")
-            || last["errorMessage"].as_str().unwrap_or_default().contains("kept reaching its output limit"),
+        last["errorMessage"].as_str().unwrap_or_default().contains("did not finish writing a tool call"),
         "the error does not say what happened: {}",
         last["errorMessage"]
     );

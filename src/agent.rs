@@ -1119,7 +1119,7 @@ const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
 /// Said when those attempts run out. Some providers close the JSON of a call they cut off, so the
 /// arguments can parse and the call look whole; this says what actually happened.
 const TRUNCATED_CALL: &str =
-    "The model kept reaching its output limit while writing a tool call, so the call was never complete and was not run. Try a lower thinking level or a smaller task.";
+    "The model did not finish writing a tool call three times in a row, so nothing was run. Its arguments were cut off at the output limit or were not valid JSON. Try a smaller task, or a lower thinking level if the replies are long.";
 
 impl Agent {
     fn model_scope(
@@ -11350,6 +11350,11 @@ impl Agent {
         // model that keeps truncating kept being asked, 52 paid requests in 45 seconds against an
         // endpoint that always reports a call of exactly the size it was allowed.
         let mut truncated_calls_in_a_row: u32 = 0;
+        // Whether this reply's calls were cut off, kept apart from the message that says so. An
+        // extension may rewrite that message on `message_end` — turning an error back into a stop
+        // is supported — and the calls come back with it through `decode`. The decision not to run
+        // them is ours, so it is not stored where a handler can undo it.
+        let mut truncated_reply = false;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11648,7 +11653,8 @@ impl Agent {
                     // a call of exactly the size it was allowed. Counted here rather than per
                     // provider, since Anthropic, Responses, Google, Mistral and custom providers
                     // can all report a length stop alongside calls.
-                    if !reply["tool_calls"].is_empty() && assistant["stopReason"] == "length" {
+                    truncated_reply = !reply["tool_calls"].is_empty() && assistant["stopReason"] == "length";
+                    if truncated_reply {
                         truncated_calls_in_a_row += 1;
                         if truncated_calls_in_a_row >= MAX_TRUNCATED_CALL_ATTEMPTS {
                             // Given up on, so it is an error and not a length stop. Said here,
@@ -12133,7 +12139,7 @@ impl Agent {
                         id: &call["id"],
                         nested: None,
                     };
-                    let result = if stop == "length" {
+                    let result = if stop == "length" || truncated_reply {
                         Err(format!("Tool call \"{name}\" was not executed: its arguments were cut off by the output token limit or were not valid JSON. Nothing in this reply was run. Send the call again with complete, correctly escaped arguments; write a large file in several smaller steps.").into())
                     } else {
                         self.with_tool_hooks(

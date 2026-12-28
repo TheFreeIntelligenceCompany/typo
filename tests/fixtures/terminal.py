@@ -76,7 +76,11 @@ module.exports = pi => {
     (project_extensions / "trusted.js").write_text(
         'import fs from "node:fs"; export default () => { fs.writeFileSync("trusted-loaded","yes"); };')
     master, slave = pty.openpty()
-    env = dict(os.environ, PI_CODING_AGENT_DIR=temp, PI_PACKAGE_DIR=temp, OPENROUTER_API_KEY="dummy",
+    # `HOME` points at the temp root, or the developer's own skills and settings reach the
+    # fixture: locally installed skills add `search_skills` to the declared tools, which failed
+    # the comparison below at commits CI had proved green and made this suite useless for finding
+    # out why anything broke.
+    env = dict(os.environ, HOME=temp, USERPROFILE=temp, PI_CODING_AGENT_DIR=temp, PI_PACKAGE_DIR=temp, OPENROUTER_API_KEY="dummy",
                PI_OFFLINE="1", WAYLAND_DISPLAY="clipboard-fixture", PATH=temp + os.pathsep + os.environ["PATH"])
     proc = subprocess.Popen([sys.argv[1], "--no-session", "-e", str(extension), "first question"], env=env,
                             cwd=temp, stdin=slave, stdout=slave, stderr=slave)

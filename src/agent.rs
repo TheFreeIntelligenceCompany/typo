@@ -11372,6 +11372,9 @@ impl Agent {
         // How many times this run has asked for more room than the model's stated maximum after
         // a reply filled it exactly. Bounded: each attempt costs a whole generation.
         let mut output_escalations: u32 = 0;
+        // Which model earned the raised figure. A switch, a reroute or a refresh brings a model
+        // whose own limit may be lower and may not be a guess at all, so the count starts over.
+        let mut escalated_for: Option<String> = None;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11559,6 +11562,11 @@ impl Agent {
                 // descriptor's `maxTokens`. `conn.descriptor` itself is left alone, so `desired`
                 // below still holds the model's stated maximum and the choice between escalating
                 // again and compacting stays honest.
+                let earned_by = format!("{}/{}", conn.provider, conn.descriptor["id"]);
+                if escalated_for.as_deref() != Some(earned_by.as_str()) {
+                    output_escalations = 0;
+                    escalated_for = Some(earned_by);
+                }
                 let asked = if output_escalations > 0 {
                     let room = |n: u64| n.saturating_mul(1 << output_escalations).max(1);
                     policy.max_tokens = room(policy.max_tokens);
@@ -11919,7 +11927,6 @@ impl Agent {
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
-                output_escalations = 0;
             }
             let silent = if crate::freepi::is_freepi_provider(&conn.provider) {
                 crate::freepi::recovery::silent_reply(&assistant)

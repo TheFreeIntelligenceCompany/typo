@@ -604,7 +604,10 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
     // The invented figure stops being a guess the moment another source states the limit: the
     // model's own definition or a `modelOverrides` entry. Both are merged over the synthesised
     // base below, which would otherwise leave the mark on a limit the user chose.
-    let stated = definition.is_some_and(|entry| entry.has_key("maxTokens"))
+    // A definition that marks its own figure as invented is passing on a guess, not stating a
+    // limit: the inherited custom provider carries both the figure and the mark.
+    let stated = (definition.is_some_and(|entry| entry.has_key("maxTokens"))
+        && !definition.is_some_and(|entry| entry["maxTokensGuessed"] == true))
         || config["modelOverrides"][id].has_key("maxTokens");
     if let Some(entry) = definition {
         overlay(&mut m, entry);

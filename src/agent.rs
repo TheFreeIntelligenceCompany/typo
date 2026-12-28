@@ -11375,6 +11375,9 @@ impl Agent {
         // Which model earned the raised figure. A switch, a reroute or a refresh brings a model
         // whose own limit may be lower and may not be a guess at all, so the count starts over.
         let mut escalated_for: Option<String> = None;
+        // A ceiling the endpoint enforces for itself, learned when it answered a raised ask with
+        // less than was asked for. Belongs to the same model as the escalation count.
+        let mut enforced_cap: Option<u64> = None;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11565,6 +11568,7 @@ impl Agent {
                 let earned_by = format!("{}/{}", conn.provider, conn.descriptor["id"]);
                 if escalated_for.as_deref() != Some(earned_by.as_str()) {
                     output_escalations = 0;
+                    enforced_cap = None;
                     escalated_for = Some(earned_by);
                 }
                 let asked = if output_escalations > 0 {
@@ -11675,6 +11679,14 @@ impl Agent {
                         "length" => "length",
                         // A reply of exactly the size asked for ran into the limit, whatever the
                         // provider calls it. Some even complete the JSON of the call they cut off.
+                        // A reply of exactly the size asked for ran into the limit, whatever the
+                        // provider calls it. Some even complete the JSON of the call they cut off.
+                        //
+                        // An endpoint that quietly caps BELOW the request reports a figure that
+                        // matches neither, so a call it cut off is still run as if whole. That is
+                        // issue #123, and comparing against the enforced ceiling here does not fix
+                        // it: a `length` stop carrying tool calls is not terminal in this loop and
+                        // the turn spins. The loop has to learn to end first.
                         "function_call" | "tool_calls"
                             if asked_output > 0 && assistant["usage"]["output"].as_u64() == Some(asked_output) => "length",
                         "function_call" | "tool_calls" => "toolUse",
@@ -11950,7 +11962,23 @@ impl Agent {
             // Only a figure Typo invented. A limit the user set in `models.json`, or one an
             // endpoint stated for itself, is the answer rather than a starting point: filling it
             // shows it working, not that it was a guess.
+            // Asking for more and getting less back, at a length stop, tells us the endpoint
+            // enforces a ceiling of its own. Only read that from a raised ask: the context plainly
+            // had room, since the ask had just been doubled. A length stop below an unraised ask
+            // is the ambiguous case `is_recoverable_length` already owns, and Bedrock reports a
+            // context overrun the same way, so reading a ceiling from it would mark working tool
+            // calls as cut off.
+            if output_escalations > 0
+                && stop == "length"
+                && asked_output > 0
+                && let Some(written) = assistant["usage"]["output"].as_u64()
+                && written > 0
+                && written < asked_output
+            {
+                enforced_cap = Some(written);
+            }
             let escalate = filled_its_budget
+                && enforced_cap.is_none()
                 && conn.descriptor["maxTokensGuessed"] == true
                 && output_escalations < MOST_OUTPUT_ESCALATIONS
                 && !self.freehand.enabled

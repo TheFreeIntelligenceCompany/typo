@@ -8,9 +8,6 @@ tests/fixtures/extension_custom_ui.py
 tests/fixtures/extension_public_editor.py
 tests/fixtures/extension_themes.py
 tests/fixtures/reload_binary.py
-tests/fixtures/session_picker_rename.py
-tests/fixtures/session_startup.py
-tests/fixtures/share.py
 tests/fixtures/startup_listing.py
 tests/fixtures/terminal_signals.py
 tests/fixtures/theme_resources.py

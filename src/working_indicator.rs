@@ -34,6 +34,76 @@ impl Retry {
         )
     }
 }
+/// Live turn phase for the working indicator, with automatic stall hints.
+#[derive(Clone, Debug)]
+pub(crate) enum TurnPhase {
+    Working {
+        started_at: Instant,
+    },
+    WaitingModel {
+        started_at: Instant,
+    },
+    Streaming {
+        started_at: Instant,
+    },
+    Tool {
+        label: String,
+        started_at: Instant,
+        last_output_at: Instant,
+    },
+}
+
+fn fmt_seconds(sec: u64) -> String {
+    if sec < 60 {
+        format!("{sec}s")
+    } else {
+        format!("{}m {}s", sec / 60, sec % 60)
+    }
+}
+
+/// Phase-aware working line with automatic stall hints for slow model responses
+/// or silent commands (matching FreePi CLI's `formatWorkingPhase`).
+pub(crate) fn format_working_phase(phase: &TurnPhase, now: Instant) -> String {
+    match phase {
+        TurnPhase::Working { started_at } => {
+            let elapsed = now.saturating_duration_since(*started_at).as_secs();
+            let base = format!("Working · {}", fmt_seconds(elapsed));
+            if elapsed >= 30 {
+                format!("{base} (slow response — Esc to cancel)")
+            } else {
+                base
+            }
+        }
+        TurnPhase::WaitingModel { started_at } => {
+            let elapsed = now.saturating_duration_since(*started_at).as_secs();
+            let base = format!("Waiting for model · {}", fmt_seconds(elapsed));
+            if elapsed >= 30 {
+                format!("{base} (slow response — Esc to cancel)")
+            } else {
+                base
+            }
+        }
+        TurnPhase::Streaming { started_at } => {
+            let elapsed = now.saturating_duration_since(*started_at).as_secs();
+            format!("Writing response · {}", fmt_seconds(elapsed))
+        }
+        TurnPhase::Tool {
+            label,
+            started_at,
+            last_output_at,
+        } => {
+            let elapsed = now.saturating_duration_since(*started_at).as_secs();
+            let silent = now.saturating_duration_since(*last_output_at).as_secs();
+            let base = format!("Running {label} · {}", fmt_seconds(elapsed));
+            if silent >= 45 {
+                format!("{base} (no output for {} — Esc to stop)", fmt_seconds(silent))
+            } else {
+                base
+            }
+        }
+    }
+}
+
 struct State {
     active: bool,
     visible: bool,
@@ -41,6 +111,8 @@ struct State {
     partial_line: bool,
     drawn: bool,
     message: String,
+    custom_message: bool,
+    phase: Option<TurnPhase>,
     style: (String, String),
     verbatim: bool,
     embedded: bool,
@@ -65,6 +137,8 @@ impl Default for State {
             partial_line: false,
             drawn: false,
             message: "Working".into(),
+            custom_message: false,
+            phase: None,
             style: ("\x1b[90m".into(), "\x1b[39m".into()),
             verbatim: false,
             embedded: false,
@@ -128,7 +202,14 @@ fn turn_line(s: &State) -> Option<String> {
     let message_text = s
         .retry
         .as_ref()
-        .map_or_else(|| s.message.clone(), Retry::message);
+        .map(Retry::message)
+        .or_else(|| {
+            (!s.custom_message)
+                .then_some(s.phase.as_ref())
+                .flatten()
+                .map(|p| format_working_phase(p, Instant::now()))
+        })
+        .unwrap_or_else(|| s.message.clone());
     let text = if no_color {
         if frame.is_empty() {
             format!(" {message_text}")
@@ -195,6 +276,21 @@ fn paint(s: &mut State, out: &mut impl Write) -> io::Result<()> {
     }
     out.flush()
 }
+pub(crate) fn current_phase_summary() -> Option<String> {
+    let s = INDICATOR.0.lock().unwrap();
+    if !s.active {
+        return None;
+    }
+    if let Some(ref retry) = s.retry {
+        return Some(retry.message());
+    }
+    if let Some(ref phase) = s.phase {
+        return Some(format_working_phase(phase, Instant::now()));
+    }
+    let elapsed = Instant::now().saturating_duration_since(s.since).as_secs();
+    Some(format!("{} · {}", s.message, fmt_seconds(elapsed)))
+}
+
 fn animating(s: &State) -> bool {
     s.active && (s.retry.is_some() || (s.visible && frames(s).len() > 1))
 }
@@ -242,6 +338,13 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
         // must not leave the countdown behind.
         s.retry = None;
     }
+    if !active {
+        s.phase = None;
+    } else if s.phase.is_none() {
+        s.phase = Some(TurnPhase::Working {
+            started_at: Instant::now(),
+        });
+    }
     s.active = active;
     s.partial_line = false;
     s.index = 0;
@@ -251,6 +354,42 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
     wake.notify_all();
     paint(&mut s, &mut io::stdout().lock())
 }
+pub(crate) fn set_phase(phase: TurnPhase) {
+    let (lock, wake) = &*INDICATOR;
+    if let Ok(mut s) = lock.lock() {
+        if !s.active {
+            return;
+        }
+        s.phase = Some(phase);
+        wake.notify_all();
+    }
+}
+
+pub(crate) fn set_streaming_phase() {
+    let (lock, wake) = &*INDICATOR;
+    if let Ok(mut s) = lock.lock() {
+        if !s.active {
+            return;
+        }
+        if matches!(s.phase, Some(TurnPhase::Streaming { .. } | TurnPhase::Tool { .. })) {
+            return;
+        }
+        s.phase = Some(TurnPhase::Streaming {
+            started_at: Instant::now(),
+        });
+        wake.notify_all();
+    }
+}
+
+pub(crate) fn touch_tool_output() {
+    let (lock, _) = &*INDICATOR;
+    if let Ok(mut s) = lock.lock() {
+        if let Some(TurnPhase::Tool { last_output_at, .. }) = &mut s.phase {
+            *last_output_at = Instant::now();
+        }
+    }
+}
+
 /// Show upstream Pi's retry countdown in place of the working spinner.
 pub(crate) fn retry_start(
     attempt: u64,
@@ -321,6 +460,7 @@ pub(crate) fn configure(change: &JsonValue) -> io::Result<()> {
         s.visible = visible;
     }
     if change.has_key("message") {
+        s.custom_message = change["message"].is_string();
         s.message = clean(change["message"].as_str().unwrap_or("Working"));
     }
     if change.has_key("indicator") {

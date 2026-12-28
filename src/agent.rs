@@ -208,6 +208,11 @@ enum ParallelExtensionMessage {
 fn failed_tool(message: impl ToString) -> Value {
     object! {isError:true,content:[{"type":"text",text:message.to_string()}],details:{}}
 }
+struct CoordinatorSavedState {
+    model: Option<(String, String, Option<String>)>,
+    definitions: Value,
+}
+
 pub struct Agent {
     pub(crate) args: Args,
     rpc_selection: Option<std::sync::Arc<std::sync::Mutex<selection::PendingSelection>>>,
@@ -244,6 +249,11 @@ pub struct Agent {
     pub(crate) missing_extensions: Vec<std::path::PathBuf>,
     /// Active Claude-style Agent/Mode applied to the main session via `/agent <name>`.
     pub active_agent: Option<crate::agents_mode::AgentMode>,
+    /// Active Coordinator Mode profile applied via `/coordinator <profile>`.
+    pub active_coordinator: Option<crate::coordinator::CoordinatorProfile>,
+    /// Saved pre-coordinator model, thinking level, and tool definitions so
+    /// `/coordinator off` restores the session cleanly.
+    coordinator_saved: Option<CoordinatorSavedState>,
     /// Queued in-place binary hot-reload requested by `reload_harness(mode: "exec")`.
     pub(crate) pending_hot_reload: Option<crate::hot_reload::HotReloadRequest>,
     /// Text from SessionStart hooks, delivered with the next prompt.
@@ -264,6 +274,10 @@ pub struct Agent {
     pub(crate) goal: std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>,
     /// In-session `/loop` and `cron_*` scheduler.
     pub(crate) crons: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>,
+    /// Live "Aside" companion narrator & non-interrupting Q&A manager.
+    pub(crate) aside: std::sync::Arc<crate::aside::AsideManager>,
+    /// Live scrollable, closeable shared document panel displayed above the prompt.
+    pub(crate) doc_panel: std::sync::Arc<crate::doc_panel::DocPanelManager>,
     /// Queued initial prompt set by `/goal <objective>` for the interactive loop.
     pub(crate) pending_goal_prompt: Option<String>,
     /// 3-layer tool permissions policy (deterministic rules + System-1 classifier auto-approve).
@@ -625,6 +639,7 @@ pub struct PromptResources {
     pub(crate) templates: templates::Templates,
     pub(crate) skills: skills::Skills,
     pub(crate) agents: crate::agents_mode::AgentModes,
+    pub(crate) coordinators: crate::coordinator::CoordinatorStore,
     pub(crate) hooks: crate::hooks::Hooks,
 }
 impl PromptResources {
@@ -735,6 +750,11 @@ impl PromptResources {
             }
         }
         let agents = crate::agents_mode::AgentModes::load(resources);
+        let coord_fallback = resources
+            .setting("defaultProvider")
+            .as_str()
+            .zip(resources.setting("defaultModel").as_str());
+        let coordinators = crate::coordinator::CoordinatorStore::load(resources, coord_fallback);
         let mut definitions = tools::definitions(&enabled);
         let freepi_tools_active = !args.no_tools
             && (args
@@ -856,6 +876,7 @@ impl PromptResources {
                 skills,
                 templates,
                 agents,
+                coordinators,
                 hooks: crate::hooks::Hooks::load(
                     &resources.user_settings,
                     resources.trusted.then_some(&resources.project_settings),
@@ -1376,6 +1397,8 @@ impl Agent {
             nested: Default::default(),
             prompt_resources: prompt_resources.into(),
             active_agent: None,
+            active_coordinator: None,
+            coordinator_saved: None,
             pending_hot_reload: None,
             hook_context: Vec::new(),
             binary_fingerprint: None,
@@ -1390,6 +1413,10 @@ impl Agent {
             crons: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tasks_loop::CronScheduler::default(),
             )),
+            aside: crate::aside::AsideManager::new(crate::aside::AsideConfig::from_settings(
+                resources.effective_settings(),
+            )),
+            doc_panel: crate::doc_panel::DocPanelManager::new(),
             pending_goal_prompt: None,
             permissions: {
                 let agent_dir = resources::agent_dir().unwrap_or_default();
@@ -1414,6 +1441,9 @@ impl Agent {
                 .lock()
                 .unwrap()
                 .restore_from_entries(branch.into_iter().rev());
+        }
+        if let Some(ref coord_name) = args.coordinator {
+            agent.set_active_coordinator(Some(coord_name), None)?;
         }
         Ok(agent)
     }
@@ -1464,6 +1494,7 @@ impl Agent {
             for def in crate::hot_reload::harness_tool_definitions()
                 .into_iter()
                 .chain(crate::tasks_loop::tool_definitions())
+                .chain(crate::doc_panel::tool_definitions())
                 .chain(std::iter::once(crate::decision::tool_definition()))
             {
                 let Some(tname) = def["function"]["name"].as_str() else {
@@ -1497,9 +1528,10 @@ impl Agent {
                 definitions.push(crate::deferred_tools::definition())?;
             }
         } else if args.tool_allowlist && !args.no_tools {
-            // Allow explicitly requesting `todo`, `cron_*`, or `classify` via `--tools` even in headless/print mode.
+            // Allow explicitly requesting `todo`, `cron_*`, `share_document`, or `classify` via `--tools` even in headless/print mode.
             for def in crate::tasks_loop::tool_definitions()
                 .into_iter()
+                .chain(crate::doc_panel::tool_definitions())
                 .chain(std::iter::once(crate::decision::tool_definition()))
             {
                 let Some(tname) = def["function"]["name"].as_str() else {
@@ -1571,19 +1603,20 @@ impl Agent {
 
     fn apply_active_agent_prompt(&mut self) {
         let base = self.prompt_resources.system.as_str();
-        let next_system = if let Some(mode) = &self.active_agent {
-            if mode.instructions.trim().is_empty() {
-                base.to_owned()
-            } else {
-                format!(
-                    "{base}\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
-                    mode.name,
-                    mode.instructions.trim()
-                )
-            }
-        } else {
-            base.to_owned()
-        };
+        let mut next_system = base.to_owned();
+        if let Some(mode) = &self.active_agent
+            && !mode.instructions.trim().is_empty()
+        {
+            next_system.push_str(&format!(
+                "\n\n<active_agent name=\"{}\">\n{}\n</active_agent>",
+                mode.name,
+                mode.instructions.trim()
+            ));
+        }
+        if let Some(coord) = &self.active_coordinator {
+            next_system.push_str("\n\n");
+            next_system.push_str(&coord.prompt_block());
+        }
         self.estimate.replace_system(
             self.messages[0]["content"].as_str().unwrap_or_default(),
             &self.definitions,
@@ -1591,6 +1624,232 @@ impl Agent {
             &self.definitions,
         );
         self.messages[0]["content"] = next_system.into();
+    }
+
+    pub(crate) fn aside_runtime_context(
+        &self,
+        live_session: Option<std::sync::Arc<std::sync::Mutex<ActiveRun>>>,
+    ) -> crate::aside::AsideRuntimeContext {
+        let (idle_transcript_tail, idle_token_summary) = if live_session.is_none() {
+            if let Some(session) = &self.session {
+                crate::aside::summarize_transcript_entries(&session.transcript)
+            } else {
+                (String::new(), String::new())
+            }
+        } else {
+            (String::new(), String::new())
+        };
+        let main_model_label = self
+            .connection
+            .as_ref()
+            .map(|c| format!("{}/{}", c.provider, c.model))
+            .unwrap_or_default();
+        crate::aside::AsideRuntimeContext {
+            cwd: self.settings.shell.cwd.clone(),
+            providers: self.prompt_resources.providers.clone(),
+            fallback_connection: self.connection.clone(),
+            todos: self.todos.clone(),
+            goal: self.goal.clone(),
+            subagents: self.subagents.clone(),
+            live_session,
+            idle_transcript_tail,
+            idle_token_summary,
+            main_model_label,
+        }
+    }
+
+    pub fn reload_coordinators(&mut self) {
+        if let Ok(resources) = resources::Resources::load(
+            &self.settings.shell.cwd,
+            Some(self.prompt_resources.trusted),
+        ) {
+            let fallback = self
+                .connection
+                .as_ref()
+                .map(|c| (c.provider.as_str(), c.model.as_str()))
+                .or_else(|| {
+                    resources
+                        .setting("defaultProvider")
+                        .as_str()
+                        .zip(resources.setting("defaultModel").as_str())
+                });
+            let store = crate::coordinator::CoordinatorStore::load(&resources, fallback);
+            let mut updated = (*self.prompt_resources).clone();
+            updated.coordinators = store;
+            self.prompt_resources = updated.into();
+        }
+    }
+
+    pub fn set_active_coordinator(
+        &mut self,
+        name: Option<&str>,
+        sink: Option<&Events>,
+    ) -> Result<Option<crate::coordinator::CoordinatorProfile>, Error> {
+        let next = match name.map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(target) => {
+                let Some(found) = self.prompt_resources.coordinators.find(target).cloned() else {
+                    let available: Vec<&str> = self
+                        .prompt_resources
+                        .coordinators
+                        .profiles
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect();
+                    let hint = if available.is_empty() {
+                        "No coordinator profiles found.".to_owned()
+                    } else {
+                        format!("Available profiles: {}", available.join(", "))
+                    };
+                    return Err(format!("Coordinator profile `{target}` not found. {hint}").into());
+                };
+                Some(found)
+            }
+        };
+        self.set_active_coordinator_profile(next, sink)
+    }
+
+    pub fn set_active_coordinator_profile(
+        &mut self,
+        profile: Option<crate::coordinator::CoordinatorProfile>,
+        sink: Option<&Events>,
+    ) -> Result<Option<crate::coordinator::CoordinatorProfile>, Error> {
+        if let Some(prof) = profile {
+            if self.coordinator_saved.is_none() {
+                let prev_model = self.connection.as_ref().map(|c| {
+                    (
+                        c.provider.clone(),
+                        c.model.clone(),
+                        self.thinking().map(str::to_owned),
+                    )
+                });
+                self.coordinator_saved = Some(CoordinatorSavedState {
+                    model: prev_model,
+                    definitions: self.definitions.clone(),
+                });
+            }
+            if let (Some(p), Some(m)) = (&prof.coordinator.provider, &prof.coordinator.model)
+                && let Ok(models) = crate::catalog::available(&self.prompt_resources.providers)
+                && let Some(found) = models.into_iter().find(|entry| {
+                    entry["provider"]
+                        .as_str()
+                        .is_some_and(|ep| ep.eq_ignore_ascii_case(p))
+                        && entry["id"]
+                            .as_str()
+                            .is_some_and(|em| em.eq_ignore_ascii_case(m))
+                })
+            {
+                let events = self.switch_model(
+                    &found,
+                    prof.coordinator.thinking.as_deref(),
+                    "coordinator",
+                )?;
+                if let Some(sink) = sink {
+                    for event in events {
+                        self.session_event(event, sink)?;
+                    }
+                }
+            } else if let Some(thinking) = prof.coordinator.thinking.as_deref()
+                && let Ok(Some(event)) = self.set_thinking(thinking)
+                && let Some(sink) = sink
+            {
+                self.session_event(event, sink)?;
+            }
+            self.apply_coordinator_tools(&prof.coordinator.effective_tools())?;
+            self.active_coordinator = Some(prof.clone());
+            self.apply_active_agent_prompt();
+            Ok(Some(prof))
+        } else {
+            self.active_coordinator = None;
+            if let Some(saved) = self.coordinator_saved.take() {
+                self.restore_coordinator_tools(&saved.definitions)?;
+                if let Some((prev_p, prev_m, prev_t)) = saved.model
+                    && let Ok(models) = crate::catalog::available(&self.prompt_resources.providers)
+                    && let Some(found) = models.into_iter().find(|entry| {
+                        entry["provider"]
+                            .as_str()
+                            .is_some_and(|ep| ep.eq_ignore_ascii_case(&prev_p))
+                            && entry["id"]
+                                .as_str()
+                                .is_some_and(|em| em.eq_ignore_ascii_case(&prev_m))
+                    })
+                {
+                    let events = self.switch_model(&found, prev_t.as_deref(), "coordinator_off")?;
+                    if let Some(sink) = sink {
+                        for event in events {
+                            self.session_event(event, sink)?;
+                        }
+                    }
+                }
+            }
+            self.apply_active_agent_prompt();
+            Ok(None)
+        }
+    }
+
+    fn apply_coordinator_tools(&mut self, allowed_builtins: &[String]) -> Result<(), Error> {
+        let saved_defs = self
+            .coordinator_saved
+            .as_ref()
+            .map(|s| &s.definitions)
+            .unwrap_or(&self.definitions);
+        let mut updated = Value::new_array();
+        // Keep all non-builtin tools (subagent, wait_subagent, send_message, list_peers, todo, MCP, extensions).
+        for existing in self.definitions.members() {
+            let tname = existing["function"]["name"].as_str().unwrap_or("");
+            if !tools::NAMES.contains(&tname) {
+                updated.push(existing.clone())?;
+            }
+        }
+        // Add only the coordinator's allowed built-in tools (respecting session-available builtins).
+        for builtin_name in allowed_builtins {
+            if !tools::NAMES.contains(&builtin_name.as_str()) {
+                continue;
+            }
+            if let Some(def) = saved_defs
+                .members()
+                .find(|d| d["function"]["name"].as_str() == Some(builtin_name.as_str()))
+            {
+                if !updated
+                    .members()
+                    .any(|d| d["function"]["name"].as_str() == Some(builtin_name.as_str()))
+                {
+                    updated.push(def.clone())?;
+                }
+            }
+        }
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &self.definitions, prompt, &updated);
+        self.definitions = updated;
+        Ok(())
+    }
+
+    fn restore_coordinator_tools(&mut self, saved_defs: &Value) -> Result<(), Error> {
+        let mut updated = Value::new_array();
+        // Preserve current non-builtin tools (in case MCP/subagent tools changed).
+        for existing in self.definitions.members() {
+            let tname = existing["function"]["name"].as_str().unwrap_or("");
+            if !tools::NAMES.contains(&tname) {
+                updated.push(existing.clone())?;
+            }
+        }
+        // Restore previously active built-in tools.
+        for saved in saved_defs.members() {
+            let tname = saved["function"]["name"].as_str().unwrap_or("");
+            if tools::NAMES.contains(&tname)
+                && !updated
+                    .members()
+                    .any(|d| d["function"]["name"].as_str() == Some(tname))
+            {
+                updated.push(saved.clone())?;
+            }
+        }
+        let prompt = self.messages[0]["content"].as_str().unwrap_or_default();
+        self.estimate
+            .replace_system(prompt, &self.definitions, prompt, &updated);
+        self.definitions = updated;
+        Ok(())
     }
 
     pub(crate) fn set_inherited_custom_provider(
@@ -1694,10 +1953,25 @@ impl Agent {
     }
 
     fn active_parent_tool_names(&self) -> Vec<String> {
-        self.definitions
+        let mut names: Vec<String> = self
+            .definitions
             .members()
             .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
-            .collect()
+            .collect();
+        // In Coordinator Mode the coordinator itself may restrict its own tools to
+        // read/search, while delegating coding tools to specialists like `implementor`.
+        if let Some(saved) = &self.coordinator_saved
+            && !self.subagents.config.read_only
+        {
+            for t in saved.definitions.members() {
+                if let Some(name) = t["function"]["name"].as_str()
+                    && !names.iter().any(|n| n == name)
+                {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        names
     }
     pub(crate) fn register_native_tool(&mut self, tool: crate::sdk::CustomTool) -> Result<(), Error> {
         let def = tool.definition();
@@ -2104,6 +2378,12 @@ impl Agent {
         if let Some(prev) = self.active_agent.clone() {
             if let Some(updated) = self.prompt_resources.agents.find(&prev.name).cloned() {
                 self.active_agent = Some(updated);
+            }
+            self.apply_active_agent_prompt();
+        }
+        if let Some(prev) = self.active_coordinator.clone() {
+            if let Some(updated) = self.prompt_resources.coordinators.find(&prev.name).cloned() {
+                self.active_coordinator = Some(updated);
             }
             self.apply_active_agent_prompt();
         }
@@ -3493,8 +3773,7 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, &args, &self.settings.shell.cwd)?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
+            return crate::freepi::tools::execute_result(name, &args, &self.settings.shell.cwd);
         }
         let connection = self.selected()?;
         let shell = if matches!(name, "bash" | "powershell") {
@@ -3817,63 +4096,146 @@ impl Agent {
                             .as_str()
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
-                        && let Some(mode) = self.prompt_resources.agents.find(agent_name)
                     {
-                        if args["role"].is_null()
-                            || args["role"].as_str().unwrap_or("").trim().is_empty()
+                        if let Some(spec) = self
+                            .active_coordinator
+                            .as_ref()
+                            .and_then(|c| c.find_agent(agent_name))
                         {
-                            args["role"] = mode.name.as_str().into();
-                        }
-                        if args["harness"].is_null()
-                            && let Some(harness) = &mode.harness
-                        {
-                            args["harness"] = harness.as_str().into();
-                        }
-                        if args["provider"].is_null()
-                            && let Some(provider) = &mode.provider
-                        {
-                            args["provider"] = provider.as_str().into();
-                        }
-                        if args["model"].is_null()
-                            && let Some(model) = &mode.model
-                        {
-                            args["model"] = model.as_str().into();
-                        }
-                        if args["thinking"].is_null()
-                            && let Some(thinking) = &mode.thinking
-                        {
-                            args["thinking"] = thinking.as_str().into();
-                        }
-                        if args["service_tier"].is_null()
-                            && let Some(tier) = &mode.service_tier
-                        {
-                            args["service_tier"] = tier.as_str().into();
-                        }
-                        if args["mode"].is_null()
-                            && args["read_only"].is_null()
-                            && let Some(ro) = mode.read_only
-                        {
-                            args["read_only"] = ro.into();
-                        }
-                        if args["tools"].is_null()
-                            && let Some(tools) = &mode.tools
-                        {
-                            let mut arr = Value::new_array();
-                            for t in tools {
-                                let _ = arr.push(t.as_str());
+                            if args["role"].is_null()
+                                || args["role"].as_str().unwrap_or("").trim().is_empty()
+                            {
+                                args["role"] = spec.name.as_str().into();
                             }
-                            args["tools"] = arr;
-                        }
-                        if !mode.instructions.trim().is_empty()
-                            && let Some(task) = args["task"].as_str()
-                        {
-                            let hydrated = format!(
-                                "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
-                                mode.name,
-                                mode.instructions.trim(),
-                                task
-                            );
-                            args["task"] = hydrated.into();
+                            if let Some(sub_coord_name) = &spec.delegate_coordinator {
+                                args["coordinator_profile"] = sub_coord_name.as_str().into();
+                                if let Some(sub_prof) =
+                                    self.prompt_resources.coordinators.find(sub_coord_name)
+                                {
+                                    if args["provider"].is_null()
+                                        && let Some(p) = spec
+                                            .provider
+                                            .as_ref()
+                                            .or(sub_prof.coordinator.provider.as_ref())
+                                    {
+                                        args["provider"] = p.as_str().into();
+                                    }
+                                    if args["model"].is_null()
+                                        && let Some(m) = spec
+                                            .model
+                                            .as_ref()
+                                            .or(sub_prof.coordinator.model.as_ref())
+                                    {
+                                        args["model"] = m.as_str().into();
+                                    }
+                                    if args["thinking"].is_null()
+                                        && let Some(t) = spec
+                                            .thinking
+                                            .as_ref()
+                                            .or(sub_prof.coordinator.thinking.as_ref())
+                                    {
+                                        args["thinking"] = t.as_str().into();
+                                    }
+                                }
+                            } else {
+                                args["_leaf_specialist"] = true.into();
+                                if args["provider"].is_null()
+                                    && let Some(provider) = &spec.provider
+                                {
+                                    args["provider"] = provider.as_str().into();
+                                }
+                                if args["model"].is_null()
+                                    && let Some(model) = &spec.model
+                                {
+                                    args["model"] = model.as_str().into();
+                                }
+                                if args["thinking"].is_null()
+                                    && let Some(thinking) = &spec.thinking
+                                {
+                                    args["thinking"] = thinking.as_str().into();
+                                }
+                            }
+                            if args["mode"].is_null() && args["read_only"].is_null() {
+                                args["read_only"] = spec.read_only.into();
+                            }
+                            if args["tools"].is_null() {
+                                let eff = spec.effective_tools();
+                                if !eff.is_empty() {
+                                    let mut arr = Value::new_array();
+                                    for t in &eff {
+                                        let _ = arr.push(t.as_str());
+                                    }
+                                    args["tools"] = arr;
+                                }
+                            }
+                            if !spec.instructions.trim().is_empty()
+                                && let Some(task) = args["task"].as_str()
+                            {
+                                let hydrated = format!(
+                                    "<specialist_agent name=\"{}\">\n{}\n</specialist_agent>\n\n{}",
+                                    spec.name,
+                                    spec.instructions.trim(),
+                                    task
+                                );
+                                args["task"] = hydrated.into();
+                            }
+                        } else if let Some(mode) = self.prompt_resources.agents.find(agent_name) {
+                            if args["role"].is_null()
+                                || args["role"].as_str().unwrap_or("").trim().is_empty()
+                            {
+                                args["role"] = mode.name.as_str().into();
+                            }
+                            if args["harness"].is_null()
+                                && let Some(harness) = &mode.harness
+                            {
+                                args["harness"] = harness.as_str().into();
+                            }
+                            if args["provider"].is_null()
+                                && let Some(provider) = &mode.provider
+                            {
+                                args["provider"] = provider.as_str().into();
+                            }
+                            if args["model"].is_null()
+                                && let Some(model) = &mode.model
+                            {
+                                args["model"] = model.as_str().into();
+                            }
+                            if args["thinking"].is_null()
+                                && let Some(thinking) = &mode.thinking
+                            {
+                                args["thinking"] = thinking.as_str().into();
+                            }
+                            if args["service_tier"].is_null()
+                                && let Some(tier) = &mode.service_tier
+                            {
+                                args["service_tier"] = tier.as_str().into();
+                            }
+                            if args["mode"].is_null()
+                                && args["read_only"].is_null()
+                                && let Some(ro) = mode.read_only
+                            {
+                                args["read_only"] = ro.into();
+                            }
+                            if args["tools"].is_null()
+                                && let Some(tools) = &mode.tools
+                            {
+                                let mut arr = Value::new_array();
+                                for t in tools {
+                                    let _ = arr.push(t.as_str());
+                                }
+                                args["tools"] = arr;
+                            }
+                            if !mode.instructions.trim().is_empty()
+                                && let Some(task) = args["task"].as_str()
+                            {
+                                let hydrated = format!(
+                                    "<agent_mode name=\"{}\">\n{}\n</agent_mode>\n\n{}",
+                                    mode.name,
+                                    mode.instructions.trim(),
+                                    task
+                                );
+                                args["task"] = hydrated.into();
+                            }
                         }
                     }
                     let name = name.clone();
@@ -4914,8 +5276,7 @@ impl Agent {
             return Err(reason.into());
         }
         if crate::freepi::tools::is_freepi_tool(name) {
-            let output = crate::freepi::tools::execute(name, args, &shell.cwd)?;
-            return Ok(object! { content: [object! { "type": "text", text: output.as_str() }] });
+            return crate::freepi::tools::execute_result(name, args, &shell.cwd);
         }
         if !matches!(name, "bash" | "powershell") {
             return tools::execute_prepared(name, args, cancel, model, resize, shell, reservation);
@@ -5172,6 +5533,14 @@ impl Agent {
         }
         if crate::tasks_loop::is_tasks_loop_tool(name) {
             return self.execute_tasks_loop_tool(name, arguments);
+        }
+        if crate::doc_panel::is_doc_panel_tool(name) {
+            let text = self.doc_panel.execute_tool(&self.cwd, &arguments)?;
+            return Ok(object! {
+                isError: false,
+                content: [{ "type": "text", text: text.as_str() }],
+                details: {}
+            });
         }
         if crate::decision::is_decision_tool(name) {
             return crate::decision::execute_tool(
@@ -6576,6 +6945,9 @@ impl Agent {
                         mode.instructions.trim()
                     )
                     .into();
+                }
+                if let Some(coord) = &self.active_coordinator {
+                    sections["coordinator_profile"] = coord.prompt_block().into();
                 }
                 self.mcp.append_servers_section(&mut sections);
                 if sections.has_key("tools") {
@@ -8967,7 +9339,9 @@ impl Agent {
             {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
             }
-            if reload_sections && self.active_agent.is_some() {
+            if reload_sections
+                && (self.active_agent.is_some() || self.active_coordinator.is_some())
+            {
                 self.apply_active_agent_prompt();
             }
             loadout_prepared = false;

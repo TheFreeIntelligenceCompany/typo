@@ -632,7 +632,51 @@ pub(crate) fn paste_changes_with(
 
 pub(crate) fn paste_changes(before: &str, after: &str) -> Result<Vec<EditorChange>, String> {
     let environment = ClipboardEnv::detect();
-    paste_changes_with(&mut SystemBackend, &environment, before, after)
+    paste_changes_session(&mut SystemBackend, &environment, before, after)
+}
+
+/// Interactive runtime paste that stores clipboard images in the session
+/// [`crate::image_paste::ImagePasteStore`] as atomic `[Image #N]` chips
+/// (while falling back to `paste_changes_with` for file paths and text).
+fn paste_changes_session(
+    backend: &mut impl ClipboardBackend,
+    environment: &ClipboardEnv,
+    before: &str,
+    after: &str,
+) -> Result<Vec<EditorChange>, String> {
+    if let Some(paths) = read_native_file_paths(backend)?.filter(|paths| !paths.is_empty()) {
+        let _ = paths;
+        return paste_changes_with(backend, environment, before, after);
+    }
+    if let Some(image) = read_clipboard_image_with(backend, environment)? {
+        if let Ok(record) = crate::image_paste::save_session_image(&image.bytes) {
+            let leading = before
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .last()
+                .is_some_and(|c| !c.is_whitespace())
+                .then_some(" ")
+                .unwrap_or("");
+            let trailing = after
+                .split('\n')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace())
+                .then_some(" ")
+                .unwrap_or("");
+            return Ok(vec![EditorChange::Paste(format!(
+                "{leading}{}{trailing}",
+                record.chip
+            ))]);
+        }
+        let path = write_clipboard_image(&image)?;
+        return Ok(vec![EditorChange::Paste(normalize_text(&path))]);
+    }
+    paste_changes_with(backend, environment, before, after)
 }
 
 #[cfg(test)]

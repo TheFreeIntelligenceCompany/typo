@@ -1252,6 +1252,9 @@ fn decode_meta_key(byte: u8, mode: Mode) -> Key {
         b'f' | b'F' => Key::Edit(EditKey::WordRight),
         b'd' => Key::Edit(EditKey::KillWordForward),
         b'y' => Key::Edit(EditKey::YankPop),
+        b'x' | b'X' if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::DocClose)
+        }
         b'v'
             if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor)
                 && crate::keybindings::use_windows_keybindings() =>
@@ -1371,6 +1374,12 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         b"1;3B" if mode == Mode::ScopedModels => Key::ModelReorder(false),
         b"1;3A" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
             Key::Edit(EditKey::App(EditorEvent::Dequeue))
+        }
+        b"1;2A" | b"a" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::DocScrollUp)
+        }
+        b"1;2B" | b"b" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::DocScrollDown)
         }
         b"A" => Key::Up,
         b"B" => Key::Down,
@@ -1697,6 +1706,9 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
             (4, 127) if mode == Mode::SessionSelector => Key::DeleteSessionIfQueryEmpty,
             (2, 127) => Key::WordErase,
             (2, 121) => Key::Edit(EditKey::YankPop),
+            (2, 88 | 120) if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+                Key::Edit(EditKey::DocClose)
+            }
             (2, 13 | 57414) if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
                 Key::Edit(EditKey::FollowUp)
             }
@@ -1723,6 +1735,12 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
         57399..=57413 | 57415 | 57416 => Key::Text(key.printable(kitty)?),
         57350 | 57417 => Key::Left,
         57351 | 57418 => Key::Right,
+        57352 | 57419 if modifiers == 1 && matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::DocScrollUp)
+        }
+        57353 | 57420 if modifiers == 1 && matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
+            Key::Edit(EditKey::DocScrollDown)
+        }
         57352 | 57419 => Key::Up,
         57353 | 57420 => Key::Down,
         57354 | 57421 => Key::PageUp,
@@ -1843,6 +1861,11 @@ pub(crate) enum EditKey {
     Newline,
     FollowUp,
     DeleteForward,
+    /// Shift+Up / Shift+Down: scroll the live shared document panel.
+    DocScrollUp,
+    DocScrollDown,
+    /// Alt+X: close the live shared document panel.
+    DocClose,
     /// A rebuilt executable is ready (development hot-reload).
     AutoReload,
 }
@@ -2333,6 +2356,17 @@ mod tests {
             assert!(decode_escape_sequence(b"\x1b[6;1:2~", mode) == Key::PageDown);
             assert!(decode_escape_sequence(b"\x1b[1;1:3A", mode) == Key::Release);
             assert!(decode_escape_sequence(b"\x1b[1;1:3B", mode) == Key::Release);
+        }
+    }
+
+    #[test]
+    fn doc_panel_shortcuts_decode_in_editor_modes() {
+        use super::{EditKey, Key, Mode, decode_escape_sequence, decode_meta_key};
+        for mode in [Mode::FullscreenEditor, Mode::InlineEditor] {
+            assert!(decode_escape_sequence(b"\x1b[1;2A", mode) == Key::Edit(EditKey::DocScrollUp));
+            assert!(decode_escape_sequence(b"\x1b[1;2B", mode) == Key::Edit(EditKey::DocScrollDown));
+            assert!(decode_escape_sequence(b"\x1b[120;3u", mode) == Key::Edit(EditKey::DocClose));
+            assert!(decode_meta_key(b'x', mode) == Key::Edit(EditKey::DocClose));
         }
     }
 }

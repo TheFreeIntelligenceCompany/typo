@@ -67,6 +67,18 @@ const BUILTINS: &[(&str, &str)] = &[
         "[name|off] — Switch active Agent/Mode persona (.pi/agents/*.md)",
     ),
     ("mode", "Alias for /agent (switch Agent/Mode persona)"),
+    (
+        "coordinator",
+        "[profile|off|check|new] — Switch or configure Coordinator Mode & specialist models",
+    ),
+    (
+        "doc",
+        "[<path>|close|up|down|top|bottom] — View or close the live shared document panel",
+    ),
+    (
+        "aside",
+        "[on|off|model|status|clear|interval <secs>|<question>] — Live narrator & non-interrupting Q&A (`? <q>`)",
+    ),
     ("changelog", "Show changelog entries"),
     ("hotkeys", "Show all keyboard shortcuts"),
     ("fork", "Create a new fork from a previous user message"),
@@ -146,6 +158,7 @@ pub struct Catalog {
     scoped: Vec<Value>,
     thinking: Vec<&'static str>,
     agents: Vec<(String, String)>,
+    coordinators: Vec<(String, String)>,
     models: std::cell::OnceCell<Vec<Value>>,
     #[cfg(any(unix, windows))]
     login: std::cell::OnceCell<Vec<(String, String, String)>>,
@@ -214,6 +227,13 @@ impl Catalog {
                 .iter()
                 .map(|m| (m.name.clone(), m.description.clone()))
                 .collect(),
+            coordinators: agent
+                .prompt_resources
+                .coordinators
+                .profiles
+                .iter()
+                .map(|p| (p.name.clone(), p.description.clone()))
+                .collect(),
             scoped: agent.scope.iter().map(|m| m.model.clone()).collect(),
             ..Default::default()
         }
@@ -279,6 +299,31 @@ impl Catalog {
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
                     |(id, desc)| object! {value: id.clone(), label: id, description: desc},
+                ),
+                "coordinator" if !prefix.is_empty() => ranked(
+                    [
+                        ("off".to_owned(), "Exit Coordinator Mode and restore previous model".to_owned()),
+                        ("check".to_owned(), "Audit active/named coordinator profile with default model".to_owned()),
+                        ("new".to_owned(), "Create a new saved coordinator profile".to_owned()),
+                    ]
+                    .into_iter()
+                    .chain(self.coordinators.iter().cloned()),
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id.clone(), label: id, description: desc},
+                ),
+                "aside" if !prefix.is_empty() => ranked(
+                    [
+                        ("on", "Enable live Aside progress narrator during turns"),
+                        ("off", "Disable live Aside progress narrator"),
+                        ("model", "Choose the small/cheap Aside model"),
+                        ("status", "Summarize current progress immediately"),
+                        ("clear", "Clear the Aside panel and Q&A history"),
+                        ("interval", "Set auto-update interval in seconds (10-120)"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
                 "tasks" | "subagents" if !prefix.is_empty() => ranked(
                     [

@@ -30,6 +30,9 @@ pub(crate) struct Hooks {
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
+    aside: Option<Arc<crate::aside::AsideManager>>,
+    aside_ctx: Option<crate::aside::AsideRuntimeContext>,
+    doc_panel: Option<Arc<crate::doc_panel::DocPanelManager>>,
 }
 impl Hooks {
     fn new(
@@ -47,6 +50,9 @@ impl Hooks {
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
+            aside: None,
+            aside_ctx: None,
+            doc_panel: None,
         }
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
@@ -69,21 +75,30 @@ impl Hooks {
     /// True when streamed output or the spinner needs the frame repainted.
     pub(crate) fn needs_redraw(&self) -> bool {
         let streaming = crate::working_indicator::pending_output();
+        let aside_dirty = self.aside.as_ref().is_some_and(|a| a.take_dirty());
+        let doc_dirty = self.doc_panel.as_ref().is_some_and(|d| d.take_dirty());
         let now = Instant::now();
         let mut next = self.next_frame.lock().unwrap();
-        if streaming || now >= *next {
+        if streaming || aside_dirty || doc_dirty || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
         }
         false
     }
-    /// Escape means "abort this turn" while it is streaming.
+    /// Escape means "abort this turn" while it is streaming, unless the user
+    /// is currently navigating/composing inside the shared document panel.
     pub(crate) fn intercept(&self, key: Key) -> Key {
         if key == Key::Cancel {
+            if self.doc_panel.as_ref().is_some_and(|d| d.is_focused()) {
+                return Key::Cancel;
+            }
             Key::Edit(EditKey::App(EditorEvent::AbortTurn))
         } else {
             key
         }
+    }
+    pub(crate) fn aside_context(&self) -> Option<crate::aside::AsideRuntimeContext> {
+        self.aside_ctx.clone()
     }
     /// Rows the frame owner draws above the prompt.
     /// In fullscreen viewport mode, pass `include_tail = false` because the
@@ -97,6 +112,12 @@ impl Hooks {
         };
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(line);
+        }
+        // Live Aside companion panel (streaming progress narrations + side Q&A).
+        if let Some(aside) = &self.aside {
+            for row in aside.render_panel_lines(width) {
+                rows.push(crate::editor_layout::status_line(&row, width));
+            }
         }
         // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
         // whenever subagents are actively running or recently completed during this turn.
@@ -662,6 +683,11 @@ pub(crate) fn run(
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
     let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
+    let aside_mgr = agent.aside.clone();
+    let aside_ctx = agent.aside_runtime_context(Some(Arc::clone(&active)));
+    hooks.aside = Some(Arc::clone(&aside_mgr));
+    hooks.aside_ctx = Some(aside_ctx.clone());
+    hooks.doc_panel = Some(agent.doc_panel.clone());
     let live = LiveTurn {
         active,
         commands: agent.extension_commands().clone(),
@@ -679,6 +705,8 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
+
+    let narrator_handle = aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
@@ -700,10 +728,12 @@ pub(crate) fn run(
         };
         (result, commands)
     });
+    hooks.finish();
+    aside_mgr.notify_turn_end();
+    let _ = narrator_handle.join();
     live.join_commands();
     agent.finish_rpc_run();
     editor.set_turn(None);
-    hooks.finish();
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
     editor.finish_turn_output(&hooks)?;
@@ -810,8 +840,91 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     continue;
                 }
                 if !follow_up {
+                    // Non-interrupting Aside shorthand (`? <question>`) or `/aside ...`
+                    if let Some(question) = text.strip_prefix("? ").map(str::trim).filter(|q| !q.is_empty()) {
+                        if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
+                            aside.ask_async(ctx.clone(), question.to_owned());
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
                     let (cmd_name, cmd_arg) =
                         text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    if cmd_name.eq_ignore_ascii_case("/doc")
+                        || cmd_name.eq_ignore_ascii_case("/document")
+                    {
+                        if let Some(doc_panel) = hooks.doc_panel.as_ref() {
+                            let arg = cmd_arg.trim();
+                            let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
+                            match sub.to_ascii_lowercase().as_str() {
+                                "" => {
+                                    let _ = doc_panel.reopen();
+                                }
+                                "close" | "clear" | "off" | "hide" => {
+                                    doc_panel.close();
+                                }
+                                "top" => {
+                                    doc_panel.scroll_to_top();
+                                }
+                                "bottom" => {
+                                    let (w, h) = editor.dimensions();
+                                    doc_panel.scroll_to_bottom(w, h);
+                                }
+                                "up" => {
+                                    let (w, h) = editor.dimensions();
+                                    let n = rest.trim().parse::<i64>().unwrap_or(5).max(1);
+                                    doc_panel.scroll_by(-n, w, h);
+                                }
+                                "down" => {
+                                    let (w, h) = editor.dimensions();
+                                    let n = rest.trim().parse::<i64>().unwrap_or(5).max(1);
+                                    doc_panel.scroll_by(n, w, h);
+                                }
+                                _ => {
+                                    let cwd = std::env::current_dir().unwrap_or_default();
+                                    if let Err(err) = doc_panel.open_file(&cwd, arg, None) {
+                                        editor.show_turn_error(&crate::canvas::warning(
+                                            &err.to_string(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
+                    if cmd_name.eq_ignore_ascii_case("/aside") {
+                        if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
+                            let arg = cmd_arg.trim();
+                            let low = arg.to_ascii_lowercase();
+                            if low == "on" {
+                                aside.set_enabled(true);
+                                aside.narrate_async(ctx.clone());
+                            } else if low == "off" {
+                                aside.set_enabled(false);
+                            } else if low == "clear" {
+                                aside.clear();
+                            } else if low == "status" || arg.is_empty() {
+                                aside.narrate_async(ctx.clone());
+                            } else {
+                                aside.ask_async(ctx.clone(), arg.to_owned());
+                            }
+                        }
+                        editor.add_history(&text);
+                        hooks.clear_draft();
+                        if hooks.finished() {
+                            break;
+                        }
+                        continue;
+                    }
                     if cmd_name.eq_ignore_ascii_case("/tasks")
                         || cmd_name.eq_ignore_ascii_case("/subagents")
                     {

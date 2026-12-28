@@ -936,6 +936,40 @@ impl Viewport {
         row.min(self.rows.len().saturating_sub(1))
     }
 
+    /// If `screen_row` lies on an inline framed media card (`ImageCard` /
+    /// `AudioCard`) that carries an OSC 8 `file://` target, return its local path.
+    pub fn media_card_file_at(&self, screen_row: usize) -> Option<std::path::PathBuf> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let content_row = self.content_row(screen_row);
+        let msg_idx = self.rows.get(content_row)?.message;
+        let text = self.messages.get(msg_idx)?.1.as_str();
+        // Only treat rows inside a framed card (with OSC 8 file://) as clickable media.
+        if !text.contains("╭─ ") || !text.contains("\x1b]8;;file://") {
+            return None;
+        }
+        // Confirm the clicked row is on or below the card's top border.
+        let mut card_start = None;
+        for (idx, row) in self.rows.iter().enumerate() {
+            if row.message == msg_idx && row.content.text(text).contains("╭─ ") {
+                card_start = Some(idx);
+                break;
+            }
+        }
+        if let Some(start) = card_start {
+            if content_row < start {
+                return None;
+            }
+        }
+        let marker = "\x1b]8;;file://";
+        let start = text.find(marker)? + "\x1b]8;;".len();
+        let rest = &text[start..];
+        let end = rest.find('\x07')?;
+        let url = url::Url::parse(&rest[..end]).ok()?;
+        url.to_file_path().ok()
+    }
+
     pub fn start_selection(&mut self, screen_row: usize, column: usize) {
         self.selection_press_active = true;
         let content_row = self.content_row(screen_row);

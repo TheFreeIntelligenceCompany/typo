@@ -67,6 +67,7 @@ Subagents & peer messaging
                               unless --subagents or --max-subagent-depth is passed)
       --no-subagents          Disable native subagent & bus tools
       --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
+      --coordinator <profile> Start in Coordinator Mode with a saved profile (enables subagents)
       --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
 
 Tools & instructions

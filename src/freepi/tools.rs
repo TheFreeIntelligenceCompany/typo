@@ -1,24 +1,28 @@
-//! Native Rust implementations of FreePi server-backed agent tools.
+//! Native Rust implementations of FreePi server-backed & local media tools.
 //!
 //! Covers: `web_search`, `docs_lookup`, `generate_image`, `look_at_image`,
-//! `free_pi_usage`, `free_pi_buy_credits`, `free_pi_docs`, `freepi_stack`,
-//! `create_website`, `manage_websites`, `create_video`, `resume_video`.
+//! `capture_screenshot`, `free_pi_usage`, `free_pi_buy_credits`,
+//! `free_pi_docs`, `freepi_stack`, `create_website`, `manage_websites`,
+//! `create_video`, `resume_video`.
 
 use crate::{
     Error,
     freepi::{self, api, auth, credentials, credits},
+    image_card::{ImageMime, sniff_image_mime, validate_local_image},
     resources,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64_STD};
 use json::{JsonValue as Value, object};
+use std::io::Write;
 use std::path::Path;
 
-/// Names of all FreePi server-backed tools.
+/// Names of all FreePi tools (server-backed + local visual verification).
 pub const TOOL_NAMES: &[&str] = &[
     "web_search",
     "docs_lookup",
     "generate_image",
     "look_at_image",
+    "capture_screenshot",
     "free_pi_usage",
     "free_pi_buy_credits",
     "free_pi_docs",
@@ -64,19 +68,20 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool_def(
             "generate_image",
-            "Generate an image from a text prompt via FreePi API.",
+            "Generate one image from a text prompt via FreePi API and save it under images/ in the project. Returns the saved relative path and shows it inline.",
             object! {
                 type: "object",
                 properties: {
-                    prompt: { type: "string", description: "Image generation prompt" },
-                    aspect_ratio: { type: "string", description: "Optional aspect ratio (e.g. 16:9, 1:1, 9:16)" }
+                    prompt: { type: "string", description: "What to draw: subject, style, any exact text to render, and composition" },
+                    aspect_ratio: { type: "string", description: "Optional aspect ratio (1:1, 16:9, 9:16, 4:3, 3:2)" },
+                    name: { type: "string", description: "Optional short filename hint (e.g. hero-banner)" }
                 },
                 required: ["prompt"]
             },
         ),
         tool_def(
             "look_at_image",
-            "Inspect a local image file with FreePi Vision and answer a question about it.",
+            "Inspect a local image file (inside the project or pasted clipboard cache) with FreePi Vision and answer a question about it.",
             object! {
                 type: "object",
                 properties: {
@@ -86,6 +91,7 @@ pub fn definitions() -> Vec<Value> {
                 required: ["path", "question"]
             },
         ),
+        crate::screenshot_tool::definition(),
         tool_def(
             "free_pi_usage",
             "Check the current FreePi account credits, daily allowance, and lifetime usage.",
@@ -183,8 +189,143 @@ fn active_jwt() -> Result<String, Error> {
         .ok_or_else(|| "Not signed in to FreePi. Run /login first.".into())
 }
 
+fn slug_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = true;
+    for ch in raw.to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "image".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn hex6() -> String {
+    let mut b = [0_u8; 3];
+    let _ = getrandom::getrandom(&mut b);
+    format!("{:02x}{:02x}{:02x}", b[0], b[1], b[2])
+}
+
+fn text_result(text: String) -> Value {
+    object! { content: [object! { "type": "text", text: text.as_str() }] }
+}
+
+/// Execute a FreePi tool and return a full tool-result object (`{ content, details }`).
+pub fn execute_result(name: &str, args: &Value, cwd: &Path) -> Result<Value, Error> {
+    if name == "capture_screenshot" {
+        return Ok(crate::screenshot_tool::execute(args, cwd));
+    }
+    if name == "free_pi_docs" {
+        return Ok(text_result(FREEPI_DOCS.to_owned()));
+    }
+    let base = freepi::base_url();
+    let jwt = active_jwt()?;
+
+    match name {
+        "generate_image" => {
+            let prompt = args["prompt"]
+                .as_str()
+                .ok_or("generate_image requires a string `prompt`")?;
+            let ar = args["aspect_ratio"].as_str();
+            let val = api::tool_generate_image(&base, &jwt, prompt, ar)?;
+            let Some(image_b64) = val["image_b64"].as_str().filter(|s| !s.is_empty()) else {
+                return Ok(text_result(val.pretty(2)));
+            };
+            let bytes = B64_STD
+                .decode(image_b64)
+                .map_err(|_| "The server returned invalid base64 image data.")?;
+            const MAX_GENERATED_BYTES: usize = 8 * 1024 * 1024;
+            if bytes.is_empty() || bytes.len() > MAX_GENERATED_BYTES {
+                return Err("Generated image size was out of bounds (empty or >8 MB).".into());
+            }
+            let mime = sniff_image_mime(&bytes)
+                .filter(|m| matches!(m, ImageMime::Png | ImageMime::Jpeg | ImageMime::Webp))
+                .ok_or("The server returned an unsupported image format.")?;
+            let ext = mime.ext();
+            let hint = args["name"].as_str().unwrap_or(prompt);
+            let rel = format!("images/{}-{}.{ext}", slug_name(hint), hex6());
+            let images_dir = cwd.join("images");
+            std::fs::create_dir_all(&images_dir)?;
+            let abs = cwd.join(&rel);
+            let mut fh = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&abs)?;
+            fh.write_all(&bytes)?;
+            let text = format!(
+                "Saved image to {rel} ({ext}, {} bytes). You cannot see the image directly; reference this path in your answer or code, or call look_at_image to inspect it.",
+                bytes.len()
+            );
+            let mut details = object! { ok: true, path: rel.as_str() };
+            if let Some(cost) = val["cost_usd"].as_str() {
+                details["cost_usd"] = cost.into();
+            }
+            if let Some(model) = val["model"].as_str() {
+                details["model"] = model.into();
+            }
+            Ok(object! {
+                content: [object! { "type": "text", text: text.as_str() }],
+                details: details,
+            })
+        }
+        "look_at_image" => {
+            let path_str = args["path"]
+                .as_str()
+                .ok_or("look_at_image requires a string `path`")?;
+            let question = args["question"]
+                .as_str()
+                .ok_or("look_at_image requires a string `question`")?;
+            if let Some(reason) = freepi::guard::check_tool_call("look_at_image", args) {
+                return Err(reason.into());
+            }
+            let allowed = crate::image_paste::allowed_roots_with_paste_cache(cwd);
+            let validated = validate_local_image(cwd, path_str, &allowed)
+                .map_err(|e| format!("Could not read image {path_str} ({}).", e.as_str()))?;
+            const MAX_VISION_BYTES: usize = 5 * 1024 * 1024;
+            if validated.data.len() > MAX_VISION_BYTES {
+                return Err(format!("{path_str} is larger than 5 MB; resize or crop it first.").into());
+            }
+            let b64 = B64_STD.encode(&validated.data);
+            let val = api::tool_vision(&base, &jwt, &b64, validated.mime.as_str(), question)?;
+            let answer = val["answer"]
+                .as_str()
+                .or_else(|| val["text"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| val.pretty(2));
+            let mut details = object! { ok: true, path: path_str };
+            if let Some(cost) = val["cost_usd"].as_str() {
+                details["cost_usd"] = cost.into();
+            }
+            if let Some(model) = val["model"].as_str() {
+                details["model"] = model.into();
+            }
+            Ok(object! {
+                content: [object! { "type": "text", text: answer.as_str() }],
+                details: details,
+            })
+        }
+        _ => execute(name, args, cwd).map(text_result),
+    }
+}
+
 /// Execute a FreePi server-backed tool and return its text output.
 pub fn execute(name: &str, args: &Value, cwd: &Path) -> Result<String, Error> {
+    if name == "capture_screenshot" {
+        let res = crate::screenshot_tool::execute(args, cwd);
+        return Ok(res["content"][0]["text"].as_str().unwrap_or("").to_owned());
+    }
     if name == "free_pi_docs" {
         return Ok(FREEPI_DOCS.to_owned());
     }

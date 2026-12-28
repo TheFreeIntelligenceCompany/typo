@@ -22,6 +22,8 @@ pub(crate) struct CanvasTheme {
     pub(crate) warning: String,
     pub(crate) error: String,
     pub(crate) selected_bg: String,
+    /// Built-in canvas background RGB for the active theme, if known.
+    pub(crate) canvas_rgb: Option<[u8; 3]>,
 }
 
 impl Default for CanvasTheme {
@@ -40,6 +42,7 @@ impl Default for CanvasTheme {
             warning: String::new(),
             error: String::new(),
             selected_bg: String::new(),
+            canvas_rgb: None,
         }
     }
 }
@@ -170,6 +173,7 @@ pub(crate) fn sync_from_markdown(
             warning: md.token_fg("warning"),
             error: md.token_fg("error"),
             selected_bg: md.token_bg("selectedBg"),
+            canvas_rgb: resolved_name.and_then(builtin_canvas_rgb).map(|(bg, _)| bg),
         }
     } else {
         CanvasTheme::default()
@@ -177,6 +181,12 @@ pub(crate) fn sync_from_markdown(
     if let Ok(mut guard) = ACTIVE.lock() {
         *guard = theme;
     }
+}
+
+/// Page background RGB that transparent image pixels should blend into:
+/// the active theme's canvas, or a neutral dark when the terminal owns it.
+pub(crate) fn image_backdrop_rgb() -> [u8; 3] {
+    current().canvas_rgb.unwrap_or([24, 24, 27])
 }
 
 pub(crate) fn current() -> CanvasTheme {

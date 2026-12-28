@@ -33,7 +33,7 @@ fn prompt_field(
     secret: bool,
     allow_blank: bool,
 ) -> Result<Option<String>, Error> {
-    prompt_field_validated(title, subtitle, placeholder, secret, allow_blank, |_| Ok(()))
+    prompt_field_with_initial(title, subtitle, placeholder, "", secret, allow_blank, |_| Ok(()))
 }
 
 fn prompt_field_validated(
@@ -44,8 +44,20 @@ fn prompt_field_validated(
     allow_blank: bool,
     validate: impl Fn(&str) -> Result<(), String>,
 ) -> Result<Option<String>, Error> {
+    prompt_field_with_initial(title, subtitle, placeholder, "", secret, allow_blank, validate)
+}
+
+pub(super) fn prompt_field_with_initial(
+    title: &str,
+    subtitle: &str,
+    placeholder: &str,
+    initial: &str,
+    secret: bool,
+    allow_blank: bool,
+    validate: impl Fn(&str) -> Result<(), String>,
+) -> Result<Option<String>, Error> {
     let mut term = Terminal::open(Mode::DialogInput)?;
-    let mut value = String::new();
+    let mut value = initial.to_owned();
     let mut error_note: Option<String> = None;
     loop {
         let mut screen = crate::canvas::clear_screen_seq();

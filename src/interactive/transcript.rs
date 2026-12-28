@@ -261,6 +261,56 @@ fn render_image_read_result(
         crate::canvas::success("✓")
     };
     let max_w = width.saturating_sub(6).max(24);
+    let mut cards = Vec::new();
+    if images.show {
+        let mut caps = crate::terminal_image::get_capabilities();
+        caps.images = images.protocol_for(fullscreen);
+        if caps.images.is_some() || caps.true_color {
+            let base_id = identity
+                .or_else(|| result["toolCallId"].as_str())
+                .or_else(|| result["id"].as_str())
+                .unwrap_or("read-img");
+            for (index, part) in result["content"]
+                .members()
+                .enumerate()
+                .filter(|(_, p)| p["type"] == "image")
+            {
+                let (Some(data), Some(mime)) = (part["data"].as_str(), part["mimeType"].as_str())
+                else {
+                    continue;
+                };
+                let card_label = label
+                    .map(|l| {
+                        std::path::Path::new(l)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(l)
+                    })
+                    .unwrap_or("image")
+                    .to_owned();
+                let opts = crate::image_card::ImageCardOptions {
+                    label: card_label,
+                    display_path: label.map(str::to_owned),
+                    real_path: None,
+                    identity: format!("{base_id}:{index}"),
+                    show_images: true,
+                    max_width_cells: images.width_cells.min(crate::image_card::DEFAULT_MAX_W),
+                    max_height_cells: crate::image_card::DEFAULT_MAX_H,
+                    width: width.saturating_sub(CARD_INDENT.len()),
+                    fullscreen,
+                    capabilities: caps,
+                };
+                cards.push(crate::image_card::render_image_card_from_b64(data, None, mime, &opts));
+            }
+        }
+    }
+    // Each card caption already shows the format and size, so the summary
+    // only records the action when cards follow.
+    let summary = match cards.len() {
+        0 => summary,
+        1 => "Read image".to_owned(),
+        n => format!("Read {n} images"),
+    };
     let text = match label {
         Some(l) if !l.is_empty() => format!("{l} · {summary}"),
         _ => summary,
@@ -269,13 +319,115 @@ fn render_image_read_result(
         "   {glyph} {}",
         crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, max_w))
     );
-    if images.protocol_for(fullscreen).is_some() {
-        for line in images.rendered(result, identity, fullscreen, width) {
-            out.push('\n');
-            out.push_str(&line);
-        }
+    for card in cards {
+        push_card(&mut out, card);
     }
     out
+}
+
+/// Inline media cards are children of the `✓` result line, so they sit at
+/// its text column, directly under it.
+const CARD_INDENT: &str = "     ";
+
+fn push_card(out: &mut String, lines: Vec<String>) {
+    for line in lines {
+        out.push('\n');
+        out.push_str(CARD_INDENT);
+        out.push_str(&line);
+    }
+}
+
+/// Render inline framed `ImageCard` output for FreePi media tools
+/// (`generate_image`, `look_at_image`, `capture_screenshot`).
+pub(crate) fn render_media_tool_result(
+    name: &str,
+    details: &Value,
+    is_error: bool,
+    result_text: &str,
+    identity: Option<&str>,
+    expanded: bool,
+    images: &Images,
+    fullscreen: bool,
+    width: usize,
+) -> Option<String> {
+    if !matches!(name, "generate_image" | "look_at_image" | "capture_screenshot") {
+        return None;
+    }
+    let max_w = width.saturating_sub(6).max(24);
+    if is_error || details["ok"] == false {
+        let first = result_text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("Tool failed");
+        return Some(crate::canvas::error(&format!(
+            "   ✗ {}",
+            crate::session_picker::clipped_ellipsis(
+                &super::strip_ansi_and_controls(first, false),
+                max_w
+            )
+        )));
+    }
+    let path = details["path"].as_str().unwrap_or("");
+    let verb = match name {
+        "generate_image" => "Generated image",
+        "look_at_image" => "Inspected image",
+        "capture_screenshot" => "Captured screenshot",
+        _ => name,
+    };
+    let summary = if path.is_empty() {
+        verb.to_owned()
+    } else {
+        format!("{verb} · {}", super::strip_ansi_and_controls(path, false))
+    };
+    let mut out = format!(
+        "   {} {}",
+        crate::canvas::success("✓"),
+        crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&summary, max_w))
+    );
+
+    if name == "look_at_image" && !result_text.trim().is_empty() {
+        let preview_lines: Vec<&str> = if expanded {
+            result_text.lines().collect()
+        } else {
+            result_text.lines().take(6).collect()
+        };
+        let total = result_text.lines().count();
+        for line in preview_lines {
+            let clean = super::strip_ansi_and_controls(line, false);
+            out.push_str("\n     ");
+            out.push_str(&crate::session_picker::clipped_ellipsis(
+                &clean,
+                width.saturating_sub(6).max(24),
+            ));
+        }
+        if !expanded && total > 6 {
+            out.push_str(&format!(
+                "\n     {}",
+                crate::canvas::muted(&format!("… ({} more lines, ctrl+o to expand)", total - 6))
+            ));
+        }
+    }
+
+    if !path.is_empty() && images.show {
+        if let Ok(cwd) = std::env::current_dir() {
+            let allowed = crate::image_paste::allowed_roots_with_paste_cache(&cwd);
+            let card_id = format!("{name}:{}", identity.unwrap_or(path));
+            if let Some((card_lines, _)) = crate::image_card::render_local_image_card(
+                &cwd,
+                path,
+                &allowed,
+                &card_id,
+                width.saturating_sub(CARD_INDENT.len()),
+                fullscreen,
+                images.show,
+            ) {
+                push_card(&mut out, card_lines);
+            }
+        }
+    }
+
+    Some(out)
 }
 
 /// Self-contained single-line launch header for a `subagent` tool call.
@@ -807,6 +959,44 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             Some(format!(
                 " {} {}",
                 crate::canvas::accent("● List"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "generate_image" => {
+            let prompt =
+                super::strip_ansi_and_controls(args["prompt"].as_str().unwrap_or(""), false);
+            let clip = crate::session_picker::clipped_ellipsis(&prompt, max_w.saturating_sub(14));
+            Some(format!(
+                " {} {}",
+                crate::canvas::accent("● Generate"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "look_at_image" => {
+            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
+            let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(10));
+            Some(format!(
+                " {} {}",
+                crate::canvas::accent("● Look"),
+                crate::canvas::muted(&clip)
+            ))
+        }
+        "capture_screenshot" => {
+            let mode = super::strip_ansi_and_controls(args["mode"].as_str().unwrap_or("shot"), false);
+            let target = args["url"]
+                .as_str()
+                .or_else(|| args["path"].as_str())
+                .map(|s| super::strip_ansi_and_controls(s, false))
+                .unwrap_or_default();
+            let detail = if target.is_empty() {
+                mode
+            } else {
+                format!("{mode} {target}")
+            };
+            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(16));
+            Some(format!(
+                " {} {}",
+                crate::canvas::accent("● Screenshot"),
                 crate::canvas::muted(&clip)
             ))
         }
@@ -1838,6 +2028,20 @@ pub(super) fn saved(
                                 display.expanded,
                                 super::terminal_width(),
                             )
+                        } else if let Some(media) = message["toolName"].as_str().and_then(|n| {
+                            render_media_tool_result(
+                                n,
+                                &message["details"],
+                                message["isError"] == true,
+                                &raw_tool_text(message),
+                                message["toolCallId"].as_str(),
+                                display.expanded,
+                                images,
+                                fullscreen,
+                                super::terminal_width(),
+                            )
+                        }) {
+                            media
                         } else if message["toolName"] == "read"
                             && message["content"]
                                 .members()
@@ -2080,6 +2284,9 @@ impl Live {
                 self.seen_user_prompt = false;
                 self.tool_labels.clear();
                 self.in_flight_tools.clear();
+                crate::working_indicator::set_phase(crate::working_indicator::TurnPhase::WaitingModel {
+                    started_at: std::time::Instant::now(),
+                });
             }
             "message_start" if event["message"]["role"] == "user" => {
                 if !self.seen_user_prompt {
@@ -2104,6 +2311,7 @@ impl Live {
                 self.shown_error = None;
             }
             "message_update" => {
+                crate::working_indicator::set_streaming_phase();
                 let update = &event["assistantMessageEvent"];
                 let thinking = update["type"] == "thinking_delta";
                 if ((thinking && fullscreen) || update["type"] == "text_delta")
@@ -2364,6 +2572,23 @@ impl Live {
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
             }
             "tool_execution_start" if generic_tool => {
+                let tool_name = event["toolName"].as_str().unwrap_or("tool");
+                let phase_label = if tool_name == "bash" {
+                    event["args"]["command"]
+                        .as_str()
+                        .and_then(|s| s.trim().lines().next())
+                        .map(|s| s.chars().take(32).collect::<String>())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "bash".to_owned())
+                } else {
+                    tool_name.to_owned()
+                };
+                let now = std::time::Instant::now();
+                crate::working_indicator::set_phase(crate::working_indicator::TurnPhase::Tool {
+                    label: phase_label,
+                    started_at: now,
+                    last_output_at: now,
+                });
                 if !id.is_empty() {
                     self.in_flight_tools.insert(id.to_owned());
                     if let Some(name) = event["toolName"].as_str()
@@ -2379,6 +2604,7 @@ impl Live {
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
             "tool_execution_update" if generic_tool => {
+                crate::working_indicator::touch_tool_output();
                 let snapshot = tool_text(&event["partialResult"]);
                 if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
                     let width = super::terminal_width().saturating_sub(5).max(16);
@@ -2395,6 +2621,11 @@ impl Live {
                 }
             }
             "tool_execution_end" if generic_tool => {
+                crate::working_indicator::set_phase(
+                    crate::working_indicator::TurnPhase::WaitingModel {
+                        started_at: std::time::Instant::now(),
+                    },
+                );
                 let was_parallel = self.in_flight_tools.len() > 1;
                 if !id.is_empty() {
                     self.in_flight_tools.remove(id);
@@ -2408,7 +2639,21 @@ impl Live {
                 let has_image = event["result"]["content"]
                     .members()
                     .any(|p| p["type"] == "image");
-                let output = if has_image && event["toolName"] == "read" {
+                let output = if let Some(media) = event["toolName"].as_str().and_then(|n| {
+                    render_media_tool_result(
+                        n,
+                        &event["result"]["details"],
+                        event["isError"] == true,
+                        &raw_tool_text(&event["result"]),
+                        event["toolCallId"].as_str(),
+                        expanded,
+                        &self.images,
+                        fullscreen,
+                        super::terminal_width(),
+                    )
+                }) {
+                    media
+                } else if has_image && event["toolName"] == "read" {
                     render_image_read_result(
                         &event["result"],
                         event["toolCallId"].as_str(),

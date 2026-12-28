@@ -211,6 +211,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "find"
             | "ls"
             | "todo"
+            | "share_document"
             | "cron_list"
             | "list_peers"
             | "poll_messages"

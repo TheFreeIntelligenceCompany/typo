@@ -64,6 +64,7 @@ pub(crate) struct Footer {
     provider_count: usize,
     subscription: bool,
     service_tier: Option<String>,
+    coordinator_profile: Option<String>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
 }
@@ -375,6 +376,7 @@ impl Footer {
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
+            coordinator_profile: agent.active_coordinator.as_ref().map(|c| c.name.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
         };
@@ -569,6 +571,9 @@ impl Footer {
                 "flex" => right.push_str(" • flex"),
                 _ => {}
             }
+        }
+        if let Some(coord) = self.coordinator_profile.as_deref() {
+            right.push_str(&format!(" • coord:{coord}"));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
@@ -907,6 +912,7 @@ mod tests {
             provider_count: 1,
             subscription: false,
             service_tier: None,
+            coordinator_profile: None,
             status_line: None,
             custom: Vec::new(),
         }

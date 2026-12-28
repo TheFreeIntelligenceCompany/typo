@@ -2643,13 +2643,25 @@ impl SubagentManager {
         #[cfg(not(unix))]
         let result_file: Option<PathBuf> = None;
 
+        let coordinator_profile = args["coordinator_profile"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let leaf_specialist = args["_leaf_specialist"] == true && coordinator_profile.is_none();
+        let child_max_depth = if leaf_specialist {
+            child_depth
+        } else {
+            self.max_depth()
+        };
+
         let record = SubagentRecord {
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
-            max_depth: self.max_depth(),
+            max_depth: child_max_depth,
             background,
             task: task.clone(),
             provider: record_provider,
@@ -2697,7 +2709,7 @@ impl SubagentManager {
             role: role.clone(),
             task,
             depth: child_depth,
-            max_depth: self.max_depth(),
+            max_depth: child_max_depth,
             read_only: child_read_only,
             allowed_tools: child_tools,
             harness: harness_id,
@@ -2716,6 +2728,7 @@ impl SubagentManager {
             inherited_provider: inherited_provider.clone(),
             background,
             result_file,
+            coordinator_profile,
         };
 
         let on_update = Arc::new(on_update);
@@ -3298,6 +3311,11 @@ impl SubagentManager {
         {
             cmd.arg("--thinking").arg(thinking);
         }
+        if let Some(coord_profile) = &spec.coordinator_profile
+            && !coord_profile.is_empty()
+        {
+            cmd.arg("--coordinator").arg(coord_profile);
+        }
 
         // Strict tool allowlist on CLI (contains no secrets).
         let mut child_tool_list = spec.allowed_tools.clone();
@@ -3746,6 +3764,11 @@ impl SubagentManager {
         if let Some(thinking) = &spec.thinking {
             builder = builder.thinking(thinking);
         }
+        if let Some(coord_profile) = &spec.coordinator_profile
+            && !coord_profile.is_empty()
+        {
+            builder = builder.coordinator(coord_profile);
+        }
 
         let mut child_tools = spec.allowed_tools.clone();
         child_tools.push("send_message".to_owned());
@@ -3884,6 +3907,7 @@ pub(crate) struct ChildLaunchSpec {
     pub inherited_provider: InheritedProvider,
     pub background: bool,
     pub result_file: Option<PathBuf>,
+    pub coordinator_profile: Option<String>,
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {

@@ -83,6 +83,15 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[paste #([1-9][0-9]*)((?: (?:\+[0-9]+ lines|[0-9]+ chars))?)\]").unwrap()
 });
 
+/// True when `text` starts with a Windows drive path such as `C:\Users\...`.
+fn is_windows_drive_path(text: &str) -> bool {
+    let mut chars = text.trim_start().chars();
+    matches!(
+        (chars.next(), chars.next(), chars.next()),
+        (Some(d), Some(':'), Some('\\')) if d.is_ascii_alphabetic()
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct Pastes(Vec<String>);
 
@@ -790,6 +799,12 @@ pub struct Editor {
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
+    aside: Option<std::sync::Arc<crate::aside::AsideManager>>,
+    aside_idle_ctx: Option<crate::aside::AsideRuntimeContext>,
+    /// Live scrollable, closeable shared document panel above the prompt.
+    doc_panel: Option<std::sync::Arc<crate::doc_panel::DocPanelManager>>,
+    /// Relative row range inside `turn_rows`, top-row `×` column range, and per-row block index for mouse hits.
+    doc_panel_hit: Option<(std::ops::Range<usize>, std::ops::Range<usize>, Vec<Option<usize>>)>,
     todos: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>>,
     goal: Option<std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>>,
     crons: Option<std::sync::Arc<std::sync::Mutex<crate::tasks_loop::CronScheduler>>>,
@@ -888,6 +903,10 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            aside: None,
+            aside_idle_ctx: None,
+            doc_panel: None,
+            doc_panel_hit: None,
             todos: None,
             goal: None,
             crons: None,
@@ -947,6 +966,10 @@ impl Editor {
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
+            aside: None,
+            aside_idle_ctx: None,
+            doc_panel: None,
+            doc_panel_hit: None,
             todos: None,
             goal: None,
             crons: None,
@@ -975,6 +998,16 @@ impl Editor {
 
     pub fn set_subagents(&mut self, subagents: std::sync::Arc<crate::subagent::SubagentManager>) {
         self.subagents = Some(subagents);
+    }
+
+    pub fn set_aside(&mut self, aside: std::sync::Arc<crate::aside::AsideManager>) {
+        self.aside = Some(aside);
+    }
+    pub(crate) fn set_aside_idle_context(&mut self, ctx: crate::aside::AsideRuntimeContext) {
+        self.aside_idle_ctx = Some(ctx);
+    }
+    pub fn set_doc_panel(&mut self, doc_panel: std::sync::Arc<crate::doc_panel::DocPanelManager>) {
+        self.doc_panel = Some(doc_panel);
     }
 
     pub fn set_tasks_and_crons(
@@ -1223,6 +1256,17 @@ impl Editor {
     /// displays Kimi's graphical subagent panel if background subagents are
     /// running or have recently completed.
     fn turn_rows(&self, width: usize, height: usize) -> Vec<String> {
+        self.turn_rows_with_doc_hit(width, height).0
+    }
+
+    fn turn_rows_with_doc_hit(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> (
+        Vec<String>,
+        Option<(std::ops::Range<usize>, std::ops::Range<usize>, Vec<Option<usize>>)>,
+    ) {
         let mut rows = Vec::new();
         if let Some(todos) = &self.todos {
             let todo_guard = todos.lock().unwrap();
@@ -1234,19 +1278,37 @@ impl Editor {
         }
         if let Some(turn) = &self.turn {
             rows.extend(turn.rows_for(width, height, self.viewport.is_none()));
-            return rows;
-        }
-        if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(true);
-            if !records.is_empty() {
-                rows.extend(
-                    crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
-                        .into_iter()
-                        .map(|row| crate::editor_layout::status_line(&row, width)),
-                );
+        } else {
+            if let Some(aside) = &self.aside {
+                let _ = aside.take_dirty();
+                for row in aside.render_panel_lines(width) {
+                    rows.push(crate::editor_layout::status_line(&row, width));
+                }
+            }
+            if let Some(subagents) = &self.subagents {
+                let (records, msgs) = subagents.live_panel_records(true);
+                if !records.is_empty() {
+                    rows.extend(
+                        crate::interactive::tasks::render_live_panel(&records, &msgs, width, true)
+                            .into_iter()
+                            .map(|row| crate::editor_layout::status_line(&row, width)),
+                    );
+                }
             }
         }
-        rows
+        let mut doc_hit = None;
+        if let Some(doc_panel) = &self.doc_panel {
+            let _ = doc_panel.take_dirty();
+            if let Some(rendered) = doc_panel.render_panel(width, height) {
+                let start = rows.len();
+                for row in rendered.rows {
+                    rows.push(crate::editor_layout::status_line(&row, width));
+                }
+                let end = rows.len();
+                doc_hit = Some((start..end, rendered.close_cols, rendered.row_blocks));
+            }
+        }
+        (rows, doc_hit)
     }
 
     /// Draw the prompt frame, keeping a live turn's rows and streamed output in
@@ -1270,7 +1332,8 @@ impl Editor {
                 *frame = crate::editor_layout::Frame::default();
             }
         }
-        let extra = self.turn_rows(self.term.width, self.term.height);
+        let (extra, doc_hit) = self.turn_rows_with_doc_hit(self.term.width, self.term.height);
+        self.doc_panel_hit = doc_hit;
         let widgets = widgets.unwrap_or(&self.widgets);
         let combined;
         let widgets = if extra.is_empty() {
@@ -1474,6 +1537,38 @@ impl Editor {
         let Some(viewport) = &mut self.viewport else {
             return Ok(());
         };
+        let row = mouse.y;
+        let column = mouse.x;
+        let vp_height = viewport.height();
+        if let (Some(doc_panel), Some((rel_rows, close_cols, row_blocks))) =
+            (&self.doc_panel, &self.doc_panel_hit)
+        {
+            let doc_start = vp_height + rel_rows.start;
+            let doc_end = vp_height + rel_rows.end;
+            let over_doc = row >= doc_start && row < doc_end;
+            let over_close = row == doc_start && close_cols.contains(&column);
+            if let Some(direction) = mouse.wheel()
+                && over_doc
+            {
+                let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
+                let lines = if mouse.alt() { lines * 5 } else { lines };
+                doc_panel.scroll_by(i64::from(direction) * lines, self.term.width, self.term.height);
+                return Ok(());
+            }
+            if over_close && mouse.left_press() {
+                doc_panel.close();
+                return Ok(());
+            }
+            if !mouse.release {
+                doc_panel.set_close_hovered(over_close);
+            }
+            if over_doc && mouse.left_press() {
+                let rel = row.saturating_sub(doc_start);
+                let block_idx = row_blocks.get(rel).copied().flatten();
+                doc_panel.enter_focus(block_idx);
+                return Ok(());
+            }
+        }
         if let Some(direction) = mouse.wheel() {
             let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
             let lines = if mouse.alt() { lines * 5 } else { lines };
@@ -1486,9 +1581,6 @@ impl Editor {
         }
         // Selection only starts on the primary button, like upstream. Other
         // buttons and motion reports without a press are ignored.
-        let row = mouse.y;
-        let column = mouse.x;
-        let vp_height = viewport.height();
         if let Some(ref rel) = self.freepi_ad_rows {
             let ad_start = vp_height + rel.start;
             let ad_end = vp_height + rel.end;
@@ -1512,6 +1604,29 @@ impl Editor {
             }
         }
         if mouse.left_press() && row < vp_height {
+            if let Some(media_path) = viewport.media_card_file_at(row) {
+                if let Ok(cwd) = std::env::current_dir() {
+                    let path_str = media_path.to_string_lossy();
+                    let ext = media_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    let is_audio = matches!(
+                        ext.as_str(),
+                        "wav" | "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac"
+                    );
+                    let handled = if is_audio {
+                        crate::audio_card::toggle_local_audio(&cwd, &path_str).is_ok()
+                    } else {
+                        let allowed = crate::image_paste::allowed_roots_with_paste_cache(&cwd);
+                        crate::image_card::open_local_image(&cwd, &path_str, &allowed)
+                    };
+                    if handled {
+                        return Ok(());
+                    }
+                }
+            }
             viewport.start_selection(row, column);
         } else if viewport.selecting() {
             if mouse.release && matches!(mouse.button & 3, 0 | 3) {
@@ -1899,11 +2014,32 @@ impl Editor {
                 }
                 let mut idle_subagent_active = false;
                 if editor.turn.is_none()
+                    && let Some(aside) = &editor.aside
+                    && aside.take_dirty()
+                {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
+                if editor.turn.is_none()
+                    && let Some(doc_panel) = &editor.doc_panel
+                {
+                    if doc_panel.take_dirty() {
+                        return Ok(Key::Edit(EditKey::RefreshWidgets));
+                    }
+                    if doc_panel.has_replying() {
+                        idle_subagent_active = true;
+                        if Instant::now() >= editor.next_subagent_frame {
+                            editor.next_subagent_frame =
+                                Instant::now() + Duration::from_millis(120);
+                            return Ok(Key::Edit(EditKey::RefreshWidgets));
+                        }
+                    }
+                }
+                if editor.turn.is_none()
                     && let Some(subagents) = &editor.subagents
                 {
                     let fp = subagents.live_panel_fingerprint();
                     let changed = fp != editor.last_subagent_fp;
-                    idle_subagent_active = fp.0 > 0 || fp.1 > 0;
+                    idle_subagent_active |= fp.0 > 0 || fp.1 > 0;
                     if changed {
                         editor.last_subagent_fp = fp;
                         editor.next_subagent_frame =
@@ -2410,6 +2546,52 @@ impl Editor {
                 )?;
                 key = Key::Edit(EditKey::RefreshWidgets);
             }
+            if self.doc_panel.as_ref().is_some_and(|d| d.is_focused()) {
+                let handled_doc_key = if let Some(doc_panel) = self.doc_panel.clone() {
+                    match key {
+                        Key::Cancel => {
+                            doc_panel.cancel_or_unfocus();
+                            true
+                        }
+                        Key::Up => {
+                            doc_panel.move_selection(-1);
+                            true
+                        }
+                        Key::Down => {
+                            doc_panel.move_selection(1);
+                            true
+                        }
+                        Key::Enter if doc_panel.is_composing() => {
+                            let cfg = self
+                                .aside
+                                .as_ref()
+                                .map(|a| a.config())
+                                .unwrap_or_default();
+                            let ctx = self
+                                .turn
+                                .as_ref()
+                                .and_then(|t| t.aside_context())
+                                .or_else(|| self.aside_idle_ctx.clone());
+                            doc_panel.submit_comment_async(cfg, ctx);
+                            true
+                        }
+                        Key::Erase if doc_panel.is_composing() => {
+                            doc_panel.backspace_comment();
+                            true
+                        }
+                        Key::Text(ch) if !ch.is_control() => {
+                            doc_panel.push_comment_char(ch);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
+                if handled_doc_key {
+                    key = Key::Edit(EditKey::RefreshWidgets);
+                }
+            }
             if key == Key::Cancel && before.trim().is_empty() && after.trim().is_empty() {
                 let now = std::time::Instant::now();
                 if self.last_empty_escape.take().is_some_and(|last| {
@@ -2764,7 +2946,7 @@ impl Editor {
                         remember();
                         if single_line {
                             paste.retain(|c| c != '\n' && c != '\r');
-                        } else if paste.starts_with(['/', '~', '.'])
+                        } else if (paste.starts_with(['/', '~', '.']) || is_windows_drive_path(&paste))
                             && before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
                         {
                             paste.insert(0, ' ');
@@ -2785,14 +2967,41 @@ impl Editor {
                     after.insert_str(0, &before[before.len() - n..]);
                     before.truncate(before.len() - n);
                 }
+                Key::Edit(EditKey::DocScrollUp) => {
+                    if let Some(doc_panel) = &self.doc_panel {
+                        doc_panel.scroll_by(-3, self.term.width, self.term.height);
+                    }
+                    action = previous;
+                }
+                Key::Edit(EditKey::DocScrollDown) => {
+                    if let Some(doc_panel) = &self.doc_panel {
+                        doc_panel.scroll_by(3, self.term.width, self.term.height);
+                    }
+                    action = previous;
+                }
+                Key::Edit(EditKey::DocClose) => {
+                    if let Some(doc_panel) = &self.doc_panel {
+                        doc_panel.close();
+                    }
+                    action = previous;
+                }
                 Key::Right | Key::End | Key::Edit(EditKey::WordRight) => {
-                    let n = match key {
-                        Key::End => after.split('\n').next().unwrap_or("").len(),
-                        Key::Right => pastes.motion(&after, false, false),
-                        _ => pastes.motion(&after, false, true),
-                    };
-                    before.push_str(&after[..n]);
-                    after.drain(..n);
+                    if matches!(key, Key::Right)
+                        && before.is_empty()
+                        && after.is_empty()
+                        && let Some(doc_panel) = &self.doc_panel
+                        && doc_panel.is_open()
+                    {
+                        doc_panel.enter_focus(None);
+                    } else {
+                        let n = match key {
+                            Key::End => after.split('\n').next().unwrap_or("").len(),
+                            Key::Right => pastes.motion(&after, false, false),
+                            _ => pastes.motion(&after, false, true),
+                        };
+                        before.push_str(&after[..n]);
+                        after.drain(..n);
+                    }
                 }
                 Key::Erase => {
                     let n = pastes.motion(&before, true, false);

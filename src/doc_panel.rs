@@ -304,6 +304,15 @@ impl DocPanelManager {
         };
         let meta = std::fs::metadata(&resolved)
             .map_err(|e| format!("Cannot open document `{}`: {e}", resolved.display()))?;
+        // The size limit below reads `len()`, which is zero for a FIFO, a character device or a
+        // `/proc` entry, so without this the cap is passed and the read never ends.
+        if !meta.is_file() && !meta.is_dir() {
+            return Err(format!(
+                "`{}` is not a regular file, so it cannot be opened as a document.",
+                resolved.display()
+            )
+            .into());
+        }
         if meta.is_dir() {
             return Err(format!(
                 "`{}` is a directory, not a document file",

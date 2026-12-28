@@ -1188,13 +1188,17 @@ fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent
         // not a secret, and blocking them would stop anyone working inside the agent folder.
         // `grep` over a folder that contains the agent folder drops the credential files from
         // its results instead (see `search::grep`).
+        // `share_document` belongs here with `read`: it loads a file by path and its `read`
+        // action hands the whole content back to the model. Being classified read-only, it is
+        // allowed without asking in every mode, so leaving it out let a prompt-injected model
+        // fetch `auth.json` and read the keys straight out of it.
         "read" | "write" | "edit" | "grep" | "agent_drive_save" | "agent_drive_get"
         | "look_at_image" | "preview_media" | "preview_3d_model" | "capture_screenshot"
-        | "image_to_svg" | "create_video" => {
+        | "image_to_svg" | "create_video" | "share_document" => {
             let recursive = tool_name == "grep";
             for key in ["path", "file_path", "directory", "dir", "cwd", "local_path", "image_path", "start_image", "end_image"] {
                 if let Some(path) = arguments[key].as_str()
-                    && is_credential_path(path, recursive, tool_name == "read", cwd, agent_dir)
+                    && is_credential_path(path, recursive, matches!(tool_name, "read" | "share_document"), cwd, agent_dir)
                 {
                     return blocked(&format!("credential file `{path}`"));
                 }
@@ -3836,6 +3840,36 @@ mod tests {
             // On Windows `/` is the current drive, which need not hold the agent folder.
             assert!(cfg!(windows) || shell(command).is_some(), "should block: {command}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `share_document` loads a file by path and its `read` action hands the whole content to the
+    /// model, so the credential floor has to cover it exactly as it covers `read`. It is
+    /// classified read-only, which means it runs without asking in every mode, so this gap let a
+    /// prompt-injected model open `auth.json` and read the keys out of it.
+    #[test]
+    fn the_document_panel_cannot_open_a_credential_file() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-perm-doc-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        let agent = root.join(".typo/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("auth.json"), "{}").unwrap();
+        let absolute = agent.join("auth.json");
+        let absolute = absolute.to_str().unwrap();
+        for path in [".typo/agent/auth.json", absolute] {
+            assert!(
+                credential_violation_in("share_document", &object! { path: path }, &root, Some(agent.as_path())).is_some(),
+                "share_document must not open {path}"
+            );
+        }
+        // An ordinary file is still openable, or the panel would be useless.
+        assert!(
+            credential_violation_in("share_document", &object! { path: "README.md" }, &root, Some(agent.as_path())).is_none(),
+            "an ordinary document must still open"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

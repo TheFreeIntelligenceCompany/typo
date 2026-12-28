@@ -1227,7 +1227,7 @@ impl Agent {
         let effective_model = args.model.as_deref().or_else(|| {
             normalized_provider
                 .filter(|p| p.eq_ignore_ascii_case(crate::timp::ID))
-                .map(|_| crate::timp::DEFAULT_MODEL)
+                .map(|_| crate::timp::default_model())
         });
         let cli = if let Some(model) = effective_model {
             if (normalized_provider.is_some_and(crate::claude_code::is) || crate::claude_code::named(model))

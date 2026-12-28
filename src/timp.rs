@@ -6,13 +6,13 @@
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::{path::Path, sync::Mutex};
+use std::{path::Path, sync::{LazyLock, Mutex}};
 
 pub(crate) const ID: &str = "timp";
 pub(crate) const ALIAS: &str = "tee";
 pub(crate) const DISPLAY_NAME: &str = "TIMP (TEE Inference)";
 pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
-pub(crate) const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
+const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
 /// Stands for "the user chose no token", also in `auth.json`. A proxy that Typo starts has a
 /// random token instead.
 pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
@@ -406,6 +406,24 @@ pub(crate) fn format_usdc(micro: u64) -> String {
     text[..keep].to_owned()
 }
 
+/// The models that a market policy approves. Nobody can sell this buyer another one.
+fn policy_models(policy: &str) -> Vec<String> {
+    json::parse(policy).map_or(Vec::new(), |p| p["models"].entries().map(|(id, _)| id.to_owned()).collect())
+}
+
+/// The models of the file in `TIMP_MARKET_POLICY`. Empty without a usable one; the proxy explains what is wrong with it.
+fn approved_models() -> &'static [String] {
+    static MODELS: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let policy = setting("TIMP_MARKET_POLICY").and_then(|path| std::fs::read_to_string(path).ok());
+        policy.map_or(Vec::new(), |text| policy_models(&text))
+    });
+    &MODELS
+}
+
+pub(crate) fn default_model() -> &'static str {
+    approved_models().first().map_or(DEFAULT_MODEL, String::as_str)
+}
+
 /// Build a catalog model entry for the TIMP OpenAI-compatible proxy.
 pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
     object! {
@@ -434,6 +452,21 @@ pub(crate) fn model_entry(base_url: &str, id: &str) -> Value {
     }
 }
 
+/// The remembered models that the market sells, and an entry for each that is not remembered yet.
+/// Without a market (`approved` is empty), all remembered models and the built-in default.
+fn offered<'a>(remembered: impl Iterator<Item = &'a Value>, approved: &[String], base_url: &str) -> Vec<Value> {
+    let sold = |m: &Value| approved.is_empty() || approved.iter().any(|id| m["id"] == id.as_str());
+    let mut models: Vec<Value> = remembered.filter(|m| m["id"].is_string() && sold(m)).cloned().collect();
+    let built_in = [DEFAULT_MODEL.to_owned()];
+    let wanted = if approved.is_empty() { &built_in[..] } else { approved };
+    for id in wanted.iter().rev() {
+        if !models.iter().any(|m| m["id"] == id.as_str()) {
+            models.insert(0, model_entry(base_url, id));
+        }
+    }
+    models
+}
+
 /// Register the built-in `timp` provider and default/cached models into the catalog config.
 pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<(), Error> {
     let url = base_url();
@@ -449,16 +482,7 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
     }
     let active_base = cfg["baseUrl"].as_str().unwrap_or(&url).to_owned();
 
-    let mut models: Vec<Value> = store[ID]["models"]
-        .members()
-        .filter(|m| m["id"].is_string())
-        .cloned()
-        .collect();
-    if !models.iter().any(|m| m["id"] == DEFAULT_MODEL)
-        && !cfg["models"].members().any(|m| m["id"] == DEFAULT_MODEL)
-    {
-        models.insert(0, model_entry(&active_base, DEFAULT_MODEL));
-    }
+    let mut models = offered(store[ID]["models"].members(), approved_models(), &active_base);
     models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
     for m in &mut models {
         crate::catalog::literal_remote_headers(m);
@@ -476,6 +500,24 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_market_policy_names_the_models() {
+        assert_eq!(policy_models(r#"{"models": {"A/One": {}, "B/Two": {}}}"#), ["A/One", "B/Two"]);
+        for text in ["", "{}", r#"{"models": []}"#, "no json"] {
+            assert!(policy_models(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_model_that_the_market_does_not_sell_is_forgotten() {
+        let remembered = [model_entry("http://x", DEFAULT_MODEL), model_entry("http://x", "B/Two")];
+        let ids = |approved: &[String]| -> Vec<String> {
+            offered(remembered.iter(), approved, "http://x").iter().map(|m| m["id"].to_string()).collect()
+        };
+        assert_eq!(ids(&["A/One".into(), "B/Two".into()]), ["A/One", "B/Two"]);
+        assert_eq!(ids(&[]), [DEFAULT_MODEL, "B/Two"]);
+    }
 
     #[test]
     fn a_request_keeps_its_key_until_it_is_answered() {

@@ -713,7 +713,7 @@ fn run_setup() -> Result<ExitCode, Error> {
     }
     println!("  2. Run Typo with TIMP. It starts and stops the proxy itself:");
     println!("     typo --provider timp");
-    println!("     typo --provider timp --model {}", timp::DEFAULT_MODEL);
+    println!("     typo --provider timp --model {}", timp::default_model());
     Ok(ExitCode::SUCCESS)
 }
 

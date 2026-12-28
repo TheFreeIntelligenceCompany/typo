@@ -104,11 +104,11 @@ const BUILTINS: &[(&str, &str)] = &[
     ("status", "Alias for /session (info, tokens, and cost)"),
     (
         "wallet",
-        "[status|fund|qr] — Show TIMP wallet address, Base Sepolia balances, or funding QR",
+        "[status|fund|qr] — Show TIMP wallet address, balances, or funding QR",
     ),
     (
         "timp",
-        "[status|fund|qr] — Show TIMP wallet, Base Sepolia balances, proxy health, or funding QR",
+        "[status|fund|qr] — Show TIMP wallet, balances, proxy health, or funding QR",
     ),
     (
         "proof",
@@ -116,7 +116,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     (
         "keeper",
-        "Show TIMP settlement keeper telemetry or Base Sepolia contract events",
+        "Show TIMP settlement keeper telemetry or contract events",
     ),
     ("copy-code", COPY_CODE),
     ("rename", "<name> — Rename the current session (alias for /name)"),
@@ -505,8 +505,8 @@ impl Catalog {
                 ),
                 "timp" | "wallet" => ranked(
                     [
-                        ("status", "Show TIMP wallet, Base Sepolia balances, and local proxy health"),
-                        ("fund", "Show Base Sepolia funding address and scannable QR code"),
+                        ("status", "Show TIMP wallet, balances, and local proxy health"),
+                        ("fund", "Show funding address and scannable QR code"),
                         ("qr", "Alias for /timp fund (render funding QR code)"),
                     ],
                     prefix,

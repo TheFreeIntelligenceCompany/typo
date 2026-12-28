@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: TIMP wallet screens and commands work on Base.** `/timp`, `/proof`, `/keeper` and `typo timp` used Base Sepolia also when the proxy paid on Base, so balances failed and `typo timp withdraw` refused. The network now comes from `TIMP_EXPECTED_CHAIN_ID` or the chain of `TIMP_RPC_URL`. On Base, set `TIMP_CONTRACT_ADDRESS`.
+
 ## 0.1.52
 
 - Added a live scrollable, closeable, interactively commentable shared document panel above the prompt (`share_document` tool and `/doc [<path>|close|up|down|top|bottom]`). Scroll with the mouse wheel or `Shift+↑`/`Shift+↓`; press `→` on an empty prompt (or click a block) to select blocks with `↑`/`↓` and leave inline comments (`│ > ... ↵ send`) answered asynchronously by the active main-thread model with live word-level diffs; close with the top-right `×`, `Alt+X`, or `/doc close`. Also skipped no-op mouse-motion repaints in fullscreen TUI to prevent hover flicker.

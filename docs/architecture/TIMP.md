@@ -11,6 +11,24 @@ When it is off, `/login`, the `/` list and `/help` do not mention TIMP, and `/ti
 `/proof` and `/keeper` are unknown commands. `/proof` still works for FreePi private models.
 `typo --help` and `typo --describe` never list it.
 
+## The network
+
+Typo knows two networks. `TIMP_EXPECTED_CHAIN_ID` (8453 or 84532) chooses one. Without it, the chain that the node of
+`TIMP_RPC_URL` reports does. With neither, it is Base Sepolia.
+
+| | Base Sepolia | Base |
+|---|---|---|
+| Chain ID | 84532 | 8453 |
+| Default node | `https://sepolia.base.org` | `https://mainnet.base.org` |
+| Payment contract | built in | none: set `TIMP_CONTRACT_ADDRESS` |
+
+`typo timp` and `/timp`, `/proof` and `/keeper` use the USDC and the explorer of that network. `typo timp withdraw`
+refuses when the node is on another chain.
+
+The default model is `Qwen/Qwen4-35B-A3B-FP8`. Choose another with `--model timp/<id>`, or add it under
+`providers.timp.models` in `models.json` to see it in `/model`. Typo does not read the model list from the proxy;
+`/timp` prints the proxy's list.
+
 ## The proxy
 
 Typo starts `timp up` when you choose TIMP. All Typos with the same wallet and settings share it, subagents included.
@@ -20,7 +38,7 @@ Typo that started it, and keeps running if that one is killed. It needs:
 - **`timp`**: `timp-protocol` 0.1.0 or later. Typo looks next to `TIMP_PYTHON`, on the `PATH`, and in
   `~/.timp-demo/protocol/.venv`. Version 0.1.0 names the cost of a streamed answer in its last part, newer builds in
   headers. Typo reads both.
-- **A wallet** with USDC and a little ETH: `typo timp setup` or `/timp fund`.
+- **A wallet** with USDC and a little ETH on that network: `typo timp setup` or `/timp fund`.
 - **A provider**: `TIMP_MARKET_ADDRESS` with `TIMP_MARKET_POLICY` and `TIMP_CONTRACT_ADDRESS`, or
   `TIMP_REGISTRY_URL`, `TIMP_REGISTRY_PATH` or `TIMP_PROVIDERS`. All other `TIMP_*` settings of `timp up` work too,
   such as `TIMP_BUDGET_USD`.
@@ -78,6 +96,8 @@ the limit off).
 | `TIMP_PROXY_URL` | Address of a proxy that you run yourself (default: Typo starts one) |
 | `TIMP_API_KEY` | Token of your own proxy (default: `~/.typo/timp/proxy.token`) |
 | `TIMP_PYTHON` | Python of the environment that has `timp`, for the proxy and the wallet commands |
-| `TIMP_RPC_URL` | Address of the Base Sepolia node for the proxy and the wallet commands |
+| `TIMP_RPC_URL` | Address of the node for the proxy and the wallet commands |
+| `TIMP_EXPECTED_CHAIN_ID` | 8453 (Base) or 84532 (Base Sepolia) |
+| `TIMP_CONTRACT_ADDRESS` | Payment contract. Needed on Base |
 
 The switch is `timp::enabled` in `src/timp.rs`. The proxy is in `src/timp_proxy.rs`.

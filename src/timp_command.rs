@@ -1,6 +1,10 @@
 //! `typo timp` wallet onboarding, QR-code funding, status, and withdraw CLI.
 
-use crate::{Error, timp, timp_proxy::Endpoint};
+use crate::{
+    Error,
+    timp::{self, Network},
+    timp_proxy::Endpoint,
+};
 use json::{JsonValue as Value, object};
 use std::{
     fs,
@@ -12,7 +16,7 @@ use std::{
 const NOT_RUNNING: &str = "Typo starts it when you use the TIMP provider.";
 
 const HELP: &str = "Usage:
-  typo timp setup                     Create/show wallet, QR code, and Base Sepolia balances
+  typo timp setup                     Create/show wallet, QR code, and balances
   typo timp fund                      Alias for `typo timp setup`
   typo timp status                    Show wallet address, balances, and local TIMP proxy health
   typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>.
@@ -22,7 +26,11 @@ const HELP: &str = "Usage:
 Environment:
   TIMP_PROXY_URL   Address of a proxy that you run yourself (default: Typo starts one)
   TIMP_API_KEY     Token of your own proxy. Without TIMP_PROXY_URL, Typo looks for it on port 8787
-  TIMP_RPC_URL     Base Sepolia RPC URL (default: https://sepolia.base.org)
+  TIMP_RPC_URL     RPC URL (default: https://sepolia.base.org, or https://mainnet.base.org for 8453)
+  TIMP_EXPECTED_CHAIN_ID
+                   8453 (Base) or 84532 (Base Sepolia). Else the chain of TIMP_RPC_URL, else 84532
+  TIMP_CONTRACT_ADDRESS
+                   Payment contract. Needed on Base
   TIMP_PYTHON      Optional Python interpreter with `eth_account` / `web3` installed";
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -511,12 +519,40 @@ fn format_units(amount: u128, decimals: u32, precision: usize) -> String {
     format!("{whole}.{shown}")
 }
 
+fn rpc_chain_id(rpc_url: &str) -> Result<u128, Error> {
+    let res = http_json_rpc(rpc_url, "eth_chainId", json::array![])?;
+    parse_rpc_hex_u128(&res, "eth_chainId")
+}
+
+/// The network of the settings. Asks the node only when `TIMP_RPC_URL` alone says which it is.
+pub(crate) fn network() -> Result<&'static Network, String> {
+    let url = timp::setting("TIMP_RPC_URL");
+    timp::choose_network(
+        timp::setting("TIMP_EXPECTED_CHAIN_ID").as_deref(),
+        url.map(|url| move || rpc_chain_id(&url).map_err(|e| e.to_string())),
+    )
+}
+
+/// The payment contract of `network`.
+fn contract(network: &Network) -> Result<String, String> {
+    network.contract(timp::setting("TIMP_CONTRACT_ADDRESS").as_deref())
+}
+
+fn contract_line(network: &Network) -> String {
+    contract(network).unwrap_or_else(|why| format!("not set ({why})"))
+}
+
+fn title(text: &str, network: Option<&Network>) -> String {
+    network.map_or_else(|| text.to_owned(), |n| format!("{text} ({})", n.name))
+}
+
 struct Balances {
     eth_wei: u128,
     usdc_units: u128,
 }
 
-fn fetch_balances(rpc_url: &str, address: &str) -> Result<Balances, Error> {
+fn fetch_balances(rpc_url: &str, address: &str, network: &Network) -> Result<Balances, Error> {
+    network.check_chain(rpc_chain_id(rpc_url)?, &timp::redact_rpc_url(rpc_url))?;
     let eth_res = http_json_rpc(rpc_url, "eth_getBalance", json::array![address, "latest"])?;
     let eth_wei = parse_rpc_hex_u128(&eth_res, "eth_getBalance")?;
 
@@ -531,7 +567,7 @@ fn fetch_balances(rpc_url: &str, address: &str) -> Result<Balances, Error> {
         "eth_call",
         json::array![
             object! {
-                to: timp::BASE_SEPOLIA_USDC,
+                to: network.usdc,
                 data: call_data.as_str(),
             },
             "latest"
@@ -604,19 +640,23 @@ fn run_setup() -> Result<ExitCode, Error> {
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
 
-    println!("TIMP Wallet Setup (Base Sepolia)");
-    println!("================================");
+    let network = network();
+    let net = network.as_ref().ok().copied();
+    let chain = net.map_or_else(String::new, |n| format!(" on {}", n.name));
+    let heading = title("TIMP Wallet Setup", net);
+    println!("{heading}");
+    println!("{}", "=".repeat(heading.len()));
     if created {
         println!("Created new wallet key: {}", key_path.display());
     } else {
         println!("Wallet key:             {}", key_path.display());
     }
-    println!("Base Sepolia address:   {address}");
+    println!("Address:                {address}");
     println!();
 
     match qr_encode_terminal(&address) {
         Ok(qr) => {
-            println!("Scan to fund this wallet on Base Sepolia (ETH + USDC):");
+            println!("Scan to fund this wallet{chain} (ETH + USDC):");
             println!("{qr}");
         }
         Err(e) => {
@@ -624,7 +664,11 @@ fn run_setup() -> Result<ExitCode, Error> {
         }
     }
 
-    match fetch_balances(&rpc_url, &address) {
+    let balances = match &network {
+        Ok(network) => fetch_balances(&rpc_url, &address, network),
+        Err(why) => Err(why.as_str().into()),
+    };
+    match balances {
         Ok(b) => {
             println!(
                 "Live balances ({rpc_display}):\n  ETH:  {} ETH\n  USDC: {} USDC",
@@ -639,8 +683,13 @@ fn run_setup() -> Result<ExitCode, Error> {
 
     println!();
     println!("Next steps:");
-    println!("  1. Fund {address} with a little Base Sepolia ETH (gas) + USDC:");
-    println!("     USDC contract: {}", timp::BASE_SEPOLIA_USDC);
+    println!("  1. Fund {address} with a little ETH (gas) + USDC{chain}");
+    if let Some(network) = net {
+        println!("     USDC contract: {}", network.usdc);
+        if let Err(why) = contract(network) {
+            println!("     To pay for answers, {why}");
+        }
+    }
     println!("  2. Run Typo with TIMP. It starts and stops the proxy itself:");
     println!("     typo --provider timp");
     println!("     typo --provider timp --model {}", timp::DEFAULT_MODEL);
@@ -653,20 +702,29 @@ fn run_status() -> Result<ExitCode, Error> {
     let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
     let proxy_root = proxy_v1.strip_suffix("/v1").unwrap_or(&proxy_v1);
 
-    println!("TIMP Status");
-    println!("===========");
+    let network = network();
+    let heading = title("TIMP Status", network.as_ref().ok().copied());
+    println!("{heading}");
+    println!("{}", "=".repeat(heading.len()));
+    if let Ok(network) = &network {
+        println!("Contract:     {}", contract_line(network));
+    }
     match load_existing_wallet_address() {
         Ok(Some((path, address))) => {
             println!("Wallet key:   {}", path.display());
             println!("Address:      {address}");
-            match fetch_balances(&rpc_url, &address) {
+            let balances = match &network {
+                Ok(network) => fetch_balances(&rpc_url, &address, network),
+                Err(why) => Err(why.as_str().into()),
+            };
+            match balances {
                 Ok(b) => {
                     println!("RPC:          {rpc_display}");
                     println!("ETH balance:  {} ETH", format_units(b.eth_wei, 18, 6));
                     println!("USDC balance: {} USDC", format_units(b.usdc_units, 6, 6));
                 }
                 Err(e) => {
-                    println!("RPC:          {rpc_display} (unreachable: {e})");
+                    println!("RPC:          {rpc_display} (unavailable: {e})");
                 }
             }
         }
@@ -798,22 +856,18 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
 
-    // Verify the RPC is actually Base Sepolia (84532) before reclaiming or signing.
-    let chain_res = http_json_rpc(&rpc_url, "eth_chainId", json::array![])?;
-    let chain_id = parse_rpc_hex_u128(&chain_res, "eth_chainId")?;
-    if chain_id != u128::from(timp::BASE_SEPOLIA_CHAIN_ID) {
-        return Err(format!(
-            "Refusing to withdraw: RPC ({rpc_display}) returned chain_id {chain_id}, expected {} (Base Sepolia).",
-            timp::BASE_SEPOLIA_CHAIN_ID
-        )
-        .into());
-    }
+    // Verify the node is on the network that is shown before reclaiming or signing.
+    let network = network().map_err(|why| format!("Refusing to withdraw: {why}."))?;
+    let chain_id = rpc_chain_id(&rpc_url)?;
+    network
+        .check_chain(chain_id, &rpc_display)
+        .map_err(|why| format!("Refusing to withdraw: {why}."))?;
 
     println!("TIMP Withdraw");
     println!("=============");
     println!("From wallet:  {source} ({})", key_path.display());
     println!("Destination:  {destination}");
-    println!("RPC:          {rpc_display} (chain_id {chain_id})");
+    println!("RPC:          {rpc_display} (chain_id {chain_id}, {})", network.name);
     if dry_run {
         println!("Mode:         dry-run (no on-chain transaction will be sent)");
     }
@@ -849,15 +903,21 @@ else:
     print("ERR:" + err)
 "#;
     let mut reclaim_err: Option<String> = None;
-    match run_python_helper_with_env(
-        reclaim_script,
-        &key,
-        &[
-            ("TIMP_DRY_RUN", if dry_run { "1" } else { "0" }),
-            ("TIMP_RPC_URL", &rpc_url),
-            ("TIMP_CONTRACT", timp::BASE_SEPOLIA_DELIVERY_CHANNEL),
-        ],
-    ) {
+    let expected_chain_str = network.chain_id.to_string();
+    let reclaim = match contract(network) {
+        Ok(contract) => run_python_helper_with_env(
+            reclaim_script,
+            &key,
+            &[
+                ("TIMP_DRY_RUN", if dry_run { "1" } else { "0" }),
+                ("TIMP_RPC_URL", &rpc_url),
+                ("TIMP_CONTRACT", &contract),
+                ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
+            ],
+        ),
+        Err(why) => Ok(format!("SKIP:{why}")),
+    };
+    match reclaim {
         Ok(reclaim_out) => {
             if let Some(msg) = reclaim_out.strip_prefix("OK:") {
                 println!("Channel reclaim: {}", redact_in_text(msg, &rpc_url));
@@ -881,7 +941,7 @@ else:
     }
 
     // Step 2: Check balance and transfer remaining USDC via web3/eth_account.
-    let balances = fetch_balances(&rpc_url, &source)?;
+    let balances = fetch_balances(&rpc_url, &source, network)?;
     println!(
         "Current balance: {} ETH, {} USDC",
         format_units(balances.eth_wei, 18, 6),
@@ -906,7 +966,8 @@ else:
     }
     if balances.eth_wei == 0 {
         return Err(format!(
-            "Cannot send USDC transfer: wallet {source} has 0 Base Sepolia ETH for gas."
+            "Cannot send USDC transfer: wallet {source} has 0 {} ETH for gas.",
+            network.name
         )
         .into());
     }
@@ -930,7 +991,7 @@ w3 = Web3(Web3.HTTPProvider(rpc))
 actual_chain_id = w3.eth.chain_id
 if actual_chain_id != expected_chain_id:
     raise RuntimeError(
-        f"Refusing to sign: RPC returned chain_id {actual_chain_id}, expected {expected_chain_id} (Base Sepolia)"
+        f"Refusing to sign: RPC returned chain_id {actual_chain_id}, expected {expected_chain_id}"
     )
 
 acct = Account.from_key(key)
@@ -962,13 +1023,12 @@ except Exception as e:
 "#;
 
     let amount_str = balances.usdc_units.to_string();
-    let expected_chain_str = timp::BASE_SEPOLIA_CHAIN_ID.to_string();
     let result_line = run_python_helper_with_env(
         transfer_script,
         &key,
         &[
             ("TIMP_RPC_URL", &rpc_url),
-            ("TIMP_USDC_ADDR", timp::BASE_SEPOLIA_USDC),
+            ("TIMP_USDC_ADDR", network.usdc),
             ("TIMP_DEST", &destination),
             ("TIMP_AMOUNT", &amount_str),
             ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
@@ -985,12 +1045,13 @@ except Exception as e:
                 format_units(balances.usdc_units, 6, 6)
             );
             println!("  tx hash: {tx_display}");
-            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
         }
         (Some("REVERTED"), Some(tx_hex), Some(block)) => {
             let tx_display = normalize_tx_hash(tx_hex);
             return Err(format!(
-                "USDC transfer reverted on-chain in block {block} (tx: {tx_display}, https://sepolia.basescan.org/tx/{tx_display})"
+                "USDC transfer reverted on-chain in block {block} (tx: {tx_display}, {}/tx/{tx_display})",
+                network.explorer
             )
             .into());
         }
@@ -1002,7 +1063,7 @@ except Exception as e:
                 redact_in_text(reason, &rpc_url)
             );
             println!("  tx hash: {tx_display}");
-            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
         }
         _ => {
             let tx_display = normalize_tx_hash(&result_line);
@@ -1011,7 +1072,7 @@ except Exception as e:
                 format_units(balances.usdc_units, 6, 6)
             );
             println!("  tx hash: {tx_display}");
-            println!("  BaseScan: https://sepolia.basescan.org/tx/{tx_display}");
+            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -1556,6 +1617,19 @@ fn normalize_tx_hash(raw: &str) -> String {
     }
 }
 
+/// The first lines of `/timp fund`.
+fn funding_head(network: Option<&Network>, address: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", crate::canvas::bold_accent(&title("TIMP Wallet Funding", network)));
+    let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(address));
+    if let Some(network) = network {
+        let _ = writeln!(out, "  BaseScan:     {}/address/{address}", network.explorer);
+        let _ = writeln!(out, "  USDC ({}): {}", network.chain_id, network.usdc);
+    }
+    out
+}
+
 /// Interactive TUI handler for `/timp [status|fund|qr]`.
 pub(crate) fn render_tui_timp(arg: &str) -> String {
     use std::fmt::Write as _;
@@ -1567,12 +1641,21 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             let proxy_root = proxy_v1.strip_suffix("/v1").unwrap_or(&proxy_v1);
 
             let mut out = String::new();
-            let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Status (Base Sepolia)"));
+            let network = network();
+            let heading = title("TIMP Status", network.as_ref().ok().copied());
+            let _ = writeln!(out, "{}", crate::canvas::bold_accent(&heading));
+            if let Ok(network) = &network {
+                let _ = writeln!(out, "  Contract:     {}", contract_line(network));
+            }
             match load_existing_wallet_address() {
                 Ok(Some((path, address))) => {
                     let _ = writeln!(out, "  Wallet key:   {}", path.display());
                     let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
-                    match fetch_balances(&rpc_url, &address) {
+                    let balances = match &network {
+                        Ok(network) => fetch_balances(&rpc_url, &address, network),
+                        Err(why) => Err(why.as_str().into()),
+                    };
+                    match balances {
                         Ok(b) => {
                             let _ = writeln!(
                                 out,
@@ -1663,22 +1746,21 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
         }
         "fund" | "qr" => {
             let mut out = String::new();
-            let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Funding (Base Sepolia)"));
+            let network = network();
             let (key_path, address, created) = match load_or_create_wallet_address() {
                 Ok(v) => v,
                 Err(e) => {
+                    let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Funding"));
                     let _ = writeln!(out, "  {}", crate::canvas::error(&format!("Failed to load wallet: {e}")));
                     return out.trim_end().to_owned();
                 }
             };
+            out.push_str(&funding_head(network.as_ref().ok().copied(), &address));
             if created {
                 let _ = writeln!(out, "  Created key:  {}", key_path.display());
             } else {
                 let _ = writeln!(out, "  Wallet key:   {}", key_path.display());
             }
-            let _ = writeln!(out, "  Address:      {}", crate::canvas::accent(&address));
-            let _ = writeln!(out, "  BaseScan:     https://sepolia.basescan.org/address/{address}");
-            let _ = writeln!(out, "  USDC (84532): {}", timp::BASE_SEPOLIA_USDC);
             let _ = writeln!(out);
             match qr_encode_terminal(&address) {
                 Ok(qr) => {
@@ -1695,7 +1777,14 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                 }
             }
             let rpc_url = timp::rpc_url();
-            if let Ok(b) = fetch_balances(&rpc_url, &address) {
+            let balances = match &network {
+                Ok(network) => fetch_balances(&rpc_url, &address, network),
+                Err(why) => Err(why.as_str().into()),
+            };
+            if let Err(why) = &balances {
+                let _ = writeln!(out, "  Balances:     {}", crate::canvas::warning(&format!("unavailable ({why})")));
+            }
+            if let Ok(b) = balances {
                 let _ = writeln!(
                     out,
                     "  Balances:     {} ETH  |  {} USDC",
@@ -1765,14 +1854,16 @@ pub(crate) fn render_tui_proof() -> String {
         },
         "n/a",
     );
-    let chain_id = parsed["chain_id"]
-        .as_u64()
-        .unwrap_or(timp::BASE_SEPOLIA_CHAIN_ID);
-    let chain_label = if chain_id == timp::BASE_SEPOLIA_CHAIN_ID {
-        format!("{chain_id} (Base Sepolia)")
-    } else {
-        chain_id.to_string()
+    let network = match parsed["chain_id"].as_u64() {
+        Some(id) => Network::of(u128::from(id)),
+        None => network().ok(),
     };
+    let chain_label = match (parsed["chain_id"].as_u64(), network) {
+        (_, Some(network)) => format!("{} ({})", network.chain_id, network.name),
+        (Some(id), None) => id.to_string(),
+        (None, None) => "n/a".to_owned(),
+    };
+    let configured = network.and_then(|n| contract(n).ok()).unwrap_or_else(|| "n/a".to_owned());
     let contract = json_str_or(
         if !parsed["contract_address"].is_null() {
             &parsed["contract_address"]
@@ -1781,16 +1872,17 @@ pub(crate) fn render_tui_proof() -> String {
         } else {
             &parsed["contract"]
         },
-        timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+        &configured,
     );
 
     let _ = writeln!(out, "  Buyer:           {}", crate::canvas::accent(buyer));
     let _ = writeln!(out, "  Chain ID:        {chain_label}");
     let _ = writeln!(out, "  DeliveryChannel: {contract}");
-    let _ = writeln!(
-        out,
-        "  BaseScan:        https://sepolia.basescan.org/address/{contract}"
-    );
+    if let Some(network) = network
+        && contract != "n/a"
+    {
+        let _ = writeln!(out, "  BaseScan:        {}/address/{contract}", network.explorer);
+    }
 
     // Pinned TEE provider(s)
     let mut providers: Vec<&Value> = Vec::new();
@@ -1922,10 +2014,12 @@ pub(crate) fn render_tui_proof() -> String {
 /// Interactive TUI handler for `/keeper`.
 pub(crate) fn render_tui_keeper() -> String {
     use std::fmt::Write as _;
-    let events_url = format!(
-        "https://sepolia.basescan.org/address/{}#events",
-        timp::BASE_SEPOLIA_DELIVERY_CHANNEL
-    );
+    let network = network();
+    let net = network.as_ref().ok().copied();
+    let configured = net.and_then(|n| contract(n).ok());
+    let events = net
+        .zip(configured.as_ref())
+        .map(|(n, contract)| format!("  BaseScan Events: {}/address/{contract}#events", n.explorer));
 
     if let Ok(raw_url) = std::env::var("TIMP_KEEPER_STATUS_URL") {
         let trimmed = raw_url.trim().trim_end_matches('/');
@@ -1955,7 +2049,7 @@ pub(crate) fn render_tui_keeper() -> String {
                     }
                     let contract = json_str_or(
                         &parsed["contract_address"],
-                        timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+                        configured.as_deref().unwrap_or("n/a"),
                     );
                     let _ = writeln!(out, "  Contract:        {contract}");
 
@@ -2007,13 +2101,14 @@ pub(crate) fn render_tui_keeper() -> String {
                             } else {
                                 format!(" ({})", meta.join(", "))
                             };
-                            let _ = writeln!(
-                                out,
-                                "  https://sepolia.basescan.org/tx/{tx_norm}{suffix}"
+                            let link = net.map_or_else(
+                                || tx_norm.clone(),
+                                |n| format!("{}/tx/{tx_norm}", n.explorer),
                             );
+                            let _ = writeln!(out, "  {link}{suffix}");
                         }
-                    } else {
-                        let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                    } else if let Some(events) = &events {
+                        let _ = writeln!(out, "{events}");
                     }
                 }
                 Ok((code, _, raw)) => {
@@ -2025,7 +2120,9 @@ pub(crate) fn render_tui_keeper() -> String {
                             if raw.is_empty() { "(empty body)" } else { raw.as_str() }
                         ))
                     );
-                    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                    if let Some(events) = &events {
+                        let _ = writeln!(out, "{events}");
+                    }
                 }
                 Err(e) => {
                     let _ = writeln!(
@@ -2033,28 +2130,33 @@ pub(crate) fn render_tui_keeper() -> String {
                         "  {}",
                         crate::canvas::warning(&format!("Could not reach keeper: {e}"))
                     );
-                    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+                    if let Some(events) = &events {
+                        let _ = writeln!(out, "{events}");
+                    }
                 }
             }
             return out.trim_end().to_owned();
         }
     }
 
-    // Fallback when TIMP_KEEPER_STATUS_URL is not configured: query Base Sepolia RPC.
+    // Fallback when TIMP_KEEPER_STATUS_URL is not configured: query the node.
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{}",
-        crate::canvas::bold_accent("TIMP Settlement Keeper (Base Sepolia)")
-    );
-    let _ = writeln!(
-        out,
-        "  DeliveryChannel: {}",
-        timp::BASE_SEPOLIA_DELIVERY_CHANNEL
-    );
+    let heading = title("TIMP Settlement Keeper", net);
+    let _ = writeln!(out, "{}", crate::canvas::bold_accent(&heading));
     let _ = writeln!(out, "  RPC:             {rpc_display}");
+    let network = match network {
+        Ok(network) => network,
+        Err(why) => {
+            let _ = writeln!(out, "  {}", crate::canvas::warning(&why));
+            return out.trim_end().to_owned();
+        }
+    };
+    let _ = writeln!(out, "  DeliveryChannel: {}", contract_line(network));
+    let Some(contract) = configured else {
+        return out.trim_end().to_owned();
+    };
 
     match http_json_rpc(&rpc_url, "eth_blockNumber", json::array![])
         .and_then(|res| parse_rpc_hex_u128(&res, "eth_blockNumber"))
@@ -2064,7 +2166,7 @@ pub(crate) fn render_tui_keeper() -> String {
             let code_ok = http_json_rpc(
                 &rpc_url,
                 "eth_getCode",
-                json::array![timp::BASE_SEPOLIA_DELIVERY_CHANNEL, "latest"],
+                json::array![contract.as_str(), "latest"],
             )
             .ok()
             .and_then(|v| v.as_str().map(|s| s.len() > 2))
@@ -2073,12 +2175,12 @@ pub(crate) fn render_tui_keeper() -> String {
                 let _ = writeln!(
                     out,
                     "  Contract status: {}",
-                    crate::canvas::success("deployed & active on Base Sepolia")
+                    crate::canvas::success(&format!("deployed & active on {}", network.name))
                 );
             }
             let from_block = block_num.saturating_sub(2_000);
             let filter = object! {
-                address: timp::BASE_SEPOLIA_DELIVERY_CHANNEL,
+                address: contract.as_str(),
                 fromBlock: format!("0x{from_block:x}"),
                 toBlock: "latest",
             };
@@ -2100,7 +2202,7 @@ pub(crate) fn render_tui_keeper() -> String {
                 if !seen_txs.is_empty() {
                     let _ = writeln!(out, "  Recent contract txs (last ~2000 blocks):");
                     for tx in seen_txs {
-                        let _ = writeln!(out, "    https://sepolia.basescan.org/tx/{tx}");
+                        let _ = writeln!(out, "    {}/tx/{tx}", network.explorer);
                     }
                 }
             }
@@ -2114,7 +2216,9 @@ pub(crate) fn render_tui_keeper() -> String {
         }
     }
 
-    let _ = writeln!(out, "  BaseScan Events: {events_url}");
+    if let Some(events) = &events {
+        let _ = writeln!(out, "{events}");
+    }
     let _ = writeln!(
         out,
         "  {}",
@@ -2123,4 +2227,18 @@ pub(crate) fn render_tui_keeper() -> String {
         )
     );
     out.trim_end().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_screens_use_the_usdc_and_explorer_of_base() {
+        let text = funding_head(Some(&timp::BASE), "0xabc");
+        for part in ["TIMP Wallet Funding (Base)", "https://basescan.org/address/0xabc", timp::BASE.usdc, "8453"] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(!text.contains("Sepolia") && !text.contains("sepolia") && !text.contains(timp::BASE_SEPOLIA.usdc), "{text}");
+    }
 }

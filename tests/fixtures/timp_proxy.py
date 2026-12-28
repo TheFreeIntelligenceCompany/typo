@@ -213,7 +213,7 @@ def normal_use():
         assert start["key"] == KEY and len(start["token"]) == 64 and post["key"].startswith("typo-")
         for secret in (KEY, start["token"]):
             assert secret not in " ".join(start["argv"]) and secret not in home.output
-        assert start["origin"] is None and start["rpc"] == "https://sepolia.base.org" and start["chain"] == "84532"
+        assert start["origin"] is None and start["rpc"] == "https://base-rpc.publicnode.com" and start["chain"] == "8453"
         for name in ("timp-proxy.token", "timp-proxy.json"):
             assert stat.S_IMODE((home.timp / name).stat().st_mode) == 0o600
         home.wait_stopped()
@@ -228,7 +228,7 @@ def says_what_is_missing():
     for home, text in (
         (Home(timp=False), "`timp` program is not installed"),
         (Home(wallet=False), "no wallet yet"),
-        (Home(TIMP_PROVIDERS=None), "no provider is set"),
+        (Home(TIMP_PROVIDERS=None, TIMP_EXPECTED_CHAIN_ID="84532"), "no provider is set"),
         (Home(FAKE_TIMP="old"), "too old"),
         (Home(FAKE_TIMP="broken"), "cannot reach https://node.example"),
         (Home(FAKE_TIMP="empty"), "wallet is empty"),

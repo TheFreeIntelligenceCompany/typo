@@ -26,11 +26,11 @@ const HELP: &str = "Usage:
 Environment:
   TIMP_PROXY_URL   Address of a proxy that you run yourself (default: Typo starts one)
   TIMP_API_KEY     Token of your own proxy. Without TIMP_PROXY_URL, Typo looks for it on port 8787
-  TIMP_RPC_URL     RPC URL (default: https://sepolia.base.org, or https://mainnet.base.org for 8453)
+  TIMP_RPC_URL     RPC URL (default: https://base-rpc.publicnode.com for Base, or https://sepolia.base.org for 84532)
   TIMP_EXPECTED_CHAIN_ID
-                   8453 (Base) or 84532 (Base Sepolia). Else the chain of TIMP_RPC_URL, else 84532
+                   8453 (Base, default) or 84532 (Base Sepolia). Else the chain of TIMP_RPC_URL, else 8453
   TIMP_CONTRACT_ADDRESS
-                   Payment contract. Needed on Base
+                   Payment contract (defaults to Base mainnet MarketChannel)
   TIMP_PYTHON      Optional Python interpreter with `eth_account` / `web3` installed";
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -1818,7 +1818,7 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             }
             out.trim_end().to_owned()
         }
-        "fund" | "qr" => {
+        "setup" | "fund" | "qr" => {
             let mut out = String::new();
             let network = network();
             let (key_path, address, created) = match load_or_create_wallet_address() {
@@ -1854,9 +1854,10 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             out.trim_end().to_owned()
         }
         other => format!(
-            "{}\n  Usage: {} (or {}, {}, {})",
+            "{}\n  Usage: {} (or {}, {}, {}, {})",
             crate::canvas::warning(&format!("Unknown /timp subcommand \"{other}\".")),
             crate::canvas::accent("/timp"),
+            crate::canvas::accent("/timp setup"),
             crate::canvas::accent("/timp status"),
             crate::canvas::accent("/timp fund"),
             crate::canvas::accent("/timp qr"),

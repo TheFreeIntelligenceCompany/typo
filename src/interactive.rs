@@ -2924,7 +2924,8 @@ fn command(
             agent.update_footer_providers()?;
         }
         "/model" => select_model(agent, args, fullscreen, arg, sink)?,
-        "/timp" | "/wallet" if crate::timp::enabled() => emit_notice(fullscreen, crate::timp_command::render_tui_timp(arg)),
+        "/timp" => emit_notice(fullscreen, crate::timp_command::render_tui_timp(arg)),
+        "/wallet" if crate::timp::enabled() => emit_notice(fullscreen, crate::timp_command::render_tui_timp(arg)),
         "/proof" if agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID) => {
             emit_notice(fullscreen, crate::freepi::private::proof(&agent.selected()?.model));
         }

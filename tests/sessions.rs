@@ -26,6 +26,12 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"response"},"finish_reaso
         let mut command = Command::new(env!("CARGO_BIN_EXE_typo"));
         command
             .arg("-p")
+            // Hermetic, like `Fixture::command` in tests/events.rs: an inherited provider key makes
+            // Typo pick a provider whose wire format this fixture does not speak, and an inherited
+            // `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below. `PATH` is put back
+            // because the binary needs a shell and `curl`; a chain setting its own overrides this.
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("PATH", format!("{}:/bin:/usr/bin", self.0.display()))
             .env("PI_CODING_AGENT_SESSION_DIR", self.0.join("sessions"))
             .env("HOME", &self.0)
@@ -1424,6 +1430,8 @@ fn an_untrusted_project_cannot_choose_where_sessions_are_written() {
         let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--mode", "rpc"])
             .args(flags)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &root)
             .env("TYPO_AGENT_DIR", &agent)
             .env("TYPO_OFFLINE", "1")

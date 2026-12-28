@@ -57,6 +57,8 @@ fi
     fn execute(&self, args: &[&str]) -> Vec<JsonValue> {
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env(
                 "PATH",
                 format!(
@@ -65,6 +67,10 @@ fi
                     std::env::var("PATH").unwrap_or_default()
                 ),
             )
+            // Hermetic, like `Fixture::command` in tests/events.rs: an inherited provider key makes
+            // Typo pick a provider whose wire format this fixture does not speak, and an inherited
+            // `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below. `PATH` is put back
+            // because the binary needs a shell and `curl`; a chain setting its own overrides this.
             .env("HOME", &self.0)
             .env("PI_CODING_AGENT_DIR", &self.0)
             .env("OPENROUTER_API_KEY", "fixture")

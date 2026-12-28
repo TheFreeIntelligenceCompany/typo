@@ -32,6 +32,12 @@ impl Project {
         let out = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--no-session", "-p"])
             .args(args)
+            // Hermetic, like `Fixture::command` in tests/events.rs: an inherited provider key makes
+            // Typo pick a provider whose wire format this fixture does not speak, and an inherited
+            // `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below. `PATH` is put back
+            // because the binary needs a shell and `curl`; a chain setting its own overrides this.
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &self.dir)
             .env("PI_CODING_AGENT_DIR", &self.agent)
             .env("OPENROUTER_API_KEY", "fixture")
@@ -67,6 +73,8 @@ impl Project {
         let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--mode", "rpc", "--no-session"])
             .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &self.dir)
             .env("PI_CODING_AGENT_DIR", &self.agent)
             .env("PI_OFFLINE", "1")
@@ -688,6 +696,8 @@ fn extension_provider_registration_selects_and_updates_a_native_transport() {
     }}"#).unwrap();
     let list = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["-e", ext.to_str().unwrap(), "--list-models", "fixture"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("OPENROUTER_API_KEY", "fixture")
         .env("HOME", &p.dir)
@@ -901,6 +911,8 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
         .arg("--session")
         .arg(&session)
         .arg("check")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &p.dir)
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("OPENROUTER_API_KEY", "fixture")
@@ -1491,6 +1503,8 @@ fn optional_search_tools_execute_through_provider_loop() {
             "ls,find,grep",
             "inspect",
         ])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("OPENROUTER_API_KEY", "fixture")
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("HOME", &p.dir)
@@ -2205,6 +2219,8 @@ fn check_deferred_search(label: &str, anchored: bool) {
             } else {
                 vec![]
             })
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &p.dir)
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("OPENROUTER_API_KEY", "fixture")
@@ -3033,6 +3049,8 @@ fn extension_trust_decision_controls_project_flags_in_help() {
         .args(["--help", "-e"])
         .arg(policy)
         .current_dir(&p.cwd)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &p.dir)
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .output()
@@ -3125,6 +3143,8 @@ fn skill_metadata_warnings_preserve_usable_skills_and_skip_plain_markdown() {
     .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
         .args(["--mode", "rpc", "--no-session"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("HOME", &p.dir)
         .current_dir(&p.cwd)
@@ -3574,6 +3594,8 @@ fi
     fs::remove_file(p.cwd.join("revalidate")).unwrap();
     let mut rpc = Command::new(env!("CARGO_BIN_EXE_typo"))
         .env_clear()
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &p.dir)
         .env("PI_CODING_AGENT_DIR", &p.agent)
         .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
@@ -3796,6 +3818,8 @@ fn rpc_starts_with_a_damaged_settings_scope_and_preserves_its_contents() {
         let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
             .args(["--offline", "--mode", "rpc", "--approve", "--no-extensions"])
             .current_dir(&p.cwd)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &p.dir)
             .env("PI_CODING_AGENT_DIR", &p.agent)
             .env("OPENROUTER_API_KEY", "fixture")

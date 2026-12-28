@@ -5,10 +5,7 @@
 tests/fixtures/deprecated_extensions.py
 tests/fixtures/extension_custom_editor.py
 tests/fixtures/extension_custom_ui.py
-tests/fixtures/extension_dialog.py
-tests/fixtures/extension_header.py
 tests/fixtures/extension_public_editor.py
-tests/fixtures/extension_terminal_input.py
 tests/fixtures/extension_themes.py
 tests/fixtures/reload_binary.py
 tests/fixtures/session_picker_rename.py

@@ -10993,6 +10993,72 @@ printf 'data: [DONE]\n\n'
 
 #[cfg(unix)]
 #[test]
+fn a_call_that_is_never_finished_stops_being_asked_for() {
+    // The endpoint always answers with a tool call of exactly the size it was allowed, and closes
+    // the JSON, so the arguments parse and the call looks whole. Typo correctly refuses to run it
+    // and tells the model to send it again, but nothing counted the attempts, so a model that
+    // never manages a complete call was asked for ever: 52 paid requests in 45 seconds.
+    let fixture = Fixture::new("truncated-call-storm", r#"#!/bin/sh
+set -eu
+cat > request
+asked=$(tr -d '\\' < request | grep -o '"max_completion_tokens":[0-9]*\|"max_tokens":[0-9]*' | head -1 | cut -d: -f2)
+echo "$asked" >> asked
+printf 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\\"path\\":\\"a\\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":%s}}\n\n' "$asked"
+printf 'data: [DONE]\n\n'
+"#);
+    fs::write(
+        fixture.0.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid/v1","apiKey":"fixture","models":[{"id":"unlisted-model"}]}}}"#,
+    )
+    .unwrap();
+    let out = fixture
+        .command()
+        .args(["--provider", "local", "--model", "unlisted-model"])
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .output()
+        .unwrap();
+    let asked = fs::read_to_string(fixture.0.join("asked")).unwrap_or_default();
+    let requests = asked.lines().filter(|line| !line.trim().is_empty()).count();
+    // Exactly the three attempts the bound allows. Fewer would mean the model lost a correction
+    // it is entitled to; more, that nothing ended the sequence — on `main` this endpoint drew 52
+    // requests in 45 seconds and would not have stopped.
+    assert_eq!(requests, 3, "the run made {requests} attempts, not the three allowed");
+    assert_eq!(out.status.code(), Some(1), "a call that was never finished was passed off as an answer");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let end = last_agent_end(out.stdout);
+    let messages = &end["messages"];
+    // The first two attempts were refused with the reason, which is what lets the model correct
+    // itself, and both stay in the session as the record of what was tried.
+    assert_eq!(
+        messages
+            .members()
+            .filter(|m| m["role"] == "toolResult"
+                && m["content"].dump().contains("cut off by the output token limit"))
+            .count(),
+        2,
+        "the session lost the results explaining why the call was refused: {said}"
+    );
+    // The attempt the run gave up on is an error, not a length stop, so every caller sees a
+    // failure rather than an answer.
+    let last = messages
+        .members()
+        .filter(|m| m["role"] == "assistant")
+        .next_back()
+        .expect("an assistant message");
+    assert_eq!(last["stopReason"], "error", "the run gave up without saying so: {said}");
+    assert!(
+        last["errorMessage"].as_str().unwrap_or_default().contains("did not finish writing a tool call"),
+        "the error does not say what happened: {}",
+        last["errorMessage"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn text_from_a_child_process_is_never_taken_for_a_host_frame() {
     let f = Fixture::new("forged-frame", "#!/bin/sh\nexit 1\n");
     f.enable_node();

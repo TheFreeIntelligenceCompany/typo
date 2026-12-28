@@ -1111,6 +1111,18 @@ fn inherited_credentials(
     }
 }
 
+/// How many replies in a row may have a tool call cut off at the output limit before the run gives
+/// up. Attempts, not retries: three of these allow the model two corrections. The model is told
+/// what went wrong each time and usually fixes it; what this bounds is the model that never does.
+/// Three is a bound, not a tuned figure — what the measurement establishes is that there has to be
+/// one, not what it should be.
+const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
+
+/// Said when those attempts run out. Some providers close the JSON of a call they cut off, so the
+/// arguments can parse and the call look whole; this says what actually happened.
+const TRUNCATED_CALL: &str =
+    "The model did not finish writing a tool call three times in a row, so nothing was run. Its arguments were cut off at the output limit or were not valid JSON. Try a smaller task, or a lower thinking level if the replies are long.";
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -11348,6 +11360,16 @@ impl Agent {
         let mut attempts = 0;
         let mut refused_keys = 0;
         let mut overflow_attempted = false;
+        // Consecutive replies whose tool call stopped at the output limit. The call is not run and
+        // the model is told to send it again, which is right, but nothing counted the attempts: a
+        // model that keeps truncating kept being asked, 52 paid requests in 45 seconds against an
+        // endpoint that always reports a call of exactly the size it was allowed.
+        let mut truncated_calls_in_a_row: u32 = 0;
+        // Whether this reply's calls were cut off, kept apart from the message that says so. An
+        // extension may rewrite that message on `message_end` — turning an error back into a stop
+        // is supported — and the calls come back with it through `decode`. The decision not to run
+        // them is ours, so it is not stored where a handler can undo it.
+        let mut truncated_reply = false;
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
@@ -11638,6 +11660,28 @@ impl Agent {
                         }
                     }
                     .into();
+                    // A call that stopped at the limit is not run, and the model is told to send
+                    // it again: `truncated_tool_calls_are_not_executed_and_the_model_can_retry`.
+                    // That usually works. What needs counting is the model that never manages a
+                    // complete call, because each attempt is a paid request and nothing ended the
+                    // sequence: 52 of them in 45 seconds against an endpoint that always reports
+                    // a call of exactly the size it was allowed. Counted here rather than per
+                    // provider, since Anthropic, Responses, Google, Mistral and custom providers
+                    // can all report a length stop alongside calls.
+                    truncated_reply = !reply["tool_calls"].is_empty() && assistant["stopReason"] == "length";
+                    if truncated_reply {
+                        truncated_calls_in_a_row += 1;
+                        if truncated_calls_in_a_row >= MAX_TRUNCATED_CALL_ATTEMPTS {
+                            // Given up on, so it is an error and not a length stop. Said here,
+                            // before the message is emitted and stored, because every caller that
+                            // has to see the failure reads it from the message: print mode, RPC,
+                            // the SDK, the MCP server and a parent agent.
+                            assistant["stopReason"] = "error".into();
+                            assistant["errorMessage"] = TRUNCATED_CALL.into();
+                        }
+                    } else {
+                        truncated_calls_in_a_row = 0;
+                    }
                     reply
                 }
                 Err(error) => {
@@ -12110,7 +12154,7 @@ impl Agent {
                         id: &call["id"],
                         nested: None,
                     };
-                    let result = if stop == "length" {
+                    let result = if stop == "length" || truncated_reply {
                         Err(format!("Tool call \"{name}\" was not executed: its arguments were cut off by the output token limit or were not valid JSON. Nothing in this reply was run. Send the call again with complete, correctly escaped arguments; write a large file in several smaller steps.").into())
                     } else {
                         self.with_tool_hooks(

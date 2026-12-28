@@ -1109,10 +1109,12 @@ fn inherited_credentials(
     }
 }
 
-/// How many times running a tool call may be refused for being cut off at the output limit before
-/// the run stops asking. The model is told what went wrong each time and can send the call again,
-/// which usually works; what this bounds is the model that never manages it.
-const MOST_TRUNCATED_CALL_RETRIES: u32 = 3;
+/// How many replies in a row may have a tool call cut off at the output limit before the run gives
+/// up. Attempts, not retries: three of these allow the model two corrections. The model is told
+/// what went wrong each time and usually fixes it; what this bounds is the model that never does.
+/// Three is a bound, not a tuned figure — what the measurement establishes is that there has to be
+/// one, not what it should be.
+const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
 
 /// Said when those attempts run out. Some providers close the JSON of a call they cut off, so the
 /// arguments can parse and the call look whole; this says what actually happened.
@@ -11358,13 +11360,6 @@ impl Agent {
         let mut failed_route: Option<(Connection, Value)> = None;
         let mut loadout_prepared = !allow_follow;
         loop {
-            if truncated_calls_in_a_row >= MOST_TRUNCATED_CALL_RETRIES {
-                // Telling it again costs another request and has not worked twice already. The
-                // results explaining each cut-off call are in the session, so the model's own
-                // attempts and the reason they failed are on the record.
-                self.end_agent_run(std::mem::replace(&mut new_messages, Value::new_array()), false, sink)?;
-                return Err(AssistantFailure(TRUNCATED_CALL.to_owned()).into());
-            }
             let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
             self.sync_rpc_selection();
             if let Err(reason) = self.check_freepi_limits(sink) {
@@ -11645,6 +11640,27 @@ impl Agent {
                         }
                     }
                     .into();
+                    // A call that stopped at the limit is not run, and the model is told to send
+                    // it again: `truncated_tool_calls_are_not_executed_and_the_model_can_retry`.
+                    // That usually works. What needs counting is the model that never manages a
+                    // complete call, because each attempt is a paid request and nothing ended the
+                    // sequence: 52 of them in 45 seconds against an endpoint that always reports
+                    // a call of exactly the size it was allowed. Counted here rather than per
+                    // provider, since Anthropic, Responses, Google, Mistral and custom providers
+                    // can all report a length stop alongside calls.
+                    if !reply["tool_calls"].is_empty() && assistant["stopReason"] == "length" {
+                        truncated_calls_in_a_row += 1;
+                        if truncated_calls_in_a_row >= MAX_TRUNCATED_CALL_ATTEMPTS {
+                            // Given up on, so it is an error and not a length stop. Said here,
+                            // before the message is emitted and stored, because every caller that
+                            // has to see the failure reads it from the message: print mode, RPC,
+                            // the SDK, the MCP server and a parent agent.
+                            assistant["stopReason"] = "error".into();
+                            assistant["errorMessage"] = TRUNCATED_CALL.into();
+                        }
+                    } else {
+                        truncated_calls_in_a_row = 0;
+                    }
                     reply
                 }
                 Err(error) => {
@@ -11887,12 +11903,6 @@ impl Agent {
             let desired = conn.descriptor["maxTokens"].as_u64().unwrap_or(0);
             if !matches!(stop.as_str(), "error" | "length" | "aborted") {
                 overflow_attempted = false;
-            }
-            if reply["tool_calls"].is_empty() {
-            } else if stop == "length" {
-                truncated_calls_in_a_row += 1;
-            } else {
-                truncated_calls_in_a_row = 0;
             }
             let silent = if crate::freepi::is_freepi_provider(&conn.provider) {
                 crate::freepi::recovery::silent_reply(&assistant)

@@ -11023,22 +11023,38 @@ printf 'data: [DONE]\n\n'
         .unwrap();
     let asked = fs::read_to_string(fixture.0.join("asked")).unwrap_or_default();
     let requests = asked.lines().filter(|line| !line.trim().is_empty()).count();
-    // The model is told what went wrong and may send the call again, which is the behaviour
-    // `truncated_tool_calls_are_not_executed_and_the_model_can_retry` pins. What must not happen
-    // is being asked for ever: this endpoint never writes a complete call, and on `main` it drew
-    // 52 requests in 45 seconds and would not have stopped.
-    assert!(
-        (1..=4).contains(&requests),
-        "the run asked {requests} times for a call this endpoint never finishes"
-    );
+    // Exactly the three attempts the bound allows. Fewer would mean the model lost a correction
+    // it is entitled to; more, that nothing ended the sequence — on `main` this endpoint drew 52
+    // requests in 45 seconds and would not have stopped.
+    assert_eq!(requests, 3, "the run made {requests} attempts, not the three allowed");
     assert_ne!(out.status.code(), Some(0), "a call that was never finished was passed off as an answer");
     let said = String::from_utf8_lossy(&out.stderr);
     let end = last_agent_end(out.stdout);
-    // The reason each attempt failed stays in the session, so the record shows what was tried.
-    assert!(
-        end["messages"].members().any(|m| m["role"] == "toolResult"
-            && m["content"].dump().contains("cut off by the output token limit")),
+    let messages = &end["messages"];
+    // The first two attempts were refused with the reason, which is what lets the model correct
+    // itself, and both stay in the session as the record of what was tried.
+    assert_eq!(
+        messages
+            .members()
+            .filter(|m| m["role"] == "toolResult"
+                && m["content"].dump().contains("cut off by the output token limit"))
+            .count(),
+        2,
         "the session lost the results explaining why the call was refused: {said}"
+    );
+    // The attempt the run gave up on is an error, not a length stop, so every caller sees a
+    // failure rather than an answer.
+    let last = messages
+        .members()
+        .filter(|m| m["role"] == "assistant")
+        .next_back()
+        .expect("an assistant message");
+    assert_eq!(last["stopReason"], "error", "the run gave up without saying so: {said}");
+    assert!(
+        last["errorMessage"].as_str().unwrap_or_default().contains("output limit while writing a tool call")
+            || last["errorMessage"].as_str().unwrap_or_default().contains("kept reaching its output limit"),
+        "the error does not say what happened: {}",
+        last["errorMessage"]
     );
 }
 

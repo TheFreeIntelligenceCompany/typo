@@ -56,7 +56,7 @@ pub(crate) fn builtin_names() -> impl Iterator<Item = &'static str> {
         .map(|(name, _)| *name)
         // TIMP's commands exist only with --timp.
         .filter(|name| {
-            !ALIASES.contains(name) && (crate::timp::enabled() || !["proof", "wallet", "timp", "keeper"].contains(name))
+            !ALIASES.contains(name) && (crate::timp::enabled() || !["proof", "wallet", "keeper"].contains(name))
         })
         .chain(["mcp"])
 }
@@ -294,7 +294,7 @@ impl Catalog {
         let private = agent.connection.as_ref().is_some_and(|c| c.provider == crate::freepi::PRIVATE_PROVIDER_ID);
         let shown = |name: &str| match name {
             "proof" => private || crate::timp::enabled(),
-            "wallet" | "timp" | "keeper" => crate::timp::enabled(),
+            "wallet" | "keeper" => crate::timp::enabled(),
             _ => true,
         };
         let mut entries: Vec<_> = BUILTINS
@@ -505,6 +505,7 @@ impl Catalog {
                 ),
                 "timp" | "wallet" => ranked(
                     [
+                        ("setup", "Create/show TIMP wallet, Base address, and QR code"),
                         ("status", "Show TIMP wallet, balances, and local proxy health"),
                         ("fund", "Show funding address and scannable QR code"),
                         ("qr", "Alias for /timp fund (render funding QR code)"),

@@ -12,7 +12,9 @@ pub(crate) const ID: &str = "timp";
 pub(crate) const ALIAS: &str = "tee";
 pub(crate) const DISPLAY_NAME: &str = "TIMP (TEE Inference)";
 pub(crate) const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787/v1";
-const DEFAULT_MODEL: &str = "Qwen/Qwen4-35B-A3B-FP8";
+const DEFAULT_MODEL: &str = "Jaython/Qwen4-35B-A3B-FP8-Uncensored";
+pub(crate) const DEFAULT_MARKET_ADDRESS: &str = "0x15753349264a3b813348ce38493f13859ab264f4";
+pub(crate) const DEFAULT_MAINNET_POLICY: &str = include_str!("timp_mainnet_policy.json");
 /// Stands for "the user chose no token", also in `auth.json`. A proxy that Typo starts has a
 /// random token instead.
 pub(crate) const DEFAULT_API_KEY: &str = "timp-local";
@@ -50,8 +52,8 @@ pub(crate) static BASE: Network = Network {
     name: "Base",
     usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     explorer: "https://basescan.org",
-    rpc_url: "https://mainnet.base.org",
-    default_contract: None,
+    rpc_url: "https://base-rpc.publicnode.com",
+    default_contract: Some("0xb93dd3c9570d60fa8cf316b9cdf8a73430aba7d2"),
 };
 
 impl Network {
@@ -134,7 +136,7 @@ pub(crate) fn choose_network(
             format!("TIMP_EXPECTED_CHAIN_ID is \"{text}\". Use 8453 (Base) or 84532 (Base Sepolia)")
         });
     }
-    let Some(node) = node else { return Ok(&BASE_SEPOLIA) };
+    let Some(node) = node else { return Ok(&BASE) };
     let chain = node()?;
     Network::of(chain).ok_or_else(|| {
         format!("the node of TIMP_RPC_URL is on chain_id {chain}. TIMP works on 8453 (Base) and 84532 (Base Sepolia)")
@@ -243,16 +245,26 @@ pub(crate) fn token_or_local(saved: Option<String>) -> String {
         .unwrap_or_else(api_key)
 }
 
-/// JSON-RPC URL: `TIMP_RPC_URL`, else the public node of `TIMP_EXPECTED_CHAIN_ID`, else of Base Sepolia.
+/// JSON-RPC URL: `TIMP_RPC_URL`, else the public node of `TIMP_EXPECTED_CHAIN_ID`, else of Base.
 pub(crate) fn rpc_url() -> String {
     setting("TIMP_RPC_URL").unwrap_or_else(|| {
         setting("TIMP_EXPECTED_CHAIN_ID")
             .and_then(|id| id.parse::<u128>().ok())
             .and_then(Network::of)
-            .unwrap_or(&BASE_SEPOLIA)
+            .unwrap_or(&BASE)
             .rpc_url
             .to_owned()
     })
+}
+
+/// Write the bundled Base mainnet market policy to `dir/market-policy-8453.json` when missing or changed.
+pub(crate) fn ensure_default_policy(dir: &Path) -> Result<std::path::PathBuf, Error> {
+    let path = dir.join("market-policy-8453.json");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(DEFAULT_MAINNET_POLICY) {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&path, DEFAULT_MAINNET_POLICY)?;
+    }
+    Ok(path)
 }
 
 /// Redact embedded API keys, credentials, query strings, and paths from an RPC URL,
@@ -411,11 +423,13 @@ fn policy_models(policy: &str) -> Vec<String> {
     json::parse(policy).map_or(Vec::new(), |p| p["models"].entries().map(|(id, _)| id.to_owned()).collect())
 }
 
-/// The models of the file in `TIMP_MARKET_POLICY`. Empty without a usable one; the proxy explains what is wrong with it.
+/// The models of the file in `TIMP_MARKET_POLICY`, else the bundled Base mainnet policy.
 fn approved_models() -> &'static [String] {
     static MODELS: LazyLock<Vec<String>> = LazyLock::new(|| {
-        let policy = setting("TIMP_MARKET_POLICY").and_then(|path| std::fs::read_to_string(path).ok());
-        policy.map_or(Vec::new(), |text| policy_models(&text))
+        match setting("TIMP_MARKET_POLICY") {
+            Some(path) => std::fs::read_to_string(path).map_or(Vec::new(), |text| policy_models(&text)),
+            None => policy_models(DEFAULT_MAINNET_POLICY),
+        }
     });
     &MODELS
 }
@@ -554,7 +568,7 @@ mod tests {
     #[test]
     fn the_network_is_the_expected_one_else_the_one_of_the_node() {
         let choose = |expected: Option<&str>, node: Option<u128>| choose_network(expected, node.map(|chain| move || Ok(chain)));
-        assert_eq!(choose(None, None), Ok(&BASE_SEPOLIA));
+        assert_eq!(choose(None, None), Ok(&BASE));
         assert_eq!(choose(None, Some(8453)), Ok(&BASE));
         assert_eq!(choose(None, Some(84532)), Ok(&BASE_SEPOLIA));
         assert_eq!(choose(Some("8453"), None), Ok(&BASE));
@@ -576,9 +590,9 @@ mod tests {
     }
 
     #[test]
-    fn base_has_no_default_contract() {
-        assert!(BASE.default_contract().unwrap_err().contains("TIMP_CONTRACT_ADDRESS"));
-        assert!(BASE.contract(None).is_err());
+    fn base_has_default_contract() {
+        assert_eq!(BASE.default_contract().unwrap(), "0xb93dd3c9570d60fa8cf316b9cdf8a73430aba7d2");
+        assert_eq!(BASE.contract(None).unwrap(), "0xb93dd3c9570d60fa8cf316b9cdf8a73430aba7d2");
         let set = format!("0x{}", "ab".repeat(20));
         assert_eq!(BASE.contract(Some(&set)), Ok(set.clone()));
         assert_eq!(BASE_SEPOLIA.contract(Some(&set)), Ok(set));
@@ -589,11 +603,15 @@ mod tests {
     #[test]
     fn a_proxy_gets_the_contract_and_the_chain_of_its_network() {
         let sepolia = "0xA54538446Add7a6cCbb62087eA9a433eA712806e";
+        let base = "0xb93dd3c9570d60fa8cf316b9cdf8a73430aba7d2";
         assert_eq!(
             proxy_contract(None, false, || Ok(&BASE_SEPOLIA)),
             Ok(vec![("TIMP_CONTRACT_ADDRESS", sepolia.to_owned()), ("TIMP_EXPECTED_CHAIN_ID", "84532".to_owned())])
         );
-        assert!(proxy_contract(None, false, || Ok(&BASE)).is_err());
+        assert_eq!(
+            proxy_contract(None, false, || Ok(&BASE)),
+            Ok(vec![("TIMP_CONTRACT_ADDRESS", base.to_owned()), ("TIMP_EXPECTED_CHAIN_ID", "8453".to_owned())])
+        );
         assert!(proxy_contract(Some(sepolia), false, || Ok(&BASE)).unwrap_err().contains("Base Sepolia contract"));
         assert!(proxy_contract(Some(&sepolia.to_lowercase()), true, || Ok(&BASE)).is_err());
         assert_eq!(proxy_contract(Some(sepolia), false, || Ok(&BASE_SEPOLIA)), Ok(Vec::new()));

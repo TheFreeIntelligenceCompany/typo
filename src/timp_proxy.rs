@@ -288,11 +288,19 @@ fn start(
     let program = find_timp().ok_or_else(|| format!(
         "{FINAL}the `timp` program is not installed. Install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol, or set TIMP_PYTHON to the Python that has it."
     ))?;
-    if !["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"].into_iter().any(is_set) {
-        return Err(format!(
-            "{FINAL}no provider is set. Set TIMP_MARKET_ADDRESS and TIMP_MARKET_POLICY for the open market, or TIMP_REGISTRY_URL or TIMP_PROVIDERS."
-        ).into());
-    }
+    let has_explicit_provider = ["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"]
+        .into_iter()
+        .any(is_set);
+    let default_mainnet_policy = if !has_explicit_provider {
+        if timp::setting("TIMP_EXPECTED_CHAIN_ID").as_deref() == Some("84532") {
+            return Err(format!(
+                "{FINAL}no provider is set. Set TIMP_MARKET_ADDRESS and TIMP_MARKET_POLICY for the open market, or TIMP_REGISTRY_URL or TIMP_PROVIDERS."
+            ).into());
+        }
+        Some(timp::ensure_default_policy(dir)?)
+    } else {
+        None
+    };
     let token = random_token()?;
     let token_file = dir.join("timp-proxy.token");
     crate::fsutil::write_private(&token_file, token.as_bytes())?;
@@ -312,10 +320,15 @@ fn start(
     if !is_set("TIMP_RPC_URL") {
         command.env("TIMP_RPC_URL", timp::rpc_url());
     }
-    // Only Base Sepolia has a default contract.
+    if let Some(policy_path) = &default_mainnet_policy {
+        command.env("TIMP_MARKET_ADDRESS", timp::DEFAULT_MARKET_ADDRESS);
+        if !is_set("TIMP_MARKET_POLICY") {
+            command.env("TIMP_MARKET_POLICY", policy_path);
+        }
+    }
     let contract = timp::proxy_contract(
         timp::setting("TIMP_CONTRACT_ADDRESS").as_deref(),
-        is_set("TIMP_MARKET_ADDRESS"),
+        is_set("TIMP_MARKET_ADDRESS") || default_mainnet_policy.is_some(),
         crate::timp_command::network,
     )
     .map_err(|why| format!("{FINAL}{why}."))?;

@@ -126,22 +126,63 @@ pub(crate) fn visible_width(text: &str) -> usize {
         return text.len();
     }
     if text.as_bytes().contains(&0x1b) {
-        static CONTROLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-            regex_lite::Regex::new(r"(?s:\x1b\[[^mGKHJ]*[mGKHJ]|\x1b[\]_].*?(?:\x07|\x1b\\))")
-                .unwrap()
-        });
-        return CONTROLS
-            .replace_all(text, "")
-            .graphemes(true)
-            .map(grapheme_width)
-            .sum();
+        let plain = without_controls(text);
+        if plain.bytes().all(|byte| matches!(byte, 0x20..=0x7e)) {
+            return plain.len();
+        }
+        return plain.graphemes(true).map(grapheme_width).sum();
     }
     text.graphemes(true).map(grapheme_width).sum()
+}
+
+/// `text` without its complete CSI and OSC/APC sequences: what the pattern
+/// `\x1b\[[^mGKHJ]*[mGKHJ]|\x1b[\]_].*?(?:\x07|\x1b\\)` removes. Scanned by hand because
+/// every styled row is measured, and the regex engine took seconds on a long message.
+fn without_controls(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut plain = String::with_capacity(text.len());
+    // `from` is the first byte not yet copied, `at` where the next ESC is looked for.
+    let (mut from, mut at) = (0, 0);
+    while let Some(found) = bytes[at..].iter().position(|&b| b == 0x1b) {
+        let start = at + found;
+        let end = match bytes.get(start + 1) {
+            Some(b'[') => bytes[start + 2..]
+                .iter()
+                .position(|b| matches!(b, b'm' | b'G' | b'K' | b'H' | b'J'))
+                .map(|i| start + 2 + i + 1),
+            Some(b']' | b'_') => (start + 2..bytes.len()).find_map(|i| match bytes[i] {
+                0x07 => Some(i + 1),
+                0x1b if bytes.get(i + 1) == Some(&b'\\') => Some(i + 2),
+                _ => None,
+            }),
+            _ => None,
+        };
+        if let Some(end) = end {
+            plain.push_str(&text[from..start]);
+            from = end;
+            at = end;
+        } else {
+            at = start + 1;
+        }
+    }
+    plain.push_str(&text[from..]);
+    plain
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_are_skipped_exactly_as_the_pattern_did() {
+        let pattern = regex_lite::Regex::new(r"(?s:\x1b\[[^mGKHJ]*[mGKHJ]|\x1b[\]_].*?(?:\x07|\x1b\\))").unwrap();
+        let pieces = ["\x1b", "[", "]", "_", "m", "K", "\x07", "\\", "a", "31;", "\n", "界", "\u{301}"];
+        // Every sequence of five pieces, which covers cut, nested and back-to-back controls.
+        for n in 0..pieces.len().pow(5) {
+            let text: String = (0..5).map(|i| pieces[n / pieces.len().pow(i) % pieces.len()]).collect();
+            assert_eq!(without_controls(&text), pattern.replace_all(&text, ""), "{text:?}");
+        }
+    }
 
     #[test]
     #[ignore = "driven by tests/reference/run-node-suite.mjs on the pinned Pi checkout"]

@@ -83,8 +83,10 @@ impl TodoItem {
     }
 
     pub fn from_json(v: &Value, fallback_id: String) -> Result<Self, Error> {
+        // `text` is the Freepi todo tool's name for the task title.
         let title = v["title"]
             .as_str()
+            .or_else(|| v["text"].as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or("Todo item requires a non-empty `title`")?
@@ -94,6 +96,7 @@ impl TodoItem {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
+            .or_else(|| v["id"].as_u64().map(|n| n.to_string()))
             .unwrap_or(fallback_id);
         let status = match v["status"].as_str() {
             Some(s) => TodoStatus::parse(s)?,
@@ -119,9 +122,55 @@ impl TodoItem {
 pub struct TodoList {
     pub items: Vec<TodoItem>,
     next_seq: usize,
+    /// Titles listed before the goal began; the rest is the goal's own.
+    before_goal: Vec<String>,
+    /// A goal the user cancelled, until the model has been told.
+    cancelled_goal: Option<String>,
+}
+
+pub(crate) const NO_GOAL: &str = "No goal yet. Start one with /goal <objective>.";
+
+/// The user cancels the goal: its task list goes with it, and the model hears of it once.
+pub(crate) fn cancel_goal(
+    todos: &std::sync::Mutex<TodoList>,
+    goal: &std::sync::Mutex<Option<GoalState>>,
+) -> bool {
+    // Lock order everywhere: todos, then goal (the editor draws both).
+    let mut todos = todos.lock().unwrap();
+    let Some(goal) = goal.lock().unwrap().take() else { return false };
+    let before = std::mem::take(&mut todos.before_goal);
+    todos.items.retain(|item| before.contains(&item.title));
+    todos.cancelled_goal = Some(goal.objective);
+    true
+}
+
+/// The `id` argument for `update`/`toggle`/`remove`: a string id or a
+/// non-negative integer (`1` resolves like `"t1"`/`"1"`, Freepi-style).
+fn todo_id_arg(args: &Value, action: &str) -> Result<String, Error> {
+    if let Some(id) = args["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(id.to_owned());
+    }
+    if let Some(n) = args["id"].as_u64() {
+        return Ok(n.to_string());
+    }
+    Err(format!("todo(action=\"{action}\") requires `id`").into())
 }
 
 impl TodoList {
+    /// Map a caller-supplied id onto an existing item's stable id: a bare
+    /// integer `N` also addresses a generated `tN`. Exact IDs always win.
+    fn resolve_id(&self, id: &str) -> Option<String> {
+        if self.items.iter().any(|i| i.id == id) {
+            return Some(id.to_owned());
+        }
+        let generated = format!("t{}", id.parse::<u64>().ok()?);
+        self.items.iter().any(|i| i.id == generated).then_some(generated)
+    }
+
     fn next_id(&mut self) -> String {
         loop {
             self.next_seq += 1;
@@ -132,12 +181,29 @@ impl TodoList {
         }
     }
 
+    pub(crate) fn remember_before_goal(&mut self) {
+        self.before_goal = self.items.iter().map(|item| item.title.clone()).collect();
+        // A new goal replaces the notice about an old one, which would read as cancelling it.
+        self.cancelled_goal = None;
+    }
+
+    /// What to tell the model about a cancelled goal, once.
+    pub(crate) fn take_cancel_notice(&mut self) -> Option<String> {
+        self.cancelled_goal.take().map(|objective| {
+            format!("The user cancelled the goal \"{objective}\". Do not resume it or its tasks, even when a later message is scheduled or automatic.")
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let mut arr = array![];
         for item in &self.items {
             let _ = arr.push(item.to_json());
         }
-        object! { items: arr }
+        let mut json = object! { items: arr };
+        if let Some(goal) = &self.cancelled_goal {
+            json["cancelledGoal"] = goal.as_str().into();
+        }
+        json
     }
 
     pub fn restore_from_entries<'a>(&mut self, entries: impl Iterator<Item = &'a Value>) {
@@ -149,9 +215,12 @@ impl TodoList {
         }
         self.items.clear();
         self.next_seq = 0;
+        self.before_goal.clear();
+        self.cancelled_goal = None;
         let Some(data) = latest else {
             return;
         };
+        self.cancelled_goal = data["cancelledGoal"].as_str().map(str::to_owned);
         for raw in data["items"].members() {
             let fallback = format!("t{}", self.items.len() + 1);
             if let Ok(item) = TodoItem::from_json(raw, fallback) {
@@ -213,15 +282,19 @@ impl TodoList {
                 true
             }
             "update" => {
-                let id = args["id"]
+                let raw = todo_id_arg(args, "update")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let was_done = item.status == TodoStatus::Done;
+                if let Some(title) = args["title"]
                     .as_str()
+                    .or_else(|| args["text"].as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or("todo(action=\"update\") requires `id`")?;
-                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
-                    return Err(format!("Todo item `{id}` not found").into());
-                };
-                if let Some(title) = args["title"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 {
                     item.title = title.to_owned();
                 }
@@ -235,24 +308,43 @@ impl TodoList {
                 if let Some(verified) = args["verified"].as_bool() {
                     item.verified = verified;
                 }
+                // Reopening a finished task voids its verification evidence
+                // unless the caller resupplied it in this call.
+                if was_done && item.status != TodoStatus::Done {
+                    if args["verified"].is_null() {
+                        item.verified = false;
+                    }
+                }
+                true
+            }
+            "toggle" => {
+                let raw = todo_id_arg(args, "toggle")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
+                if item.status == TodoStatus::Done {
+                    // Reopen: back to pending with its verification reset.
+                    item.status = TodoStatus::Pending;
+                    item.verified = false;
+                } else {
+                    item.status = TodoStatus::Done;
+                }
                 true
             }
             "remove" => {
-                let id = args["id"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("todo(action=\"remove\") requires `id`")?;
-                let before = self.items.len();
+                let raw = todo_id_arg(args, "remove")?;
+                let Some(id) = self.resolve_id(&raw) else {
+                    return Err(format!("Todo item `{raw}` not found").into());
+                };
                 self.items.retain(|i| i.id != id);
-                if self.items.len() == before {
-                    return Err(format!("Todo item `{id}` not found").into());
-                }
                 true
             }
             other => {
                 return Err(format!(
-                    "Unknown todo action `{other}` (expected list, set, add, update, remove, or clear)"
+                    "Unknown todo action `{other}` (expected list, set, add, update, toggle, remove, or clear)"
                 )
                 .into());
             }
@@ -262,7 +354,7 @@ impl TodoList {
 
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
-            return "Todo list is empty.".to_owned();
+            return "No todos yet.".to_owned();
         }
         let done = self
             .items
@@ -331,7 +423,13 @@ impl TodoList {
                 .iter()
                 .find(|i| i.status == TodoStatus::InProgress)
                 .or_else(|| self.items.iter().find(|i| i.status == TodoStatus::Pending));
-            if let Some(item) = current {
+            if total <= 5 {
+                // The rows below list every item; naming the current one here too
+                // showed a one-item list twice.
+                if total > 0 {
+                    rows.push(format!(" ☑ Todos ({done}/{total})"));
+                }
+            } else if let Some(item) = current {
                 rows.push(format!(
                     " ☑ Todos ({done}/{total}): {} {}",
                     item.status.icon(),
@@ -363,12 +461,103 @@ pub struct GoalState {
     pub max_continuations: usize,
     pub continuations_used: usize,
     pub verification_requested: bool,
+    /// The user denied a tool approval in this prompt: no more automatic follow-ups
+    /// until the user sends another message. The goal stays active.
+    pub user_stopped: bool,
+}
+
+/// The notice when a goal finishes: tasks reported verified, nothing tracked, or out of
+/// follow-up turns. Typo runs no check of its own, so it claims none.
+pub fn goal_end_notice(goal: &GoalState, capped: bool, tracked: bool) -> String {
+    let objective = crate::session_picker::clipped_ellipsis(goal.objective.trim(), 80);
+    if capped {
+        format!(
+            "Goal mode stopped after {} follow-up turns, its limit: {objective}. To go on, send the same /goal again (↑ brings it back).",
+            goal.max_continuations
+        )
+    } else if tracked {
+        format!("Goal complete: {objective}")
+    } else {
+        format!("Goal mode ended without a task list, so nothing was checked: {objective}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoalDecision {
     Continue(String),
     Complete,
+    /// Work remains, but the follow-up turn limit is used up.
+    Capped,
+    /// The user denied a tool approval: wait for the user, keep the goal.
+    Paused,
+}
+
+/// The objective of a `/goal` initial prompt, so the transcript can show it as one line.
+pub(crate) fn goal_objective(prompt: &str) -> Option<&str> {
+    // Only the exact generated text: the fixed text before and after the objective
+    // must both match, so a pasted look-alike or an objective containing the
+    // boundary line is not cut short or hidden.
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let (head, tail) = template.split_once("Objective: ")?;
+    let objective = prompt.strip_prefix(head)?.strip_prefix("Objective: ")?.strip_suffix(tail)?;
+    (!objective.trim().is_empty()).then_some(objective.trim())
+}
+
+/// What Typo sends so that a new agent mode greets the user.
+pub(crate) const MODE_KICKOFF: &str = "You have just been activated via /mode. Briefly greet the user according to your instructions and ask how to get started.";
+pub(crate) const MODE_KICKOFF_CARRIED: &str = "You have just been activated via /mode with carried-over context. Briefly confirm you are ready and ask how to proceed.";
+
+/// The user typed none of that, so it is never shown as their words. `text` may be flattened;
+/// sessions saved before 0.1.38 said `/agent`.
+pub(crate) fn mode_label(text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replacen("via /agent", "via /mode", 1);
+    (text == MODE_KICKOFF || text == MODE_KICKOFF_CARRIED).then(|| "◆ Agent mode started".to_owned())
+}
+
+/// How lists (/resume, /fork, /tree) name a `/goal` initial prompt: `◆ Goal: <objective>`.
+pub(crate) fn goal_label(prompt: &str) -> Option<String> {
+    if let Some(label) = crate::skills::skill_label(prompt).or_else(|| mode_label(prompt)) {
+        return Some(label);
+    }
+    goal_objective(prompt)
+        .map(|objective| format!("◆ Goal: {objective}"))
+        .or_else(|| crate::builtin_files::typed_plan(prompt))
+}
+
+/// `goal_label` for text already flattened to one line (session lists).
+pub(crate) fn goal_label_flat(flat: &str) -> Option<String> {
+    if let Some(label) = crate::skills::skill_label(flat).or_else(|| mode_label(flat)) {
+        return Some(label);
+    }
+    if let Some(plan) = crate::builtin_files::typed_plan(flat) {
+        return Some(plan);
+    }
+    let template = GoalState::new(String::new(), 1).initial_prompt();
+    let flatten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (head, tail) = template.split_once("Objective: ")?;
+    let (head, tail) = (flatten(head), flatten(tail));
+    let objective = flatten(flat)
+        .strip_prefix(&format!("{head} Objective: "))?
+        .strip_suffix(&format!(" {tail}"))?
+        .to_owned();
+    (!objective.is_empty()).then(|| format!("◆ Goal: {objective}"))
+}
+
+/// The prompt a due `/loop` job submits. It is not the user replying.
+pub(crate) fn loop_tick_prompt(id: &str, prompt: &str) -> String {
+    format!("[loop {id}] {prompt}")
+}
+
+/// Whether a prompt is the user's own reply, which lifts a Deny's pause on goal
+/// follow-ups. A `/loop` tick is not.
+// ponytail: matches the `[loop ` prefix, so a typed message starting that way keeps the pause.
+pub(crate) fn lifts_goal_pause(text: &str) -> bool {
+    !text.starts_with("[loop ")
+}
+
+/// `/goal clear` and its aliases, any case, surrounding spaces ignored.
+pub fn is_goal_clear(arg: &str) -> bool {
+    matches!(arg.trim().to_ascii_lowercase().as_str(), "clear" | "stop" | "off" | "cancel")
 }
 
 impl GoalState {
@@ -378,6 +567,7 @@ impl GoalState {
             max_continuations: max_continuations.clamp(1, 50),
             continuations_used: 0,
             verification_requested: false,
+            user_stopped: false,
         }
     }
 
@@ -391,16 +581,35 @@ impl GoalState {
     /// Decide whether the harness should inject another continuation turn before
     /// letting the `/goal` run settle.
     pub fn evaluate_before_settle(&mut self, todos: &TodoList) -> GoalDecision {
-        if self.continuations_used >= self.max_continuations {
-            return GoalDecision::Complete;
+        let asked = self.verification_requested;
+        match self.next_step(todos) {
+            // A Deny holds back follow-ups, but finished work still completes.
+            GoalDecision::Continue(_) if self.user_stopped => {
+                self.verification_requested = asked;
+                GoalDecision::Paused
+            }
+            GoalDecision::Continue(_) if self.continuations_used >= self.max_continuations => {
+                // Only a nudge that was sent counts as asked.
+                self.verification_requested = asked;
+                GoalDecision::Capped
+            }
+            GoalDecision::Continue(nudge) => {
+                self.continuations_used += 1;
+                GoalDecision::Continue(nudge)
+            }
+            done => done,
         }
+    }
+
+    /// What the goal needs next, before the turn limit is applied. Nudges number
+    /// themselves as the next continuation.
+    fn next_step(&mut self, todos: &TodoList) -> GoalDecision {
         let unfinished: Vec<&TodoItem> = todos
             .items
             .iter()
             .filter(|i| matches!(i.status, TodoStatus::Pending | TodoStatus::InProgress))
             .collect();
         if !unfinished.is_empty() {
-            self.continuations_used += 1;
             let list = unfinished
                 .iter()
                 .map(|i| format!("- [{}] ({}) {}", i.id, i.status.as_str(), i.title))
@@ -408,7 +617,7 @@ impl GoalState {
                 .join("\n");
             return GoalDecision::Continue(format!(
                 "Goal mode check ({}/{}): the following tasks are still incomplete:\n{list}\n\nContinue working through them, verify each result, and update the `todo` tool (`status: \"done\", verified: true, note: \"...\"`) before concluding.",
-                self.continuations_used, self.max_continuations
+                self.continuations_used + 1, self.max_continuations
             ));
         }
 
@@ -417,13 +626,13 @@ impl GoalState {
             .iter()
             .filter(|i| i.status == TodoStatus::Done && !i.verified)
             .collect();
-        if !self.verification_requested && (!unverified.is_empty() || todos.items.is_empty()) {
+        // Unverified work is asked for again until the turn limit; an empty list is asked about once.
+        if !unverified.is_empty() || (todos.items.is_empty() && !self.verification_requested) {
             self.verification_requested = true;
-            self.continuations_used += 1;
             if todos.items.is_empty() {
                 return GoalDecision::Continue(format!(
                     "Goal mode verification ({}/{}): no tasks were tracked in `todo` yet for \"{}\". Confirm all requirements are satisfied with concrete checks, record them via `todo`, or summarize your verified result.",
-                    self.continuations_used, self.max_continuations, self.objective
+                    self.continuations_used + 1, self.max_continuations, self.objective
                 ));
             }
             let list = unverified
@@ -433,7 +642,7 @@ impl GoalState {
                 .join("\n");
             return GoalDecision::Continue(format!(
                 "Goal mode final verification ({}/{}): please double-check and verify these completed tasks before stopping:\n{list}\n\nRun any remaining checks/tests, then mark each verified via `todo(action: \"update\", id: \"...\", verified: true, note: \"...\")` and give your final summary.",
-                self.continuations_used, self.max_continuations
+                self.continuations_used + 1, self.max_continuations
             ));
         }
 
@@ -458,7 +667,9 @@ pub struct CronExpr {
     hours: Vec<u8>,     // 0..=23
     doms: Vec<u8>,      // 1..=31
     months: Vec<u8>,    // 1..=12
-    dows: Vec<u8>,      // 0..=6 (0 = Sunday)
+    dows: Vec<u8>,
+    /// Neither day field starts with `*`, so a day matching either one fires (as cron does).
+    either_day: bool,      // 0..=6 (0 = Sunday)
 }
 
 impl ScheduleSpec {
@@ -482,6 +693,11 @@ impl ScheduleSpec {
             Self::IntervalMs(step) => after_ms.saturating_add(*step),
             Self::Cron(expr) => expr.next_fire_ms(after_ms),
         }
+    }
+
+    /// The next time in the user's own clock, like `typo cron`: `0 9 * * *` is 9:00 here.
+    fn next_local_ms(&self, raw: &str, after_ms: u64) -> u64 {
+        crate::automation::next_fire(raw, after_ms).unwrap_or_else(|_| self.next_fire_ms(after_ms))
     }
 }
 
@@ -634,7 +850,8 @@ impl CronExpr {
         let months = parse_cron_field(fields[3], 1, 12, false)?;
         let dows = parse_cron_field(fields[4], 0, 6, true)?;
         // Reject impossible calendar dates (e.g. Feb 30/31 or Apr 31) that can never occur.
-        let any_valid_date = months.iter().any(|&m| {
+        let either_day = !fields[2].starts_with('*') && !fields[4].starts_with('*');
+        let any_valid_date = either_day || months.iter().any(|&m| {
             let max_day = days_in_month(2024, m); // 2024 is a leap year (allows Feb 29)
             doms.iter().any(|&d| d <= max_day)
         });
@@ -651,6 +868,7 @@ impl CronExpr {
             doms,
             months,
             dows,
+            either_day,
         })
     }
 
@@ -658,9 +876,14 @@ impl CronExpr {
         let (_, month, day, hour, min, dow) = utc_components(secs);
         self.minutes.binary_search(&min).is_ok()
             && self.hours.binary_search(&hour).is_ok()
-            && self.doms.binary_search(&day).is_ok()
             && self.months.binary_search(&month).is_ok()
-            && self.dows.binary_search(&dow).is_ok()
+            && self.matches_day(day, dow)
+    }
+
+    fn matches_day(&self, day: u8, dow: u8) -> bool {
+        let date = self.doms.binary_search(&day).is_ok();
+        let weekday = self.dows.binary_search(&dow).is_ok();
+        if self.either_day { date || weekday } else { date && weekday }
     }
 
     /// Find the next matching minute strictly after `after_ms` using direct
@@ -692,8 +915,15 @@ impl CronExpr {
                 min = 0;
             }
             // Advance day within month
+            let Some(first_secs) = utc_to_secs(year, month, 1, 0, 0) else {
+                return after_ms.saturating_add(60_000);
+            };
+            let first_dow = first_secs / 86_400 + 4;
             let dim = days_in_month(year, month);
-            let Some(&next_d) = self.doms.iter().find(|&&d| d >= day && d <= dim) else {
+            let next_d = (day..=dim).find(|&d| {
+                self.matches_day(d, ((first_dow + u64::from(d) - 1) % 7) as u8)
+            });
+            let Some(next_d) = next_d else {
                 month += 1;
                 if month > 12 {
                     year = year.saturating_add(1);
@@ -708,25 +938,6 @@ impl CronExpr {
                 day = next_d;
                 hour = 0;
                 min = 0;
-            }
-            // Verify day-of-week matches
-            let Some(day_secs) = utc_to_secs(year, month, day, 0, 0) else {
-                return after_ms.saturating_add(60_000);
-            };
-            let dow = ((day_secs / 86_400 + 4) % 7) as u8;
-            if self.dows.binary_search(&dow).is_err() {
-                day += 1;
-                if day > dim {
-                    day = 1;
-                    month += 1;
-                    if month > 12 {
-                        year = year.saturating_add(1);
-                        month = 1;
-                    }
-                }
-                hour = 0;
-                min = 0;
-                continue;
             }
             // Advance hour
             let Some(&next_h) = self.hours.iter().find(|&&h| h >= hour) else {
@@ -836,7 +1047,7 @@ impl CronScheduler {
             id: id.clone(),
             name: name.filter(|s| !s.trim().is_empty()),
             schedule_raw: schedule_raw.trim().to_owned(),
-            next_fire_ms: spec.next_fire_ms(now_ms),
+            next_fire_ms: spec.next_local_ms(schedule_raw, now_ms),
             spec,
             prompt: prompt.to_owned(),
             enabled: true,
@@ -860,23 +1071,22 @@ impl CronScheduler {
         let Some(job) = self.jobs.get_mut(id) else {
             return Err(format!("Cron job `{id}` not found").into());
         };
+        if prompt.is_some_and(|p| p.trim().is_empty()) {
+            return Err("Scheduled prompt cannot be empty".into());
+        }
         if let Some(raw) = schedule_raw {
             let spec = ScheduleSpec::parse(raw)?;
             job.schedule_raw = raw.trim().to_owned();
-            job.next_fire_ms = spec.next_fire_ms(now_ms);
+            job.next_fire_ms = spec.next_local_ms(raw, now_ms);
             job.spec = spec;
         }
         if let Some(p) = prompt {
-            let p = p.trim();
-            if p.is_empty() {
-                return Err("Scheduled prompt cannot be empty".into());
-            }
-            job.prompt = p.to_owned();
+            job.prompt = p.trim().to_owned();
         }
         if let Some(en) = enabled {
             job.enabled = en;
             if en && job.next_fire_ms <= now_ms {
-                job.next_fire_ms = job.spec.next_fire_ms(now_ms);
+                job.next_fire_ms = job.spec.next_local_ms(&job.schedule_raw, now_ms);
             }
         }
         if let Some(max) = max_runs {
@@ -896,6 +1106,47 @@ impl CronScheduler {
         } else {
             Err(format!("Cron job `{id}` not found").into())
         }
+    }
+
+    /// The jobs, for the process that takes over at a hot restart.
+    pub(crate) fn to_handoff(&self) -> Value {
+        let mut jobs = array![];
+        for job in self.jobs.values() {
+            let mut entry = job.to_json(0);
+            entry["createdMs"] = job.created_ms.into();
+            let _ = jobs.push(entry);
+        }
+        object! { nextSeq: self.next_seq, jobs: jobs }
+    }
+
+    pub(crate) fn from_handoff(saved: &Value) -> Self {
+        let mut jobs = BTreeMap::new();
+        for entry in saved["jobs"].members() {
+            let (Some(id), Some(schedule), Some(prompt), Some(next_fire_ms)) = (
+                entry["id"].as_str(),
+                entry["schedule"].as_str(),
+                entry["prompt"].as_str(),
+                entry["nextFireMs"].as_u64(),
+            ) else {
+                continue;
+            };
+            let Ok(spec) = ScheduleSpec::parse(schedule) else {
+                continue;
+            };
+            jobs.insert(id.to_owned(), CronJob {
+                id: id.to_owned(),
+                name: entry["name"].as_str().map(str::to_owned),
+                schedule_raw: schedule.to_owned(),
+                spec,
+                prompt: prompt.to_owned(),
+                enabled: entry["enabled"] == true,
+                runs: entry["runs"].as_usize().unwrap_or(0),
+                max_runs: entry["maxRuns"].as_usize(),
+                next_fire_ms,
+                created_ms: entry["createdMs"].as_u64().unwrap_or(0),
+            });
+        }
+        Self { jobs, next_seq: saved["nextSeq"].as_usize().unwrap_or(0) }
     }
 
     pub fn list(&self) -> Vec<CronJob> {
@@ -926,7 +1177,7 @@ impl CronScheduler {
             job.runs += 1;
             let expired = job.max_runs.is_some_and(|max| job.runs >= max);
             if !expired {
-                job.next_fire_ms = job.spec.next_fire_ms(now_ms);
+                job.next_fire_ms = job.spec.next_local_ms(&job.schedule_raw, now_ms);
             }
             (job.prompt.clone(), expired)
         };
@@ -938,7 +1189,7 @@ impl CronScheduler {
 
     pub fn format_list(&self, now_ms: u64) -> String {
         if self.jobs.is_empty() {
-            return "No active in-session loops / cron jobs.".to_owned();
+            return "Nothing is scheduled. Add one with /loop 30m <prompt>.".to_owned();
         }
         let mut lines = vec![format!("Active loops ({}):", self.jobs.len())];
         for job in self.jobs.values() {
@@ -979,13 +1230,13 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "type": "function",
             function: {
                 name: "todo",
-                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Use `set` to replace the plan, `add` to append a task, `update` to change status (`pending`, `in_progress`, `done`, `blocked`) or mark `verified: true` with a verification `note`, `remove` to drop a task, `clear` to empty, or `list` to inspect.",
+                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Use `set` to replace the plan, `add` to append a task (accepts `title` or `text`), `update` to change status (`pending`, `in_progress`, `done`, `blocked`) or mark `verified: true` with a verification `note`, `toggle` to flip a task between done and pending (reopening resets its verification), `remove` to drop a task, `clear` to empty, or `list` to inspect.",
                 parameters: {
                     "type": "object",
                     properties: {
                         action: {
                             "type": "string",
-                            "enum": ["list", "set", "add", "update", "remove", "clear"],
+                            "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"],
                             description: "Checklist operation (default: list)."
                         },
                         items: {
@@ -994,7 +1245,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                             items: {
                                 "type": "object",
                                 properties: {
-                                    id: { "type": "string" },
+                                    id: { "type": ["string", "integer"] },
                                     title: { "type": "string" },
                                     status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                                     note: { "type": "string" },
@@ -1003,8 +1254,9 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                                 required: ["title"]
                             }
                         },
-                        id: { "type": "string", description: "Task ID for `update` or `remove` (e.g. `t1`)." },
+                        id: { "type": ["string", "integer"], description: "Task ID for `update`, `toggle`, or `remove` (e.g. `t1` or `1`)." },
                         title: { "type": "string", description: "Task title for `add` or `update`." },
+                        text: { "type": "string", description: "Alias for `title`." },
                         status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                         note: { "type": "string", description: "Optional verification evidence or blocker note." },
                         verified: { "type": "boolean", description: "Whether completion has been verified with checks/tests." }
@@ -1017,7 +1269,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "type": "function",
             function: {
                 name: "cron_create",
-                description: "Schedule a recurring in-session prompt using an interval (`30s`, `5m`, `2h`) or 5-field UTC cron expression (`*/5 * * * *`). Fires automatically while the Typo session is idle.",
+                description: "Schedule a recurring in-session prompt using an interval (`30s`, `5m`, `2h`) or 5-field cron expression in local time (`*/5 * * * *`). Fires automatically while the Typo session is idle.",
                 parameters: {
                     "type": "object",
                     properties: {
@@ -1112,6 +1364,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn interval_units_have_exact_values() {
+        for (raw, expected) in [
+            ("1500ms", Some(1_500)),
+            ("30s", Some(30_000)),
+            ("5m", Some(300_000)),
+            ("2h", Some(7_200_000)),
+            ("1d", Some(86_400_000)),
+            ("0s", None),
+            ("5", None),
+            ("m", None),
+            ("-1s", None),
+            ("18446744073709551615d", None),
+        ] {
+            assert_eq!(parse_interval_ms(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn panel_names_each_todo_once() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Reproduce the bug", status: "pending" }] })
+            .unwrap();
+        let rows = list.panel_lines(None);
+        let text = rows.join("\n");
+        assert_eq!(text.matches("Reproduce the bug").count(), 1, "{text}");
+        assert_eq!(rows[0], " ☑ Todos (0/1)");
+    }
+
+    #[test]
     fn todo_crud_and_session_restore_roundtrip() {
         let mut list = TodoList::default();
         let (summary, mutated) = list
@@ -1154,6 +1435,135 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_goal_takes_its_tasks_and_is_announced_once() {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        todos.lock().unwrap().execute(&object! {action: "add", title: "mine"}).unwrap();
+        todos.lock().unwrap().remember_before_goal();
+        let goal = std::sync::Mutex::new(Some(GoalState::new("make files".into(), 8)));
+        todos.lock().unwrap().execute(&object! {action: "add", title: "n1.txt"}).unwrap();
+        assert!(cancel_goal(&todos, &goal) && goal.lock().unwrap().is_none());
+        let mut todos_now = todos.lock().unwrap();
+        assert_eq!(todos_now.items.len(), 1);
+        assert_eq!(todos_now.items[0].title, "mine");
+        assert!(todos_now.take_cancel_notice().unwrap().contains("make files"));
+        assert!(todos_now.take_cancel_notice().is_none());
+        drop(todos_now);
+        assert!(!cancel_goal(&todos, &goal));
+    }
+
+    #[test]
+    fn denied_approval_pauses_goal_follow_ups_until_the_user_speaks() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "pending" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 8);
+        goal.user_stopped = true;
+        // A Deny stops follow-ups without spending one or ending the goal.
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Paused);
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Paused);
+        assert_eq!(goal.continuations_used, 0);
+        // The user's next message lifts the pause.
+        goal.user_stopped = false;
+        assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+    }
+
+    #[test]
+    fn denied_approval_does_not_block_a_verified_goal_from_completing() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "done", verified: true, note: "cat ok" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 8);
+        goal.user_stopped = true;
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Complete);
+    }
+
+    #[test]
+    fn only_the_users_own_prompt_lifts_a_goal_pause() {
+        assert!(lifts_goal_pause("ok go ahead"));
+        assert!(!lifts_goal_pause(&loop_tick_prompt("3", "check the build")));
+    }
+
+    #[test]
+    fn goal_finished_on_its_last_turn_is_complete_not_capped() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Write hello.txt", status: "in_progress" }] })
+            .unwrap();
+        let mut goal = GoalState::new("Hello".into(), 1);
+        // The one follow-up turn is spent on unfinished work...
+        assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        // ...and the model finishes and verifies everything in it.
+        list.execute(&object! { action: "update", id: "t1", status: "done", verified: true, note: "cat ok" })
+            .unwrap();
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Complete);
+        // Work still open when the limit is used up is Capped.
+        let mut open = TodoList::default();
+        open.execute(&object! { action: "set", items: [{ title: "Never done", status: "pending" }] })
+            .unwrap();
+        let mut capped = GoalState::new("Hello".into(), 1);
+        assert!(matches!(capped.evaluate_before_settle(&open), GoalDecision::Continue(_)));
+        assert_eq!(capped.evaluate_before_settle(&open), GoalDecision::Capped);
+        // Done but never verified when the limit runs out is Capped, not Complete.
+        let mut unverified = TodoList::default();
+        unverified
+            .execute(&object! { action: "set", items: [{ title: "Half done", status: "in_progress" }] })
+            .unwrap();
+        let mut late = GoalState::new("Hello".into(), 1);
+        assert!(matches!(late.evaluate_before_settle(&unverified), GoalDecision::Continue(_)));
+        unverified.execute(&object! { action: "update", id: "t1", status: "done" }).unwrap();
+        assert_eq!(late.evaluate_before_settle(&unverified), GoalDecision::Capped);
+        assert!(is_goal_clear(" CLEAR ") && is_goal_clear("stop") && !is_goal_clear("clear the cache"));
+    }
+
+    #[test]
+    fn a_goal_is_not_complete_while_a_finished_task_is_still_unverified() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "Ship", status: "done" }] }).unwrap();
+        let mut goal = GoalState::new("Ship".into(), 3);
+        for _ in 0..3 {
+            assert!(matches!(goal.evaluate_before_settle(&list), GoalDecision::Continue(_)));
+        }
+        assert_eq!(goal.evaluate_before_settle(&list), GoalDecision::Capped);
+    }
+
+    #[test]
+    fn a_refused_cron_update_changes_nothing() {
+        let mut sched = CronScheduler::default();
+        let job = sched.create("30s", "check", None, None, 1_000).unwrap();
+        assert!(sched.update(&job.id, Some("1h"), Some("  "), None, None, 2_000).is_err());
+        let after = sched.update(&job.id, None, None, None, None, 2_000).unwrap();
+        assert_eq!((after.schedule_raw.as_str(), after.next_fire_ms), ("30s", job.next_fire_ms));
+    }
+
+    #[test]
+    fn restricted_day_of_month_and_weekday_each_fire() {
+        // 2027-01-01T00:00Z is a Friday.
+        let expr = CronExpr::parse("0 9 13 * 1").unwrap();
+        let mut at = 1_798_761_600_000u64;
+        let mut fired = Vec::new();
+        for _ in 0..3 {
+            at = expr.next_fire_ms(at);
+            assert!(expr.matches_secs(at / 1_000));
+            fired.push(utc_components(at / 1_000).2);
+        }
+        assert_eq!(fired, [4, 11, 13], "Mondays the 4th and 11th, then Wednesday the 13th");
+        // A starred field still narrows the other, and a date that never occurs is fine when a
+        // weekday can fire instead.
+        let mondays = CronExpr::parse("0 9 * * 1").unwrap();
+        assert_eq!(utc_components(mondays.next_fire_ms(1_798_761_600_000) / 1_000).2, 4);
+        assert!(CronExpr::parse("0 9 30 2 1").is_ok());
+        assert!(CronExpr::parse("0 9 30 2 *").is_err());
+    }
+
+    #[test]
+    fn goal_end_notice_says_done_or_out_of_turns() {
+        let goal = GoalState { objective: "Ship feature".into(), max_continuations: 8, continuations_used: 8, verification_requested: false, user_stopped: false };
+        assert_eq!(goal_end_notice(&goal, false, true), "Goal complete: Ship feature");
+        assert!(goal_end_notice(&goal, false, false).contains("nothing was checked"));
+        let capped = goal_end_notice(&goal, true, false);
+        assert!(capped.starts_with("Goal mode stopped after 8 follow-up turns") && capped.contains("/goal again"), "{capped}");
+    }
+
+    #[test]
     fn goal_gate_continues_until_all_tasks_verified_or_capped() {
         let mut list = TodoList::default();
         list.execute(&object! {
@@ -1166,7 +1576,7 @@ mod tests {
         // 1) Incomplete task triggers continuation
         match goal.evaluate_before_settle(&list) {
             GoalDecision::Continue(msg) => assert!(msg.contains("Ship feature"), "{msg}"),
-            GoalDecision::Complete => panic!("should continue while task is in_progress"),
+            other => panic!("should continue while task is in_progress: {other:?}"),
         }
 
         // 2) Done but unverified triggers verification pass
@@ -1174,7 +1584,7 @@ mod tests {
             .unwrap();
         match goal.evaluate_before_settle(&list) {
             GoalDecision::Continue(msg) => assert!(msg.contains("verify"), "{msg}"),
-            GoalDecision::Complete => panic!("should require verification pass"),
+            other => panic!("should require verification pass: {other:?}"),
         }
 
         // 3) Verified task allows clean settlement
@@ -1210,6 +1620,10 @@ mod tests {
         assert_eq!(id2, "cron-1");
         assert!(sched.is_empty());
 
+        // A time of day is local time, as in `typo cron`.
+        let nine = sched.create("0 9 * * *", "stand-up", None, None, now).unwrap();
+        assert_eq!(nine.next_fire_ms, crate::automation::next_fire("0 9 * * *", now).unwrap());
+
         // 5-field cron expression
         let expr = CronExpr::parse("*/15 * * * *").unwrap();
         let t0 = 1_700_000_000_000u64; // 2023-11-14 22:13:20 UTC
@@ -1224,5 +1638,187 @@ mod tests {
         let (s2, p2) = parse_loop_command("*/10 * * * * run health check").unwrap();
         assert_eq!(s2, "*/10 * * * *");
         assert_eq!(p2, "run health check");
+    }
+
+    #[test]
+    fn todo_freepi_compat_text_alias_toggle_and_numeric_ids() {
+        let mut list = TodoList::default();
+        // Freepi `add` sends `text` instead of `title`.
+        let (_, mutated) = list
+            .execute(&object! { action: "add", text: "Reproduce the bug" })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].id, "t1");
+        assert_eq!(list.items[0].title, "Reproduce the bug");
+        let (_, _) = list
+            .execute(&object! { action: "add", title: "Fix it" })
+            .unwrap();
+        assert_eq!(list.items[1].id, "t2");
+        // `add` still rejects a missing title/text.
+        assert!(list.execute(&object! { action: "add" }).is_err());
+
+        // `toggle` completes a pending task; a bare integer id maps to `tN`.
+        let (summary, mutated) = list
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(summary.contains("[t1] Reproduce the bug"), "{summary}");
+
+        // Verified + noted, then reopened: verification is reset.
+        list.execute(&object! { action: "update", id: "t1", verified: true, note: "reproduced" })
+            .unwrap();
+        assert!(list.items[0].verified);
+        let (_, mutated) = list
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert!(mutated);
+        assert_eq!(list.items[0].status, TodoStatus::Pending);
+        assert!(!list.items[0].verified);
+        assert_eq!(list.items[0].note.as_deref(), Some("reproduced"));
+
+        // String "N" resolves the same way; re-completing stays unverified.
+        let (_, _) = list
+            .execute(&object! { action: "toggle", id: "1" })
+            .unwrap();
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(!list.items[0].verified);
+
+        // Unknown and missing ids error without mutating the list.
+        let err = list
+            .execute(&object! { action: "toggle", id: 99 })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`99` not found"), "{err}");
+        let err = list
+            .execute(&object! { action: "toggle" })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("requires `id`"), "{err}");
+        assert_eq!(list.items.len(), 2);
+    }
+
+    #[test]
+    fn todo_numeric_id_resolves_exact_then_tn_for_update_and_remove() {
+        let mut list = TodoList::default();
+        list.execute(&object! { action: "set", items: [{ title: "a" }, { title: "b" }] })
+            .unwrap();
+        list.execute(&object! { action: "update", id: 2, status: "done" })
+            .unwrap();
+        assert_eq!(list.items[1].status, TodoStatus::Done);
+        list.execute(&object! { action: "remove", id: 2 })
+            .unwrap();
+        assert_eq!(list.items.len(), 1);
+
+        // An item whose stable id is literally `1` resolves via exact-N.
+        let mut exact = TodoList::default();
+        exact
+            .execute(&object! { action: "set", items: [{ id: "1", title: "kept" }] })
+            .unwrap();
+        exact
+            .execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert_eq!(exact.items[0].status, TodoStatus::Done);
+
+        // Preserve pre-existing string IDs even when a generated alias exists.
+        let mut both = TodoList::default();
+        both.execute(&object! {
+            action: "set",
+            items: [{ id: "t1", title: "gen" }, { id: "1", title: "exact" }]
+        })
+        .unwrap();
+        both.execute(&object! { action: "toggle", id: 1 })
+            .unwrap();
+        assert_eq!(both.items[0].status, TodoStatus::Pending);
+        assert_eq!(both.items[1].status, TodoStatus::Done);
+    }
+
+    #[test]
+    fn reopening_a_done_task_via_update_resets_verification() {
+        let mut list = TodoList::default();
+        list.execute(&object! {
+            action: "set",
+            items: [{ title: "a", status: "done", verified: true, note: "tested" }]
+        })
+        .unwrap();
+        list.execute(&object! { action: "update", id: "t1", status: "pending" })
+            .unwrap();
+        assert!(!list.items[0].verified);
+        assert_eq!(list.items[0].note.as_deref(), Some("tested"));
+        // A reopened task marked done again is unverified for the goal gate.
+        list.execute(&object! { action: "update", id: 1, status: "done" })
+            .unwrap();
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+        assert!(!list.items[0].verified);
+    }
+
+    #[test]
+    fn todo_schema_advertises_toggle_text_alias_and_integer_ids() {
+        let defs = tool_definitions();
+        let todo = defs
+            .iter()
+            .find(|d| d["function"]["name"] == "todo")
+            .expect("todo tool definition");
+        let actions: Vec<&str> = todo["function"]["parameters"]["properties"]["action"]["enum"]
+            .members()
+            .filter_map(Value::as_str)
+            .collect();
+        for expected in ["list", "set", "add", "update", "toggle", "remove", "clear"] {
+            assert!(actions.contains(&expected), "missing action {expected}");
+        }
+        let props = &todo["function"]["parameters"]["properties"];
+        let id_types: Vec<&str> = props["id"]["type"]
+            .members()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            id_types.contains(&"string") && id_types.contains(&"integer"),
+            "{id_types:?}"
+        );
+        assert_eq!(props["text"]["type"], "string");
+    }
+}
+
+#[cfg(test)]
+mod cancelled_goal_tests {
+    use super::*;
+
+    fn cancelled() -> TodoList {
+        let todos = std::sync::Mutex::new(TodoList::default());
+        let goal = std::sync::Mutex::new(Some(GoalState::new("ship it".to_owned(), 3)));
+        assert!(cancel_goal(&todos, &goal));
+        todos.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_new_goal_is_not_followed_by_the_old_goals_cancellation() {
+        let mut list = cancelled();
+        list.remember_before_goal();
+        assert_eq!(list.take_cancel_notice(), None);
+    }
+
+    #[test]
+    fn a_saved_cancellation_is_still_told_after_a_reload() {
+        let entry = object! { type: "custom", customType: TODO_CUSTOM_TYPE, data: cancelled().to_json() };
+        let mut list = TodoList::default();
+        list.restore_from_entries([&entry].into_iter());
+        assert!(list.take_cancel_notice().is_some_and(|notice| notice.contains("ship it")));
+    }
+}
+
+#[cfg(test)]
+mod mode_kickoff_tests {
+    use super::*;
+
+    #[test]
+    fn the_greeting_request_is_never_shown_as_the_users_words() {
+        for text in [MODE_KICKOFF, MODE_KICKOFF_CARRIED] {
+            let older = text.replace("via /mode", "via /agent");
+            for prompt in [text, older.as_str()] {
+                assert_eq!(goal_label(prompt).as_deref(), Some("◆ Agent mode started"));
+                assert_eq!(goal_label_flat(prompt).as_deref(), Some("◆ Agent mode started"));
+            }
+        }
+        assert_eq!(goal_label("You have just been activated via /mode."), None);
     }
 }

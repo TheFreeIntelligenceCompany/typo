@@ -16,6 +16,8 @@ use unicode_segmentation::UnicodeSegmentation;
 const SCROLLBAR_HIDE_DELAY: Duration = Duration::from_secs(1);
 /// Upstream `AltScreenFlashContainer.DEFAULT_DURATION_MS`.
 pub const FLASH_DURATION: Duration = Duration::from_millis(1000);
+/// Matches the terminal image metadata registry's maximum number of live IDs.
+const KITTY_RECOVERY_ID_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scrollbar {
@@ -278,10 +280,20 @@ struct CachedKittyImage {
 struct KittyCache {
     uploaded: HashMap<u64, CachedKittyImage>,
     order: Vec<u64>,
+    recovery_ids: Vec<u64>,
+    deletes_in_frame: Vec<u64>,
 }
 
 impl KittyCache {
     fn prepare(&mut self, lines: Vec<String>) -> (Vec<String>, String) {
+        // Multiple draws can share a frame. Retire deletes only after the
+        // editor confirms the entire frame reached the terminal.
+        let mut deletion = String::new();
+        for image_id in self.recovery_ids.drain(..) {
+            deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
+        }
+
         let mut visible = std::collections::HashSet::new();
         let lines = lines
             .into_iter()
@@ -324,7 +336,6 @@ impl KittyCache {
             offscreen_decoded_bytes += cached.estimated_decoded_bytes;
         }
 
-        let mut deletion = String::new();
         for image_id in self.order.clone() {
             if offscreen_count <= 16
                 && offscreen_transmission_bytes <= 32 * 1024 * 1024
@@ -340,6 +351,7 @@ impl KittyCache {
             };
             self.order.retain(|id| *id != image_id);
             deletion.push_str(&delete_kitty_image(image_id));
+            self.deletes_in_frame.push(image_id);
             offscreen_count -= 1;
             offscreen_transmission_bytes =
                 offscreen_transmission_bytes.saturating_sub(cached.transmission_bytes);
@@ -349,8 +361,92 @@ impl KittyCache {
     }
 }
 
+/// What the user started: a prompt, or a `!command`, which the session records like a
+/// message. A note belongs before whichever of these came after it.
+fn starts_turn((prompt, text): &(bool, String)) -> bool {
+    *prompt
+        || (text.contains('!')
+            && crate::transcript_search::strip_terminal_sequences(text)
+                .trim_start_matches('\n')
+                .starts_with(" ! "))
+}
+
+/// Insert each note after the messages of the turn it followed: before the next
+/// prompt or shell command, or at the end.
+fn with_notes(messages: Vec<(bool, String)>, notes: &[(usize, String)]) -> Vec<(bool, String)> {
+    let mut out = Vec::with_capacity(messages.len() + notes.len());
+    let mut pending = notes.iter().peekable();
+    let mut prompts = 0;
+    for mut message in messages {
+        if starts_turn(&message) {
+            let mut noted = false;
+            while let Some((_, text)) = pending.next_if(|(at, _)| *at <= prompts) {
+                out.push((false, text.clone()));
+                noted = true;
+            }
+            // A prompt brings its own leading row; a shell command needs one here.
+            if noted && !message.0 && !message.1.starts_with('\n') {
+                message.1.insert(0, '\n');
+            }
+            prompts += 1;
+        }
+        out.push(message);
+    }
+    out.extend(pending.map(|(_, text)| (false, text.clone())));
+    out
+}
+
+fn laid_out(text: &str, width: usize) -> Option<String> {
+    #[cfg(any(unix, windows))]
+    return crate::interactive::laid_out(text, width);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (text, width);
+        None
+    }
+}
+
+/// The rows of one transcript entry, laid out again if it is marked for that.
+fn rows_of(text: &str, width: usize) -> Vec<DisplayRow> {
+    let width = width.max(1);
+    display_rows(laid_out(text, width).as_deref().unwrap_or(text), width)
+}
+
+/// The last messages of a transcript, kept for [`Recent::tail`].
+pub(crate) struct Recent {
+    messages: Vec<(bool, String)>,
+    scrollbar: Scrollbar,
+}
+
+impl Recent {
+    /// The newest `count` rows of the transcript wrapped at `width`, without touching
+    /// what is on screen.
+    pub(crate) fn tail(&self, width: usize, count: usize) -> Vec<String> {
+        let width = self.scrollbar.content_width(width.max(1));
+        let mut rows = Vec::new();
+        for (_, text) in self.messages.iter().rev() {
+            if rows.len() >= count {
+                break;
+            }
+            let help = laid_out(text, width);
+            let source = help.as_deref().unwrap_or(text);
+            let wrapped = display_rows(source, width);
+            rows.extend(wrapped.iter().rev().map(|row| crate::width::normalize_terminal_text(row.text(source)).to_string()));
+        }
+        rows.truncate(count);
+        rows.reverse();
+        rows
+    }
+}
+
 pub struct Viewport {
     messages: Vec<(bool, String)>,
+    /// Command notices, which the session does not record, with the number of user
+    /// prompts before each, so a resize that reloads the transcript can put them back.
+    notes: Vec<(usize, String)>,
+    /// Set before a reload that shows the same session (a resize), so `replace_messages`
+    /// keeps `notes`; any other reload drops them.
+    pub keep_notes: bool,
     rows: Vec<Row>,
     prompts: Vec<usize>,
     /// Terminal width, including the scrollbar column.
@@ -358,6 +454,9 @@ pub struct Viewport {
     /// Width used to wrap transcript rows.
     layout_width: usize,
     height: usize,
+    /// Transcript rows the last draw put on screen (0 before any draw); fewer
+    /// than `height` when the jump pill has its own row.
+    painted: usize,
     top: usize,
     follow: bool,
     scrollbar: Scrollbar,
@@ -366,6 +465,9 @@ pub struct Viewport {
     scrollbar_hide_at: Option<Instant>,
     selection: Option<Selection>,
     selection_press_active: bool,
+    media_drag: Option<crate::media::Drag>,
+    /// While the scrollbar is held: the row of the thumb under the pointer.
+    scrollbar_drag: Option<usize>,
     last_click: Option<(Instant, usize, usize, u8)>,
     click_selection_count: u8,
     flashes: Vec<Flash>,
@@ -374,11 +476,118 @@ pub struct Viewport {
     fullscreen: bool,
     kitty: KittyCache,
     kitty_started: bool,
+    kitty_epoch: u64,
     /// Pi's `followSuppressedAtEnd`: search can scroll to the newest row
     /// without re-enabling follow mode.
     follow_suppressed_at_end: bool,
     search: SearchState,
     search_styles: SearchStyles,
+    diff_pane: Option<DiffPane>,
+}
+
+struct DiffPane {
+    path: std::path::PathBuf,
+    title: String,
+    stats: String,
+    lines: Vec<String>,
+    scroll: usize,
+}
+
+impl DiffPane {
+    fn load(path: std::path::PathBuf) -> Self {
+        let title = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+
+        // Use `--no-ext-diff --no-textconv --no-color` (safe against malicious .gitattributes).
+        let run_git_diff = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .arg(&path)
+                .current_dir(parent)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+        };
+        let head_out = run_git_diff(&["diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"]);
+        let git_diff = head_out
+            .as_ref()
+            .filter(|o| o.status.success() && !o.stdout.is_empty())
+            .cloned()
+            .or_else(|| {
+                run_git_diff(&["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--"])
+                    .filter(|o| o.status.success() && !o.stdout.is_empty())
+            });
+
+        let is_tracked = std::process::Command::new("git")
+            .args(["ls-files", "--error-unmatch", "--"])
+            .arg(&path)
+            .current_dir(parent)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+
+        let raw_lines: Vec<String> = if let Some(out) = git_diff {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .take(1500)
+                .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
+                .collect()
+        } else if is_tracked {
+            if head_out.as_ref().is_some_and(|o| !o.status.success()) {
+                vec![format!("(git diff failed for {})", path.display())]
+            } else {
+                vec![format!("(No uncommitted changes in {})", path.display())]
+            }
+        } else if let Ok(meta) = std::fs::metadata(&path)
+            && meta.len() > 256 * 1024
+        {
+            vec![format!(
+                "(New file {} is {} KiB — too large for inline diff preview)",
+                path.display(),
+                meta.len() / 1024
+            )]
+        } else if let Ok(content) = std::fs::read_to_string(&path) {
+            let mut v = vec![format!("@@ new file: {} @@", path.display())];
+            for (idx, line) in content.lines().take(1500).enumerate() {
+                v.push(format!(
+                    "+{:>4} {}",
+                    idx + 1,
+                    crate::interactive::strip_ansi_and_controls(line, false)
+                ));
+            }
+            v
+        } else {
+            vec![format!("(Could not read diff or file: {})", path.display())]
+        };
+
+        let added = raw_lines
+            .iter()
+            .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+            .count();
+        let removed = raw_lines
+            .iter()
+            .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+            .count();
+        let stats = format!("+{added} -{removed}");
+
+        Self {
+            path,
+            title,
+            stats,
+            lines: raw_lines,
+            scroll: 0,
+        }
+    }
 }
 
 impl Viewport {
@@ -395,6 +604,7 @@ impl Viewport {
             width: 0,
             layout_width: 0,
             height: 0,
+            painted: 0,
             top: 0,
             follow: true,
             scrollbar,
@@ -403,6 +613,8 @@ impl Viewport {
             scrollbar_hide_at: None,
             selection: None,
             selection_press_active: false,
+            media_drag: None,
+            scrollbar_drag: None,
             last_click: None,
             click_selection_count: 0,
             flashes: Vec::new(),
@@ -411,9 +623,13 @@ impl Viewport {
             fullscreen,
             kitty: KittyCache::default(),
             kitty_started: false,
+            kitty_epoch: crate::terminal_image::uploads_epoch(),
             follow_suppressed_at_end: false,
             search: SearchState::default(),
             search_styles: SearchStyles::default(),
+            diff_pane: None,
+            notes: Vec::new(),
+            keep_notes: false,
         }
     }
 
@@ -425,11 +641,23 @@ impl Viewport {
             if *prompt {
                 self.prompts.push(self.rows.len());
             }
-            self.rows
-                .extend(display_rows(text, width).into_iter().map(|content| Row {
-                    message: i,
-                    content,
-                }));
+            let own = laid_out(text, width);
+            self.rows.extend(display_rows(own.as_deref().unwrap_or(text), width).into_iter().map(|content| Row {
+                message: i,
+                // Rows are read from the stored message, so a new layout carries its own text.
+                content: match (&own, content) {
+                    (Some(own), DisplayRow::Plain(range)) => DisplayRow::Styled(own[range].to_owned()),
+                    (_, content) => content,
+                },
+            }));
+        }
+    }
+
+    /// The end of the transcript, to wrap later for a size not known yet.
+    pub(crate) fn recent(&self) -> Recent {
+        Recent {
+            messages: self.messages[self.messages.len().saturating_sub(200)..].to_vec(),
+            scrollbar: self.scrollbar,
         }
     }
 
@@ -437,9 +665,110 @@ impl Viewport {
         self.dirty = true;
     }
 
+    /// Keep command notices and the live transcript in sync through reflow.
+    fn replace_media(&mut self, changes: impl IntoIterator<Item = crate::media::Change>) -> bool {
+        let mut changed = false;
+        for change in changes {
+            for (_, text) in self.messages.iter_mut().filter(|(user, _)| !user) {
+                if text.contains(&change.old) {
+                    *text = text.replace(&change.old, &change.new);
+                    changed = true;
+                }
+            }
+            for (_, note) in &mut self.notes {
+                if note.contains(&change.old) {
+                    *note = note.replace(&change.old, &change.new);
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn refresh_audio(&mut self) {
+        if self.replace_media(crate::media::update_audio()) {
+            self.reflow(self.layout_width.max(1));
+            self.dirty = true;
+        }
+    }
+
+    pub fn media_pointer(&mut self, mouse: crate::terminal::Mouse) -> Result<bool, crate::Error> {
+        if mouse.release {
+            return Ok(self.media_drag.take().is_some());
+        }
+        if mouse.drag() && mouse.button & 3 == 0 && let Some(drag) = &mut self.media_drag {
+            let change = crate::media::rotate(drag, mouse.x, mouse.y);
+            if self.replace_media(change) {
+                self.reflow(self.layout_width.max(1));
+                self.dirty = true;
+            }
+            return Ok(true);
+        }
+        if !mouse.left_press() || mouse.y >= self.painted_rows() {
+            return Ok(false);
+        }
+        self.media_drag = None;
+        let index = self.top.saturating_add(mouse.y);
+        let Some(row) = self.rows.get(index) else { return Ok(false) };
+        let Some((false, text)) = self.messages.get(row.message) else { return Ok(false) };
+        let first = self.rows.partition_point(|r| r.message < row.message);
+        if let Some(drag) = crate::media::press(text, index - first, mouse.x, mouse.y, self.layout_width)? {
+            self.media_drag = drag;
+            self.refresh_audio();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn presentation_succeeded(&mut self) {
+        self.kitty.deletes_in_frame.clear();
+    }
+
+    /// A failed write may have lost both image uploads and eviction commands.
+    /// Delete even offscreen IDs before retrying visible transmissions.
+    pub fn presentation_failed(&mut self) {
+        self.dirty = true;
+        let kitty = &mut self.kitty;
+        for id in kitty.uploaded.keys().copied().chain(kitty.deletes_in_frame.drain(..)) {
+            if kitty.recovery_ids.len() < KITTY_RECOVERY_ID_LIMIT && !kitty.recovery_ids.contains(&id) {
+                kitty.recovery_ids.push(id);
+            }
+        }
+        kitty.uploaded.clear();
+        kitty.order.clear();
+        self.kitty_started = false;
+    }
+
+    /// Notices are painted when they are printed. After a theme change they are kept
+    /// without their colours, in the new theme's text colour, rather than dropped.
+    pub fn uncolour_notes(&mut self) {
+        for (_, note) in &mut self.notes {
+            // The mark says how the notice is laid out, so it is not a colour to lose.
+            #[cfg(any(unix, windows))]
+            let mark = [crate::interactive::HELP_MARK, crate::interactive::NOTE_MARK, crate::interactive::TIP_MARK]
+                .into_iter()
+                .find(|mark| note.contains(mark));
+            #[cfg(not(any(unix, windows)))]
+            let mark: Option<&str> = None;
+            let text = crate::transcript_search::strip_terminal_sequences(note);
+            *note = match mark {
+                Some(mark) => {
+                    let body = text.trim_start_matches('\n');
+                    format!("{}{mark}{body}", &text[..text.len() - body.len()])
+                }
+                None => text,
+            };
+        }
+        self.keep_notes = true;
+    }
+
     pub fn replace_messages(&mut self, messages: Vec<(bool, String)>) {
         self.has_live_tail = false;
-        self.messages = messages;
+        self.messages = if std::mem::take(&mut self.keep_notes) {
+            with_notes(messages, &self.notes)
+        } else {
+            self.notes.clear();
+            messages
+        };
         self.reflow(self.layout_width.max(1));
         let bottom = self.rows.len().saturating_sub(self.height);
         self.top = if self.follow {
@@ -466,9 +795,50 @@ impl Viewport {
         self.push(false, text);
     }
 
+    /// Record a notice already shown as part of a turn's output, so a resize reload
+    /// puts it back after that turn.
+    pub fn remember_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
+        self.notes.push((prompts, text.replace('\r', "")));
+    }
+
+    /// Append a command notice that a resize must not lose.
+    pub fn append_note(&mut self, text: &str) {
+        let prompts = self.messages.iter().filter(|message| starts_turn(message)).count();
+        self.push(false, text);
+        if let Some((_, pushed)) = self.messages.last() {
+            self.notes.push((prompts, pushed.clone()));
+        }
+    }
+
     /// Replace the trailing non-user status message if its plain text contains
     /// `marker`, otherwise append `text`. Prevents repeated shortcuts like
     /// `Shift+Tab` from stacking duplicate status lines in the transcript.
+    /// Take back a status line that no longer holds.
+    pub fn drop_status(&mut self, marker: &str) {
+        // First, so a reply still streaming is never taken for the status line.
+        self.clear_live_tail();
+        let Some(index) = self
+            .messages
+            .iter()
+            .rposition(|(prompt, text)| !prompt && text.contains(marker))
+        else {
+            return;
+        };
+        // Emptied rather than removed: rows and notes refer to messages by index.
+        self.messages[index].1.clear();
+        for (_, note) in &mut self.notes {
+            if note.contains(marker) {
+                note.clear();
+            }
+        }
+        self.reflow(self.layout_width.max(1));
+        if self.follow {
+            self.top = self.rows.len().saturating_sub(self.height);
+        }
+        self.dirty = true;
+    }
+
     pub fn replace_or_append_status(&mut self, marker: &str, text: &str) {
         self.clear_live_tail();
         if let Some((false, last)) = self.messages.last_mut()
@@ -490,30 +860,42 @@ impl Viewport {
     pub fn rewind_output(&mut self, mut count: usize) {
         self.clear_live_tail();
         let mut changed = self.messages.len();
+        // Notices written below the reply are not lines of it.
+        let mut notices = Vec::new();
         while count > 0 {
             let index = self.messages.len().saturating_sub(1);
             let Some((false, last)) = self.messages.last_mut() else {
                 break;
             };
             changed = index;
-            if let Some(at) = last.rfind('\n') {
-                last.truncate(at);
+            let line = if let Some(at) = last.rfind('\n') {
+                let line = last.split_off(at + 1);
+                last.pop();
+                line
             } else {
-                self.messages.pop();
+                self.messages.pop().map(|(_, text)| text).unwrap_or_default()
+            };
+            if line.contains(crate::turn_input::LIVE_NOTE) {
+                notices.push(line);
+            } else {
+                count -= 1;
             }
-            count -= 1;
         }
         self.rows
             .truncate(self.rows.partition_point(|row| row.message < changed));
         if let Some((_, text)) = self.messages.get(changed) {
             self.rows.extend(
-                display_rows(text, self.layout_width.max(1))
+                rows_of(text, self.layout_width.max(1))
                     .into_iter()
                     .map(|content| Row {
                         message: changed,
                         content,
                     }),
             );
+        }
+        if !notices.is_empty() {
+            notices.reverse();
+            self.push(false, &notices.join("\n"));
         }
         self.dirty = true;
     }
@@ -565,7 +947,7 @@ impl Viewport {
             self.rows
                 .truncate(self.rows.partition_point(|row| row.message < idx));
             if self.layout_width > 0 {
-                let rows = display_rows(&self.messages[idx].1, self.layout_width);
+                let rows = rows_of(&self.messages[idx].1, self.layout_width);
                 self.rows.extend(rows.into_iter().map(|content| Row {
                     message: idx,
                     content,
@@ -594,7 +976,7 @@ impl Viewport {
             if prompt {
                 self.prompts.push(self.rows.len());
             }
-            let rows = display_rows(&self.messages[index].1, self.layout_width);
+            let rows = rows_of(&self.messages[index].1, self.layout_width);
             self.rows.extend(rows.into_iter().map(|content| Row {
                 message: index,
                 content,
@@ -927,47 +1309,17 @@ impl Viewport {
         self.dirty = true;
     }
 
+    fn painted_rows(&self) -> usize {
+        if self.painted == 0 { self.height } else { self.painted }
+    }
+
     /// Content row under `screen_row` (zero-based terminal row), clamped to the
     /// transcript like upstream `getScrollSelectionPoint`.
     fn content_row(&self, screen_row: usize) -> usize {
         let row = self
             .top
-            .saturating_add(screen_row.min(self.height.saturating_sub(1)));
+            .saturating_add(screen_row.min(self.painted_rows().saturating_sub(1)));
         row.min(self.rows.len().saturating_sub(1))
-    }
-
-    /// If `screen_row` lies on an inline framed media card (`ImageCard` /
-    /// `AudioCard`) that carries an OSC 8 `file://` target, return its local path.
-    pub fn media_card_file_at(&self, screen_row: usize) -> Option<std::path::PathBuf> {
-        if self.rows.is_empty() {
-            return None;
-        }
-        let content_row = self.content_row(screen_row);
-        let msg_idx = self.rows.get(content_row)?.message;
-        let text = self.messages.get(msg_idx)?.1.as_str();
-        // Only treat rows inside a framed card (with OSC 8 file://) as clickable media.
-        if !text.contains("╭─ ") || !text.contains("\x1b]8;;file://") {
-            return None;
-        }
-        // Confirm the clicked row is on or below the card's top border.
-        let mut card_start = None;
-        for (idx, row) in self.rows.iter().enumerate() {
-            if row.message == msg_idx && row.content.text(text).contains("╭─ ") {
-                card_start = Some(idx);
-                break;
-            }
-        }
-        if let Some(start) = card_start {
-            if content_row < start {
-                return None;
-            }
-        }
-        let marker = "\x1b]8;;file://";
-        let start = text.find(marker)? + "\x1b]8;;".len();
-        let rest = &text[start..];
-        let end = rest.find('\x07')?;
-        let url = url::Url::parse(&rest[..end]).ok()?;
-        url.to_file_path().ok()
     }
 
     pub fn start_selection(&mut self, screen_row: usize, column: usize) {
@@ -1191,6 +1543,7 @@ impl Viewport {
             .map(|row| row.content.text(&self.messages[row.message].1).to_owned())
             .collect();
         let should_reveal = self.search.selection_mode != SearchSelectionMode::Retain;
+        let shown = self.visible_height(self.height);
         let target = {
             let search = &mut self.search;
             let result = search.index.search(&lines, &search.query);
@@ -1257,7 +1610,7 @@ impl Viewport {
                     let first = selected.segments.first()?;
                     let last = selected.segments.last()?;
                     let before = self.top;
-                    let visible_bottom = before + self.height - 1;
+                    let visible_bottom = before + shown - 1;
                     (first.row < before || last.row > visible_bottom)
                         .then(|| first.row.saturating_sub(self.height / 3))
                 })
@@ -1268,6 +1621,16 @@ impl Viewport {
             true
         } else {
             false
+        }
+    }
+
+    /// Transcript rows shown in a view `height` rows tall: while scrolled up, the
+    /// bottom row belongs to the "Jump to latest message" pill.
+    fn visible_height(&self, height: usize) -> usize {
+        if !self.follow && self.rows.len() > height && height >= 10 {
+            height - 1
+        } else {
+            height
         }
     }
 
@@ -1401,6 +1764,201 @@ impl Viewport {
         Ok(self)
     }
 
+    pub fn diff_pane_open(&self) -> bool {
+        self.diff_pane.is_some()
+    }
+
+    pub fn close_diff_pane(&mut self) -> bool {
+        if self.diff_pane.take().is_some() {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn split_left_width(&self, total_width: usize) -> Option<usize> {
+        if self.diff_pane.is_some() && total_width >= 80 {
+            Some((total_width * 54 / 100).max(36))
+        } else {
+            None
+        }
+    }
+
+    /// Extract a clickable `● Write` / `● Edit` file path at `screen_row`
+    /// (matches either the header row or its compact summary line below it).
+    fn write_file_at(&self, screen_row: usize) -> Option<std::path::PathBuf> {
+        if self.rows.is_empty() || screen_row >= self.height {
+            return None;
+        }
+        let content_row = self.content_row(screen_row);
+        let row = self.rows.get(content_row)?;
+        let msg = self.messages.get(row.message)?.1.as_str();
+        let row_text = row.content.text(msg);
+        let candidate_text = {
+            let plain = crate::transcript_search::strip_terminal_sequences(row_text);
+            let trimmed = plain.trim_start();
+            if trimmed.starts_with("● Write ") || trimmed.starts_with("● Edit ") {
+                row_text
+            } else if content_row > 0
+                && self.rows[content_row - 1].message == row.message
+            {
+                let prev = self.rows[content_row - 1].content.text(msg);
+                let prev_plain = crate::transcript_search::strip_terminal_sequences(prev);
+                let prev_trim = prev_plain.trim_start();
+                if prev_trim.starts_with("● Write ") || prev_trim.starts_with("● Edit ") {
+                    prev
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+        };
+        let plain = crate::transcript_search::strip_terminal_sequences(candidate_text);
+        let trimmed = plain.trim_start();
+        // Prefer embedded OSC 8 file:// URI for exact unclipped absolute path.
+        if let Some(pos) = candidate_text.find("\x1b]8;;file://") {
+            let start = pos + "\x1b]8;;".len();
+            if let Some(end) = candidate_text[start..].find('\x07')
+                && let Ok(url) = url::Url::parse(&candidate_text[start..start + end])
+                && let Ok(path) = url.to_file_path()
+            {
+                return Some(path);
+            }
+        }
+        // Fallback: parse path directly from the plain row.
+        let after = trimmed
+            .strip_prefix("● Write ")
+            .or_else(|| trimmed.strip_prefix("● Edit "))?;
+        let candidate = after.split(" · ").next().unwrap_or(after).trim();
+        if candidate.is_empty() {
+            return None;
+        }
+        let p = std::path::PathBuf::from(candidate);
+        if p.is_absolute() {
+            Some(p)
+        } else {
+            std::env::current_dir().ok().map(|cwd| cwd.join(p))
+        }
+    }
+
+    /// Handle mouse wheel and clicks for the right-side Diff Pane and clickable
+    /// `● Write` / `● Edit` rows. Returns `true` when the event was consumed.
+    pub fn diff_pane_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
+        let split_left = self.split_left_width(self.width);
+        // Wheel over the right diff pane scrolls the diff independently.
+        if let (Some(left_w), Some(direction)) = (split_left, mouse.wheel())
+            && mouse.x > left_w
+        {
+            if let Some(pane) = &mut self.diff_pane {
+                let max_scroll = pane
+                    .lines
+                    .len()
+                    .saturating_sub(self.height.saturating_sub(1).max(1));
+                let step = if mouse.alt() { 15isize } else { 3isize };
+                let next = (pane.scroll as isize + (direction as isize) * step)
+                    .clamp(0, max_scroll as isize) as usize;
+                if next != pane.scroll {
+                    pane.scroll = next;
+                    self.dirty = true;
+                }
+            }
+            return true;
+        }
+        if !mouse.left_press() || mouse.y >= self.height {
+            return false;
+        }
+        // Click on the right diff pane header `[×]` closes the pane.
+        if let Some(left_w) = split_left
+            && mouse.x > left_w
+        {
+            if mouse.y == 0 && mouse.x >= self.width.saturating_sub(6) {
+                self.close_diff_pane();
+            }
+            return true;
+        }
+        // Click on a `● Write` / `● Edit` row in the left transcript opens/toggles its diff
+        // (only when the terminal is wide enough for a side-by-side split).
+        if self.width >= 80
+            && let Some(path) = self.write_file_at(mouse.y)
+        {
+            if self
+                .diff_pane
+                .as_ref()
+                .is_some_and(|p| p.path == path)
+            {
+                self.diff_pane = None;
+            } else {
+                self.diff_pane = Some(DiffPane::load(path));
+            }
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    fn paint_diff_pane(
+        &self,
+        left_w: usize,
+        right_w: usize,
+        height: usize,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(pane) = &self.diff_pane else {
+            return Ok(());
+        };
+        if right_w < 12 || height == 0 {
+            return Ok(());
+        }
+        let sep_col = left_w + 1; // 1-indexed terminal column
+        let text_col = left_w + 2;
+        let inner_w = right_w.saturating_sub(1);
+        let sep = crate::canvas::border_accent("│");
+
+        // Header row (row 1)
+        let close_btn = "[×]";
+        let close_w = crate::width::visible_width(close_btn);
+        let head_left = format!(" Diff: {} ({})", pane.title, pane.stats);
+        let clipped_head = crate::session_picker::clipped_ellipsis(
+            &head_left,
+            inner_w.saturating_sub(close_w + 1),
+        );
+        let gap = inner_w.saturating_sub(
+            crate::width::visible_width(&clipped_head) + close_w,
+        );
+        let header_line = format!("{clipped_head}{}{close_btn}", " ".repeat(gap));
+        write!(
+            out,
+            "\x1b[1;{sep_col}H{sep}\x1b[1;{text_col}H{}",
+            crate::canvas::selected_row(&header_line)
+        )?;
+
+        // Diff body rows (rows 2..=height)
+        for row_idx in 1..height {
+            let term_row = row_idx + 1;
+            let line_idx = pane.scroll + row_idx - 1;
+            let content = if let Some(raw) = pane.lines.get(line_idx) {
+                let clipped = crate::session_picker::clipped_ellipsis(raw, inner_w);
+                let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
+                let styled = if raw.starts_with("@@") {
+                    crate::canvas::accent(&clipped)
+                } else if raw.starts_with('+') && !raw.starts_with("+++") {
+                    crate::canvas::success(&clipped)
+                } else if raw.starts_with('-') && !raw.starts_with("---") {
+                    crate::canvas::error(&clipped)
+                } else {
+                    crate::canvas::muted(&clipped)
+                };
+                format!("{styled}{}", " ".repeat(pad))
+            } else {
+                " ".repeat(inner_w)
+            };
+            write!(out, "\x1b[{term_row};{sep_col}H{sep}\x1b[{term_row};{text_col}H{content}")?;
+        }
+        Ok(())
+    }
+
     pub fn draw(
         &mut self,
         width: usize,
@@ -1409,7 +1967,9 @@ impl Viewport {
         out: &mut impl Write,
     ) -> io::Result<bool> {
         let width = width.max(1);
-        let layout_width = self.scrollbar.content_width(width);
+        let pane_split = self.split_left_width(width);
+        let transcript_width = pane_split.unwrap_or(width);
+        let layout_width = self.scrollbar.content_width(transcript_width);
         if self.width == width
             && self.layout_width == layout_width
             && self.height == height
@@ -1418,7 +1978,9 @@ impl Viewport {
         {
             return Ok(false);
         }
-        if self.width != width || self.layout_width != layout_width {
+        let media_changed = (self.width != width || self.height != height || self.layout_width != layout_width)
+            && self.replace_media(crate::media::resize(width));
+        if self.width != width || self.layout_width != layout_width || media_changed {
             self.width = width;
             self.reflow(layout_width);
         }
@@ -1492,12 +2054,9 @@ impl Viewport {
         self.layout_search_overlay(width, height);
 
         let show_jump_pill = !self.follow && self.rows.len() > height;
-        let reserve_jump_row = show_jump_pill && height >= 10;
-        let visible_height = if reserve_jump_row {
-            height - 1
-        } else {
-            height
-        };
+        let visible_height = self.visible_height(height);
+        let reserve_jump_row = visible_height < height;
+        self.painted = visible_height;
         let selection = self.selection.and_then(Selection::bounds);
         let search = self.search_ranges(visible_height, layout_width);
         let mut screen = self.visible_screen(visible_height, selection, layout_width, &search);
@@ -1507,6 +2066,7 @@ impl Viewport {
                 == Some(crate::terminal_image::ImageProtocol::Kitty);
         let has_images = screen.iter().any(|line| is_image_line(line));
         let mut clear = String::new();
+        self.forget_lost_uploads();
         if kitty {
             if !self.kitty_started || (self.kitty.uploaded.is_empty() && has_images) {
                 clear = delete_all_kitty_images();
@@ -1514,7 +2074,11 @@ impl Viewport {
                 clear = delete_all_kitty_placements();
             }
         }
-        let deletion = if kitty && (has_images || !self.kitty.uploaded.is_empty()) {
+        let deletion = if kitty
+            && (has_images
+                || !self.kitty.uploaded.is_empty()
+                || !self.kitty.recovery_ids.is_empty())
+        {
             let (prepared, deletion) = self.kitty.prepare(screen);
             screen = prepared;
             deletion
@@ -1523,28 +2087,46 @@ impl Viewport {
         };
         self.kitty_started = true;
 
-        let clear_screen = crate::canvas::clear_screen_seq();
         if kitty {
-            write!(out, "{clear}{clear_screen}{deletion}")?;
-        } else {
-            write!(out, "{clear_screen}")?;
+            write!(out, "{clear}{deletion}")?;
         }
+        // Repaint every row in place rather than blanking the screen first
+        // (`ESC[2J`), so a live update never shows an empty screen. Every row
+        // is erased from column 1 before its text is written (canvas rows do
+        // this in `paint_line`), so an erase can never wipe the last column
+        // under a pending wrap, whatever width the terminal gives a character.
+        let canvas_rows = self.fullscreen && crate::canvas::current().has_canvas();
+        let erase = format!("{}\x1b[K", crate::canvas::reset_seq());
+        let blank = if canvas_rows {
+            crate::canvas::paint_line("")
+        } else {
+            erase.clone()
+        };
         // Paint all text & blank spacer rows first, then emit Kitty/iTerm2
         // image placements last so subsequent canvas `paint_line` (`\x1b[K`)
         // calls on spacer rows never erase or cover an inline image.
         let mut deferred_images = Vec::new();
-        for (index, text) in screen.into_iter().enumerate() {
-            if is_image_line(&text) {
-                deferred_images.push((index, text));
-                continue;
+        // Start from default attributes, as the old full-screen clear did.
+        write!(out, "{}", crate::canvas::reset_seq())?;
+        let mut lines = screen.into_iter();
+        for index in 0..visible_height {
+            let row = index + 1;
+            match lines.next() {
+                Some(text) if is_image_line(&text) => {
+                    write!(out, "\x1b[{row};1H{blank}")?;
+                    deferred_images.push((index, text));
+                }
+                Some(text) => {
+                    let normalized = crate::width::normalize_terminal_text(&text);
+                    if canvas_rows {
+                        let painted = crate::canvas::paint_line(&normalized);
+                        write!(out, "\x1b[{row};1H{painted}")?;
+                    } else {
+                        write!(out, "\x1b[{row};1H{erase}{normalized}")?;
+                    }
+                }
+                None => write!(out, "\x1b[{row};1H{blank}")?,
             }
-            let normalized = crate::width::normalize_terminal_text(&text);
-            let painted = if self.fullscreen {
-                crate::canvas::paint_line(&normalized)
-            } else {
-                normalized.into_owned()
-            };
-            write!(out, "\x1b[{};1H{painted}", index + 1)?;
         }
         for (index, text) in deferred_images {
             let normalized = crate::width::normalize_terminal_text(&text);
@@ -1554,23 +2136,33 @@ impl Viewport {
             if reserve_jump_row {
                 // Clear the dedicated bottom row first so the jump pill never covers
                 // transcript content and preserves the active canvas background.
-                let empty = if self.fullscreen {
-                    crate::canvas::paint_line("")
-                } else {
-                    "\x1b[2K".to_owned()
-                };
-                write!(out, "\x1b[{height};1H{empty}")?;
+                write!(out, "\x1b[{height};1H{blank}")?;
             }
-            self.paint_indicator(width, height, out)?;
+            self.paint_indicator(transcript_width, height, out)?;
         }
         if self.scrollbar_visible() {
-            self.paint_scrollbar(width, height, out)?;
+            self.paint_scrollbar(transcript_width, height, out)?;
+        }
+        if let Some(left_w) = pane_split {
+            let right_w = width.saturating_sub(left_w + 1);
+            self.paint_diff_pane(left_w, right_w, height, out)?;
         }
         self.paint_search(width, height, out)?;
         self.paint_flashes(width, out)?;
         self.dirty = false;
-        write!(out, "\x1b[{};1H", height + 1)?;
+        // The prompt below erases from here down (`ESC[J`), which now also clears
+        // rows a shrinking view gave up; reset first so they take the canvas colors.
+        write!(out, "{}\x1b[{};1H", crate::canvas::reset_seq(), height + 1)?;
         Ok(true)
+    }
+
+    /// Send images again once the terminal has dropped the ones it held.
+    fn forget_lost_uploads(&mut self) {
+        let epoch = crate::terminal_image::uploads_epoch();
+        if std::mem::replace(&mut self.kitty_epoch, epoch) != epoch {
+            self.kitty.uploaded.clear();
+            self.kitty.order.clear();
+        }
     }
 
     /// Visible transcript rows, including Pi's partial-scroll Kitty crops.
@@ -1617,9 +2209,11 @@ impl Viewport {
 
         // When the scroll view starts inside an image, Pi paints the nearest
         // image line from above at the first visible row with its top clipped.
+        // Rows beside an image may hold text (the Freepi header): keep that text.
         if self.top > 0 && height > 0 {
             let mut row = self.top;
-            while row > 0 {
+            // ponytail: an image taller than 256 rows loses its top crop beyond that.
+            while row > self.top.saturating_sub(256) {
                 row -= 1;
                 let line = self.row_text(row);
                 if get_kitty_image_metadata(line).is_some() {
@@ -1629,15 +2223,17 @@ impl Viewport {
                     {
                         let visible_rows =
                             height.min(metadata.rows as usize - hidden_rows);
-                        screen[0] = crate::terminal_image::crop_kitty_image_line(
+                        let image = crate::terminal_image::crop_kitty_image_line(
                             line,
                             hidden_rows as i64,
                             visible_rows as i64,
                         );
+                        screen[0] = if screen[0].trim().is_empty() {
+                            image
+                        } else {
+                            format!("{image}\r{}", screen[0])
+                        };
                     }
-                    break;
-                }
-                if !line.is_empty() {
                     break;
                 }
             }
@@ -1721,15 +2317,21 @@ impl Viewport {
         )
     }
 
-    fn paint_scrollbar(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+    /// Images are not painted over, so the scrollbar has no cell on their rows.
+    fn image_at(&self, screen_row: usize) -> bool {
+        self.rows
+            .get(self.top + screen_row)
+            .is_some_and(|row| is_image_line(row.content.text(&self.messages[row.message].1)))
+    }
+
+    /// The first row and the height of the thumb on a track of `track_height` rows.
+    fn thumb(&self, track_height: usize) -> (usize, usize) {
         let content_height = self.rows.len();
-        let track_height = height;
-        let min_thumb_height = track_height.min(2);
         let thumb_height = if content_height == 0 {
             track_height
         } else {
             let proportional = (track_height * track_height + content_height / 2) / content_height;
-            min_thumb_height.max(track_height.min(proportional))
+            track_height.min(2).max(track_height.min(proportional))
         };
         let max_scroll_top = content_height.saturating_sub(track_height);
         let max_thumb_top = track_height.saturating_sub(thumb_height);
@@ -1738,12 +2340,47 @@ impl Viewport {
         } else {
             (self.top * max_thumb_top + max_scroll_top / 2) / max_scroll_top
         };
-        for row in 0..track_height {
-            if self
-                .rows
-                .get(self.top + row)
-                .is_some_and(|row| is_image_line(row.content.text(&self.messages[row.message].1)))
-            {
+        (thumb_offset, thumb_height)
+    }
+
+    /// A press on the drawn scrollbar, and the drag that follows it, scroll the
+    /// transcript instead of selecting text. True when the report was used.
+    pub(crate) fn scrollbar_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
+        if mouse.left_press() {
+            let row = mouse.y;
+            let on_bar = self.scrollbar_visible()
+                && row < self.height
+                && mouse.x + 1 == self.width
+                && !self.image_at(row);
+            self.scrollbar_drag = on_bar.then(|| {
+                let (start, size) = self.thumb(self.height);
+                // A press beside the thumb brings its middle there.
+                if (start..start + size).contains(&row) { row - start } else { size / 2 }
+            });
+        }
+        let Some(grab) = self.scrollbar_drag else {
+            return false;
+        };
+        if mouse.release || mouse.button & 3 != 0 {
+            self.scrollbar_drag = None;
+            return true;
+        }
+        let (_, size) = self.thumb(self.height);
+        let max_thumb_top = self.height.saturating_sub(size);
+        if max_thumb_top > 0 {
+            let max_scroll_top = self.rows.len().saturating_sub(self.height);
+            let thumb_top = mouse.y.saturating_sub(grab).min(max_thumb_top);
+            let top = (thumb_top * max_scroll_top + max_thumb_top / 2) / max_thumb_top;
+            self.scroll_lines(top as i64 - self.top as i64);
+            self.mark_scrollbar_activity();
+        }
+        true
+    }
+
+    fn paint_scrollbar(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+        let (thumb_offset, thumb_height) = self.thumb(height);
+        for row in 0..height {
+            if self.image_at(row) {
                 continue;
             }
             let column = width.saturating_sub(1);
@@ -2146,7 +2783,57 @@ fn background_sequence(params: &str) -> Option<Option<String>> {
 }
 
 #[cfg(test)]
+mod help_reflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_help_layout_is_not_read_from_the_old_message() {
+        let help = crate::interactive::help_notice();
+        let stored = format!("{}x", crate::interactive::HELP_MARK);
+        let mut viewport = Viewport::new(vec![(false, stored.clone())], Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        viewport.reflow(60);
+        let shown: Vec<_> = viewport.rows.iter().map(|row| row.content.text(&stored).to_owned()).collect();
+        let expected: Vec<_> = display_rows(&help, 60).iter().map(|row| row.text(&help).to_owned()).collect();
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn a_notice_keeps_its_margin_after_a_theme_change() {
+        let mut view = Viewport::new(Vec::new(), Scrollbar::Hidden, ScrollbarStyles::default(), true);
+        view.append_note(&format!("\n{}\x1b[2mNew session started.\x1b[0m\n", crate::interactive::NOTE_MARK));
+        view.uncolour_notes();
+        view.replace_messages(Vec::new());
+        view.reflow(60);
+        let rows = view.rows.iter().map(|row| crate::transcript_search::strip_terminal_sequences(row.content.text(&view.messages[row.message].1))).collect::<Vec<_>>();
+        assert!(rows.iter().any(|row| row == " New session started."), "{rows:?}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn dropping_a_status_ignores_the_same_words_still_streaming() {
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.draw(60, 10, None, &mut Vec::new()).unwrap();
+        viewport.append("Press Esc again to stop");
+        viewport.set_live_tail("The footer says Press Esc again to stop");
+        viewport.drop_status("Press Esc again to stop");
+        assert!(viewport.messages.iter().all(|(_, text)| !text.contains("Press Esc")));
+    }
+
+    #[test]
+    fn notes_return_to_their_turn_after_a_reload() {
+        let messages = vec![
+            (false, "header".to_owned()),
+            (true, "p1".to_owned()),
+            (false, "r1".to_owned()),
+            (true, "p2".to_owned()),
+        ];
+        let notes = [(1, "after p1".to_owned()), (2, "after p2".to_owned())];
+        let out: Vec<String> = with_notes(messages, &notes).into_iter().map(|m| m.1).collect();
+        assert_eq!(out, ["header", "p1", "r1", "after p1", "p2", "after p2"]);
+    }
+
     use super::*;
 
     fn styles() -> ScrollbarStyles {
@@ -2165,6 +2852,28 @@ mod tests {
 
     fn viewport(messages: Vec<(bool, String)>, scrollbar: Scrollbar) -> Viewport {
         Viewport::new(messages, scrollbar, styles(), true)
+    }
+
+    #[test]
+    fn the_scrollbar_is_dragged_not_selected() {
+        let mouse = |x, y, button, release| crate::terminal::Mouse { x, y, button, release };
+        let mut out = Vec::new();
+        let mut view = viewport(messages(60), Scrollbar::Auto).show_initial(40, 10, &mut out).unwrap();
+        let bottom = view.top;
+        // Hidden, so the last column is text like any other.
+        assert!(!view.scrollbar_pointer(mouse(39, 5, 0, false)));
+        view.scroll_lines(-10);
+        // Another column is left to selection, and so is a drag that starts there.
+        assert!(!view.scrollbar_pointer(mouse(38, 5, 0, false)));
+        assert!(!view.scrollbar_pointer(mouse(39, 2, 32, false)));
+        assert!(view.scrollbar_pointer(mouse(39, 9, 0, false)));
+        assert!(view.scrollbar_pointer(mouse(10, 0, 32, false)));
+        assert_eq!(view.top, 0);
+        assert!(view.scrollbar_pointer(mouse(39, 9, 32, false)));
+        assert_eq!((view.top, view.follow), (bottom, true));
+        assert!(view.scrollbar_pointer(mouse(39, 9, 0, true)));
+        assert!(view.selection.is_none());
+        assert!(!view.scrollbar_pointer(mouse(39, 3, 32, false)), "released");
     }
 
     #[test]
@@ -2190,7 +2899,42 @@ mod tests {
         let final_frame = String::from_utf8(output).unwrap();
         assert!(final_frame.contains("\x1b[2;1H"), "{final_frame:?}");
         assert!(final_frame.contains("Hi! What can I help you with?"), "{final_frame:?}");
-        assert!(!final_frame.contains("\x1b[3;1H Hi!"), "must not duplicate on row 3: {final_frame:?}");
+        let row3 = final_frame.split("\x1b[3;1H").nth(1).and_then(|r| r.split("\x1b[4;1H").next());
+        assert!(!row3.unwrap_or("").contains("Hi!"), "must not duplicate on row 3: {final_frame:?}");
+    }
+
+    /// A streamed token must repaint the view in place. Blanking the whole
+    /// screen (`ESC[2J`) first shows an empty screen between the clear and the
+    /// repaint, and on the main screen it also wipes the prompt below the view.
+    #[test]
+    fn live_redraw_repaints_rows_in_place_without_clearing_the_screen() {
+        for fullscreen in [true, false] {
+            let mut output = Vec::new();
+            let messages = vec![(true, " ❯ hello".to_owned())];
+            let mut viewport = Viewport::new(messages, Scrollbar::Auto, styles(), fullscreen)
+                .show_initial(60, 20, &mut output)
+                .unwrap();
+            assert!(viewport.set_live_tail(" Hi! What can I help you with today?"));
+            assert!(viewport.draw(60, 20, None, &mut output).unwrap());
+            // A shorter tail replaces the longer one while the view shrinks.
+            assert!(viewport.set_live_tail(" Hi!"));
+            output.clear();
+            assert!(viewport.draw(60, 18, None, &mut output).unwrap());
+            let frame = String::from_utf8(output).unwrap();
+            // Bytes from the cursor move to row `n` up to the move to row `n + 1`.
+            let row = |n: usize| {
+                let start = frame.find(&format!("\x1b[{n};1H")).unwrap();
+                let end = frame[start..].find(&format!("\x1b[{};1H", n + 1)).unwrap();
+                frame[start..start + end].to_owned()
+            };
+            assert!(!frame.contains("\x1b[2J"), "fullscreen={fullscreen}: {frame:?}");
+            assert!(!frame.contains("help"), "stale suffix, fullscreen={fullscreen}: {frame:?}");
+            // The row is erased before its text, never after it.
+            let (erase, text) = (row(2).find("\x1b[K"), row(2).find("Hi!"));
+            assert!(matches!((erase, text), (Some(e), Some(t)) if e < t), "{:?}", row(2));
+            assert!(row(18).contains("\x1b[K"), "last row not erased: {:?}", row(18));
+            assert!(frame.ends_with("\x1b[19;1H"), "fullscreen={fullscreen}: {frame:?}");
+        }
     }
 
     #[test]
@@ -2315,6 +3059,37 @@ mod tests {
         short.scroll_lines(-5);
         assert_eq!(short.top, 0);
         assert!(short.follow);
+    }
+
+    #[test]
+    fn search_reveals_a_match_hidden_under_the_jump_pill() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_eq!(viewport.top, 10);
+        // Row 19 is the tenth of ten rows: the pill's row, so it is not on screen.
+        viewport.open_search();
+        viewport.search_insert("line-19");
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        assert_ne!(viewport.top, 10, "the match must be scrolled into view");
+        assert!((viewport.top..viewport.top + 9).contains(&19), "top {}", viewport.top);
+    }
+
+    #[test]
+    fn dragging_onto_the_jump_pill_does_not_copy_the_line_under_it() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(messages(30), Scrollbar::Hidden)
+            .show_initial(60, 10, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-10);
+        viewport.draw(60, 10, None, &mut output).unwrap();
+        // Screen rows 0..9 show lines 10..18; row 9 is the pill, line 19 is not shown.
+        viewport.start_selection(8, 0);
+        viewport.extend_selection(9, 50);
+        assert_eq!(viewport.selection_text().as_deref(), Some("line-18"));
     }
 
     #[test]
@@ -2455,6 +3230,110 @@ mod tests {
     }
 
     #[test]
+    fn kitty_upload_is_resent_after_a_failed_terminal_write() {
+        let line = tall_kitty_lines("kitty-write-failure").remove(0);
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        let (first, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(first[0].contains("a=T"), "first paint transmits: {:?}", first[0]);
+        let (repaint, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            repaint[0].contains("a=p") && !repaint[0].contains("a=T"),
+            "a normal repaint reuses the upload: {:?}",
+            repaint[0]
+        );
+
+        // An ordinary repaint request keeps the uploads.
+        viewport.mark_dirty();
+        let (dirty, _) = viewport.kitty.prepare(vec![line.clone()]);
+        assert!(
+            dirty[0].contains("a=p") && !dirty[0].contains("a=T"),
+            "mark_dirty still reuses the upload: {:?}",
+            dirty[0]
+        );
+
+        // `Editor::present` calls this when the frame's write or flush fails,
+        // so the terminal may never have received the transmission above.
+        // State after a successful draw: images started, nothing to repaint.
+        viewport.kitty_started = true;
+        viewport.dirty = false;
+        viewport.presentation_failed();
+        assert!(viewport.dirty, "the whole view is repainted");
+        assert!(!viewport.kitty_started, "the next draw deletes every image first");
+        let (recovery, _) = viewport.kitty.prepare(vec![line]);
+        assert!(
+            recovery[0].contains("a=T"),
+            "recovery after a failed write transmits the image again: {:?}",
+            recovery[0]
+        );
+    }
+
+    #[test]
+    fn images_beside_text_survive_scrolling_and_screen_switches() {
+        let mut lines = tall_kitty_lines("viewport-beside-text");
+        lines[1].push_str("    Typo by Freepi");
+        lines.extend((0..30).map(|n| format!("row {n}")));
+        let mut viewport = Viewport::new(vec![(false, lines.join("\n"))], Scrollbar::Hidden, styles(), true)
+            .show_initial(20, 5, &mut Vec::new())
+            .unwrap();
+        viewport.top = 1;
+        let screen = viewport.visible_screen(5, None, 20, &HashMap::new());
+        assert!(is_image_line(&screen[0]) && screen[0].ends_with("\r    Typo by Freepi"), "{:?}", screen[0]);
+
+        let draw = |viewport: &mut Viewport| {
+            let mut out = Vec::new();
+            let screen = viewport.visible_screen(5, None, 20, &HashMap::new());
+            viewport.forget_lost_uploads();
+            out.extend(viewport.kitty.prepare(screen).0.join("\n").into_bytes());
+            String::from_utf8(out).unwrap()
+        };
+        draw(&mut viewport);
+        crate::terminal_image::uploads_lost();
+        assert!(draw(&mut viewport).contains("a=T"), "sent again after the screen was switched");
+        // Clearing the screen must not make the terminal delete image data.
+        assert!(!crate::canvas::clear_screen_seq().contains("\x1b[2J"));
+    }
+
+    #[test]
+    fn kitty_failed_frame_recovers_offscreen_and_evicted_upload_ids() {
+        let lines: Vec<_> = (0..18)
+            .map(|index| tall_kitty_lines(&format!("failed-evict-{index}"))[0].clone())
+            .collect();
+        let ids: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                crate::terminal_image::get_kitty_image_metadata(line)
+                    .expect("registered Kitty image")
+                    .image_id
+            })
+            .collect();
+
+        let mut viewport = Viewport::new(Vec::new(), Scrollbar::Hidden, styles(), true);
+        viewport.kitty.prepare(lines.clone());
+        let (_, evicted) = viewport.kitty.prepare(Vec::new());
+        assert!(evicted.contains(&format!("i={}", ids[0])));
+        assert!(evicted.contains(&format!("i={}", ids[1])));
+
+        // The terminal may have received only part of the frame, including
+        // neither these eviction deletes nor transmissions from the first draw.
+        viewport.presentation_failed();
+        let (recovery, cleanup) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        for id in &ids {
+            assert!(
+                cleanup.contains(&format!("i={id}")),
+                "recovery deletes possibly retained image {id}: {cleanup:?}"
+            );
+        }
+        assert!(recovery[0].contains("a=T"), "visible image is uploaded again");
+        viewport.kitty.prepare(vec![lines[17].clone()]);
+        viewport.presentation_failed();
+        let (_, retried) = viewport.kitty.prepare(vec![lines[17].clone()]);
+        assert!(retried.contains(&format!("i={}", ids[0])));
+        viewport.presentation_succeeded();
+        assert!(viewport.kitty.deletes_in_frame.is_empty());
+        assert!(viewport.kitty.prepare(vec![lines[17].clone()]).1.is_empty());
+    }
+
+    #[test]
     fn replacing_messages_preserves_scroll_position() {
         let mut output = Vec::new();
         let mut viewport = viewport(messages(30), Scrollbar::Auto)
@@ -2557,4 +3436,17 @@ mod tests {
         assert!(previous < next);
     }
 
+}
+
+#[cfg(test)]
+mod note_order_tests {
+    use super::with_notes;
+
+    #[test]
+    fn a_shell_command_stays_below_the_notices_printed_before_it() {
+        let messages = vec![(false, "header".to_owned()), (false, " \x1b[1m! ls\x1b[0m\n   a.txt".to_owned())];
+        let out = with_notes(messages, &[(0, " help".to_owned())]);
+        let texts: Vec<_> = out.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["header", " help", "\n \x1b[1m! ls\x1b[0m\n   a.txt"]);
+    }
 }

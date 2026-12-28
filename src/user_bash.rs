@@ -80,6 +80,10 @@ pub(crate) fn message(script: &str, result: &Value, excluded: Option<bool>) -> V
             message[name] = result[name].clone();
         }
     }
+    // The message is what gets saved and sent to the model, so vault values are replaced here.
+    if let Some(output) = message["output"].as_str().and_then(crate::secret_command::redact) {
+        message["output"] = output.into();
+    }
     if let Some(excluded) = excluded {
         message["excludeFromContext"] = excluded.into();
     }

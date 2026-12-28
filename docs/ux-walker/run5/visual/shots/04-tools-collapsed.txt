@@ -1,0 +1,36 @@
+ ├──────────┼──────────┼──────────┤
+ │ Row 2    │ Data 3   │ Data 4   │
+ ├──────────┼──────────┼──────────┤
+ │ Row 3    │ Data 5   │ Data 6   │
+ └──────────┴──────────┴──────────┘
+
+ │ This is a blockquote.
+
+ Here is some inline code and bold text.
+ 73.1 tok/s · 2.4s · 2026-12-05 18:21:11
+  ❯ Do these steps with tools, one tool per step, then say done: 1) read calc.py 2) run bash: seq 1 60 3) edit calc.py
+    to add the comment line # visual audit at the very top 4) write notes.txt containing three short lines.
+ ● Read calc.py:1-100
+   ✓ 2 lines · Ctrl+O to expand
+ ● Ran seq 1 60
+   ✓ 1
+     2
+     3
+     4
+     … (+56 more lines · Ctrl+O to expand)
+ ● Edit calc.py
+   ✓ Edited (+1 -0)
+     +1 # visual audit
+      1 def add(a,b):
+      2     return a+b
+ ● Write notes.txt
+   ✓ Successfully wrote to notes.txt
+ Done.
+ 4.4 tok/s · 677ms · 2026-12-05 18:22:14
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑3.6k ↓448 R22k CH97.6% $0.002 2.8%/128k (auto)                                                     openai/gpt-4o-mini
+
+

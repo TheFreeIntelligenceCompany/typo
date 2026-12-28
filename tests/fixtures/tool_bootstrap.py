@@ -110,9 +110,10 @@ def main():
         os.close(slave)
         output = bytearray()
         deadline = time.monotonic() + 30
-        wanted = (b"fd installed to", b"ripgrep installed to")
+        # The install runs behind the prompt and prints nothing over it.
+        installed = [root / "agent" / "bin" / name for name in ("fd", "rg")]
         try:
-            while not all(marker in output for marker in wanted):
+            while not all(path.is_file() for path in installed):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or proc.poll() is not None:
                     break
@@ -141,14 +142,10 @@ def main():
             os.close(master)
 
         text = bytes(output)
-        for marker in wanted:
-            assert marker in text, (marker, text[-4000:])
-        for marker in (b"fd not found. Downloading...", b"ripgrep not found. Downloading..."):
-            assert marker in text, (marker, text[-4000:])
-        assert b"Failed to download" not in text, text[-4000:]
+        assert b"Downloading" not in text, text[-4000:]
         for name in ("fd", "rg"):
-            installed = root / "agent" / "bin" / name
-            assert installed.is_file() and os.access(installed, os.X_OK), installed
+            path = root / "agent" / "bin" / name
+            assert path.is_file() and os.access(path, os.X_OK), path
 
 
 if __name__ == "__main__":

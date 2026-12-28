@@ -100,7 +100,7 @@ not a stable upstream-compatible Rust SDK and do not model Pi's
 | `typebox/value`, `@sinclair/typebox/value` | `Value` namespace, named value helpers, default export |
 | `@earendil-works/pi-agent-core`, `@mariozechner/pi-agent-core` | Agent, agentLoop, agentLoopContinue, runAgentLoop, runAgentLoopContinue, runToolCall, setDefaultStreamFn and streamProxy |
 | `@earendil-works/pi-tui`, `@mariozechner/pi-tui` | Rust-backed render-component module (`Text`, `Container`, `Box`, `Spacer`, `SelectList`, `Editor`, `visibleWidth`, `truncateToWidth`, `CURSOR_MARKER`, …) |
-| `@earendil-works/pi-coding-agent` | `Theme`, `theme`, `CustomEditor`, `CONFIG_DIR_NAME`, `getAgentDir`, `DynamicBorder`, key-hint helpers, tool-definition/event helpers |
+| `@earendil-works/pi-coding-agent` | `Theme`, `theme`, `CustomEditor`, `CONFIG_DIR_NAME`, `getAgentDir`, `DynamicBorder`, key-hint helpers, tool-definition/event helpers, `parseSkillBlock`, `copyToClipboard`, `UserMessageComponent`, `SkillInvocationMessageComponent` |
 | `@mariozechner/pi-coding-agent` | Re-exports the `@earendil-works` module |
 | `@earendil-works/pi-ai`, `./compat` and legacy aliases | Pi's compat surface: TypeBox re-export, transcript/validation helpers, `StringEnum`, API-provider registry, streaming/completion helpers, built-in API factories, catalog getters |
 | `@earendil-works/pi-ai/oauth`, legacy alias | Empty module (Pi's OAuth entry is type-only at runtime) |

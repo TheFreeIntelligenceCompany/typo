@@ -1,0 +1,15 @@
+typo: tool calls 13 {'read': 2, 'write': 2, 'edit': 3, 'bash': 6} assistant msgs 13 cost 0.1604
+tool errors: 0
+abnormal stops: []
+final text: Public API works including custom function subclasses.
+
+## Summary
+
+I centralized the JMESPath type/truthiness/equality logic into a new `jmespath/jtypes.py` module:
+
+- Moved `TYPES_MAP`, `REVERSE_TYPES_MAP` from `functions.py` verbatim.
+- Added `type_name(value)` (replaces `Functions._convert_to_jmespath_type`), `is_number` (was `_is_actual_number`), `is_comparable`, `is_false`, `is_true` (were `TreeInterpreter._is_false/_is_true`), and `equals`/`_is_special_number_case` (were `_equals`/`_is_special_number_case` in `visitor.py`).
+- `jtypes.py` only imports `numbers` and `jmespath.compat` — no dependency on `functions.py` or `visitor.py`.
+- Updated `functions.py`: removed the old `TYPES_MAP`/`REVERSE_TYPES_MAP`/`_convert_to_jmespath_type`, added `from jmespath import jtypes`, and replaced all internal uses (`_type_check_single`, `_get_allowed_pytypes`, `_func_sort_by`, `_create_key_func`) with `jtypes.type_name(...)` / `jtypes.REVERSE_TYPES_MAP`. `Functions._func_type` itself is untouched.
+- Updated `visitor.py`: removed `_equals`, `_is_special_number_case`, `_is_comparable`, `_is_actual_number`, and the `TreeInterpreter._is_false`/`_is_true` methods; added `from jmespath import jtypes` and rewired `COMPARATOR_FUNC`, `visit_comparator`, `visit_not_expression`, `visit_filter_projection`, `visit_or_expression`, `visit_and_expression` to call `jtypes.equals`, `jtypes.is_comparable`, `jtypes.is_number`, `jtypes.is_true`, `jtypes.is_false` directly.
+- Added `tests/test_jtypes.py` 

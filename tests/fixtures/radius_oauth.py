@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/login "+provider+"\t")
         expect(b"Sign in with an account")
         send("")
-        expect(("Sign in to "+name+":").encode())
+        expect(("Sign in to "+name).encode())
         send(method)
 
     try:
@@ -121,8 +121,8 @@ with tempfile.TemporaryDirectory() as folder:
             except PermissionError:
                 loopback = False
         if loopback:
-            screen = expect(b"Continue in your browser")
-            browser = re.search(rb"https://auth.example.invalid/login[^\r\n]+", screen).group().decode()
+            screen = expect(b"Tab copy link")
+            browser = re.search(rb"https://auth.example.invalid/login[^\r\n\x1b]+", screen).group().decode()
             query = parse_qs(urlsplit(browser).query)
             assert query["handoff"] == ["url"] and query["client_id"] == ["pi-gateway"]
             assert query["scope"] == ["gateway offline_access"] and query["code_challenge_method"] == ["S256"]
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as folder:
                         response.begin()
                         assert response.status == status, response.status
                         assert response.read(), "Missing browser callback response body"
-            expect(b"Logged in to Radius")
+            expect(b"Signed in to Radius")
         else:
             expect(b"Operation not permitted")
         expect(b"\x1b[7m \x1b[0m")
@@ -147,6 +147,8 @@ with tempfile.TemporaryDirectory() as folder:
         before = auth.read_bytes() if auth.exists() else None
         login("device")
         expect(b"TRY-123")
+        os.write(master, b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
         os.write(master, b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert (auth.read_bytes() if auth.exists() else None) == before
@@ -157,7 +159,7 @@ with tempfile.TemporaryDirectory() as folder:
         (root/"deny").unlink()
         (root/"pending").unlink(missing_ok=True)
         login("device")
-        expect(b"Logged in to Radius")
+        expect(b"Signed in to Radius")
         expect(b"\x1b[7m \x1b[0m")
         doc = json.loads(auth.read_text())
         record = doc["radius"]
@@ -175,7 +177,7 @@ with tempfile.TemporaryDirectory() as folder:
             "api": "pi-messages", "models": []}}}))
         (root/"alias").touch()
         login("device", "local-radius", "Local Radius")
-        expect(b"Logged in to Local Radius")
+        expect(b"Signed in to Local Radius")
         expect(b"\x1b[7m \x1b[0m")
         doc = json.loads(auth.read_text())
         assert doc["local-radius"]["access"] == "access-fixture-device"

@@ -1,0 +1,125 @@
+diff --git a/cache.go b/cache.go
+index db88d2f..81472e3 100644
+--- a/cache.go
++++ b/cache.go
+@@ -905,9 +905,10 @@ func (c *cache) DecrementFloat64(k string, n float64) (float64, error) {
+ func (c *cache) Delete(k string) {
+ 	c.mu.Lock()
+ 	v, evicted := c.delete(k)
++	onEvicted := c.onEvicted
+ 	c.mu.Unlock()
+ 	if evicted {
+-		c.onEvicted(k, v)
++		onEvicted(k, v)
+ 	}
+ }
+ 
+@@ -941,9 +942,10 @@ func (c *cache) DeleteExpired() {
+ 			}
+ 		}
+ 	}
++	onEvicted := c.onEvicted
+ 	c.mu.Unlock()
+ 	for _, v := range evictedItems {
+-		c.onEvicted(v.key, v.value)
++		onEvicted(v.key, v.value)
+ 	}
+ }
+ 
+diff --git a/onevicted_race_test.go b/onevicted_race_test.go
+new file mode 100644
+index 0000000..e09bc76
+--- /dev/null
++++ b/onevicted_race_test.go
+@@ -0,0 +1,91 @@
++package cache
++
++import (
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// TestOnEvictedConcurrentSetAndClear exercises concurrently setting/clearing
++// OnEvicted while other goroutines trigger evictions via Delete and
++// DeleteExpired. Before the fix, Delete and DeleteExpired read c.onEvicted
++// after releasing the cache lock, which both raced with OnEvicted's write
++// (caught by -race) and could observe a nil callback set concurrently,
++// causing a nil-pointer panic.
++func TestOnEvictedConcurrentSetAndClear(t *testing.T) {
++	tc := New(DefaultExpiration, 0)
++	tc.OnEvicted(func(string, interface{}) {})
++
++	var evictions int64
++	noop := func(string, interface{}) {}
++	counting := func(string, interface{}) { atomic.AddInt64(&evictions, 1) }
++
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++
++	// Toggle the eviction callback between nil, a no-op, and a counting
++	// function while other goroutines are deleting items.
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		i := 0
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			switch i % 3 {
++			case 0:
++				tc.OnEvicted(nil)
++			case 1:
++				tc.OnEvicted(noop)
++			case 2:
++				tc.OnEvicted(counting)
++			}
++			i++
++		}
++	}()
++
++	// Continuously add and delete items, triggering eviction callbacks.
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		i := 0
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			k := "key"
++			tc.Set(k, i, time.Millisecond)
++			tc.Delete(k)
++			i++
++		}
++	}()
++
++	// Continuously add short-lived items and clean them up via
++	// DeleteExpired, which also reads the eviction callback.
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		i := 0
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			tc.Set("expkey", i, time.Nanosecond)
++			time.Sleep(time.Microsecond)
++			tc.DeleteExpired()
++			i++
++		}
++	}()
++
++	time.Sleep(200 * time.Millisecond)
++	close(stop)
++	wg.Wait()
++}

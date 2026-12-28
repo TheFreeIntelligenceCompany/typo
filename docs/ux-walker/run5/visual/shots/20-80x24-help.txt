@@ -1,0 +1,24 @@
+  /permissions [mode]       Tool permissions: unrestricted, ask, auto,
+                            read-only, reload
+  /agent, /mode             Switch the agent persona
+  /dream                    Suggest prompt, skill and script changes from past
+                            sessions
+  /reload-app               Hot-reload the Typo binary, keeping running
+                            subagents
+  /exit, /quit, /q          Exit Typo (or press Ctrl+D on empty prompt)
+
+ FreePi
+  /free [on|off|model]      Toggle FreePi Mode (free + ads) vs Normal Mode
+                            (own provider)
+  /usage, /buy-credits      Credits and session cost, top-up packs,
+                            /dashboard, /redeem, /invite, /referrals
+  /whats-new, /gift         FreePi release notes, gift codes,
+                            /close-other-session
+  /update, /feedback        CLI updates, feedback, /tools, /copy-code, /tos,
+                            /privacy-policy
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑8.6k ↓535 R29k CH97.3% $0.005 2.9%/128k (auto)             openai/gpt-4o-mini
+

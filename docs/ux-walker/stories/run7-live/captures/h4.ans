@@ -1,0 +1,30 @@
+[1m[35mSession Tree   default  (10/10)[0m
+Search:
+[35m  • [38;2;114;114;115m[system][39m
+[35m  • user: [39mCreate notes.txt with a short plan
+[35m  • [38;2;114;114;115m[write: notes.txt][39m
+[35m  • [32massistant: [39mI am currently in read-only permission mode, so I cannot create or write files. To c…
+[35m  • user: [39m◆ Goal: Reply with the word hi and finish
+[35m  • [38;2;114;114;115m[todo][39m
+[35m  • [38;2;114;114;115m[todo][39m
+[35m  • [32massistant: [39mhi
+[35m  • user: [39mShow a python hello world in a fenced code block
+[1m[35m› • [32massistant: [39m```python print("Hello, world!") ```[0m
+[38;2;114;114;115m↑↓ select   Enter navigate   Esc cancel[39m
+[38;2;114;114;115mCtrl+←/Ctrl+→ branch   Shift+L label   Shift+T label time   Ctrl+O filter[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

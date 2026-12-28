@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-039-01",
+    "story_id": "STORY-039",
+    "severity": "medium",
+    "category": "layout",
+    "status": "open",
+    "prev_id": "F-039-01",
+    "description": "Indented paths longer than 120 columns wrap to column 0 leaving a blank line above, split mid-word ('\u2026/ano' / 'ther-long\u2026').",
+    "expected": "Indented, word-aware wrap or middle ellipsis.",
+    "actual": "Lines 13-15 of the capture: blank line, then path at col 0 broken at col 120.",
+    "evidence": "screens-run2/startup-long.txt",
+    "suggested_fix": "Reuse the middle-ellipsis used by /resume."
+  },
+  {
+    "id": "F2-039-02",
+    "story_id": "STORY-039",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": null,
+    "description": "Collision block shows '\u2713 path (temp)' for the winner, an unexplained label.",
+    "expected": "Source scope and path of the winner.",
+    "actual": "'\u2713 path (temp)'",
+    "evidence": "screens-run2/startup-long.txt",
+    "suggested_fix": ""
+  }
+]

@@ -55,6 +55,23 @@ impl Timeouts {
             provider: settings["retry"]["provider"]["timeoutMs"].as_u64(),
         })
     }
+    pub(crate) fn for_provider(mut self, provider: &str) -> Self {
+        if provider == crate::freepi::PRIVATE_PROVIDER_ID {
+            // A one-piece answer is silent until it is finished, and the request is paid then.
+            if self.idle != 0 {
+                self.idle = self.idle.max(900_000);
+            }
+            self.provider = self.provider.map(|ms| ms.max(900_000));
+        } else if crate::freepi::is_freepi_provider(provider) && self.idle == DEFAULT {
+            // Freepi CLI 0.6.33: 15-minute idle timeout so multi-million-token Savant 1.4
+            // prompts do not time out waiting for their first token.
+            self.idle = 900_000;
+        } else if provider == crate::timp::ID && self.idle != 0 {
+            // `timp` may pay on the blockchain before the first word, and the request is paid then.
+            self.idle = self.idle.max(DEFAULT);
+        }
+        self
+    }
     pub(crate) fn request_ms(self) -> u64 {
         self.provider.unwrap_or(if self.idle == 0 {
             2147483647
@@ -85,6 +102,8 @@ struct State {
     wake_on_read: bool,
     absolute: Option<Deadline>,
     failure: Option<String>,
+    /// The transport closed its output.
+    eof: bool,
 }
 impl State {
     fn deadline(&self) -> Option<Deadline> {
@@ -171,12 +190,19 @@ impl Watch {
         let start = Instant::now();
         let deadline = settings.request_ms();
         let kind = match api {
-            "mistral-conversations" | "llama-cpp-classify" => Some(Phase::Request),
+            // One answer rather than a stream: the limit covers the whole request.
+            "mistral-conversations"
+            | "llama-cpp-classify"
+            | "typesafe-system-one"
+            | "cloudflare-workers-ai-system-one" => Some(Phase::Request),
+            "openrouter-images" if settings.provider.is_some() => Some(Phase::Request),
             "openai-completions"
             | "openai-responses"
             | "azure-openai-responses"
             | "openai-codex-responses"
             | "anthropic-messages" => Some(Phase::Headers),
+            // Every other chat API keeps a limit the user set; without one, only the idle limit.
+            _ if settings.provider.is_some() => Some(Phase::Headers),
             _ => None,
         };
         let absolute = kind
@@ -197,6 +223,7 @@ impl Watch {
             wake_on_read: false,
             absolute,
             failure: None,
+            eof: false,
         }));
         if state.lock().unwrap().deadline().is_some() {
             register(&state)?
@@ -218,10 +245,14 @@ impl Watch {
     pub(super) fn failure(&self) -> Option<String> {
         self.0.lock().unwrap().failure.clone()
     }
+    pub(super) fn reached_eof(&self) -> bool {
+        self.0.lock().unwrap().eof
+    }
     pub(super) fn reader(&self, stdout: ChildStdout) -> io::BufReader<Reader> {
         io::BufReader::new(Reader {
             stdout,
             state: self.0.clone(),
+            left: MAX_ANSWER,
         })
     }
 }
@@ -234,8 +265,12 @@ impl Drop for Watch {
         queue().1.notify_one();
     }
 }
+/// Far above any real answer; stops a broken server from filling the memory.
+const MAX_ANSWER: usize = 512 << 20;
+
 pub(crate) struct Reader {
     stdout: ChildStdout,
+    left: usize,
     state: Arc<Mutex<State>>,
 }
 impl Read for Reader {
@@ -257,10 +292,14 @@ impl Read for Reader {
             }
         }
         let n = self.stdout.read(buf)?;
+        self.left = self.left.checked_sub(n).ok_or_else(|| {
+            io::Error::other(format!("The provider's answer is larger than {} MB, so Typo stopped reading it.", MAX_ANSWER >> 20))
+        })?;
         let mut state = self.state.lock().unwrap();
         // Parsing, extension callbacks, and a blocked consumer do not represent network inactivity.
         // Keep the timer armed at EOF until the child is reaped.
         state.reading = n == 0;
+        state.eof |= n == 0;
         if !state.awaiting_headers {
             state.last = Instant::now();
         }
@@ -293,6 +332,7 @@ mod tests {
                 kind: Phase::Headers,
             }),
             failure: None,
+            eof: false,
         };
         assert_eq!(state.deadline().unwrap().at, at(80));
         state.awaiting_headers = false;
@@ -313,6 +353,94 @@ mod tests {
         state.idle = 0;
         state.reading = true;
         assert!(state.deadline().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_answer_is_cut_off() {
+        let mut child = std::process::Command::new("/usr/bin/yes")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let state = State {
+            child: Arc::new(Mutex::new(child)),
+            idle: 0,
+            last: Instant::now(),
+            awaiting_headers: false,
+            reading: true,
+            wake_on_read: false,
+            absolute: None,
+            failure: None,
+            eof: false,
+        };
+        let state = Arc::new(Mutex::new(state));
+        let mut reader = Reader { stdout, state: state.clone(), left: 100_000 };
+        let mut body = Vec::new();
+        let error = reader.read_to_end(&mut body).unwrap_err().to_string();
+        assert!(error.contains("larger than") && body.len() <= 100_000, "{error}");
+        let state = state.lock().unwrap();
+        let mut child = state.child.lock().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// The configured request limit, against a real process that never answers.
+    #[cfg(unix)]
+    #[test]
+    fn every_provider_kind_keeps_a_configured_time_limit() {
+        for api in [
+            "typesafe-system-one",
+            "cloudflare-workers-ai-system-one",
+            "llama-cpp-classify",
+            "openrouter-images",
+            "openai-completions",
+            "openai-responses",
+            "azure-openai-responses",
+            "openai-codex-responses",
+            "anthropic-messages",
+            "mistral-conversations",
+            "google-generative-ai",
+            "google-vertex",
+            "bedrock-converse-stream",
+            "pi-messages",
+        ] {
+            let child = Arc::new(Mutex::new(
+                std::process::Command::new("/bin/sleep").arg("20").spawn().unwrap(),
+            ));
+            let limit = Timeouts { idle: 0, provider: Some(20) };
+            let watch = Watch::new(child.clone(), limit, api).unwrap();
+            let started = Instant::now();
+            while watch.failure().is_none() && started.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let failure = watch.failure();
+            let _ = child.lock().unwrap().kill();
+            let _ = child.lock().unwrap().wait();
+            assert!(failure.is_some_and(|f| f.contains("20ms")), "{api}");
+        }
+    }
+
+    #[test]
+    fn timp_waits_at_least_five_minutes() {
+        let idle = |provider: &str, ms: u64| Timeouts { idle: ms, provider: None }.for_provider(provider).idle;
+        for (ms, expected) in [(30_000, 300_000), (300_000, 300_000), (600_000, 600_000), (0, 0)] {
+            assert_eq!(idle(crate::timp::ID, ms), expected);
+        }
+        assert_eq!((idle("openai", 30_000), idle(crate::freepi::PROVIDER_ID, DEFAULT)), (30_000, 900_000));
+    }
+
+    #[test]
+    fn a_private_answer_gets_fifteen_minutes() {
+        let private = |idle, provider| {
+            let limits =
+                Timeouts { idle, provider }.for_provider(crate::freepi::PRIVATE_PROVIDER_ID);
+            (limits.idle, limits.request_ms())
+        };
+        assert_eq!(private(30_000, None), (900_000, 900_000));
+        assert_eq!(private(30_000, Some(500)), (900_000, 900_000));
+        assert_eq!(private(1_200_000, Some(1_800_000)), (1_200_000, 1_800_000));
+        assert_eq!(private(0, None), (0, 2147483647));
     }
 
     #[test]

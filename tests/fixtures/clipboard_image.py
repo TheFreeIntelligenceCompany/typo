@@ -27,6 +27,15 @@ def appkit(script):
     )
 
 
+# A process outside the desktop login session (SSH, launchd background) has no
+# pasteboard server at all. This probe does not involve typo.
+try:
+    appkit("pb.clearContents; pb.setStringForType('probe', $.NSPasteboardTypeString)")
+except subprocess.CalledProcessError as error:
+    print("SKIPPED clipboard_image: the macOS pasteboard is unreachable from this session:",
+          error.stderr.decode(errors="replace").strip(), file=sys.stderr)
+    sys.exit(0)
+
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="piclip-") as tmp:
     root = pathlib.Path(tmp)
     (root / "settings.json").write_text("{}")
@@ -61,7 +70,7 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
 
     try:
         appkit("pb.clearContents; pb.setStringForType('clipboard text', $.NSPasteboardTypeString)")
-        wait_for(lambda: "(auto)" in screen(), "editor startup")
+        wait_for(lambda: "0.0%/" in screen(), "editor startup")
         pty.send(b"draft ")
         pty.send(b"\x16")
         wait_for(lambda: "draft clipboard text" in screen(), "text fallback")
@@ -81,11 +90,12 @@ os.execv('/usr/bin/osascript', ['osascript', *args])
                            ("public.tiff", "$.NSBitmapImageRep.imageRepWithData(" + load_png + ").TIFFRepresentation")):
             appkit("pb.clearContents; if (!pb.setDataForType(" + data + ", '" + mime + "')) throw Error('seed image')")
             pty.send(b"\x15")
-            files = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png"))
+            files = set(root.glob("pasted-images/paste-*.png"))
             pty.send(b"\x16")
-            wait_for(lambda: bool(set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files), mime)
-            path, = set(root.glob("pi-clipboard-????????-????-????-????-????????????.png")) - files
-            wait_for(lambda: path.name in screen(), "inserted image path")
+            wait_for(lambda: bool(set(root.glob("pasted-images/paste-*.png")) - files), mime)
+            path, = set(root.glob("pasted-images/paste-*.png")) - files
+            # A long path wraps, and each wrapped row is indented by one space.
+            wait_for(lambda: path.name in screen().replace("\n ", ""), "inserted image path")
             result = path.read_bytes()
             if mime == "public.png":
                 assert result == PNG

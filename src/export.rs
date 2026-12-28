@@ -33,16 +33,52 @@ fn html_destination(path: &Path) -> Result<PathBuf, Error> {
     Err("Too many symbolic links in the HTML export destination".into())
 }
 
+/// Whether writing to `path` loses nothing: it is free, empty, or an earlier export
+/// (HTML or JSONL) of this same session.
+fn may_replace(path: &Path, session_id: &Value) -> bool {
+    if let Err(error) = fs::symlink_metadata(path) {
+        return error.kind() == std::io::ErrorKind::NotFound;
+    }
+    // Reading a pipe or a device would wait forever.
+    if !fs::metadata(path).is_ok_and(|file| file.is_file()) {
+        return false;
+    }
+    let Ok(bytes) = fs::read(path) else { return false };
+    // The session data every export viewer carries: base64 of `{"header":`.
+    const HTML: &[u8] = br#"<script id="session-data" type="application/json">"#;
+    bytes.is_empty()
+        || bytes.windows(HTML.len()).position(|part| part == HTML).is_some_and(|at| {
+            // The header comes first; a whole number of base64 groups decodes alone.
+            let data = &bytes[at + HTML.len()..];
+            let data = &data[..data.iter().position(|b| *b == b'<').unwrap_or(data.len()).min(4096)];
+            let id = format!("\"id\":{}", session_id.dump());
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                .is_ok_and(|text| text.windows(id.len()).any(|part| part == id.as_bytes()))
+        })
+        || bytes.split(|b| *b == b'\n').next()
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .and_then(|line| json::parse(line).ok())
+            .is_some_and(|header| header["type"] == "session" && header["id"] == *session_id)
+}
+
 // Publish the completed export with one rename so an interrupted write cannot truncate it.
 fn publish(
     path: &Path,
     source: &Path,
+    session_id: &Value,
     write: impl FnOnce(&mut BufWriter<fs::File>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if let Ok(file) = source.canonicalize()
         && path.canonicalize().ok().as_ref() == Some(&file)
     {
         return Err("Export path points to the active session file".into());
+    }
+    if !may_replace(path, session_id) {
+        return Err(format!(
+            "{} already exists and is not an export of this session. Choose another name.",
+            path.display()
+        )
+        .into());
     }
     let mut random = [0; 16];
     getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
@@ -54,12 +90,23 @@ fn publish(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = BufWriter::new(options.open(&tmp)?);
+    // For a missing or closed folder the advice says more than the OS error; a full disk needs naming.
+    let failed = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+            format!("Could not save {}. Check that the folder exists and you can write to it.", path.display())
+        }
+        _ => {
+            let error = error.to_string();
+            format!("Could not save {}: {}.", path.display(), error.split(" (os error").next().unwrap_or(&error))
+        }
+    };
+    let mut out = BufWriter::new(options.open(&tmp).map_err(failed)?);
     let result = (|| {
         write(&mut out)?;
         out.flush()?;
-        drop(out);
-        fs::rename(&tmp, path)?;
+        // On disk before it replaces an earlier export.
+        out.into_inner()?.sync_all()?;
+        fs::rename(&tmp, path).map_err(failed)?;
         Ok(())
     })();
     if result.is_err() {
@@ -220,9 +267,14 @@ pub fn file(input: &str, output: Option<&str>, args: &typo::Args) -> Result<Path
     if !path.exists() {
         return Err(format!("File not found: {}", path.display()).into());
     }
+    if path.is_dir() {
+        return Err(format!("Not a session file: {} is a folder", path.display()).into());
+    }
     let session = Session::read_export(path.clone()).map_err(|error| {
         if error.is::<crate::session::InvalidSessionHeader>() {
             format!("Session file is not a valid pi session: {}", path.display()).into()
+        } else if error.is::<std::io::Error>() {
+            format!("Cannot read {}: {error}", path.display()).into()
         } else {
             error
         }
@@ -365,6 +417,8 @@ pub(crate) fn theme_vars(
         Some("obsidian") => {
             std::borrow::Cow::Borrowed(include_str!("../assets/export/obsidian.css"))
         }
+        Some("freepi") => std::borrow::Cow::Borrowed(include_str!("../assets/export/freepi.css")),
+        Some("freepi-day") => std::borrow::Cow::Borrowed(include_str!("../assets/export/freepi-day.css")),
         Some("ember") => std::borrow::Cow::Borrowed(include_str!("../assets/export/ember.css")),
         Some("nord") => std::borrow::Cow::Borrowed(include_str!("../assets/export/nord.css")),
         Some("paper") => std::borrow::Cow::Borrowed(include_str!("../assets/export/paper.css")),
@@ -432,6 +486,46 @@ pub(crate) fn terminal_theme_vars(
             false,
         )?
         .into()),
+        None | Some("system") => {
+            // No reported background (tmux, SSH, terminals without OSC 11): keep the css
+            // greys for neutral text, but take signal colours from the terminal's own
+            // palette (ANSI indices) and draw no panel backgrounds, as Pi's system theme
+            // does. Fixed navy/green/maroon ignored the user's palette and read badly.
+            let base = theme_vars(theme, colorfgbg, files)?;
+            let appearance = if light {
+                crate::terminal_palette::Appearance::Light
+            } else {
+                crate::terminal_palette::Appearance::Dark
+            };
+            let generated = crate::system_theme::generate(&Default::default(), appearance);
+            let overrides: std::collections::HashMap<&str, &str> = generated
+                .colors
+                .iter()
+                .filter(|(token, color)| !color.is_empty() || crate::system_theme::is_background_token(token))
+                .map(|(token, color)| (*token, color.as_str()))
+                .collect();
+            // Replace each overridden line in place, so every reader (including the
+            // colour-blind remap, which takes the first declaration) sees one value.
+            let mut css: String = base
+                .lines()
+                .map(|line| {
+                    let key = line.strip_prefix("--").and_then(|l| l.split_once(':')).map(|(k, _)| k);
+                    match key.and_then(|k| overrides.get_key_value(k)) {
+                        Some((token, color)) => crate::system_theme::css_line(token, color),
+                        None => line.to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            css.push('\n');
+            for (token, color) in &overrides {
+                if !base.contains(&format!("--{token}:")) {
+                    css.push_str(&crate::system_theme::css_line(token, color));
+                    css.push('\n');
+                }
+            }
+            Ok(css.into())
+        }
         _ => theme_vars(theme, colorfgbg, files),
     }
 }
@@ -472,7 +566,7 @@ pub fn html(
         .renderers
         .map(|(commands, cwd)| commands.render_export_tools(session.entries, cwd))
         .unwrap_or(Value::Null);
-    publish(&html_destination(&output)?, session.path, |out| {
+    publish(&html_destination(&output)?, session.path, &session.header["id"], |out| {
         let vars = theme_vars(theme, std::env::var("COLORFGBG").ok().as_deref(), files)?;
         let color = |prefix: &str| {
             vars.lines()
@@ -579,7 +673,7 @@ pub(crate) fn branch_jsonl(
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
     }
-    publish(&output, &session.path, |out| {
+    publish(&output, &session.path, &session.header["id"], |out| {
         let header = object! {"type":"session",version:3,id:session.header["id"].clone(),timestamp:crate::session::timestamp(crate::session::millis()),cwd:session.header["cwd"].clone()};
         header.write(out)?;
         out.write_all(b"\n")?;
@@ -612,6 +706,21 @@ pub(crate) fn branch_jsonl(
 #[cfg(test)]
 mod system_css_tests {
     use super::*;
+
+    #[test]
+    fn fallback_system_themes_keep_panels_visible() {
+        // Used when the terminal does not report its colours (tmux, many SSH
+        // sessions). Panels equal to the background hid code blocks and prompts.
+        for (css, background) in [
+            (include_str!("../assets/export/system-dark.css"), "#000000"),
+            (include_str!("../assets/export/system-light.css"), "#ffffff"),
+        ] {
+            for token in ["selectedBg", "userMessageBg", "customMessageBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"] {
+                let line = css.lines().find(|l| l.starts_with(&format!("--{token}:"))).unwrap();
+                assert!(!line.contains(background), "{line}");
+            }
+        }
+    }
     use crate::terminal_palette::{Appearance, Rgb, TerminalColors};
 
     fn sample() -> TerminalColors {
@@ -661,5 +770,62 @@ mod system_css_tests {
         ] {
             assert!(css.lines().any(|candidate| candidate == line), "{line}\n{css}");
         }
+    }
+}
+
+#[cfg(test)]
+mod may_replace_tests {
+    #[test]
+    fn a_missing_output_folder_is_named() {
+        let path = std::env::temp_dir().join(format!("typo-no-folder-{}/out.html", std::process::id()));
+        let error = super::publish(&path, std::path::Path::new("none"), &json::JsonValue::from("s1"), |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn only_an_earlier_export_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("typo-may-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = json::JsonValue::from("s1");
+        let may = |name: &str, text: &str| {
+            std::fs::write(dir.join(name), text).unwrap();
+            super::may_replace(&dir.join(name), &id)
+        };
+        assert!(super::may_replace(&dir.join("new.html"), &id));
+        assert!(may("empty", ""));
+        let html = |data: &str| format!("<html><script id=\"session-data\" type=\"application/json\">{data}</script>");
+        assert!(may("old.html", &html("eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InMxIn19")));
+        assert!(!may("other.html", &html("eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InMyIn19")));
+        assert!(may("old.jsonl", "{\"type\":\"session\",\"id\":\"s1\"}\n{}\n"));
+        assert!(!may("other.jsonl", "{\"type\":\"session\",\"id\":\"s2\"}\n"));
+        assert!(!may("calc.py", "print(1)\n"));
+        assert!(!may("template.html", "<script id=\"session-data\" type=\"application/json\">{{SESSION_DATA}}</script>"));
+        assert!(!super::may_replace(&dir, &id));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A conversation is as deep as it is long, so the viewer may not recurse per entry.
+    /// Its tree functions run under `node`; without it there is nothing to run them with.
+    #[test]
+    fn the_viewer_builds_the_tree_of_a_long_conversation() {
+        let script = include_str!("../assets/export/template.js");
+        let from = script.find("      function buildTree()").unwrap();
+        let to = script.find("      function buildTreePrefix(").unwrap();
+        let program = format!(
+            "const labelMap = new Map(); const byId = new Map(); const entries = [];\n\
+             for (let i = 0; i < 100000; i++) entries.push({{ id: 'e' + i, parentId: i ? 'e' + (i - 1) : null, timestamp: i }});\n\
+             for (const e of entries) byId.set(e.id, e);\n{}\n\
+             const rows = flattenTree(buildTree(), buildActivePathIds('e99999'));\n\
+             console.log(rows.length + ' ' + findNewestLeaf('e0'));",
+            &script[from..to]
+        );
+        let path = std::env::temp_dir().join(format!("typo-viewer-{}.js", std::process::id()));
+        std::fs::write(&path, program).unwrap();
+        let output = std::process::Command::new("node").arg(&path).output();
+        std::fs::remove_file(&path).unwrap();
+        let Ok(output) = output else { return };
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "100000 e99999\n", "{}", String::from_utf8_lossy(&output.stderr));
     }
 }

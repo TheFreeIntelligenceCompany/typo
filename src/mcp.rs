@@ -8,7 +8,7 @@ mod log;
 mod oauth_discovery;
 mod oauth_login;
 #[cfg(any(unix, windows))]
-pub(crate) use oauth_login::{browser_request, browser_request_validated, open_browser};
+pub(crate) use oauth_login::{browser_request_validated, open_browser};
 pub(crate) use oauth_refresh::post_cancellable;
 mod oauth_refresh;
 mod oauth_store;
@@ -19,6 +19,8 @@ pub(crate) mod search;
 pub(crate) mod server;
 pub(crate) use registry::CatalogPublisher;
 pub use registry::Registry;
+#[cfg(any(unix, windows))]
+pub(crate) use registry::ServerView;
 mod stdio;
 use crate::{Error, resources as config_resources};
 use json::JsonValue as Value;
@@ -30,10 +32,10 @@ pub(crate) fn command_arguments(text: &str) -> Option<&str> {
 }
 
 pub(crate) const COMMAND_USAGE: &str =
-    "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server]";
+    "Usage: /mcp, /mcp add <name> <command or URL>, /mcp remove <name>, /mcp login [server], /mcp logout [server], /mcp reconnect [server], /mcp enable <server>, /mcp disable <server>";
 
 pub(crate) fn command_metadata() -> Value {
-    json::object! {name:"mcp",description:"Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",
+    json::object! {name:"mcp",description:"Manage MCP servers: add, remove, sign in, reconnect, enable or disable",
     source:"extension",sourceInfo:{path:"builtin:mcp",source:"builtin",scope:"temporary",origin:"top-level"}}
 }
 
@@ -96,7 +98,8 @@ Options for add and remove:
   -l, --local             Use .pi/mcp.json in the current project instead of the global file
 
 Options for add:
-  --url <url>             Streamable HTTP server URL (instead of a command)
+  --url <url>             Streamable HTTP server URL (instead of a command; may be
+                          left out before an http:// or https:// address)
   --env <KEY=VALUE>       Environment variable for a stdio server (repeatable)
   --cwd <dir>             Working directory for a stdio server
   --header <KEY=VALUE>    HTTP header (repeatable)
@@ -200,15 +203,27 @@ pub fn run(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
         "list" => return list::run(rest),
         "login" => list::login(rest)?,
         "logout" => list::logout(rest)?,
-        "add" => edit_command(rest, true)?,
-        "remove" => edit_command(rest, false)?,
+        "add" => println!("{}\nCheck it with: typo mcp list", edit_command(rest, true)?),
+        "remove" => println!("{}", edit_command(rest, false)?),
         "bus-bridge" => bus_bridge::run()?,
         cmd => return Err(format!("Unknown mcp command \"{cmd}\".\n{HINT}").into()),
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
+/// Whether the file `mcp remove` would edit holds this server. A project that is not
+/// trusted keeps its servers out of the loaded list, yet they can still be removed.
+pub(crate) fn defined(local: bool, name: &str) -> Result<bool, Error> {
+    let (dir, scope) = if local {
+        (env::current_dir()?.join(".pi"), "project")
+    } else {
+        (std::path::absolute(config_resources::agent_dir()?)?, "global")
+    };
+    Ok(list::definition_in(&dir, scope, name).is_some())
+}
+
+/// `mcp add` and `mcp remove`, returning what to say.
+pub(crate) fn edit_command(args: &[String], add: bool) -> Result<String, Error> {
     const HTTP: &[&str] = &[
         "header",
         "bearer-token-env-var",
@@ -230,12 +245,14 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
         "exposure",
         "description",
     ];
-    let opts = Options::parse(
-        args,
-        &["local"],
-        if add { allowed } else { &[] },
-        if add { 2 } else { usize::MAX },
-    )?;
+    let parse = |limit| Options::parse(args, &["local"], if add { allowed } else { &[] }, limit);
+    let web = |s: &&str| s.starts_with("http://") || s.starts_with("https://");
+    let mut opts = parse(if add { 2 } else { usize::MAX })?;
+    // An address where the command would be is the server's URL, and options may follow it.
+    let bare_url = add && opts.value("url").is_none() && opts.positional.get(1).is_some_and(web);
+    if bare_url {
+        opts = parse(usize::MAX)?;
+    }
     let local = opts.value("local").is_some();
     let mut config = Value::new_object();
     let mut may_need_login = false;
@@ -243,9 +260,12 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
         let usage = format!(
             "Usage: typo mcp add <server> [options] (--url <url> | -- <command> [args...])\n{HINT}"
         );
-        let (&name, command) = opts.positional.split_first().ok_or_else(|| usage.clone())?;
-        let url = opts.value("url");
-        if name.is_empty() || url.is_some() != command.is_empty() {
+        let (&name, mut command) = opts.positional.split_first().ok_or_else(|| usage.clone())?;
+        let mut url = opts.value("url");
+        if bare_url && let [address] = command {
+            (url, command) = (Some(*address), &[]);
+        }
+        if name.is_empty() || url.is_some() != command.is_empty() || bare_url && !command.is_empty() {
             return Err(usage.into());
         }
         let (misplaced, transport) = if url.is_some() {
@@ -318,33 +338,42 @@ fn edit_command(args: &[String], add: bool) -> Result<(), Error> {
     } else {
         std::path::absolute(config_resources::agent_dir()?)?
     };
-    edit(&dir, name, add.then_some(config), local)?;
+    if add {
+        let (other, scope) = if local {
+            (config_resources::agent_dir()?, "global")
+        } else {
+            (cwd.join(".pi"), "project")
+        };
+        if let Some(taken) = list::clashing_name(&other, scope, name) {
+            return Err(clash(name, &taken).into());
+        }
+    }
+    let mut said = edit(&dir, name, add.then_some(config), local)?;
     if add && local {
         let store = config_resources::config(&config_resources::agent_dir()?, "trust.json")?;
         if !config_resources::saved_trust(&store, &cwd.canonicalize()?)?
             .is_some_and(|(_, trusted)| trusted)
         {
-            println!(
-                "The project is not trusted, so {} is ignored until you start typo in the project and trust it.",
+            said.push_str(&format!(
+                "\nThe project is not trusted, so {} is ignored until you start typo in the project and trust it.",
                 dir.join("mcp.json").display()
-            );
+            ));
         }
     }
-    if add {
-        let hint = if may_need_login {
-            format!(". If it requires sign-in: typo mcp login {name}")
-        } else {
-            String::new()
-        };
-        println!("Check it with: typo mcp list{hint}");
+    if add && may_need_login {
+        said.push_str(&format!("\nIf it requires sign-in: typo mcp login {name}"));
     }
-    Ok(())
+    Ok(said)
 }
 
-fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<(), Error> {
+fn clash(name: &str, taken: &str) -> String {
+    format!("Server \"{name}\" conflicts with \"{taken}\": their tools would have the same names. Choose another name.")
+}
+
+fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<String, Error> {
     let path = dir.join("mcp.json");
     let scope = if local { "project" } else { "global" };
-    let missing = || -> Result<(), Error> {
+    let missing = || -> Result<String, Error> {
         let (other_dir, other_scope, suggestion) = if local {
             (config_resources::agent_dir()?, "global", "omit --local")
         } else {
@@ -384,13 +413,22 @@ fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<()
                 })
                 .unwrap_or("  ")
                 .to_owned();
-            Ok((json::parse(&text)?, indent))
+            // Read as `mcp list` and sessions read it, byte order mark and all.
+            Ok((json::parse(text.trim_start_matches('\u{feff}'))?, indent))
         },
         |doc| {
             if !doc.is_object() || doc.has_key("mcpServers") && !doc["mcpServers"].is_object() {
                 return Err("expected an object with an \"mcpServers\" object".into());
             }
             let exists = doc["mcpServers"].has_key(name);
+            if config.is_some()
+                && !exists
+                && let Some((taken, _)) = doc["mcpServers"]
+                    .entries()
+                    .find(|(other, _)| other.replace('-', "_") == name.replace('-', "_"))
+            {
+                return Err(clash(name, taken).into());
+            }
             if let Some(config) = config {
                 action = if exists { "Replaced" } else { "Added" };
                 doc["mcpServers"][name] = config;
@@ -408,9 +446,8 @@ fn edit(dir: &Path, name: &str, config: Option<Value>, local: bool) -> Result<()
         return missing();
     }
     let prep = if action == "Removed" { "from" } else { "in" };
-    println!(
+    Ok(format!(
         "{action} {scope} MCP server \"{name}\" {prep} {}.",
         path.display()
-    );
-    Ok(())
+    ))
 }

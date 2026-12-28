@@ -3,6 +3,7 @@ typo — Fast, standalone Rust coding-agent harness by dennisonbertram
 
 Usage: typo [options] [@file ...] [message ...]
        typo --describe
+       typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]
        typo --export session.jsonl [output.html]
        typo acp [options]
        typo auth --help
@@ -10,17 +11,76 @@ Usage: typo [options] [@file ...] [message ...]
        typo mcp --help
        typo secret --help
        typo guide [topic]
+       typo panel [now|agents|changes|schedule|mcp|skills|permissions|usage]
        typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]
+       typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]
        typo cron --help
        typo trigger --help
+       typo workflow --help
        typo classify --help
+       typo harnesses [list|check] [--json]
+       typo extension [new|list|check] --help
        typo install|remove|uninstall|list|update --help
        typo config [-l] [--approve|--no-approve]
 
 Start an interactive conversation by running typo in a terminal. Each message
-argument starts a turn. Piped stdin and @file attachments go into the first turn.
+argument starts a turn. Piped stdin and @file attachments (text or images) go into the first turn.
 For programmatic/agent discovery, run `typo --describe` to print a complete
 machine-readable JSON schema of all flags, modes, tools, and RPC commands.
+
+On first launch choose Free Mode (possible training) or your own account.
+Use /settings to change Free Mode at startup, or /free to switch this session.
+Selecting your own model skips FreePi even when the startup setting is on,
+except web search: after signing in to Freepi with /login, every model gets
+web_search and docs_lookup. Only the query is sent to Freepi. Turn them off
+with --exclude-tools web_search,docs_lookup.
+
+Terminal media and FreePi commands
+  /login guest                Start a FreePi guest trial in the terminal
+  /login free-pi              Sign in or connect an existing guest session
+  /login codex|chatgpt        Start browser sign-in. Tab copies the full link.
+  /provider                   Your providers: models, keys, add or remove
+  /provider custom            Paste an endpoint or name, then pick a model
+  /provider key [ID]          Add or replace a masked API key
+                              (more keys for one provider: /provider)
+  /provider models [ID]       Load a saved endpoint's model list
+  /provider remove [ID]       Forget a provider's key, address and models
+  /model                      Search every connected provider. Left/right filters by one.
+                              Shift+Tab sets the highlighted model's thinking level.
+  /favourites                 Pick the models Ctrl+P switches between (/favorites too).
+  /preview FILE [IMAGE ...]   Show 1–4 images, video frames, audio or an OBJ/STL
+                              Drag a model or rotate with --left, --right, --up,
+                              --down. Use --open for the original file.
+  /preview --play FILE        Play or stop audio locally. /preview --stop stops it.
+  /skill:<id> [task]          Use a local skill or FreePi guide for your task
+  /copy-code [N|pick]         Copy a recent code block or choose one from the list
+  /import [SOURCE]            Import Claude Code, Codex, OpenCode or Pi JSONL
+  /jobs [list|output ID|stop ID|clear]  Inspect, stop or clear finished jobs
+  /shells [start <cmd>|stop <id|all>]  Inspect or stop background commands
+  /agents                     List configured external coding agents
+  /connect                    Add your own provider key with FREEPI_BYO=1
+  /disconnect                 Remove that key
+  /context                    Show how full the conversation is
+  /skills                     Browse your skills
+  /extensions                 List loaded extensions and what they add
+  /mcp add <name> <command or URL>  Add an MCP server and connect it
+  /mcp remove <name>          Remove an MCP server
+  exit, quit, :q, bye         Leave, like /quit
+  /proof                      Inspect the last verified private-model response
+  /undo [list|back [N]|N]     Restore a file checkpoint; back takes the last undo back
+  /secret-shield [on|off|status|clear]  Mask recognized secrets sent to FreePi
+  /spend-bonus-credits [ask|auto]       Choose when to use saved credits
+  /drive                      Manage your FreePi Agent Drive
+  /hive [take|kick USER|end]  Host or manage a shared FreePi session
+  /remote [off]               Link or disconnect Telegram
+  /plan <what to build>       Plan with you first; nothing is built until you say so
+  /dream [status|apply|discard]  Review past sessions in the background on FreePi
+  /dream --dry-run            Preview changes. Use --reset to include older sessions.
+  /tools [compact|full|hidden]  Set FreePi tool output detail
+  /d                          Dismiss the FreePi year recap
+
+Interactive idle compaction saves a local work log and shortens large contexts
+before known cache expiry. Toggle Idle compaction in /settings (default on).
 
 Output & automation
   -p, --print [message]       Run non-interactively, print the final reply, and exit
@@ -36,10 +96,14 @@ Output & automation
 Models & speed
       --provider NAME         Choose the model provider (e.g. openrouter, openai-codex, anthropic)
       --model ID              Choose a model by ID or provider/model
+                              (claude-code/opus: Claude through an installed Claude
+                              Code and its own sign-in)
       --models PATTERNS       Comma-separated model patterns for selection and cycling
-      --list-models [QUERY]   List available models, optionally matching a query
+      --list-models [QUERY]   List available models; a query lists the ones that contain it
       --thinking LEVEL        off, minimal, low, medium, high, xhigh, or max
       --fast                  Shorthand for --service-tier fast
+      --freehand              Start in minimal Freehand mode (single shell tool, ~160-word
+                              runtime prompt, editable transcript.json, no auto-compaction)
       --service-tier TIER     Speed tier: off (standard), fast, ultrafast, priority, flex
       --api-key KEY           Override the provider credential for this run (prefer env vars)
       --device-login          Sign in to FreePi using GitHub device-code flow
@@ -50,6 +114,8 @@ Models & speed
 Sessions
   -c, --continue              Continue the latest session for this project
   -r, --resume                Open the interactive session picker
+      --new                   Start a fresh session
+      --import [SOURCE]       Import a project history from claude, codex or opencode
       --session PATH|ID       Open a session by path or ID prefix
       --session-id ID         Create or reopen a session with this ID
       --session-dir DIR       Choose the session storage directory
@@ -57,18 +123,31 @@ Sessions
   -n, --name NAME             Set the session name
       --no-session            Keep the conversation in memory (no JSONL file written)
       --export FILE           Export a saved session to self-contained HTML
-      --use-theme NAME        Initial terminal theme (obsidian, dark, light, ember, nord,
+      --use-theme NAME        Initial terminal theme (obsidian, freepi, freepi-day, dark, light, ember, nord,
                               paper, system, or <light>/<dark>) or HTML export theme
 
 Subagents & peer messaging
-      --subagents             Enable native streaming subagent & bus tools:
-                              subagent, wait_subagent, send_message, list_peers
-                              (default: ON in interactive mode; OFF in -p/json/rpc
-                              unless --subagents or --max-subagent-depth is passed)
-      --no-subagents          Disable native subagent & bus tools
-      --max-subagent-depth N  Max recursion depth (default: 3; also enables subagents)
-      --coordinator <profile> Start in Coordinator Mode with a saved profile (enables subagents)
-      --peer-bus              Enable HMAC-SHA256 same-folder peer session bus
+      --subagents             Let Typo delegate work to other agents.
+                              Try "Ask two scouts to check this in parallel."
+                              Use a chain for ordered steps or a workflow
+                              for planning, parallel work and review.
+                              /panel agents (or /tasks) shows every agent.
+                              In it: Enter open, PgUp/PgDn scroll,
+                              M message, X stop one, Shift+X (or S) stop
+                              all, I details, F filter, Esc back one step.
+                              In the chat, press Esc twice to stop the current
+                              turn and its agents.
+                              Enables subagent, wait_subagent, send_message
+                              and list_peers. On by default in the terminal,
+                              but not with --tools, --no-tools or
+                              --no-builtin-tools. In -p, JSON or RPC mode, pass --subagents
+                              or --max-subagent-depth to enable it.
+      --no-subagents          Disable task delegation and agent messaging
+      --max-subagent-depth N  Max recursion depth (default 3). Enables subagents.
+      --peer-bus              Let Typo sessions in the same folder exchange
+                              authenticated messages (HMAC-SHA256).
+      --agent NAME            Start with an active agent mode (e.g. `coordinator`, `tutorial`)
+      --tutorial              Start the interactive Typo Tutorial Coach (alias for --agent tutorial)
 
 Tools & instructions
   -t, --tools NAMES           Allow comma-separated built-in tools from:
@@ -84,7 +163,7 @@ Tools & instructions
   -e, --extension PATH        Load a local extension (repeatable)
  -ne, --no-extensions         Disable automatic extension discovery
       --skill PATH            Load a skill file or directory (repeatable)
- -ns, --no-skills             Disable automatic skill discovery
+ -ns, --no-skills             Disable skill discovery and hosted guide lookup
       --prompt-template PATH  Load prompt templates from a path (repeatable)
  -np, --no-prompt-templates   Disable automatic template discovery
       --theme PATH            Load a theme file or directory (repeatable)
@@ -92,7 +171,10 @@ Tools & instructions
   -a, --approve               Trust project resources for this run
  -na, --no-approve            Skip resources that require project trust
       --permission-mode MODE  Override permissionMode for this run:
-                              unrestricted, ask, auto, or read-only
+                              unrestricted (Run freely), ask (Ask me first),
+                              auto (Ask when risky), or read-only (Look only)
+      --spend-limit DOLLARS   Pause once the session has spent this much (or off);
+                              -p and --mode json stop with exit code 3
       --hot-reload-policy P   Approval policy for reload_harness / save_capability:
                               ask (default), auto (autonomous w/ circuit breaker), deny
       --auto-hot-reload       Shorthand for --hot-reload-policy auto
@@ -133,6 +215,8 @@ Examples
   typo guide secrets
   typo mcp serve --read-only
   typo harnesses list --json
+  typo extension new my-tool
+  typo extension check my-tool
   typo classify --list --json
   typo --continue -p 'What changed?'
 
@@ -142,5 +226,5 @@ Environment & exit codes
   FREEPI_DEVICE_LOGIN=1 forces GitHub device-code login; FREEPI_NO_GRAVITY_PIXEL=1 opts out of ad context.
   TYPO_AGENT_DIR selects config dir (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR).
   TYPO_SESSION_DIR selects session storage (fallback: PI_CODING_AGENT_SESSION_DIR).
-  PI_OFFLINE=1 disables startup network checks.
-  Exit codes: 0 success, 1 error, 129 SIGHUP, 143 SIGTERM.
+  TYPO_OFFLINE=1 (fallback: PI_OFFLINE) disables startup network checks.
+  Exit codes: 0 success, 1 error (also when -p or --mode json ends in one), 3 spending limit reached, 129 SIGHUP, 130 SIGINT, 143 SIGTERM.

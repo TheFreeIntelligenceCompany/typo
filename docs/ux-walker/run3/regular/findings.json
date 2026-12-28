@@ -1,0 +1,203 @@
+[
+ {
+  "id": "R3-regular-001",
+  "severity": "high",
+  "category": "visual",
+  "command_or_area": "regular mode: scrollback of streamed markdown",
+  "terminal": "120x36 regular system",
+  "description": "Part of a long streamed answer that scrolls off the live region is committed to scrollback as raw, unrendered markdown (green text with '#', '##', '###', '**bold**', table pipes and a literal ```rust fence). Only the tail that was still in the live region when the turn ended gets rendered (colored headings, bullets, quote).",
+  "expected": "Whole answer rendered the same way in history as in fullscreen mode (headings, bold, list markers, code block styling).",
+  "actual": "Lines 17-73 of the scrollback are raw markdown; lines 75-119 are rendered. The switch is abrupt mid-message, the code block has no closing fence and no code styling after the cut, and the table is never rendered as a table. Fullscreen mode renders the same answer fully.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/stream_scroll120.png",
+   "docs/ux-walker/run3/regular/stream_scroll120.ans",
+   "docs/ux-walker/run3/regular/stream_mid120.png",
+   "docs/ux-walker/run3/regular/fs_end120.png"
+  ],
+  "repro": "regular mode, 120x36: send 'Write a long markdown answer: H1, H2s, a 5-row table, a rust code block, nested lists... at least 80 lines.'; after it finishes, tmux capture-pane -p -e -S -2000"
+ },
+ {
+  "id": "R3-regular-002",
+  "severity": "medium",
+  "category": "visual",
+  "command_or_area": "final paragraph style of assistant answer",
+  "terminal": "120x36 regular and fullscreen",
+  "description": "The last paragraph of a long answer ('This markdown document includes...' / 'This Markdown provides...') is drawn in green monospace-style raw text while the rest of the answer is white/rendered. Happens in both modes.",
+  "expected": "Last paragraph styled like the rest of the answer.",
+  "actual": "Green text at the end of the message, visually looks like a different kind of block.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/stream_scroll120.png",
+   "docs/ux-walker/run3/regular/fs_end120.png"
+  ],
+  "repro": "Send the same long markdown prompt and look at the final paragraph."
+ },
+ {
+  "id": "R3-regular-003",
+  "severity": "medium",
+  "category": "hierarchy",
+  "command_or_area": "parallel bash tool calls",
+  "terminal": "120x36 regular",
+  "description": "When the model issues two bash calls in one turn, both 'Ran ...' headers are printed together and the two result blocks follow, so the output (1,2,3,4 ... and the ls listing) sits under the second header and the first header has no result of its own.",
+  "expected": "Each header directly followed by its own result.",
+  "actual": "Headers 'Ran seq 1 60' and 'Ran ls -la /usr/bin | head -40' are adjacent; results appear afterward, ambiguous which belongs to which.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/tool_scroll120.png",
+   "docs/ux-walker/run3/regular/tool_scroll120.ans"
+  ],
+  "repro": "Prompt: 'run bash: seq 1 60 and then ls -la /usr/bin | head -40' with real model (it issues both in parallel)."
+ },
+ {
+  "id": "R3-regular-004",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "read tool header",
+  "terminal": "120x36 regular",
+  "description": "Read header says 'sample.txt:1..101' for a 5-line file where no range was requested (similar class to the fixed 1..2001 label).",
+  "expected": "No range, or the real range 1..5.",
+  "actual": "'Read sample.txt:1..101'",
+  "evidence": [
+   "docs/ux-walker/run3/regular/tool_scroll120.png"
+  ],
+  "repro": "Ask the model to read a 5-line file."
+ },
+ {
+  "id": "R3-regular-005",
+  "severity": "medium",
+  "category": "flow",
+  "command_or_area": "steering while streaming",
+  "terminal": "120x36 regular",
+  "description": "A message typed while the model streams is queued ('Steering: ... / Alt+Up to edit all queued messages'). It is delivered only after the whole 60-line answer finishes, and when delivered the user message is not echoed in history: the reply 'STEERED' appears directly under the previous answer with a second '5.5 tok/s' stat line and no prompt line.",
+  "expected": "Steering text shown as a user message in the transcript when sent; or interrupt the stream.",
+  "actual": "No user line for the steering message; reply looks like a continuation of the previous answer.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/steer_mid120.png",
+   "docs/ux-walker/run3/regular/steer_end120.png",
+   "docs/ux-walker/run3/regular/steer_end120.txt"
+  ],
+  "repro": "Send a 60-line prompt, 3s later type another message + Enter (steering mode one-at-a-time)."
+ },
+ {
+  "id": "R3-regular-006",
+  "severity": "medium",
+  "category": "consistency",
+  "command_or_area": "slash command echo in scrollback (/permissions /session /export /hotkeys)",
+  "terminal": "120x36 regular",
+  "description": "Submitting a slash command leaves the editor frame (rule, '/command', rule) in history, whereas normal prompts appear as '\u276f text'. Command output starts at column 0 (e.g. 'Permissions mode:', 'Session Info', 'Keyboard Shortcuts') while the echo and all other transcript content use a 1-column left margin. The /hotkeys capture also keeps a stale cursor block after '/hotkeys' in the echoed input box.",
+  "expected": "Same user-message styling and left margin for every submitted line; no cursor block in history.",
+  "actual": "Three different margins/styles in the same scrollback.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/dlg_scroll120.png",
+   "docs/ux-walker/run3/regular/dlg_scroll120.txt",
+   "docs/ux-walker/run3/regular/hotkeys_scroll120.png"
+  ],
+  "repro": "Run /permissions, /session, /export <path>, /hotkeys, capture scrollback."
+ },
+ {
+  "id": "R3-regular-007",
+  "severity": "low",
+  "category": "layout",
+  "command_or_area": "/session path wrapping",
+  "terminal": "120x36 regular",
+  "description": "Long file path is hard-wrapped mid-token at col 120 ('...r3-regular--' / '5-scratchpad-...') with no indent.",
+  "expected": "Wrap at a separator or indent the continuation.",
+  "actual": "Path broken mid-number, e.g. '...83877225267' then '5-scratchpad-r3-regular--'.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/dlg_scroll120.txt"
+  ],
+  "repro": "/session in a deep working directory."
+ },
+ {
+  "id": "R3-regular-008",
+  "severity": "low",
+  "category": "layout",
+  "command_or_area": "/hotkeys key column",
+  "terminal": "120x36 regular",
+  "description": "Key column truncates long key names: 'Option+Left/Ctrl+Left/Optio\u2026' and 'Option+Right/Ctrl+Right/Opt\u2026' while plenty of room exists to the right (descriptions start col 30 on all rows).",
+  "expected": "Full key name or abbreviation, not a cut-off one.",
+  "actual": "Key names truncated with an ellipsis in the middle of a word.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/hotkeys_scroll120.png",
+   "docs/ux-walker/run3/regular/hotkeys_scroll120.ans"
+  ],
+  "repro": "/hotkeys"
+ },
+ {
+  "id": "R3-regular-009",
+  "severity": "medium",
+  "category": "consistency",
+  "command_or_area": "dialog presentation",
+  "terminal": "120x36 and 80x24 regular",
+  "description": "/model is a bordered, centered box with its own title, while /settings, /tree, /resume, /provider and /theme take over the whole screen at column 0 with no border, in different header styles ('Settings  (1/40)', 'Session Tree   default  (7/7)', 'Theme'). /settings shows 24 rows of 40 with no scroll indicator beyond the count. /resume footer wraps to two rows and mixes 'Ctrl+S sort' with '^D delete  ^R rename'.",
+  "expected": "One consistent dialog style and key-hint notation.",
+  "actual": "Mixed styles as described.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/d_model.png",
+   "docs/ux-walker/run3/regular/d_settings.png",
+   "docs/ux-walker/run3/regular/d_tree.png",
+   "docs/ux-walker/run3/regular/d_resume.png",
+   "docs/ux-walker/run3/regular/d_provider.png",
+   "docs/ux-walker/run3/regular/d_theme.png"
+  ],
+  "repro": "Open each dialog with its slash command."
+ },
+ {
+  "id": "R3-regular-010",
+  "severity": "medium",
+  "category": "layout",
+  "command_or_area": "/model at 80 columns",
+  "terminal": "80x24 regular",
+  "description": "Long model row 'openrouter/openai/gpt-4o-mini-2024-07-18  OpenAI: GPT-4o-mini (2024-07' is cut at the box edge with no ellipsis, running up to the right border.",
+  "expected": "Ellipsis before the border.",
+  "actual": "Clipped mid-word '(2024-07' touching the border.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/model80.png",
+   "docs/ux-walker/run3/regular/model80.ans"
+  ],
+  "repro": "At 80x24 run /model."
+ },
+ {
+  "id": "R3-regular-011",
+  "severity": "low",
+  "category": "flow",
+  "command_or_area": "Ctrl+C exit hint",
+  "terminal": "80x24 regular",
+  "description": "First Ctrl+C (with or without text) and the second press give no visible feedback ('press again to exit' hint is not shown). Exit needs two presses on an empty editor; after exit the empty editor frame and footer remain in the scrollback.",
+  "expected": "A one-line hint after the first press on an empty editor.",
+  "actual": "No change on screen.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/cc1_text80.png",
+   "docs/ux-walker/run3/regular/cc2_80.png",
+   "docs/ux-walker/run3/regular/exit2_scroll80.png"
+  ],
+  "repro": "Type text, Ctrl+C, Ctrl+C, Ctrl+C, Ctrl+C."
+ },
+ {
+  "id": "R3-regular-012",
+  "severity": "low",
+  "category": "visual",
+  "command_or_area": "numbered list gutter",
+  "terminal": "120x36 and 80x24 regular",
+  "description": "Two-digit list markers shift the text one column right of single-digit items ('10. Forests...' starts 1 col right of '9. The Congo'), and wrapped continuation lines are indented to the one-digit width.",
+  "expected": "Text aligned in one column.",
+  "actual": "Text column differs by 1 between item 9 and item 10.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/resize_mid80.png",
+   "docs/ux-walker/run3/regular/stream_scroll120.png"
+  ],
+  "repro": "Request a numbered list of 12+ items."
+ },
+ {
+  "id": "R3-regular-013",
+  "severity": "low",
+  "category": "consistency",
+  "command_or_area": "startup output",
+  "terminal": "120x36 regular",
+  "description": "Fresh agent dir prints 'ripgrep not found. Downloading...' and 'fd not found. Downloading...' interleaved with the '[Prompts] /dream' block, then two 'installed' lines; unlabeled white text with no left margin, in a different style from the welcome box.",
+  "expected": "Grouped, indented setup status.",
+  "actual": "Unindented lines mixed after the Prompts block.",
+  "evidence": [
+   "docs/ux-walker/run3/regular/hotkeys_scroll120.png"
+  ],
+  "repro": "Start typo with an empty agent dir."
+ }
+]

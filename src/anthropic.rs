@@ -1,5 +1,4 @@
 //! Anthropic Messages request projection and incremental content-block decoder.
-pub(crate) mod subscription;
 use crate::{
     Error,
     connection::{Connection, SdkThinking},
@@ -116,7 +115,7 @@ fn assistant_blocks(msg: &Value, same: bool, allow_empty: bool) -> Result<Vec<Va
     Ok(blocks)
 }
 
-pub(super) fn effort(conn: &Connection) -> &str {
+pub(crate) fn effort(conn: &Connection) -> &str {
     let level = conn.thinking;
     if conn.descriptor["compat"]["forceAdaptiveThinking"] != true || level == "off" {
         return "high";
@@ -379,7 +378,6 @@ pub(super) fn betas(
     model: &Value,
     request: &Value,
     headers: &Value,
-    subscription: bool,
     interleaved: bool,
 ) -> Vec<String> {
     if let Some((_, configured)) = headers
@@ -397,9 +395,6 @@ pub(super) fn betas(
             .collect();
     }
     let mut betas = Vec::new();
-    if subscription {
-        betas.extend(["claude-code-20250219", "oauth-2025-04-20"]);
-    }
     if !request["tools"].is_empty() && model["compat"]["supportsEagerToolInputStreaming"] == false {
         betas.push("fine-grained-tool-streaming-2025-05-14");
     }
@@ -432,7 +427,6 @@ pub fn request(
     history: &Value,
     definitions: &Value,
     options: &crate::provider::RequestOptions,
-    subscription: bool,
 ) -> Result<Value, Error> {
     let model = &conn.descriptor;
     let vision = model["input"].members().any(|v| v == "image");
@@ -688,18 +682,13 @@ pub fn request(
     if !fallbacks.is_empty() {
         body["fallbacks"] = fallbacks.into();
     }
-    if subscription {
-        subscription::project(
-            &mut body,
-            options.cache_control(model["compat"]["supportsLongCacheRetention"] != false),
-        );
-    }
     Ok(body)
 }
 
 #[derive(Clone)]
 pub struct Response {
-    pub(crate) subscription_tools: Vec<String>,
+    /// Dollars the provider itself said this reply cost, in place of a price per token.
+    pub(crate) billed: f64,
     blocks: Vec<Value>,
     open: std::collections::HashMap<usize, (usize, Option<StreamingArguments>)>,
     transformations: Value,
@@ -712,12 +701,14 @@ pub struct Response {
     stop: &'static str,
     saw_start: bool,
     saw_stop: bool,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
 }
 
 impl Default for Response {
     fn default() -> Self {
         Self {
-            subscription_tools: Vec::new(),
+            billed: 0.0,
             blocks: Vec::new(),
             open: Default::default(),
             transformations: Value::Null,
@@ -730,6 +721,7 @@ impl Default for Response {
             stop: "pending",
             saw_start: false,
             saw_stop: false,
+            cut_off_call: false,
         }
     }
 }
@@ -758,6 +750,9 @@ impl Response {
             })
             .map_or(&model["cost"], |f| &f["cost"]);
         crate::session_message::price_usage(&mut usage, rates);
+        if self.billed > 0.0 {
+            usage["cost"]["total"] = self.billed.into();
+        }
         usage
     }
     fn apply_metadata(&self, msg: &mut Value, model: &Value) {
@@ -878,7 +873,7 @@ impl Response {
                         "thinking_start",
                     ),
                     Some("tool_use") => (
-                        object! {"type":"toolCall",id:b["id"].clone(),name:self.subscription_tools.iter().find(|s| b["name"].as_str().is_some_and(|n| s.eq_ignore_ascii_case(n))).map(|s| Value::from(s.as_str())).unwrap_or_else(||b["name"].clone()),arguments:if b["input"].is_null() { Value::new_object() } else { b["input"].clone() }},
+                        object! {"type":"toolCall",id:b["id"].clone(),name:b["name"].clone(),arguments:if b["input"].is_null() { Value::new_object() } else { b["input"].clone() }},
                         "toolcall_start",
                     ),
                     _ => return Ok(()),
@@ -901,6 +896,7 @@ impl Response {
                 let kind = b["type"].as_str().unwrap_or("").to_owned();
                 if event["type"] == "content_block_stop" {
                     let end = if kind == "toolCall" {
+                        self.cut_off_call |= args.as_ref().is_some_and(StreamingArguments::cut_off);
                         b["arguments"] = args
                             .take()
                             .map_or_else(Value::new_object, StreamingArguments::into_parsed);
@@ -939,8 +935,7 @@ impl Response {
                         args.get_or_insert_with(Default::default).append(delta);
                     } else {
                         let mut text = b[field].take_string().unwrap_or_default();
-                        text.push_str(delta);
-                        crate::unicode::combine_markers(&mut text);
+                        crate::unicode::push_joined(&mut text, delta);
                         b[field] = text.into();
                     }
                     if let Some(kind) = update {
@@ -982,6 +977,7 @@ impl Response {
     fn retain_open_arguments(&mut self) {
         for (_, (i, args)) in self.open.drain() {
             if let Some(args) = args {
+                self.cut_off_call |= args.cut_off();
                 self.blocks[i]["arguments"] = args.into_parsed();
             }
         }
@@ -1054,12 +1050,12 @@ mod tests {
         let eager_request = object! {tools:json::array![eager_tool]};
         let legacy_request = object! {tools:json::array![legacy_tool]};
         let empty_request = object! {};
-        assert!(betas(&eager_model, &eager_request, &object! {}, false, true).is_empty());
+        assert!(betas(&eager_model, &eager_request, &object! {}, true).is_empty());
         assert_eq!(
-            betas(&legacy_model, &legacy_request, &object! {}, false, true),
+            betas(&legacy_model, &legacy_request, &object! {}, true),
             ["fine-grained-tool-streaming-2025-05-14"]
         );
-        assert!(betas(&legacy_model, &empty_request, &object! {}, false, true).is_empty());
+        assert!(betas(&legacy_model, &empty_request, &object! {}, true).is_empty());
     }
 
     // Upstream: packages/ai/test/google-shared-signed-empty-blocks.test.ts analogue for
@@ -1167,13 +1163,13 @@ mod tests {
         };
 
         let mut conn = Connection::for_upstream_test(model.clone(), "off", None);
-        let std_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        let std_body = request(&conn, &history, &defs, &opts).unwrap();
         assert!(!std_body.has_key("speed"));
-        assert!(!betas(&model, &std_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
+        assert!(!betas(&model, &std_body, &Value::Null, false).iter().any(|b| b == "fast-mode-2026-02-01"));
 
         conn.default_service_tier = Some("fast".into());
-        let fast_body = request(&conn, &history, &defs, &opts, false).unwrap();
+        let fast_body = request(&conn, &history, &defs, &opts).unwrap();
         assert_eq!(fast_body["speed"], "fast");
-        assert!(betas(&model, &fast_body, &Value::Null, false, false).iter().any(|b| b == "fast-mode-2026-02-01"));
+        assert!(betas(&model, &fast_body, &Value::Null, false).iter().any(|b| b == "fast-mode-2026-02-01"));
     }
 }

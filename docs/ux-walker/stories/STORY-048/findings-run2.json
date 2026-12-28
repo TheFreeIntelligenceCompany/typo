@@ -1,0 +1,54 @@
+[
+  {
+    "id": "F2-048-01",
+    "story_id": "STORY-048",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "unverified",
+    "prev_id": "F-048-001",
+    "description": "Run 1: first launch with an empty agent dir printed plain-text tool download lines under the fullscreen UI.",
+    "expected": "Managed-tool download progress inside the TUI frame or silent.",
+    "actual": "Two fresh-dir launches (k, k2 in scratchpad) downloaded rg and fd into agent/bin with no text visible in the 1s-interval captures. Cannot tell if the lines were just missed or the bug is fixed.",
+    "evidence": "screens-run2/11-fresh.txt .. 14-fresh.txt; `ls agent/bin` -> fd rg",
+    "suggested_fix": "Re-check with a slower network or a capture at 100 ms intervals."
+  },
+  {
+    "id": "F2-048-02",
+    "story_id": "STORY-048",
+    "severity": "low",
+    "category": "layout",
+    "status": "unverified",
+    "prev_id": "F-048-002",
+    "description": "Run 1: editor sat 2 rows above the bottom right after picking a model.",
+    "expected": "Editor at bottom.",
+    "actual": "Not reproduced; I did not do a model-select-then-capture sequence with the same timing.",
+    "evidence": "n/a",
+    "suggested_fix": "Re-check after /model Enter."
+  },
+  {
+    "id": "F2-048-03",
+    "story_id": "STORY-048",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": null,
+    "description": "Welcome card shows `Model: ● openai/gpt-5.5` (ready dot) in a fresh agent dir where the only credential is an invalid OPENAI_API_KEY inherited from the shell. The first prompt returns a raw JSON error blob.",
+    "expected": "A one-line \"OpenAI rejected the API key\" message; the JSON body (which includes a masked copy of the key) should not be printed to the transcript.",
+    "actual": "Error: OpenAI API error (401): {\"message\":\"Incorrect API key provided: sk-proj-[REDACTED]... \",\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\",\"param\":null}  then  Tip: Authentication failed...",
+    "evidence": "screens-run2/15-fresh-hello.txt (redacted)",
+    "suggested_fix": "Parse provider error bodies to the `message` field, drop the key echo, keep the Tip line."
+  },
+  {
+    "id": "F2-048-04",
+    "story_id": "STORY-048",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": null,
+    "description": "Welcome card says `Theme: system` but the /theme picker opens with the check mark on `obsidian`.",
+    "expected": "Picker should mark the same theme the card reports.",
+    "actual": "Card: \"Theme:      system\"; picker: \"→ ✓ obsidian\".",
+    "evidence": "screens-run2/04-kitty-theme-open.txt",
+    "suggested_fix": "Resolve the effective theme name consistently in both places, or show \"system (obsidian)\"."
+  }
+]

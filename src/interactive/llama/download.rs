@@ -3,6 +3,7 @@ mod hub;
 use crate::{
     Error,
     llama::{Client, watch},
+    modal::{self, Layout, Modal},
     session_picker,
     terminal::{Key, Mode, Terminal},
 };
@@ -10,7 +11,6 @@ use hub::{Hub, Model};
 use json::{JsonValue as Value, object};
 use std::{
     collections::HashMap,
-    io::Write,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -44,6 +44,13 @@ fn direct(q: &str) -> bool {
         && parts.next().is_none_or(|p| !p.is_empty())
         && parts.next().is_none()
 }
+/// What Enter picks: a typed `owner/repository`, unless the arrows chose a row.
+fn picked(q: &str, moved: bool, row: Option<&str>) -> Option<String> {
+    if direct(q) && !(moved && row.is_some()) {
+        return Some(q.to_owned());
+    }
+    row.map(str::to_owned)
+}
 #[derive(Default)]
 pub(super) struct SearchCache(HashMap<String, Vec<Model>>);
 
@@ -62,6 +69,8 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
     let mut terminal = Terminal::open(Mode::Selector)?;
     let mut query = String::new();
     let mut choice = 0;
+    // Up or Down was used since the query or the results last changed.
+    let mut moved = false;
     let mut status = "Type at least 2 characters".to_string();
     let mut results: Vec<Model> = Vec::new();
     let (tx, rx) = mpsc::channel::<(String, Result<Vec<Model>, String>)>();
@@ -95,6 +104,7 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
             }
             repaint = true;
             choice = 0;
+            moved = false;
             match result {
                 Ok(list) => {
                     status = if list.is_empty() {
@@ -118,32 +128,34 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
             .collect();
         choice = choice.min(visible.len().saturating_sub(1));
         if repaint {
-            let mut text = format!(
-                "\x1b[H\x1b[2JSearch Hugging Face\r\nModel name or owner/repository[:quant]\r\n> {}\r\n",
-                line(&query)
-            );
-            let rows = terminal.height.saturating_sub(6).clamp(1, 10);
+            let layout = Layout::of(&terminal);
+            let w = layout.width;
+            let mut screen = Modal {
+                title: "Download a model from Hugging Face".into(),
+                counter: if visible.is_empty() { String::new() } else { format!("({}/{})", choice + 1, visible.len()) },
+                rows: vec![modal::search(&query, w)],
+                min_rows: layout.rows,
+                hint: terminal.selection_hint("choose", true),
+                ..Modal::default()
+            };
+            if layout.rows >= 8 {
+                screen.rows.insert(0, crate::canvas::muted("Model name or owner/repository[:quant]"));
+            }
+            let rows = layout.rows.saturating_sub(screen.rows.len()).clamp(1, 10);
             let start = choice
                 .saturating_sub(rows / 2)
                 .min(visible.len().saturating_sub(rows));
             for (i, m) in visible.iter().enumerate().skip(start).take(rows) {
-                text.push_str(&format!(
-                    "{} {}  {} downloads\r\n",
-                    if choice == i { ">" } else { " " },
-                    line(&m.id),
-                    compact_count(m.downloads)
+                screen.rows.push(modal::choice(
+                    &format!("{}  {} downloads", line(&m.id), compact_count(m.downloads)),
+                    choice == i,
+                    w,
                 ));
             }
-            if start > 0 || start + rows < visible.len() {
-                text.push_str(&format!("  ({}/{})\r\n", choice + 1, visible.len()));
-            }
             if !status.is_empty() && (visible.is_empty() || status == "Searching Hugging Face…") {
-                text.push_str(&line(&status));
-                text.push_str("\r\n");
+                screen.rows.extend(modal::text(&line(&status), w, crate::canvas::muted));
             }
-            text.push_str(&terminal.selection_hint("select", true));
-            terminal.output.write_all(text.as_bytes())?;
-            terminal.output.flush()?;
+            screen.draw(&mut terminal)?;
             repaint = false;
         }
         let Some(key) = terminal.wait_key(Duration::from_millis(50))? else {
@@ -153,20 +165,19 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             Key::Enter => {
-                if direct(q) {
-                    return Ok(Some(q.to_owned()));
-                }
-                if let Some(m) = visible.get(choice) {
-                    return Ok(Some(m.id.clone()));
+                if let Some(model) = picked(q, moved, visible.get(choice).map(|m| m.id.as_str())) {
+                    return Ok(Some(model));
                 }
                 continue;
             }
             Key::Up if !visible.is_empty() => {
                 choice = (choice + visible.len() - 1) % visible.len();
+                moved = true;
                 continue;
             }
             Key::Down if !visible.is_empty() => {
                 choice = (choice + 1) % visible.len();
+                moved = true;
                 continue;
             }
             Key::Text(c) => query.push(c),
@@ -184,6 +195,7 @@ fn search(hub: &Hub, cache: &mut SearchCache) -> Result<Option<String>, Error> {
         drop(stop.take());
         deadline = None;
         choice = 0;
+        moved = false;
         let q = query.trim();
         if q.chars().count() < 2 {
             status = "Type at least 2 characters".into();
@@ -326,13 +338,7 @@ fn wait(client: &Client, id: &str) -> Result<bool, Error> {
             }
         }
         if let Some(s) = status.take() {
-            write!(
-                terminal.output,
-                "\x1b[H\x1b[2JDownloading model\r\n{}\r\n{}\r\nEsc cancel",
-                line(id),
-                line(&s)
-            )?;
-            terminal.output.flush()?;
+            super::progress_modal(&mut terminal, "Downloading model", &line(id), &line(&s))?;
         }
         if let Some(Key::Cancel | Key::Interrupt | Key::Eof) =
             terminal.wait_key(Duration::from_millis(50))?
@@ -356,20 +362,29 @@ pub(super) fn run(client: &Client, cache: &mut SearchCache) -> Result<(), Error>
     let (repo, quant) = selected
         .split_once(':')
         .map_or((selected.as_str(), None), |(r, q)| (r, Some(q)));
-    println!("Loading model details: {}", line(repo));
+    // The request blocks and cannot be cancelled, so the box offers no key.
+    let mut terminal = Terminal::open(Mode::Selector)?;
+    let w = Layout::of(&terminal).width;
+    Modal {
+        rows: modal::text(&line(repo), w, crate::canvas::muted),
+        hint: "Please wait…".into(),
+        ..Modal::new("Loading model details")
+    }
+    .draw(&mut terminal)?;
     let details = hub.details(repo)?;
+    drop(terminal);
     if let Some(gated) = details.gated {
         let approval = if gated == "manual" {
             "Manual approval is required"
         } else {
             "Accept the access terms"
         };
-        let title = format!(
-            "Hugging Face access required\r\n{}\r\n{approval} at https://huggingface.co/{}\r\nThe llama.cpp server needs HF_TOKEN with access.",
+        let note = format!(
+            "{}\n{approval} at https://huggingface.co/{}\nThe llama.cpp server needs HF_TOKEN with access.",
             line(&details.id),
             line(&details.id)
         );
-        if session_picker::select_provider(&title, &["Continue".into(), "Back".into()], "")?
+        if super::choose("Hugging Face access required", &note, &["Continue".into(), "Back".into()])?
             != Some(0)
         {
             return Ok(());
@@ -409,4 +424,19 @@ pub(super) fn run(client: &Client, cache: &mut SearchCache) -> Result<(), Error>
         println!("Downloaded {}", line(&model));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picked;
+
+    #[test]
+    fn enter_prefers_a_row_chosen_with_the_arrows_over_the_typed_name() {
+        let row = Some("lab/other-GGUF");
+        assert_eq!(picked("lab/otter", false, row).as_deref(), Some("lab/otter"));
+        assert_eq!(picked("lab/otter", true, row).as_deref(), row);
+        assert_eq!(picked("lab/otter", true, None).as_deref(), Some("lab/otter"));
+        assert_eq!(picked("otter", false, row).as_deref(), row);
+        assert_eq!(picked("otter", false, None), None);
+    }
 }

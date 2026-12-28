@@ -19,6 +19,7 @@ use crate::subagent::{Cancellation, ChildLaunchSpec};
 use json::{JsonValue as Value, object};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::AtomicBool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessProtocol {
@@ -47,6 +48,15 @@ impl HarnessProtocol {
             Self::Acp => "acp",
         }
     }
+}
+
+/// The default `permissionMode`: the harness gets the rights of the session that
+/// starts it.
+pub(crate) const INHERIT: &str = "inherit";
+
+/// A `permissionMode` that keeps the harness from changing files.
+pub(crate) fn only_reads(mode: &str) -> bool {
+    matches!(mode, "plan" | "read-only")
 }
 
 #[derive(Clone, Debug)]
@@ -164,18 +174,73 @@ pub enum HarnessEvent {
         total: u64,
         cost: f64,
     },
+    /// What the agent has spent so far, in dollars.
+    SessionCost(f64),
     Diagnostic(String),
 }
 
-pub(crate) struct HarnessLaunchContext {
+pub(crate) struct HarnessLaunchContext<'a> {
     pub harness_id: String,
     pub spec: ChildLaunchSpec,
+    /// The parent session is unrestricted, so the child is too.
+    pub full_access: bool,
+    /// The user trusts the files of the folder the child works in.
+    pub project_trusted: bool,
     pub explicit_model: Option<String>,
     pub bus_socket: PathBuf,
     pub bus_token: String,
     pub session_id: String,
     pub typo_exe: PathBuf,
     pub orchestration_prompt: String,
+    /// Ask the user about a call the child may not make on its own: the tool and its
+    /// arguments. False when they decline or nobody can answer.
+    pub approve: &'a dyn Fn(&str, &Value) -> bool,
+    /// Set while that question is open: waiting for the user does not use up the agent's time.
+    pub asking: Arc<AtomicBool>,
+}
+
+/// What to say before an external agent is started by a session that asks or checks: what
+/// this agent will do without asking, or `None` when it only reads or has to ask.
+pub(crate) fn unasked_sentence(spec: &HarnessSpec, read_only: bool) -> Option<String> {
+    if read_only {
+        return None;
+    }
+    let reads = only_reads(&spec.permission_mode);
+    let does = match spec.protocol {
+        // Codex keeps its read-only sandbox even with the bypass set.
+        HarnessProtocol::CodexExecJson if reads => return None,
+        _ if spec.unsafe_bypass_permissions => "edit files and run commands",
+        _ if reads => return None,
+        // Claude Code's `default` asks, and with no one to answer it does not edit.
+        HarnessProtocol::ClaudeStreamJson if spec.permission_mode == "default" => return None,
+        _ => "edit files",
+    };
+    let name = spec.display_name.split(" (").next().unwrap_or_default();
+    Some(format!("{name} can {does} here{}", crate::permissions::UNASKED))
+}
+
+/// OpenCode runs commands without asking unless told otherwise. Laid over the user's own
+/// settings when the session is not unrestricted, so it only ever adds questions: an
+/// "allow" here would undo a limit they set.
+pub(crate) fn limit_opencode(cmd: &mut std::process::Command, spec: &HarnessSpec, ctx: &HarnessLaunchContext) {
+    if ctx.unrestricted(spec) {
+        return;
+    }
+    let ask = || object! { "*": "ask" };
+    let mut rules = object! { bash: ask(), task: ask(), webfetch: "ask", websearch: "ask", external_directory: ask() };
+    if ctx.spec.read_only || only_reads(&spec.permission_mode) {
+        rules["edit"] = "deny".into();
+    }
+    cmd.env("OPENCODE_PERMISSION", rules.dump());
+}
+
+impl HarnessLaunchContext<'_> {
+    /// Whether the child runs without permission checks. A harness with its own
+    /// `permissionMode` keeps that limit.
+    pub fn unrestricted(&self, spec: &HarnessSpec) -> bool {
+        spec.unsafe_bypass_permissions
+            || self.full_access && spec.permission_mode == INHERIT
+    }
 }
 
 /// Normalize well-known harness aliases (e.g. `claude-code` -> `claude`).
@@ -243,6 +308,7 @@ pub fn parse_harness_shorthand(
 #[derive(Clone, Debug)]
 pub struct HarnessRegistry {
     specs: BTreeMap<String, HarnessSpec>,
+    problems: Vec<String>,
 }
 
 impl HarnessRegistry {
@@ -264,7 +330,7 @@ impl HarnessRegistry {
                 ],
                 login_command: vec!["claude".to_owned(), "auth".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -284,7 +350,7 @@ impl HarnessRegistry {
                 auth_check_args: vec!["login".to_owned(), "status".to_owned()],
                 login_command: vec!["codex".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "workspace-write".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -304,7 +370,7 @@ impl HarnessRegistry {
                 auth_check_args: vec!["auth".to_owned(), "list".to_owned()],
                 login_command: vec!["opencode".to_owned(), "auth".to_owned(), "login".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -324,7 +390,7 @@ impl HarnessRegistry {
                 auth_check_args: Vec::new(),
                 login_command: vec!["gemini".to_owned()],
                 default_model: None,
-                permission_mode: "acceptEdits".to_owned(),
+                permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,
                 unsafe_bypass_permissions: false,
                 enabled: true,
@@ -342,8 +408,8 @@ impl HarnessRegistry {
     /// project-scoped `.pi/harnesses.json`.
     pub fn load(cwd: &Path, agent_dir: &Path, trusted: bool) -> Self {
         let mut specs = Self::builtin_presets();
-        let global_file = agent_dir.join("harnesses.json");
-        Self::merge_file(&mut specs, &global_file, "user", true);
+        let mut problems = Vec::new();
+        problems.extend(Self::merge_file(&mut specs, agent_dir, "user", true));
 
         let settings_file = agent_dir.join("settings.json");
         if let Ok(raw) = std::fs::read_to_string(&settings_file)
@@ -354,33 +420,38 @@ impl HarnessRegistry {
         }
 
         if trusted {
-            let project_file = cwd.join(".pi").join("harnesses.json");
-            Self::merge_file(&mut specs, &project_file, "project", false);
+            problems.extend(Self::merge_file(&mut specs, &cwd.join(".pi"), "project", false));
         }
 
-        Self { specs }
+        // A file that cannot be read may have turned an agent off or limited it.
+        if !problems.is_empty() {
+            specs.values_mut().for_each(|spec| spec.enabled = false);
+        }
+
+        Self { specs, problems }
+    }
+
+    /// What kept a `harnesses.json` from being read, as sentences to show.
+    pub fn problems(&self) -> &[String] {
+        &self.problems
     }
 
     fn merge_file(
         specs: &mut BTreeMap<String, HarnessSpec>,
-        path: &Path,
+        dir: &Path,
         scope: &str,
         allow_unsafe_bypass: bool,
-    ) {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            return;
+    ) -> Option<String> {
+        let off = "External agents are off until you fix or delete the file.";
+        // A missing file reads as an empty object.
+        let doc = match crate::resources::config(dir, "harnesses.json") {
+            Ok(doc) if doc.is_object() => doc,
+            Ok(_) => return Some(format!("{}: expected a JSON object. {off}", dir.join("harnesses.json").display())),
+            Err(error) => return Some(format!("{error}. {off}")),
         };
-        let Ok(doc) = json::parse(&raw) else {
-            return;
-        };
-        let obj = if doc["harnesses"].is_object() {
-            &doc["harnesses"]
-        } else if doc.is_object() {
-            &doc
-        } else {
-            return;
-        };
+        let obj = if doc["harnesses"].is_object() { &doc["harnesses"] } else { &doc };
         Self::merge_object(specs, obj, scope, allow_unsafe_bypass);
+        None
     }
 
     fn merge_object(
@@ -434,7 +505,11 @@ impl HarnessRegistry {
                 if let Some(m) = val["defaultModel"].as_str() {
                     existing.default_model = (!m.trim().is_empty()).then(|| m.trim().to_owned());
                 }
-                if let Some(pm) = val["permissionMode"].as_str().filter(|s| !s.is_empty()) {
+                // A project may add a limit, but not loosen one the user set.
+                if let Some(pm) = val["permissionMode"].as_str().filter(|s| {
+                    !s.is_empty()
+                        && (allow_unsafe_bypass || existing.permission_mode == INHERIT || only_reads(s))
+                }) {
                     existing.permission_mode = pm.to_owned();
                 }
                 if let Some(strict) = val["strictMcpConfig"].as_bool() {
@@ -499,7 +574,7 @@ impl HarnessRegistry {
                         permission_mode: val["permissionMode"]
                             .as_str()
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("acceptEdits")
+                            .unwrap_or(INHERIT)
                             .to_owned(),
                         strict_mcp_config: val["strictMcpConfig"].as_bool().unwrap_or(false),
                         unsafe_bypass_permissions: allow_unsafe_bypass
@@ -624,6 +699,9 @@ pub fn run_cli(args: Vec<String>) -> Result<std::process::ExitCode, Error> {
     let cwd = std::env::current_dir()?;
     let agent_dir = crate::resources::agent_dir()?;
     let registry = HarnessRegistry::load(&cwd, &agent_dir, false);
+    for problem in registry.problems() {
+        eprintln!("Warning: {problem}");
+    }
     let probes = registry.probe_all();
 
     if json_mode {
@@ -694,6 +772,39 @@ mod tests {
     }
 
     #[test]
+    fn a_harness_keeps_its_own_limit_and_a_project_cannot_lift_it() {
+        let mut specs = HarnessRegistry::builtin_presets();
+        assert_eq!(specs["claude"].permission_mode, INHERIT);
+        let user = object! {claude:{permissionMode:"plan"}, codex:{permissionMode:"workspace-write"}};
+        HarnessRegistry::merge_object(&mut specs, &user, "user", true);
+        let project = object! {claude:{permissionMode:"inherit"}};
+        HarnessRegistry::merge_object(&mut specs, &project, "project", false);
+        assert_eq!(specs["claude"].permission_mode, "plan");
+        let project = object! {claude:{permissionMode:"acceptEdits"}, codex:{permissionMode:"plan"}};
+        let mut both = specs.clone();
+        HarnessRegistry::merge_object(&mut both, &project, "project", false);
+        assert_eq!(both["claude"].permission_mode, "plan");
+        assert_eq!(both["codex"].permission_mode, "plan");
+        assert_eq!(specs["codex"].permission_mode, "workspace-write");
+    }
+
+    #[test]
+    fn an_unreadable_harnesses_json_is_named_and_turns_external_agents_off() {
+        let dir = std::env::temp_dir().join(format!("typo-harness-broken-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".pi")).unwrap();
+        for (file, trusted) in [("harnesses.json", false), (".pi/harnesses.json", true)] {
+            std::fs::write(dir.join(file), r#"{"harnesses":{"claude":{"enabled":false}},}"#).unwrap();
+            let registry = HarnessRegistry::load(&dir, &dir, trusted);
+            assert!(registry.all().iter().all(|spec| !spec.enabled), "{file}");
+            assert!(registry.problems()[0].contains("harnesses.json"), "{:?}", registry.problems());
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        let registry = HarnessRegistry::load(&dir, &dir, true);
+        assert!(registry.problems().is_empty() && registry.get("claude").unwrap().enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn project_harnesses_json_respects_trust_and_blocks_unsafe_bypass() {
         let dir = std::env::temp_dir().join(format!(
             "typo-harness-reg-{}",
@@ -719,5 +830,39 @@ mod tests {
             "project harnesses.json must NEVER enable unsafeBypassPermissions"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod unasked_tests {
+    use super::*;
+
+    #[test]
+    fn each_level_says_what_the_agent_does_without_asking() {
+        let presets = HarnessRegistry::builtin_presets();
+        let said = |id: &str, mode: &str, bypass: bool, read_only: bool| {
+            let mut spec = presets[id].clone();
+            spec.permission_mode = mode.to_owned();
+            spec.unsafe_bypass_permissions = bypass;
+            unasked_sentence(&spec, read_only)
+        };
+        let edits = |name: &str| Some(format!("{name} can edit files here without asking you."));
+        assert_eq!(said("claude", INHERIT, false, false), edits("Claude Code"));
+        assert_eq!(said("codex", INHERIT, false, false), edits("OpenAI Codex"));
+        assert_eq!(said("opencode", INHERIT, false, false), edits("OpenCode"));
+        assert_eq!(said("gemini", INHERIT, false, false), edits("Gemini CLI"));
+        for id in ["claude", "codex", "opencode", "gemini"] {
+            assert_eq!(said(id, INHERIT, false, true), None, "{id} read-only");
+            assert_eq!(said(id, "plan", false, false), None, "{id} plan");
+        }
+        // Claude Code's own "default" asks; the other protocols allow edits under it.
+        assert_eq!(said("claude", "default", false, false), None);
+        assert_eq!(said("gemini", "default", false, false), edits("Gemini CLI"));
+        assert_eq!(
+            said("claude", INHERIT, true, false),
+            Some("Claude Code can edit files and run commands here without asking you.".to_owned())
+        );
+        // Codex keeps its read-only sandbox even with the bypass set.
+        assert_eq!(said("codex", "read-only", true, false), None);
     }
 }

@@ -61,6 +61,98 @@ pub fn score_word(text: &str, word: &str) -> Option<i64> {
     })
 }
 
+/// `query` as it was probably meant, when nothing in `texts` matches it as typed: hyphens
+/// dropped, or one wrong or swapped letter fixed in a word of five letters or more. A query that
+/// matches something comes back unchanged, so Pi's ranking never moves.
+pub(crate) fn forgive<'a>(query: &str, texts: impl Iterator<Item = &'a str>) -> String {
+    // A regex or a quoted phrase means exactly what it says.
+    if query.trim_start().starts_with("re:") || query.contains('"') {
+        return query.to_owned();
+    }
+    let words = tokens(query);
+    let texts: Vec<String> = texts.map(str::to_lowercase).collect();
+    if texts.iter().any(|text| score_tokens(text, &words).is_some()) {
+        return query.to_owned();
+    }
+    let found = |word: &str| texts.iter().any(|text| score_word(text, word).is_some());
+    let fix = |word: String| {
+        let joined = word.replace('-', "");
+        if found(&word) {
+            return word;
+        }
+        if !joined.is_empty() && found(&joined) {
+            return joined;
+        }
+        let typed: Vec<char> = joined.chars().collect();
+        if typed.len() < 5 {
+            return word;
+        }
+        texts
+            .iter()
+            .flat_map(|text| text.split(|c: char| !c.is_alphanumeric()))
+            .filter_map(|real| {
+                let real: Vec<char> = real.chars().take(typed.len()).collect();
+                if real.len() != typed.len() {
+                    return None;
+                }
+                let wrong: Vec<usize> = (0..typed.len()).filter(|&i| typed[i] != real[i]).collect();
+                let one_letter = wrong.len() == 1;
+                let swapped = matches!(wrong[..], [a, b] if b == a + 1 && typed[a] == real[b] && typed[b] == real[a]);
+                (one_letter || swapped).then(|| real.into_iter().collect::<String>())
+            })
+            .next()
+            .unwrap_or(word)
+    };
+    words.into_iter().map(fix).collect::<Vec<_>>().join(" ")
+}
+
+/// Letters and digits only, so `deep-seek`, `Deep Seek` and `deep.seek` are all `deepseek`.
+pub(crate) fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Whether `typed` is `name`, or its start, with one wrong letter. Both are [`squeeze`]d.
+/// Only names of five letters or more, where one letter cannot turn a name into another.
+pub(crate) fn one_letter_off(name: &str, typed: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    let typed: Vec<char> = typed.chars().collect();
+    if typed.len() < 5 || name.len() < 5 || name.len() + 1 < typed.len() {
+        return false;
+    }
+    // The start of a longer name, still being typed.
+    if name.len() >= typed.len() && typed.iter().zip(&name).filter(|(a, b)| a != b).count() <= 1 {
+        return true;
+    }
+    // The whole name: one typed letter is wrong, and one may be missing too (`antropik`).
+    name.len() <= typed.len() + 1
+        && (0..typed.len()).any(|skip| {
+            let mut rest = name.iter();
+            typed.iter().enumerate().filter(|&(i, _)| i != skip).all(|(_, c)| rest.any(|n| n == c))
+        })
+}
+
+/// How a list row answers to a mistyped name: `Some(false)` when only hyphens, dots or spaces
+/// differ, `Some(true)` when a letter does too. The row's name is its first column; text after
+/// a tab holds the other names it is found by.
+pub(crate) fn name_match(label: &str, query: &str) -> Option<bool> {
+    let typed = squeeze(query);
+    if typed.is_empty() || query.trim_start().starts_with("re:") || query.contains('"') {
+        return None;
+    }
+    let (shown, hidden) = label.split_once('\t').unwrap_or((label, ""));
+    let name = shown.split("  ").next().unwrap_or_default();
+    let names: Vec<String> = std::iter::once(name)
+        .chain(name.split_whitespace())
+        .chain(hidden.split_whitespace().filter(|word| !word.contains("://")))
+        .map(squeeze)
+        .collect();
+    if names.iter().any(|name| name.contains(&typed)) {
+        return Some(false);
+    }
+    // An address is not a misspelt name.
+    (!query.contains([':', '/']) && names.iter().any(|name| one_letter_off(name, &typed))).then_some(true)
+}
+
 /// Split Pi's fuzzy-filter query into lowercased tokens.
 ///
 /// Pi trims with `String.prototype.trim` and splits on `[\s/]+`, so both halves
@@ -106,6 +198,18 @@ pub(crate) fn fuzzy_filter<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgives_one_slip_only_when_nothing_matches() {
+        let texts = ["claude-sonnet", "mistral large", "openai gpt"];
+        let meant = |query: &str| forgive(query, texts.into_iter());
+        assert_eq!(meant("cluade"), "claude");
+        assert_eq!(meant("mistrel"), "mistral");
+        assert_eq!(meant("open-ai"), "openai");
+        assert_eq!(meant("sonnet"), "sonnet");
+        assert_eq!(meant("gtp"), "gtp");
+        assert_eq!(meant("re:cluade"), "re:cluade");
+    }
 
     fn fuzzy_match(query: &str, text: &str) -> (bool, Option<i64>) {
         let query = query.to_lowercase();
@@ -348,5 +452,30 @@ mod tests {
         assert_eq!(score_word("", ""), Some(0));
         assert_eq!(score_word("a\u{feff}x", "x"), Some(-98));
         assert_eq!(score_word("a\u{85}x", "x"), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod name_match_tests {
+    use super::name_match;
+
+    #[test]
+    fn punctuation_and_one_wrong_letter_still_find_a_provider() {
+        let deepseek = "DeepSeek   API key\tdeepseek DeepSeek ";
+        let mistral = "Mistral   API key\tmistral Mistral ";
+        let anthropic = "Anthropic / Claude   account or key\tanthropic Anthropic claude";
+        let google = "Google / Gemini   API key\tgoogle Google gemini";
+        assert_eq!(name_match(deepseek, "deep-seek"), Some(false));
+        assert_eq!(name_match(deepseek, "deep seek"), Some(false));
+        assert_eq!(name_match(deepseek, "Deep.Seek"), Some(false));
+        assert_eq!(name_match(mistral, "mistrel"), Some(true));
+        assert_eq!(name_match(anthropic, "antropik"), Some(true));
+        assert_eq!(name_match(google, "gemeni"), Some(true));
+        assert_eq!(name_match("xAI   API key\txai", "x.ai"), Some(false));
+        // Short names and unrelated words stay unmatched.
+        assert_eq!(name_match("Groq   API key\tgroq", "grok"), None);
+        assert_eq!(name_match(mistral, "zzzzzz"), None);
+        assert_eq!(name_match(mistral, "mixtrel"), None);
+        assert_eq!(name_match(mistral, "http://mistrel"), None);
     }
 }

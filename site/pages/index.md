@@ -3,13 +3,13 @@
 Typo reads your code, edits files and runs commands, using the model you choose. It is one native binary written in Rust.
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 Or with npm, which also works on Windows:
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
 [Get started](docs/index.html) · [More install options](docs/index.html#install)

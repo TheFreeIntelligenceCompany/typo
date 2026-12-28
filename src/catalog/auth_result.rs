@@ -2,8 +2,11 @@
 use super::*;
 use crate::{connection::resolve_value, provider::Cancellation};
 
+/// A Claude subscription token counts as unset, so a real key next to it is found.
 fn ambient(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|value| !value.is_empty())
+    env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty() && !crate::connection::is_claude_subscription_token(value))
 }
 
 fn ambient_auth(provider: &str, record: &Value, config: &Value) -> Option<Value> {
@@ -87,11 +90,12 @@ pub(crate) fn provider_auth_result(
     let (cfg, registered) = registry.describe_provider(&dir, id)?;
     let builtin = chat_group(id).is_some() || ADDITIONAL.iter().any(|group| group.provider == id);
     let llama = id == crate::llama::ID && registry.llama && !registered;
-    if cfg.is_null() && !builtin && !llama {
+    let timp = id == crate::timp::ID && !registered;
+    if cfg.is_null() && !builtin && !llama && !timp {
         return Ok((!registry.virtuals.read().unwrap()[id].is_empty())
             .then(|| object! {auth:object!{},source:"virtual"}));
     }
-    let credentials = resources::auth_config(&dir)?;
+    let credentials = resources::usable_auth_config(&dir)?;
     let runtime = registry.api_key(id);
     let record = if runtime.is_some() {
         &Value::Null
@@ -168,7 +172,17 @@ pub(crate) fn provider_auth_result(
             }),
             _ => None,
         };
-        if llama {
+        if timp {
+            let api_key = crate::timp::token_or_local(key);
+            let base_url = cfg["baseUrl"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(crate::timp::base_url);
+            let running = (api_key == crate::timp::DEFAULT_API_KEY && crate::timp::manages(&base_url))
+                .then(crate::timp_proxy::current);
+            let (api_key, base_url) = running.map_or((api_key, base_url), |proxy| (proxy.token, proxy.url));
+            object! {auth:object!{apiKey:api_key,baseUrl:base_url},source:"timp"}
+        } else if llama {
             let mut credential = record.clone();
             if let Some(key) = key {
                 credential["key"] = key.into();

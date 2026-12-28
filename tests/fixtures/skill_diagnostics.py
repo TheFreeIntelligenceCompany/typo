@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for relative, text in [
         ("invalid-yaml", "---\nname: invalid-yaml\ndescription: [unclosed bracket\n---\n"),
         ("missing", "---\nname: missing\n---\n"),
+        ("unclosed", "---\nname: unclosed\ndescription: x\n"),
     ]:
         directory = skills / relative
         directory.mkdir(parents=True)
@@ -118,11 +119,13 @@ with tempfile.TemporaryDirectory() as tmp:
             b"auto (user) ~/agent/skills/invalid-name/SKILL.md",
             b"name contains invalid characters (must be lowercase a-z, 0-9, hyphens only)",
             b"~/agent/skills/invalid-yaml/SKILL.md",
+            b"the front matter could not be read:",
             b"Flow sequence in block collection must be sufficiently indented and end with a ]",
             b"~/agent/skills/missing/SKILL.md",
             b"description is required",
             b"auto (user) ~/agent/skills/long-name/SKILL.md",
             b"name exceeds 64 characters (94)",
+            b"no closing `---` line follows the one on line 1",
             b"~/missing.md",
             b"skill path does not exist",
             b"~/note.txt",

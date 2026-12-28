@@ -95,9 +95,13 @@ export default pi => {
             if mode == "fullscreen":
                 send(b"\x1b[18~")
                 expect("/greet-local ")
+            else:
+                # A guess: Enter runs it only after moving onto it.
+                expect("→ greet-local")
+                send(choose_next)
             send(b"\r")
             expect("GREETED []")
-            send(b"/anl")
+            send(b"/anlz")
             expect("→ skill:analyze")
             send(complete)
             expect("/skill:analyze ")
@@ -152,8 +156,8 @@ export default pi => {
             # suggests quit, so wait for the frame that contains the full query.
             expect("/qt\x1b[7m")
             expect("→ quit")
-            if mode == "fullscreen":
-                send(complete)
+            # A guess, so it is completed before Enter.
+            send(complete)
             send(b"\r")
             assert drain_wait(child, 10, master) == 0
         finally:

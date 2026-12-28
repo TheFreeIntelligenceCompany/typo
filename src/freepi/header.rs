@@ -24,7 +24,7 @@ pub fn update_banner_lines(latest: &str, width: usize) -> Vec<String> {
         return Vec::new();
     }
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let warn = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let warn = if no_color { String::new() } else { crate::canvas::fg_color([217, 164, 65]) };
     let bold = if no_color { "" } else { "\x1b[1m" };
     let dim = if no_color { "" } else { "\x1b[2m" };
     let reset = if no_color { "" } else { "\x1b[0m" };
@@ -106,18 +106,18 @@ pub fn render_header(
     width: usize,
 ) -> String {
     let no_color = std::env::var_os("NO_COLOR").is_some();
-    let accent = if no_color { "" } else { "\x1b[38;2;167;152;226m" };
-    let warn = if no_color { "" } else { "\x1b[38;2;217;164;65m" };
+    let accent = if no_color { String::new() } else { crate::canvas::fg_color([167, 152, 226]) };
+    let warn = if no_color { String::new() } else { crate::canvas::fg_color([217, 164, 65]) };
     let dim = if no_color { "" } else { "\x1b[2m" };
     let reset = if no_color { "" } else { "\x1b[0m" };
 
     let version = freepi::client_version();
     let title = if is_free_unlimited {
         format!(
-            "{accent}›π{reset} free-pi v{version} · 🔥 {model_name} · {warn}{FREE_LABEL}{reset}"
+            "{accent}›π{reset} Freepi v{version} · 🔥 {model_name} · {warn}{FREE_LABEL}{reset}"
         )
     } else {
-        format!("{accent}›π{reset} free-pi v{version} · {model_name}")
+        format!("{accent}›π{reset} Freepi v{version} · {model_name}")
     };
 
     let home = crate::path_input::home_dir();

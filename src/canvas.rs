@@ -1,6 +1,6 @@
 //! Active terminal color theme and fullscreen canvas painting.
 //!
-//! Typo's curated color modes (`obsidian`, `ember`, `nord`, `paper`) paint a
+//! Typo's curated color modes (`obsidian`, `freepi`, `freepi-day`, `ember`, `nord`, `paper`) paint a
 //! consistent full-screen background and foreground canvas (defaulting to
 //! `obsidian`: pure black `#000000` with crisp warm off-white `#eceae4` text)
 //! while preserving terminal-native rendering for `system`, `dark`, and `light`.
@@ -24,6 +24,8 @@ pub(crate) struct CanvasTheme {
     pub(crate) selected_bg: String,
     /// Built-in canvas background RGB for the active theme, if known.
     pub(crate) canvas_rgb: Option<[u8; 3]>,
+    /// The Freepi themes draw their bots; see `crate::crew`.
+    pub(crate) crew: bool,
 }
 
 impl Default for CanvasTheme {
@@ -43,6 +45,7 @@ impl Default for CanvasTheme {
             error: String::new(),
             selected_bg: String::new(),
             canvas_rgb: None,
+            crew: false,
         }
     }
 }
@@ -100,15 +103,29 @@ pub(crate) const CURATED_THEMES: &[(&str, &str, &str)] = &[
         "System",
         "Inherit your terminal's native background and color palette",
     ),
+    (
+        "freepi",
+        "FreePi",
+        "Night canvas, blue accents, and a bot for each agent",
+    ),
+    (
+        "freepi-day",
+        "FreePi Day",
+        "White canvas, blue accents, and a bot for each agent",
+    ),
 ];
 
 /// Built-in canvas background/foreground RGB pairs for Typo's full-screen themes.
 pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
     match name {
         "obsidian" => Some(([0, 0, 0], [236, 234, 228])),
+        "freepi" => Some(([9, 9, 12], [245, 245, 243])),
+        "freepi-day" => Some(([255, 255, 255], [5, 5, 5])),
         "ember" => Some(([11, 9, 8], [243, 236, 226])),
         "nord" => Some(([20, 25, 35], [236, 239, 244])),
         "paper" => Some(([248, 246, 241], [26, 28, 32])),
+        // Its colours are unreadable on a dark terminal, so it brings its own white.
+        "light" => Some(([255, 255, 255], [59, 63, 65])),
         _ => None,
     }
 }
@@ -116,16 +133,80 @@ pub(crate) fn builtin_canvas_rgb(name: &str) -> Option<([u8; 3], [u8; 3])> {
 pub(crate) fn is_builtin_theme(name: &str) -> bool {
     matches!(
         name,
-        "obsidian" | "ember" | "nord" | "paper" | "dark" | "light" | "system"
+        "obsidian" | "freepi" | "freepi-day" | "ember" | "nord" | "paper" | "dark" | "light" | "system"
     )
 }
 
-fn fg_rgb([r, g, b]: [u8; 3]) -> String {
-    format!("\x1b[38;2;{r};{g};{b}m")
+/// The escape that sets the text colour, in the 256-colour palette when the terminal has
+/// not said it shows 24-bit colour (`COLORTERM`), which could otherwise paint anything.
+pub(crate) fn fg_color(rgb: [u8; 3]) -> String {
+    color_seq(38, rgb, None)
 }
 
-fn bg_rgb([r, g, b]: [u8; 3]) -> String {
-    format!("\x1b[48;2;{r};{g};{b}m")
+/// [`fg_color`] for the background.
+pub(crate) fn bg_color(rgb: [u8; 3]) -> String {
+    color_seq(48, rgb, None)
+}
+
+/// A theme's colour, written as a text colour. Without 24-bit colour it is rounded to the
+/// lighter or the darker side: text away from what is under it and a surface away from the
+/// text on it, so no pair loses contrast.
+pub(crate) fn theme_color(rgb: [u8; 3], lighter: bool) -> String {
+    color_seq(38, rgb, Some(lighter))
+}
+
+/// Whether a theme whose surface is `rgb` puts light text on it.
+pub(crate) fn is_dark(rgb: [u8; 3]) -> bool {
+    luminance(rgb) < 0.18
+}
+
+fn color_seq(layer: u8, rgb: [u8; 3], lighter: Option<bool>) -> String {
+    if crate::terminal_image::get_capabilities().true_color {
+        let [r, g, b] = rgb;
+        format!("\x1b[{layer};2;{r};{g};{b}m")
+    } else {
+        format!("\x1b[{layer};5;{}m", palette_index(rgb, lighter))
+    }
+}
+
+/// WCAG relative luminance.
+fn luminance(rgb: [u8; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|c| {
+        let c = f64::from(c) / 255.;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The levels of the 6×6×6 cube at palette entries 16 to 231.
+const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+
+/// The nearest of palette entries 16 to 255. The first 16 are the user's own colours,
+/// so they are never chosen.
+fn palette_index(rgb: [u8; 3], lighter: Option<bool>) -> u8 {
+    let wanted = luminance(rgb);
+    (16..=255u8)
+        .filter(|&index| match lighter {
+            Some(true) => luminance(palette_rgb(index)) >= wanted,
+            Some(false) => luminance(palette_rgb(index)) <= wanted,
+            None => true,
+        })
+        .min_by_key(|&index| distance(palette_rgb(index), rgb))
+        // Black and white are both in the palette, so there is always one.
+        .unwrap_or(16)
+}
+
+fn palette_rgb(index: u8) -> [u8; 3] {
+    if index >= 232 {
+        return [8 + 10 * (index - 232); 3];
+    }
+    let cube = index - 16;
+    [cube / 36, cube / 6 % 6, cube % 6].map(|level| CUBE[usize::from(level)])
+}
+
+/// Squared distance, weighted as the eye is: green most, blue least.
+fn distance(a: [u8; 3], b: [u8; 3]) -> u32 {
+    [3, 4, 2].iter().zip(a.iter().zip(b)).map(|(weight, (&a, b))| weight * u32::from(a.abs_diff(b)).pow(2)).sum()
 }
 
 /// Resolve the effective theme name for interactive rendering.
@@ -153,7 +234,10 @@ pub(crate) fn sync_from_markdown(
     let (bg, fg) = if styled && fullscreen {
         resolved_name
             .and_then(builtin_canvas_rgb)
-            .map(|(bg, fg)| (bg_rgb(bg), fg_rgb(fg)))
+            .map(|(bg, fg)| {
+                let dark = is_dark(bg);
+                (theme_color(bg, !dark).replacen("38;", "48;", 1), theme_color(fg, dark))
+            })
             .unwrap_or_default()
     } else {
         (String::new(), String::new())
@@ -174,6 +258,7 @@ pub(crate) fn sync_from_markdown(
             error: md.token_fg("error"),
             selected_bg: md.token_bg("selectedBg"),
             canvas_rgb: resolved_name.and_then(builtin_canvas_rgb).map(|(bg, _)| bg),
+            crew: matches!(resolved_name, Some("freepi" | "freepi-day")),
         }
     } else {
         CanvasTheme::default()
@@ -213,14 +298,25 @@ pub(crate) fn reset() {
     }
 }
 
-/// Clear screen while filling every cell with the active canvas background/foreground.
-pub(crate) fn clear_screen_seq() -> String {
+/// Reset text attributes to the active canvas background/foreground, so a
+/// following erase fills cells with the canvas instead of leftover styling.
+pub(crate) fn reset_seq() -> String {
     let theme = current();
     if theme.has_canvas() {
-        format!("\x1b[0m{}\x1b[H\x1b[2J", theme.base_seq())
+        format!("\x1b[0m{}", theme.base_seq())
     } else {
-        "\x1b[0m\x1b[H\x1b[2J".to_owned()
+        "\x1b[0m".to_owned()
     }
+}
+
+/// Clear screen while filling every cell with the active canvas background/foreground.
+/// `ESC[2J` would also delete the images the terminal holds (Ghostty, Kitty), and the
+/// next repaint only places them again. So take images off the screen, keep their data,
+/// and erase from the top down.
+pub(crate) fn clear_screen_seq() -> String {
+    use crate::terminal_image::{ImageProtocol, delete_all_kitty_placements, get_capabilities};
+    let images = if get_capabilities().images == Some(ImageProtocol::Kitty) { delete_all_kitty_placements() } else { String::new() };
+    format!("{images}{}\x1b[H\x1b[J", reset_seq())
 }
 
 /// Ensure a rendered line preserves the active full-screen canvas background
@@ -311,6 +407,21 @@ pub(crate) fn error(text: &str) -> String {
     style_with(&theme.error, text)
 }
 
+/// A selected row that keeps its own title colour (Pi's session list): the selection
+/// background and bold, with `color` ("accent", "warning", or "" for the default text).
+pub(crate) fn selected_row_colored(text: &str, color: &str) -> String {
+    let theme = current();
+    if !theme.styled {
+        return text.to_owned();
+    }
+    let fg = match color {
+        "accent" => theme.accent.as_str(),
+        "warning" => theme.warning.as_str(),
+        _ => theme.fg.as_str(),
+    };
+    format!("{}\x1b[1m{fg}{text}{}", theme.selected_bg, theme.reset_to_base())
+}
+
 pub(crate) fn selected_row(text: &str) -> String {
     let theme = current();
     if !theme.styled {
@@ -368,4 +479,72 @@ pub(crate) fn border_pair() -> Option<(String, String)> {
         return None;
     };
     Some((start, theme.reset_to_base()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_themes_keep_borders_and_text_readable() {
+        fn luminance(hex: &str) -> f64 {
+            let channel = |i: usize| {
+                let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+        }
+        let contrast = |a: &str, b: &str| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let files = Default::default();
+        let mut low = Vec::new();
+        // `dark` paints on the terminal's own background: black is the case it is made for.
+        for name in ["obsidian", "freepi", "freepi-day", "ember", "nord", "paper", "light", "dark"] {
+            let css = crate::export::theme_vars(Some(name), None, &files).unwrap();
+            let token = |key: &str| {
+                let prefix = format!("--{key}: ");
+                css.lines().find_map(|line| line.strip_prefix(prefix.as_str())).unwrap()[..7].to_owned()
+            };
+            let canvas = builtin_canvas_rgb(name)
+                .map_or_else(|| "#000000".to_owned(), |([r, g, b], _)| format!("#{r:02x}{g:02x}{b:02x}"));
+            let selected = token("selectedBg");
+            // And again as a terminal without 24-bit colour shows them.
+            let rgb = |hex: &str| {
+                let [_, r, g, b] = u32::from_str_radix(&hex[1..], 16).unwrap().to_be_bytes();
+                [r, g, b]
+            };
+            let dark = is_dark(rgb(&canvas));
+            let near = |hex: &str, lighter: bool| {
+                let [r, g, b] = palette_rgb(palette_index(rgb(hex), Some(lighter)));
+                format!("#{r:02x}{g:02x}{b:02x}")
+            };
+            for (key, needed, on_selected) in [
+                ("border", 3.0, false),
+                ("borderAccent", 3.0, false),
+                ("text", 4.5, true),
+                ("muted", 4.5, true),
+                ("accent", 4.5, true),
+                ("success", 4.5, true),
+                ("warning", 4.5, false),
+                ("error", 4.5, false),
+                ("dim", 4.5, false),
+                ("thinkingText", 4.5, false),
+                ("bashMode", 4.5, false),
+            ] {
+                for background in [Some(&canvas), on_selected.then_some(&selected)].into_iter().flatten() {
+                    for (colors, ratio) in [
+                        ("24-bit", contrast(&token(key), background)),
+                        ("256", contrast(&near(&token(key), dark), &near(background, !dark))),
+                    ] {
+                        if ratio < needed {
+                            low.push(format!("{name} {key} on {background}, {colors}: {ratio:.2}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(low.is_empty(), "{}", low.join("\n"));
+    }
 }

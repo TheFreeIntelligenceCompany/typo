@@ -1,0 +1,36 @@
+  [38;2;128;0;128m/theme [name][39m             [38;2;114;114;115mColors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)[39m
+  [38;2;128;0;128m/settings, /trust[39m         [38;2;114;114;115mOpen settings menu or manage project folder trust[39m
+
+ [1m[38;2;128;0;128mSessions, Subagents & Peers[0m
+  [38;2;128;0;128m/new, /clear, /resume[39m     [38;2;114;114;115mFresh session or resume/search saved sessions[39m
+  [38;2;128;0;128m/session, /status[39m         [38;2;114;114;115mSession info, token counts, and cost (/usage)[39m
+  [38;2;128;0;128m/tree, /fork, /clone[39m      [38;2;114;114;115mBrowse branches (Shift+L label), fork, or clone[39m
+  [38;2;128;0;128m/name, /compact, /share[39m   [38;2;114;114;115mRename session, compact context, or share (/export, /import)[39m
+  [38;2;128;0;128m/tasks, /subagents[39m        [38;2;114;114;115mOpen 3-pane subagent & peer task browser[39m
+  [38;2;128;0;128m/shells[39m                   [38;2;114;114;115mInspect, tail, or stop background shell tasks[39m
+  [38;2;128;0;128m/peers [on|off|ui][39m        [38;2;114;114;115mToggle same-folder peer bus or inspect peers[39m
+  [38;2;128;0;128m/fast [tier][39m              [38;2;114;114;115mCodex/Anthropic speed tier: off, fast, ultrafast, priority, flex[39m
+
+ [1m[38;2;128;0;128mTools, Shortcuts & Utilities[0m
+  [38;2;128;0;128m@<file>, !<cmd>[39m           [38;2;114;114;115mAttach files (@) or run shell (! in context, !! hidden)[39m
+  [38;2;128;0;128m/thinking, /copy[39m          [38;2;114;114;115mReasoning level (Shift+Tab) or copy reply (Ctrl+X)[39m
+  [38;2;128;0;128m/mcp, /reload, /hooks[39m     [38;2;114;114;115mManage MCP servers, reload settings, or list configured hooks[39m
+  [38;2;128;0;128m/hotkeys, /changelog[39m      [38;2;114;114;115mShow shortcuts or release changelog (/bug, /help, /?)[39m
+  [38;2;128;0;128m/goal, /loop, /todo[39m       [38;2;114;114;115mVerified completion loop, scheduled prompts, task checklist[39m
+  [38;2;128;0;128m/permissions [mode][39m       [38;2;114;114;115mTool permissions: unrestricted, ask, auto, read-only, reload[39m
+  [38;2;128;0;128m/agent, /mode[39m             [38;2;114;114;115mSwitch the agent persona[39m
+  [38;2;128;0;128m/dream[39m                    [38;2;114;114;115mSuggest prompt, skill and script changes from past sessions[39m
+  [38;2;128;0;128m/reload-app[39m               [38;2;114;114;115mHot-reload the Typo binary, keeping running subagents[39m
+  [38;2;128;0;128m/exit, /quit, /q[39m          [38;2;114;114;115mExit Typo (or press Ctrl+D on empty prompt)[39m
+
+ [1m[38;2;128;0;128mFreePi[0m
+  [38;2;128;0;128m/free [on|off|model][39m      [38;2;114;114;115mToggle FreePi Mode (free + ads) vs Normal Mode (own provider)[39m
+  [38;2;128;0;128m/usage, /buy-credits[39m      [38;2;114;114;115mCredits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals[39m
+  [38;2;128;0;128m/whats-new, /gift[39m         [38;2;114;114;115mFreePi release notes, gift codes, /close-other-session[39m
+  [38;2;128;0;128m/update, /feedback[39m        [38;2;114;114;115mCLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy[39m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)[0m[38;2;128;0;128m                                     deepseek/deepseek-r1-0528 • minimal[39m
+

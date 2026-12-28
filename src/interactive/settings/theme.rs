@@ -1,6 +1,7 @@
 use super::{Agent, Error, Events, Setting, apply, value};
 use crate::interactive::markdown::Markdown;
-use crate::session_picker::clipped;
+use crate::modal::{self, Layout, Modal};
+use crate::session_picker::clipped_ellipsis;
 use crate::terminal::{Key, Terminal};
 use std::io::Write;
 
@@ -29,6 +30,8 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     let mut names = vec![
         "system".to_owned(),
         "obsidian".to_owned(),
+        "freepi".to_owned(),
+        "freepi-day".to_owned(),
         "ember".to_owned(),
         "nord".to_owned(),
         "paper".to_owned(),
@@ -41,7 +44,7 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     // Pi only lists themes that load successfully. Built-ins always do.
     names.retain(|name| crate::export::theme_vars(Some(name), colorfgbg.as_deref(), files).is_ok());
     // Put curated Typo themes first (with `system` at top for Pi compatibility).
-    for pinned in ["paper", "nord", "ember", "obsidian", "system"] {
+    for pinned in ["freepi-day", "freepi", "paper", "nord", "ember", "obsidian", "system"] {
         if let Some(index) = names.iter().position(|name| name == pinned) {
             let item = names.remove(index);
             names.insert(0, item);
@@ -50,15 +53,18 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     names
 }
 
+/// One line per theme, the same on first run and in `/theme`.
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
-        "obsidian" => Some("Pure black canvas with crisp off-white text & cyan accents"),
-        "ember" => Some("Deep warm espresso canvas with cream text & amber accents"),
-        "nord" => Some("Cool polar night slate with frost white text & glacier blue"),
-        "paper" => Some("Warm off-white daylight canvas with charcoal ink & cobalt"),
-        "system" => Some("Theme created from your terminal's colors"),
-        "dark" => Some("Classic dark palette on terminal background"),
-        "light" => Some("Classic light palette on terminal background"),
+        "obsidian" => Some("Black, off-white, cyan accents"),
+        "freepi" => Some("Night, blue, a bot per agent"),
+        "freepi-day" => Some("White, blue, a bot per agent"),
+        "ember" => Some("Espresso, cream, amber accents"),
+        "nord" => Some("Slate, frost, ice-blue accents"),
+        "paper" => Some("Warm white, charcoal, cobalt"),
+        "system" => Some("Your terminal's own colors"),
+        "dark" => Some("Dark palette, terminal background"),
+        "light" => Some("White, grey text, violet accents"),
         _ => None,
     }
 }
@@ -110,10 +116,37 @@ impl ThemeState {
     }
 }
 
+#[derive(Clone)]
 struct ThemeItem {
     value: String,
     label: String,
     description: Option<String>,
+    /// A 3-cell colour chip drawn before the label (onboarding only).
+    swatch: Option<String>,
+}
+
+/// A 3-cell chip in the theme's own canvas background and accent, so each mode is
+/// recognisable on any previewed canvas. `system` uses the terminal's own colours.
+fn swatch(agent: &Agent, id: &str) -> String {
+    // As the rest of the interactive screen: only a dumb terminal drops colour.
+    let styled = std::env::var("TERM").as_deref() != Ok("dumb");
+    if !styled {
+        return " ● ".into();
+    }
+    let Some((bg, _)) = crate::canvas::builtin_canvas_rgb(id) else {
+        return "\x1b[49m\x1b[35m ● \x1b[0m".into();
+    };
+    let accent = crate::export::theme_vars(Some(id), None, &agent.settings.theme_files)
+        .ok()
+        .and_then(|css| {
+            css.lines().find_map(|line| {
+                let hex = line.strip_prefix("--accent:")?.trim().trim_end_matches(';').trim().strip_prefix('#')?;
+                u32::from_str_radix(hex, 16).ok()
+            })
+        })
+        .unwrap_or(0xffffff);
+    let [_, r, g, b] = accent.to_be_bytes();
+    format!("{}{} ● \x1b[0m", crate::canvas::bg_color([bg[0], bg[1], bg[2]]), crate::canvas::fg_color([r, g, b]))
 }
 
 fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {
@@ -123,6 +156,7 @@ fn theme_items(available: &[String], current: &str) -> Vec<ThemeItem> {
             value: name.clone(),
             label: format!("{}{name}", if name == current { "✓ " } else { "  " }),
             description: builtin_description(name).map(str::to_owned),
+            swatch: None,
         })
         .collect()
 }
@@ -139,12 +173,14 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
                     "  "
                 }
             ),
-            description: Some("Theme created from your terminal's colors".into()),
+            description: builtin_description("system").map(str::to_owned),
+            swatch: None,
         },
         ThemeItem {
             value: "/".into(),
             label: "  automatic".into(),
-            description: Some("Use separate themes for light and dark terminal appearance".into()),
+            description: Some("One for light, one for dark".into()),
+            swatch: None,
         },
     ];
     items.extend(
@@ -156,74 +192,59 @@ fn single_items(state: &ThemeState) -> Vec<ThemeItem> {
                 value: name.clone(),
                 label: format!("{}{name}", if name == &state.single { "✓ " } else { "  " }),
                 description: builtin_description(name).map(str::to_owned),
+                swatch: None,
             }),
     );
     items
 }
 
-fn automatic_header() -> [&'static str; 5] {
-    [
-        "Automatic Theme",
-        "",
-        "Choose themes for terminal light and dark appearance.",
-        "Light/dark detection requires terminal support.",
-        "",
-    ]
+const AUTOMATIC_INTRO: &str = "Choose themes for terminal light and dark appearance. Light/dark detection requires terminal support.";
+
+/// A hint for a screen where Esc returns to the previous one.
+fn back_hint(term: &Terminal, verb: &str) -> String {
+    term.selection_hint(verb, true).replace("cancel", "back")
 }
 
-fn select_hint(term: &Terminal) -> String {
-    format!(
-        "  {} to select · {} to go back",
-        term.key_label(Key::Enter, "Enter"),
-        term.key_label(Key::Cancel, "Esc")
-    )
-}
-
-fn change_hint(term: &Terminal) -> String {
-    format!(
-        "  {}/Space to change · {} to cancel",
-        term.key_label(Key::Enter, "Enter"),
-        term.key_label(Key::Cancel, "Esc")
-    )
+/// The whole screen is cleared in the previewed theme first, so nothing keeps the old colors.
+fn draw_preview(term: &mut Terminal, modal: &Modal) -> Result<(), Error> {
+    write!(term.output, "\x1b[?2026h{}", crate::canvas::clear_screen_seq())?;
+    crate::modal::forget();
+    modal.draw(term)?;
+    Ok(())
 }
 
 fn draw_theme_list(
     agent: &Agent,
     term: &mut Terminal,
-    header: &[&str],
     title: &str,
-    description: &str,
+    intro: &str,
     items: &[ThemeItem],
     selected: usize,
     hint: &str,
+    // The search line of a list the user can filter.
+    query: Option<&str>,
 ) -> Result<(), Error> {
     let md = Markdown::for_agent(agent);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let push_row = |buf: &mut String, row: &str| {
-        buf.push_str(&crate::canvas::paint_line(row));
-        buf.push_str("\r\n");
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut modal = Modal {
+        title: title.into(),
+        hint: hint.into(),
+        min_rows: layout.rows,
+        ..Modal::default()
     };
-    for (index, line) in header.iter().enumerate() {
-        let line = crate::footer::truncate(line, term.width, "…");
-        let painted = if index == 0 {
-            md.bold(&md.paint("accent", &line))
-        } else {
-            md.paint("muted", &line)
-        };
-        push_row(&mut screen, &painted);
+    // The intro goes before the list is squeezed below three rows.
+    let intro = modal::text(intro, w, crate::canvas::muted);
+    if !intro.is_empty() && intro.len() + 1 + items.len().min(3) <= layout.rows {
+        modal.rows = intro;
     }
-    push_row(
-        &mut screen,
-        &md.bold(&md.paint("accent", &crate::footer::truncate(title, term.width, "…"))),
-    );
-    if !description.is_empty() {
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &md.paint("muted", &crate::footer::truncate(description, term.width, "…")),
-        );
+    if let Some(query) = query {
+        modal.rows.push(modal::search(query, w));
     }
-    push_row(&mut screen, "");
+    // One blank row between the header and the list, as in every other list.
+    if !modal.rows.is_empty() {
+        modal.rows.resize(modal.rows.len() + layout.gap, String::new());
+    }
     let label_width = (items
         .iter()
         .map(|item| unicode_width::UnicodeWidthStr::width(item.label.as_str()))
@@ -231,66 +252,60 @@ fn draw_theme_list(
         .unwrap_or(0)
         + 2)
     .clamp(12, 32);
-    let visible = items.len().min(10);
+    let room = layout.rows.saturating_sub(modal.rows.len()).max(1);
+    let visible = items.len().min(10).min(room);
+    // First run has no search line, and a position there reads as a step.
+    if query.is_some() {
+        modal.counter = crate::session_picker::position(selected, items.len(), visible);
+    }
     let start = selected
         .saturating_sub(visible / 2)
         .min(items.len() - visible);
+    if items.is_empty() {
+        modal.rows.push(crate::canvas::muted("No themes match. Ctrl+U clears the search."));
+    }
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
-        let marker = if index == selected { "→ " } else { "  " };
-        let selected_row = index == selected;
-        let max_content = term.width.saturating_sub(4);
-        let mut line = format!("{marker}{}", clipped(&item.label, max_content));
-        let column = label_width.min(max_content);
-        let description_width = max_content.saturating_sub(column);
+        let chip = item.swatch.as_deref();
+        let chip_width = if chip.is_some() { 4 } else { 0 };
+        let room = w.saturating_sub(2 + chip_width);
+        let mut label = clipped_ellipsis(&item.label, room);
+        let mut detail = String::new();
         if let Some(description) = &item.description
-            && term.width > 40
-            && description_width > 10
+            && room.saturating_sub(label_width) > 10
         {
-            let label = clipped(&item.label, column.saturating_sub(2));
-            let gap = column.saturating_sub(unicode_width::UnicodeWidthStr::width(label.as_str()));
-            let detail = format!(
-                "{}{}",
-                " ".repeat(gap),
-                clipped(description, description_width)
-            );
-            line = format!("{marker}{label}");
-            if selected_row {
-                line.push_str(&detail);
-            } else {
-                line.push_str(&md.paint("muted", &detail));
-            }
+            let gap = label_width.saturating_sub(unicode_width::UnicodeWidthStr::width(label.as_str()));
+            label.push_str(&" ".repeat(gap));
+            detail = clipped_ellipsis(description, room - label_width);
         }
-        let painted = if selected_row {
-            crate::canvas::selected_row(&line)
-        } else {
-            line
+        let row = match chip {
+            None if index == selected => modal::choice(&format!("{label}{detail}"), true, w),
+            None => format!("  {label}{}", crate::canvas::muted(&detail)),
+            // The chip carries its own colours; the selection style resumes after it.
+            Some(chip) => {
+                let chip = chip.replace("\x1b[0m", &crate::canvas::reset_seq());
+                if index == selected {
+                    let pad = room.saturating_sub(unicode_width::UnicodeWidthStr::width(format!("{label}{detail}").as_str()));
+                    // The space after the chip is part of the selection bar.
+                    format!(
+                        "{}{chip}{}",
+                        crate::canvas::selected_row("→ "),
+                        crate::canvas::selected_row(&format!(" {label}{detail}{}", " ".repeat(pad)))
+                    )
+                } else {
+                    format!("  {chip} {label}{}", crate::canvas::muted(&detail))
+                }
+            }
         };
-        push_row(&mut screen, &painted);
+        modal.rows.push(row);
     }
-    if items.len() > visible {
-        let position = format!("  ({}/{})", selected + 1, items.len());
-        push_row(
-            &mut screen,
-            &md.paint("muted", &clipped(&position, term.width.saturating_sub(2))),
-        );
-    }
-    push_row(&mut screen, "");
-    // A sample of what the interface will look like in this theme, if the screen has room.
-    let used = screen.matches("\r\n").count() + 2;
-    let sample = sample_preview(&md, term.width.min(100), term.height.saturating_sub(used));
-    for row in &sample {
-        push_row(&mut screen, row);
-    }
+    // A sample of what the interface will look like in this theme, if the box has room.
+    let sample = sample_preview(&md, w, layout.rows.saturating_sub(modal.rows.len()));
     if !sample.is_empty() {
-        push_row(&mut screen, "");
+        modal.rows.push(String::new());
+        // Keep the themed background across the resets inside each sample row.
+        modal.rows.extend(sample.iter().map(|row| crate::canvas::paint_line(row).replacen("\x1b[K", "", 1)));
     }
-    push_row(
-        &mut screen,
-        &md.paint("dim", &crate::footer::truncate(hint, term.width, "…")),
-    );
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
-    Ok(())
+    draw_preview(term, &modal)
 }
 
 /// A short transcript in the previewed theme: a prompt, a reply with a code block and a diff,
@@ -303,7 +318,7 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
     block(md.render("```python\ndef total(items, discount=0.0):\n    return round(subtotal * (1 - discount), 2)\n```", width, "assistant", false));
     block(format!(
         " {} {}",
-        crate::canvas::accent("● Ran"),
+        crate::canvas::accent("● Bash"),
         crate::canvas::muted("python3 -m pytest -q")
     ));
     block(format!("   {}", crate::canvas::error("- subtotal += item[\"price\"]")));
@@ -319,6 +334,65 @@ fn sample_preview(md: &Markdown, width: usize, rows: usize) -> Vec<String> {
         return Vec::new();
     }
     sample
+}
+
+/// The rows of `items` that the search keeps, in their own order.
+fn matching(items: &[ThemeItem], query: &str) -> Vec<usize> {
+    (0..items.len())
+        .filter(|&i| {
+            // The automatic row's value is `/`: it is found by the name it shows.
+            let name = items[i].label.trim_start_matches(['✓', ' ']);
+            [items[i].value.as_str(), name].iter().any(|text| crate::session_picker::filter_score(query, text).is_some())
+        })
+        .collect()
+}
+
+/// Type to filter, move and choose. `None` on Esc; previews as the cursor moves.
+#[allow(clippy::too_many_arguments)]
+fn pick_theme(
+    agent: &mut Agent,
+    term: &mut Terminal,
+    title: &str,
+    intro: &str,
+    items: &[ThemeItem],
+    mut selected: usize,
+    hint: &str,
+    preview: &dyn Fn(&mut Agent, &str),
+) -> Result<Option<String>, Error> {
+    let mut query = String::new();
+    loop {
+        let rows = matching(items, &query);
+        let shown: Vec<_> = rows.iter().map(|&i| items[i].clone()).collect();
+        let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
+        draw_theme_list(agent, term, title, intro, &shown, at, hint, Some(&query))?;
+        let next = match term.key()? {
+            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
+            Key::Up if !rows.is_empty() => rows[(at + rows.len() - 1) % rows.len()],
+            Key::Down if !rows.is_empty() => rows[(at + 1) % rows.len()],
+            Key::Enter if !rows.is_empty() => return Ok(Some(items[rows[at]].value.clone())),
+            Key::Text(c) => {
+                query.push(c);
+                matching(items, &query).first().copied().unwrap_or(selected)
+            }
+            Key::Paste => {
+                query.push_str(&term.paste_line()?);
+                matching(items, &query).first().copied().unwrap_or(selected)
+            }
+            Key::Erase => {
+                query.pop();
+                selected
+            }
+            Key::Clear => {
+                query.clear();
+                selected
+            }
+            _ => continue,
+        };
+        if next != selected {
+            selected = next;
+            preview(agent, &items[selected].value);
+        }
+    }
 }
 
 fn draw_automatic(
@@ -345,49 +419,35 @@ fn draw_automatic(
             "Switch to one theme for light and dark",
         ),
     ];
-    let md = Markdown::for_agent(agent);
-    let mut screen = crate::canvas::clear_screen_seq();
-    let push_row = |buf: &mut String, row: &str| {
-        buf.push_str(&crate::canvas::paint_line(row));
-        buf.push_str("\r\n");
+    // Sets the previewed theme before anything is painted.
+    let _ = Markdown::for_agent(agent);
+    let layout = Layout::of(term);
+    let w = layout.width;
+    let mut modal = Modal {
+        title: "Automatic theme".into(),
+        hint: back_hint(term, match selected {
+            0 | 1 => "open",
+            2 => "save",
+            _ => "change",
+        }),
+        min_rows: layout.rows,
+        ..Modal::default()
     };
-    for (index, line) in automatic_header().iter().enumerate() {
-        let line = crate::footer::truncate(line, term.width, "…");
-        let painted = if index == 0 {
-            md.bold(&md.paint("accent", &line))
-        } else {
-            md.paint("muted", &line)
-        };
-        push_row(&mut screen, &painted);
+    let intro = modal::text(AUTOMATIC_INTRO, w, crate::canvas::muted);
+    if intro.len() + 1 + items.len() <= layout.rows {
+        modal.rows = intro;
+        modal.rows.push(String::new());
     }
     for (index, (label, value, _)) in items.iter().enumerate() {
-        let marker = if index == selected { "→ " } else { "  " };
-        let line = crate::footer::truncate(&format!("{marker}{label:<11}  {value}"), term.width, "…");
-        let painted = if index == selected {
-            crate::canvas::selected_row(&line)
-        } else {
-            line
-        };
-        push_row(&mut screen, &painted);
+        modal.rows.push(modal::choice(&format!("{label:<11}  {value}"), index == selected, w));
     }
-    push_row(&mut screen, "");
-    push_row(
-        &mut screen,
-        &md.paint(
-            "dim",
-            &crate::footer::truncate(&format!("  {}", items[selected].2), term.width, "…"),
-        ),
-    );
-    push_row(
-        &mut screen,
-        &md.paint(
-            "dim",
-            &crate::footer::truncate(&change_hint(term), term.width, "…"),
-        ),
-    );
-    term.output.write_all(screen.as_bytes())?;
-    term.output.flush()?;
-    Ok(())
+    // Only when the whole description fits; half a sentence says nothing.
+    let description = modal::text(items[selected].2, w, crate::canvas::muted);
+    if layout.rows > modal.rows.len() + description.len() {
+        modal.rows.push(String::new());
+        modal.rows.extend(description);
+    }
+    draw_preview(term, &modal)
 }
 
 fn nested_theme_menu(
@@ -398,50 +458,23 @@ fn nested_theme_menu(
 ) -> Result<Option<String>, Error> {
     let (title, description, current) = if light {
         (
-            "Light Theme",
+            "Light theme",
             "Select the theme to use for light terminal appearance",
             &state.light,
         )
     } else {
         (
-            "Dark Theme",
+            "Dark theme",
             "Select the theme to use for dark terminal appearance",
             &state.dark,
         )
     };
     let items = theme_items(&state.available, current);
-    let mut selected = state
-        .available
-        .iter()
-        .position(|name| name == current)
-        .unwrap_or(0);
-    loop {
-        draw_theme_list(
-            agent,
-            term,
-            &automatic_header(),
-            title,
-            description,
-            &items,
-            selected,
-            &select_hint(term),
-        )?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
-            Key::Up => {
-                selected = (selected + state.available.len() - 1) % state.available.len();
-                let preview = state.available[selected].clone();
-                preview_theme(agent, &preview, &state.available);
-            }
-            Key::Down => {
-                selected = (selected + 1) % state.available.len();
-                let preview = state.available[selected].clone();
-                preview_theme(agent, &preview, &state.available);
-            }
-            Key::Enter => return Ok(Some(state.available[selected].clone())),
-            _ => {}
-        }
-    }
+    let selected = state.available.iter().position(|name| name == current).unwrap_or(0);
+    let hint = back_hint(term, "choose");
+    pick_theme(agent, term, title, description, &items, selected, &hint, &|agent, name| {
+        preview_theme(agent, name, &state.available)
+    })
 }
 
 pub(super) fn select(
@@ -505,60 +538,30 @@ pub(super) fn select(
     loop {
         if state.mode == ThemeMode::Single {
             let items = single_items(&state);
-            let mut selected = items
-                .iter()
-                .position(|item| item.value == state.single)
-                .unwrap_or(0);
-            loop {
-                draw_theme_list(
-                    agent,
-                    term,
-                    &[],
-                    "Theme",
-                    "Select a theme, or choose automatic to follow terminal appearance.",
-                    &items,
-                    selected,
-                    &select_hint(term),
-                )?;
-                match term.key()? {
-                    Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
-                        agent.settings.theme_preview = None;
-                        return Ok(None);
-                    }
-                    Key::Up => {
-                        selected = (selected + items.len() - 1) % items.len();
-                        let preview = if items[selected].value == "/" {
-                            state.pair()
-                        } else {
-                            items[selected].value.clone()
-                        };
-                        preview_theme(agent, &preview, &state.available);
-                    }
-                    Key::Down => {
-                        selected = (selected + 1) % items.len();
-                        let preview = if items[selected].value == "/" {
-                            state.pair()
-                        } else {
-                            items[selected].value.clone()
-                        };
-                        preview_theme(agent, &preview, &state.available);
-                    }
-                    Key::Enter => {
-                        let next = items[selected].value.clone();
-                        if next == "/" {
-                            state.mode = ThemeMode::Automatic;
-                            let preview = state.pair();
-                            preview_theme(agent, &preview, &state.available);
-                            break;
-                        }
-                        state.single = next.clone();
-                        agent.settings.theme_preview = None;
-                        let saved = apply(agent, sink, setting, &next)?;
-                        return Ok(Some(saved));
-                    }
-                    _ => {}
-                }
+            let selected = items.iter().position(|item| item.value == state.single).unwrap_or(0);
+            let hint = term.selection_hint("choose", true);
+            let pair = state.pair();
+            let chosen = pick_theme(
+                agent,
+                term,
+                "Theme",
+                "Select a theme, or choose automatic to follow terminal appearance.",
+                &items,
+                selected,
+                &hint,
+                &|agent, name| preview_theme(agent, if name == "/" { &pair } else { name }, &state.available),
+            )?;
+            agent.settings.theme_preview = None;
+            let Some(next) = chosen else { return Ok(None) };
+            if next == "/" {
+                state.mode = ThemeMode::Automatic;
+                let preview = state.pair();
+                preview_theme(agent, &preview, &state.available);
+                continue;
             }
+            state.single = next.clone();
+            let saved = apply(agent, sink, setting, &next)?;
+            return Ok(Some(saved));
         } else {
             let mut selected = 0usize;
             loop {
@@ -623,10 +626,12 @@ pub(super) fn command(
             .cloned()
             .or_else(|| theme_setting_valid(query, &available).then(|| query.to_owned()))
             .ok_or_else(|| {
-                format!(
-                    "Unknown theme \"{query}\". Available themes: {}",
-                    available.join(", ")
-                )
+                // A near miss is offered, never applied.
+                let next = crate::interactive::closest(query, available.iter().map(String::as_str)).map_or_else(
+                    || "Choose one with /theme.".to_owned(),
+                    |name| format!("Did you mean {name}?"),
+                );
+                format!("No theme \"{query}\". {next}")
             })?;
         let saved = apply(agent, sink, setting, &matched)?;
         let _ = Markdown::for_agent(agent);
@@ -651,10 +656,12 @@ pub(super) fn onboarding_picker(
     let items: Vec<ThemeItem> = crate::canvas::CURATED_THEMES
         .iter()
         .filter(|(id, _, _)| available.iter().any(|name| name == id))
-        .map(|(id, name, desc)| ThemeItem {
+        .map(|(id, _, desc)| ThemeItem {
             value: (*id).to_owned(),
-            label: format!("● {name}"),
-            description: Some((*desc).to_owned()),
+            // The name you would type after /theme.
+            label: (*id).to_owned(),
+            description: Some(builtin_description(id).unwrap_or(desc).to_owned()),
+            swatch: Some(swatch(agent, id)),
         })
         .collect();
     if items.is_empty() {
@@ -664,29 +671,40 @@ pub(super) fn onboarding_picker(
     let mut selected = 0usize;
     let color_blind_at_start = agent.settings.color_blind;
     preview_theme(agent, &items[selected].value, &available);
-    let header = [
-        "Welcome to Typo",
-        "Choose a color mode to get started — change it anytime with /theme.",
-        "",
-    ];
     loop {
-        let hint = format!(
-            "  ↑↓ preview · c color-blind: {} · {} save · {} skip",
-            if agent.settings.color_blind { "on" } else { "off" },
-            term.key_label(Key::Enter, "Enter"),
-            term.key_label(Key::Cancel, "Esc")
+        let width = Layout::of(&term).width;
+        let hint = first_run_hint(
+            &term.key_label(Key::Enter, "Enter"),
+            &term.key_label(Key::Cancel, "Esc"),
+            agent.settings.color_blind,
+            width,
         );
+        let title = if width >= 34 { "Welcome to Typo · Theme" } else { "Theme" };
         draw_theme_list(
             agent,
             &mut term,
-            &header,
-            "Color Mode",
-            "",
+            title,
+            "Choose a theme to get started. Change it any time with /theme.",
             &items,
             selected,
             &hint,
+            None,
         )?;
-        match term.key()? {
+        let key = {
+            // Ctrl+C here leaves Typo, as on the other first-start questions.
+            let _esc = modal::esc_says("skip");
+            term.key()?
+        };
+        match key {
+            Key::Cancel if !modal::quit_requested() => {
+                // Esc: keep the fullscreen default (obsidian) and save it, so the
+                // picker does not come back on every launch.
+                agent.settings.theme_preview = None;
+                agent.settings.color_blind = color_blind_at_start;
+                let _ = apply(agent, sink, setting, "obsidian")?;
+                let _ = Markdown::for_agent(agent);
+                return Ok(());
+            }
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => {
                 agent.settings.theme_preview = None;
                 agent.settings.color_blind = color_blind_at_start;
@@ -728,5 +746,39 @@ pub(super) fn onboarding_picker(
             }
             _ => {}
         }
+    }
+}
+
+/// The footer of the first-start theme screen. When narrow, the move keys go first, so that
+/// pressing `c` still shows what it changed; then its state goes. Esc is last.
+fn first_run_hint(enter: &str, cancel: &str, color_blind: bool, width: usize) -> String {
+    let choose = format!("{enter} choose");
+    let esc = format!("{cancel} skip");
+    let state = format!("c color-blind: {}", if color_blind { "on" } else { "off" });
+    let all = ["↑↓ preview", choose.as_str(), state.as_str(), esc.as_str(), "c color-blind"];
+    [&[0, 1, 2, 3][..], &[1, 2, 3], &[2, 3], &[1, 4, 3], &[1, 3]]
+        .iter()
+        .map(|keep| keep.iter().map(|&i| all[i]).collect::<Vec<_>>().join("   "))
+        .find(|hint| unicode_width::UnicodeWidthStr::width(hint.as_str()) <= width)
+        .unwrap_or_else(|| esc.clone())
+}
+
+#[cfg(test)]
+mod first_run_hint_tests {
+    #[test]
+    fn the_color_blind_key_is_shown_at_sixty_columns() {
+        let hint = super::first_run_hint("Enter", "Esc", false, 52);
+        assert_eq!(hint, "Enter choose   c color-blind: off   Esc skip");
+        assert!(super::first_run_hint("Enter", "Esc", true, 52).contains("c color-blind: on"));
+        assert!(super::first_run_hint("Enter", "Esc", false, 92).contains("c color-blind: off"));
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    #[test]
+    fn the_automatic_row_is_found_by_its_name() {
+        let items = [super::ThemeItem { value: "/".into(), label: "  automatic".into(), description: None, swatch: None }];
+        assert_eq!(super::matching(&items, "auto"), [0]);
     }
 }

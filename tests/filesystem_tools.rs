@@ -73,8 +73,21 @@ fi
     }
 
     fn run(&self, calls: Vec<JsonValue>, tools: &str) -> Vec<JsonValue> {
+        self.run_command(Command::new(env!("CARGO_BIN_EXE_typo")), calls, tools)
+    }
+
+    /// Like `run`, under a small file-size limit so that large writes really fail part way.
+    fn run_limited(&self, calls: Vec<JsonValue>, tools: &str) -> Vec<JsonValue> {
+        let mut shell = Command::new("sh");
+        shell
+            .args(["-c", r#"trap '' XFSZ; ulimit -f 8; exec "$0" "$@""#])
+            .arg(env!("CARGO_BIN_EXE_typo"));
+        self.run_command(shell, calls, tools)
+    }
+
+    fn run_command(&self, mut command: Command, calls: Vec<JsonValue>, tools: &str) -> Vec<JsonValue> {
         fs::write(self.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        let out = command
             .args([
                 "--mode",
                 "json",
@@ -596,4 +609,36 @@ fn large_output_limits_match_upstream() {
         text(&read.2)
     );
     assert_eq!(read.2["details"]["truncation"]["truncatedBy"], "bytes");
+}
+
+// A write that fails part way (here: the real file-size limit of the process) must not leave a
+// mix of old and new content.
+#[test]
+fn failed_overwrite_leaves_the_file_unchanged() {
+    let f = Fixture::new("fsize");
+    let small = "a".repeat(3000);
+    let large = "c".repeat(12000);
+    f.write("grow-edit.txt", format!("{small}\nend\n"));
+    f.write("grow-write.txt", &small);
+    f.write("over-write.txt", &large);
+    f.write("over-edit.txt", format!("head\n{large}\n"));
+    let events = f.run_limited(
+        vec![
+            call("grow-edit", "edit", object! {path:"grow-edit.txt",edits:json::array![object!{oldText:"end",newText:"b".repeat(20000)}]}),
+            call("grow-write", "write", object! {path:"grow-write.txt",content:"b".repeat(20000)}),
+            // These stay within the old length, so space can be reserved and the write itself fails.
+            call("over-write", "write", object! {path:"over-write.txt",content:"b".repeat(11000)}),
+            call("over-edit", "edit", object! {path:"over-edit.txt",edits:json::array![object!{oldText:"head",newText:"HEAD"}]}),
+        ],
+        "edit,write",
+    );
+    let ends = tool_ends(&events);
+    for id in ["grow-edit", "grow-write", "over-write", "over-edit"] {
+        assert!(result(&ends, id).1, "{id} should fail: {}", text(&result(&ends, id).2));
+    }
+    let now = |name: &str| fs::read_to_string(f.0.join(name)).unwrap();
+    assert!(now("grow-edit.txt") == format!("{small}\nend\n"), "grow-edit");
+    assert!(now("grow-write.txt") == small, "grow-write");
+    assert!(now("over-write.txt") == large, "over-write");
+    assert!(now("over-edit.txt") == format!("head\n{large}\n"), "over-edit");
 }

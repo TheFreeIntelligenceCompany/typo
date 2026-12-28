@@ -27,6 +27,9 @@ pub fn endpoint(config: Option<&str>, env: &Value) -> Result<String, Error> {
     let base = if let Some(base) = setting("AZURE_OPENAI_BASE_URL", env) {
         base
     } else if let Some(resource) = setting("AZURE_OPENAI_RESOURCE_NAME", env) {
+        if resource.contains(['.', '/', ':']) {
+            return Err("AZURE_OPENAI_RESOURCE_NAME is a resource's name, such as my-resource, not an address. Put an address in AZURE_OPENAI_BASE_URL.".into());
+        }
         format!("https://{resource}.openai.azure.com/openai/v1")
     } else {
         config.filter(|s| !s.is_empty()).ok_or("Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME, or pass azureBaseUrl, azureResourceName, or model.baseUrl.")?.to_owned()
@@ -95,6 +98,14 @@ fn response_url(base: &str, version: &str) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_not_taken_as_a_resource_name() {
+        for given in ["https://foo.openai.azure.com", "foo.openai.azure.com"] {
+            let error = endpoint(None, &json::object! {AZURE_OPENAI_RESOURCE_NAME:given}).unwrap_err().to_string();
+            assert!(error.contains("AZURE_OPENAI_BASE_URL"), "{error}");
+        }
+    }
     #[test]
     fn azure_hosts_and_proxy_paths() {
         for path in ["", "/", "/openai", "/openai/v1/responses/?ignored=yes"] {

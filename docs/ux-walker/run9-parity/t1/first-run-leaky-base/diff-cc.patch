@@ -1,0 +1,98 @@
+diff --git a/jmespath/functions.py b/jmespath/functions.py
+index 6a4f060..627b569 100644
+--- a/jmespath/functions.py
++++ b/jmespath/functions.py
+@@ -231,8 +231,7 @@ class Functions(metaclass=FunctionRegistry):
+         if isinstance(arg, STRING_TYPE):
+             return arg[::-1]
+         else:
+-            arg.reverse()
+-            return arg
++            return list(reversed(arg))
+ 
+     @signature({"types": ['number']})
+     def _func_ceil(self, arg):
+@@ -262,8 +261,8 @@ class Functions(metaclass=FunctionRegistry):
+ 
+     @signature({"types": ["object"], "variadic": True})
+     def _func_merge(self, *arguments):
+-        merged = arguments[0] if arguments else {}
+-        for arg in arguments[1:]:
++        merged = {}
++        for arg in arguments:
+             merged.update(arg)
+         return merged
+ 
+@@ -276,8 +275,7 @@ class Functions(metaclass=FunctionRegistry):
+ 
+     @signature({"types": ['array-string', 'array-number']})
+     def _func_sort(self, arg):
+-        arg.sort()
+-        return arg
++        return list(sorted(arg))
+ 
+     @signature({"types": ['array-number']})
+     def _func_sum(self, arg):
+@@ -326,8 +324,7 @@ class Functions(metaclass=FunctionRegistry):
+         keyfunc = self._create_key_func(expref,
+                                         [required_type],
+                                         'sort_by')
+-        array.sort(key=keyfunc)
+-        return array
++        return list(sorted(array, key=keyfunc))
+ 
+     @signature({'types': ['array']}, {'types': ['expref']})
+     def _func_min_by(self, array, expref):
+diff --git a/tests/test_regression.py b/tests/test_regression.py
+new file mode 100644
+index 0000000..4a056af
+--- /dev/null
++++ b/tests/test_regression.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python
++# Regression tests for functions that must not mutate their input
++# arguments.  The data passed in to a jmespath search can be reused
++# for multiple searches (or shared elsewhere by the caller), so
++# functions like sort()/sort_by()/reverse()/merge() must return new
++# collections instead of mutating the arrays/objects they were given.
++from tests import unittest
++
++import jmespath
++
++
++class TestFunctionsDoNotMutateInput(unittest.TestCase):
++
++    def test_sort_does_not_mutate_input_array(self):
++        data = {'numbers': [5, 4, 3, -1]}
++        jmespath.search('sort(numbers)', data)
++        self.assertEqual(data['numbers'], [5, 4, 3, -1])
++
++    def test_sort_by_does_not_mutate_input_array(self):
++        data = {'people': [{'age': 30}, {'age': 10}, {'age': 20}]}
++        jmespath.search('sort_by(people, &age)', data)
++        self.assertEqual(
++            [p['age'] for p in data['people']], [30, 10, 20])
++
++    def test_reverse_does_not_mutate_input_array(self):
++        data = {'numbers': [1, 2, 3, 4]}
++        jmespath.search('reverse(numbers)', data)
++        self.assertEqual(data['numbers'], [1, 2, 3, 4])
++
++    def test_merge_does_not_mutate_first_argument(self):
++        data = {'first': {'a': 1}, 'second': {'b': 2}}
++        result = jmespath.search('merge(first, second)', data)
++        self.assertEqual(result, {'a': 1, 'b': 2})
++        self.assertEqual(data['first'], {'a': 1})
++
++    def test_given_data_can_be_reused_across_searches(self):
++        # A single parsed/raw data structure should be safe to run
++        # multiple expressions against, in any order.
++        data = {'array': ['100', 'a', 5, 4, 3, -1]}
++        jmespath.search('sort(numbers)', {'numbers': [5, 4, 3, -1]})
++        result = jmespath.search('array[].to_number(@)', data)
++        self.assertEqual(result, [100, 5, 4, 3, -1])
++        self.assertEqual(data['array'], ['100', 'a', 5, 4, 3, -1])
++
++
++if __name__ == '__main__':
++    unittest.main()

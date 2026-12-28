@@ -77,6 +77,16 @@ def wait_idle(master, pending, proc, timeout=30):
     raise AssertionError(bytes(pending[-2000:]))
 
 
+def finish(master, pending, proc, timeout=5):
+    """Wait for exit while reading. A pseudoterminal holds very little (macOS
+    least of all), so the last frame and the restore sequences block typo
+    until somebody takes them."""
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None and time.monotonic() < deadline:
+        read_available(master, pending, 0.1)
+    return proc.wait(timeout=max(0, deadline - time.monotonic()))
+
+
 def sleeper_command(root):
     name = "pi-sleeper-" + root.name
     (root / name).symlink_to("/bin/sleep")
@@ -114,7 +124,7 @@ for sig in (signal.SIGTERM, signal.SIGHUP):
         proc, master, slave, original, pending = start(root)
         try:
             proc.send_signal(sig)
-            assert proc.wait(timeout=5) == 0, (sig, proc.returncode)
+            assert finish(master, pending, proc) == 0, (sig, proc.returncode)
             read_available(master, pending, 0.3)
             assert (root / "closed").read_text() == "quit", sig
             assert b"\x1b[?1049l" in pending and b"\x1b[?2004l" in pending, (sig, bytes(pending[-500:]))
@@ -136,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert time.monotonic() < deadline
             read_available(master, pending, 0.2)
         proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=5) == 0
+        assert finish(master, pending, proc) == 0
         time.sleep(0.3)
         assert sleep_pids(token) == []
         assert (root / "closed").read_text() == "quit"
@@ -179,7 +189,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wait_idle(master, pending, proc, timeout=10)
         assert proc.poll() is None
         os.write(master, b"\x03\x03")
-        assert proc.wait(timeout=5) == 0
+        assert finish(master, pending, proc) == 0
         assert (root / "closed").read_text() == "quit"
         assert_restored(slave, original)
     finally:

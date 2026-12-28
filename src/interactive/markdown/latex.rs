@@ -6,8 +6,13 @@ use unicode_width::UnicodeWidthStr;
 const NEGATIVE_SPACE: char = '\u{0}';
 const OPERATOR_END: &str = "\u{f0005}";
 const MARKER_START: char = '\u{f0000}';
+const MAX_MATRIX_CELLS: usize = 4096;
+const MAX_MATRIX_SIZE: usize = 1 << 16;
 const MARKER_END: char = '\u{f0001}';
 const PROTECTED_SPACE: char = '\u{f0002}';
+/// Recursion limit for groups, commands and environments. It also bounds how
+/// deep the layout node tree can get. Deeper input is printed as source.
+const MAX_DEPTH: usize = 128;
 
 #[derive(Clone, Debug)]
 enum Node {
@@ -844,21 +849,25 @@ fn node_layout(node: &Node, nodes: &[Node]) -> Layout {
             lower,
             upper,
         } => {
-            let content = visible_width(operator)
-                .max(lower.as_deref().map_or(0, visible_width))
-                .max(upper.as_deref().map_or(0, visible_width));
-            let mut lines = Vec::new();
-            if let Some(upper) = upper {
-                lines.push(format!("{} ", pad_line(upper, content, true)));
-            }
-            lines.push(format!("{} ", pad_line(operator, content, true)));
-            if let Some(lower) = lower {
-                lines.push(format!("{} ", pad_line(lower, content, true)));
-            }
+            // A limit may hold its own script or matrix.
+            let upper = upper.as_deref().map(|value| render_layout(value, nodes));
+            let lower = lower.as_deref().map(|value| render_layout(value, nodes));
+            let content = upper
+                .iter()
+                .chain(&lower)
+                .map(|part| part.width)
+                .fold(visible_width(operator), usize::max);
+            let mut lines = upper.map(|layout| layout.lines).unwrap_or_default();
+            let baseline = lines.len();
+            lines.push(operator.clone());
+            lines.extend(lower.into_iter().flat_map(|layout| layout.lines));
             Layout {
-                lines,
+                lines: lines
+                    .iter()
+                    .map(|line| format!("{} ", pad_line(line, content, true)))
+                    .collect(),
                 width: content + 1,
-                baseline: usize::from(upper.is_some()),
+                baseline,
             }
         }
         Node::Script { lower, upper } => {
@@ -1001,6 +1010,7 @@ struct Parser<'a> {
     supported: bool,
     stack_fractions: bool,
     script_depth: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -1013,6 +1023,7 @@ impl<'a> Parser<'a> {
             supported: true,
             stack_fractions: true,
             script_depth: 0,
+            depth: 0,
         }
     }
 
@@ -1031,7 +1042,25 @@ impl<'a> Parser<'a> {
         Some(c)
     }
 
+    /// Run one recursive step, or give up on the whole source past `MAX_DEPTH`.
+    fn descend(&mut self, step: impl FnOnce(&mut Self) -> String) -> String {
+        if self.depth >= MAX_DEPTH {
+            self.supported = false;
+            // Consume the rest so that no caller loops on the same input.
+            self.position = self.source.len();
+            return String::new();
+        }
+        self.depth += 1;
+        let value = step(self);
+        self.depth -= 1;
+        value
+    }
+
     fn parse_sequence(&mut self, end: Option<char>) -> String {
+        self.descend(|parser| parser.sequence(end))
+    }
+
+    fn sequence(&mut self, end: Option<char>) -> String {
         let mut result = String::new();
         while let Some(character) = self.peek() {
             if end == Some(character) {
@@ -1188,6 +1217,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_command(&mut self) -> String {
+        self.descend(Self::command)
+    }
+
+    fn command(&mut self) -> String {
         self.bump();
         let Some(first) = self.peek() else {
             self.supported = false;
@@ -1295,7 +1328,7 @@ impl<'a> Parser<'a> {
                 };
                 let degree = &self.source[self.position..self.position + end];
                 self.position += end + 1;
-                let Some(degree) = render_nested(self.nodes, degree, self.display) else {
+                let Some(degree) = render_nested(self.nodes, degree, self.display, self.depth) else {
                     self.supported = false;
                     return String::new();
                 };
@@ -1554,7 +1587,7 @@ impl<'a> Parser<'a> {
     }
 
     fn nested(&mut self, source: &str, display: bool) -> String {
-        render_nested(self.nodes, source, display).unwrap_or_else(|| {
+        render_nested(self.nodes, source, display, self.depth).unwrap_or_else(|| {
             self.supported = false;
             source.to_owned()
         })
@@ -1728,6 +1761,12 @@ impl<'a> Parser<'a> {
             .filter(|row| row.iter().any(|cell| !cell.is_empty()))
             .collect();
         let columns = matrix.iter().map(Vec::len).max().unwrap_or(0);
+        // Every row is padded to every column, so one long row and many short
+        // ones would grow with the square of the source. Show such a source as is.
+        if matrix.len().saturating_mul(columns) > MAX_MATRIX_CELLS {
+            self.supported = false;
+            return String::new();
+        }
         let widths: Vec<usize> = (0..columns)
             .map(|column| {
                 matrix
@@ -1737,6 +1776,11 @@ impl<'a> Parser<'a> {
                     .unwrap_or(0)
             })
             .collect();
+        // One wide cell pads its whole column, so the cell count alone does not bound the size.
+        if matrix.len().saturating_mul(widths.iter().sum()) > MAX_MATRIX_SIZE {
+            self.supported = false;
+            return String::new();
+        }
         let rows: Vec<String> = matrix
             .iter()
             .map(|row| {
@@ -1795,12 +1839,17 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn render_nested(nodes: &mut Vec<Node>, source: &str, display: bool) -> Option<String> {
+fn render_nested(nodes: &mut Vec<Node>, source: &str, display: bool, depth: usize) -> Option<String> {
     let mut parser = Parser::new(source, nodes, display);
+    parser.depth = depth;
     parser.parse().map(|value| normalize_output(&value))
 }
 
 pub(super) fn render(source: &str, display: bool) -> Option<String> {
+    // The private-use characters that mark layout nodes must not come from the message.
+    if source.contains(|c| ('\u{f0000}'..='\u{f0005}').contains(&c)) {
+        return None;
+    }
     let mut nodes = Vec::new();
     let mut parser = Parser::new(source, &mut nodes, display);
     let rendered = parser.parse()?;
@@ -1831,6 +1880,31 @@ pub(super) fn render(source: &str, display: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_script_or_matrix_inside_an_operator_limit_is_laid_out() {
+        for source in [
+            "\\sum_{x^{y_q}} x",
+            "\\sum_{\\begin{matrix}a\\\\b\\end{matrix}} x",
+            "\\lim_{n \\to \\infty_{y_q}} x",
+        ] {
+            let out = super::render(source, true).unwrap();
+            assert!(
+                !out.contains(|c| ('\u{f0000}'..='\u{f0005}').contains(&c)),
+                "{source:?} -> {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_matrix_that_would_pad_out_to_millions_of_cells_is_left_as_source() {
+        let source = format!(
+            "\\begin{{matrix}}{}{}\\end{{matrix}}",
+            "&".repeat(2000),
+            "a\\\\".repeat(2000)
+        );
+        assert_eq!(super::render(&source, true), None);
+    }
+
+    #[test]
     fn matches_pinned_public_latex_calls() {
         let report = json::parse(include_str!(
             "../../../tests/reference/upstream-suites/DF107.json"
@@ -1858,5 +1932,40 @@ mod tests {
         }
         assert_eq!(count, 149);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn deeply_nested_input_is_left_as_source_instead_of_overflowing_the_stack() {
+        let braces = format!("{}x{}", "{".repeat(20_000), "}".repeat(20_000));
+        let roots = format!("{}x", "\\sqrt".repeat(30_000));
+        let fractions = format!("{}x{}", "\\frac{".repeat(5_000), "}{y}".repeat(5_000));
+        let environments = format!("{}x{}", "\\begin{equation}{".repeat(5_000), "}\\end{equation}".repeat(5_000));
+        let scripts = format!("{}x{}", "a^{".repeat(20_000), "}".repeat(20_000));
+        for source in [braces, roots, fractions, environments, scripts] {
+            for display in [false, true] {
+                assert_eq!(super::render(&source, display), None, "{}", &source[..40]);
+            }
+        }
+        // Ordinary nesting still renders.
+        let modest = format!("{}x{}", "{".repeat(20), "}".repeat(20));
+        assert_eq!(super::render(&modest, false).as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn reserved_marker_characters_in_the_source_are_not_treated_as_layout_nodes() {
+        for marker in '\u{f0000}'..='\u{f0005}' {
+            let source = format!("\\frac{{{marker}0{}}}{{2}}", super::MARKER_END);
+            assert_eq!(super::render(&source, true), None, "{source:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn a_wide_cell_and_many_rows_are_not_padded_to_megabytes() {
+        let source = format!("\\begin{{matrix}}{}\\\\{}\\end{{matrix}}", "a".repeat(4000), "b\\\\".repeat(4000));
+        let length = super::render(&source, true).map_or(0, |out| out.len());
+        assert!(length < 100_000, "{length}");
     }
 }

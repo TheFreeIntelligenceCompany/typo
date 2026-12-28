@@ -23,7 +23,7 @@ if last["role"] == "user":
                 "tool_calls": [call("mcp__peer__probe", "crash", 1)]}
 elif last.get("tool_call_id") == "call-1":
     assert names == ["mcp__peer__probe"], names
-    assert last["content"] == "MCP connection closed", last["content"]
+    assert last["content"] == 'MCP connection closed: server "peer" stopped: lifecycle crash', last["content"]
     response = {"role": "assistant", "content": None,
                 "tool_calls": [call("mcp__peer__probe", "after-crash", 2)]}
 else:

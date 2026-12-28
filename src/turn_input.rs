@@ -26,6 +26,14 @@ pub(crate) struct Hooks {
     done: Arc<AtomicBool>,
     /// Bytes streamed by the turn that are not yet on screen.
     stream: Arc<Mutex<Vec<u8>>>,
+    /// The end of a running `!command`'s output, redrawn in place until the turn ends.
+    shell: Arc<Mutex<ShellTail>>,
+    /// Command output waiting for the streamed reply to finish a paragraph,
+    /// and when it started waiting.
+    deferred: Arc<Mutex<(Vec<u8>, Option<Instant>)>>,
+    /// Command notices written during the turn, so a fullscreen view can keep them
+    /// when a resize reloads the transcript (the session does not record them).
+    notes: Arc<Mutex<Vec<String>>>,
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
@@ -33,9 +41,14 @@ pub(crate) struct Hooks {
     aside: Option<Arc<crate::aside::AsideManager>>,
     aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     doc_panel: Option<Arc<crate::doc_panel::DocPanelManager>>,
+    /// What `/panel` shows while the turn runs.
+    panel: Option<Arc<crate::interactive::panel::Source>>,
+    hide_thinking: Arc<AtomicBool>,
+    transcript_display: crate::interactive::transcript::SharedDisplay,
+    flush_held_text: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl Hooks {
-    fn new(
+    pub(crate) fn new(
         queue: SharedQueue,
         cancel: crate::provider::Cancellation,
         draft: Arc<Mutex<Draft>>,
@@ -47,16 +60,28 @@ impl Hooks {
             shutdown: Arc::default(),
             done: Arc::default(),
             stream: Arc::default(),
+            shell: Arc::default(),
+            deferred: Arc::default(),
+            notes: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
             subagents: None,
             aside: None,
             aside_ctx: None,
             doc_panel: None,
+            panel: None,
+            hide_thinking: Arc::new(AtomicBool::new(false)),
+            transcript_display: Default::default(),
+            flush_held_text: None,
         }
     }
     fn stream(&self) -> MutexGuard<'_, Vec<u8>> {
         self.stream.lock().unwrap()
+    }
+    /// Take a chunk of `!command` output. It is trimmed here, on the thread that reads the
+    /// command, so a flood never queues up for the screen.
+    pub(crate) fn shell_output(&self, chunk: &str) {
+        self.shell.lock().unwrap().push(chunk);
     }
     /// The worker signals completion, including on unwind.
     pub(crate) fn finish(&self) {
@@ -68,18 +93,35 @@ impl Hooks {
     pub(crate) fn shutdown_requested(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
     }
+    pub(crate) fn stop_from_remote(&self) {
+        self.cancel.abort();
+        // A remote stop cannot press Esc twice, so it takes background agents too.
+        if let Some(subagents) = self.subagents.clone() {
+            let _ = std::thread::Builder::new()
+                .name("typo-abort-subagents".into())
+                .spawn(move || subagents.abort_all());
+        }
+    }
     /// An extension dialog is drawing and reading the console itself.
     pub(crate) fn blocked(&self) -> bool {
         crate::working_indicator::open_dialogs() > 0
     }
     /// True when streamed output or the spinner needs the frame repainted.
     pub(crate) fn needs_redraw(&self) -> bool {
+        if let Some(flush) = &self.flush_held_text {
+            flush();
+        }
         let streaming = crate::working_indicator::pending_output();
         let aside_dirty = self.aside.as_ref().is_some_and(|a| a.take_dirty());
         let doc_dirty = self.doc_panel.as_ref().is_some_and(|d| d.take_dirty());
         let now = Instant::now();
+        // Read `deferred` before taking `next_frame`: `write_output` holds
+        // `deferred` while it takes `next_frame`, so the reverse order deadlocks.
+        let overdue = self.deferred.lock().unwrap().1.is_some_and(|since| {
+            since.elapsed() >= std::time::Duration::from_secs(2)
+        });
         let mut next = self.next_frame.lock().unwrap();
-        if streaming || aside_dirty || doc_dirty || now >= *next {
+        if streaming || aside_dirty || doc_dirty || overdue || now >= *next {
             *next = now + crate::working_indicator::turn_interval();
             return true;
         }
@@ -110,8 +152,17 @@ impl Hooks {
         } else {
             Vec::new()
         };
+        crate::working_indicator::agents_running(
+            self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
+        );
+        for row in crate::working_indicator::live_thinking_rows(width) {
+            rows.push(crate::editor_layout::status_line(&row, width));
+        }
         if let Some(line) = crate::working_indicator::turn_line_frame() {
-            rows.push(line);
+            rows.push(crate::editor_layout::status_line(&line, width));
+        }
+        if let Some(tip) = crate::working_indicator::wait_tip_row(width) {
+            rows.push(crate::editor_layout::status_line(&tip, width));
         }
         // Live Aside companion panel (streaming progress narrations + side Q&A).
         if let Some(aside) = &self.aside {
@@ -122,12 +173,9 @@ impl Hooks {
         // Kimi-style graphical rounded subagent Updates Panel drawn above the prompt
         // whenever subagents are actively running or recently completed during this turn.
         if let Some(subagents) = &self.subagents {
-            let (records, msgs) = subagents.live_panel_records(false);
-            if !records.is_empty() {
-                for row in crate::interactive::tasks::render_live_panel(&records, &msgs, width, false)
-                {
-                    rows.push(crate::editor_layout::status_line(&row, width));
-                }
+            let records = subagents.live_panel_records();
+            for row in crate::interactive::tasks::render_live_panel(&records, width, false) {
+                rows.push(crate::editor_layout::status_line(&row, width));
             }
         }
         let (steering, follow_up) = self
@@ -139,7 +187,7 @@ impl Hooks {
         let mut queued = 0;
         for message in &steering {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("Steering: {}", one_line(message))),
+                &dim(format!("Queued: {}", one_line(message))),
                 width,
             ));
             queued += 1;
@@ -153,7 +201,14 @@ impl Hooks {
         }
         if queued > 0 {
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("↳ {} to edit all queued messages", self.hint)),
+                // Says when a steering message is read; it can be minutes away.
+                &dim(if steering.is_empty() {
+                    format!("↳ {} to edit all queued messages", self.hint)
+                } else if let Some(stop) = crate::working_indicator::slow_command() {
+                    format!("↳ Read when the command ends · {stop} stops it and keeps your message · {} to edit", self.hint)
+                } else {
+                    format!("↳ Read after this step · {} to edit all queued messages", self.hint)
+                }),
                 width,
             ));
         }
@@ -173,8 +228,11 @@ impl Hooks {
             return Vec::new();
         }
         let pastes = crate::editor::Pastes::default();
-        let layout = crate::editor_layout::Layout::new(&plain, plain.len(), width.max(1), &pastes);
         let budget = height.saturating_sub(6).max(1);
+        // Only the last lines can show, so only they are wrapped.
+        let from = plain.rmatch_indices('\n').nth(budget).map_or(0, |(at, _)| at + 1);
+        let plain = &plain[from..];
+        let layout = crate::editor_layout::Layout::new(plain, plain.len(), width.max(1), &pastes);
         let ranges = layout.row_ranges();
         ranges[ranges.len().saturating_sub(budget)..]
             .iter()
@@ -183,7 +241,9 @@ impl Hooks {
     }
     fn tail(&self) -> String {
         let stream = self.stream();
-        String::from_utf8_lossy(&stream).into_owned()
+        let mut tail = String::from_utf8_lossy(&stream).into_owned();
+        tail.push_str(self.shell.lock().unwrap().shown());
+        tail
     }
     /// Styled unterminated streaming text for in-place fullscreen viewport display.
     pub(crate) fn live_tail_text(&self) -> String {
@@ -195,6 +255,9 @@ impl Hooks {
     }
     /// Streamed bytes that can be written above the frame without splitting a
     /// line, merged from the indicator's queue.
+    pub(crate) fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap())
+    }
     pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
@@ -207,11 +270,36 @@ impl Hooks {
             if !stream.is_empty() && !stream.ends_with(b"\n") {
                 stream.push(b'\n');
             }
-            return (rewind, std::mem::take(&mut *stream));
+            let mut output = std::mem::take(&mut *stream);
+            let mut deferred = self.deferred.lock().unwrap();
+            output.append(&mut deferred.0);
+            deferred.1 = None;
+            let shell = std::mem::take(&mut *self.shell.lock().unwrap());
+            if !shell.text.is_empty() {
+                output.extend_from_slice(shell.shown().as_bytes());
+                output.push(b'\n');
+            }
+            return (rewind, output);
         }
+        self.shell.lock().unwrap().changed = false;
         let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
+        }
+        // Hold notices until the reply finishes a paragraph, so they don't split
+        // one; a reply that stalls mid-paragraph shows them after two seconds.
+        let mut deferred = self.deferred.lock().unwrap();
+        if let Some(since) = deferred.1 {
+            if let Some(at) = paragraph_end(&output) {
+                let mut notice = std::mem::take(&mut deferred.0);
+                notice.extend_from_slice(LIVE_NOTE.as_bytes());
+                notice.push(b'\n');
+                output.splice(at..at, notice);
+                deferred.1 = None;
+            } else if since.elapsed() >= std::time::Duration::from_secs(2) {
+                output.append(&mut deferred.0);
+                deferred.1 = None;
+            }
         }
         (rewind, output)
     }
@@ -219,7 +307,10 @@ impl Hooks {
         if crate::working_indicator::pending_output() {
             return true;
         }
-        self.stream().contains(&b'\n')
+        let stream = self.stream();
+        stream.contains(&b'\n')
+            || self.shell.lock().unwrap().changed
+            || self.deferred.lock().unwrap().1.is_some()
     }
     /// Publish the live cursor and collect extension draft edits.
     pub(crate) fn sync_draft(&self, before: String, after: String) -> Vec<EditorChange> {
@@ -246,13 +337,23 @@ impl Hooks {
     /// Put command output above the prompt without waiting for the worker. The
     /// next editor frame flushes complete lines, just like streamed text.
     fn write_output(&self, text: &str) {
+        crate::interactive::tool_rows::interrupt();
         let mut stream = self.stream();
-        if !stream.is_empty() && !stream.ends_with(b"\n") {
-            stream.push(b'\n');
-        }
-        stream.extend_from_slice(text.as_bytes());
-        if !text.ends_with('\n') {
-            stream.push(b'\n');
+        // A reply is streaming a paragraph; `take_output` adds the notice
+        // after it.
+        let mut deferred = self.deferred.lock().unwrap();
+        let idle = (stream.is_empty() || stream.ends_with(b"\n"))
+            && !crate::working_indicator::pending_output();
+        let target: &mut Vec<u8> = if idle && deferred.1.is_none() {
+            &mut stream
+        } else {
+            deferred.1.get_or_insert_with(Instant::now);
+            &mut deferred.0
+        };
+        for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
+            target.extend_from_slice(LIVE_NOTE.as_bytes());
+            target.extend_from_slice(line.as_bytes());
+            target.push(b'\n');
         }
         *self.next_frame.lock().unwrap() = Instant::now();
     }
@@ -266,6 +367,48 @@ impl Hooks {
         let text = restored_editor_text(restored.join("\n\n"), current);
         let cursor = text.len();
         Some((EditorChange::Restore { text, cursor }, restored.len()))
+    }
+}
+
+/// As much as the saved message keeps.
+const SHELL_BYTES: usize = 50 * 1024;
+const SHELL_LINES: usize = 2000;
+
+/// The end of a `!command`'s output: all the live view keeps of it, so a flood of output costs
+/// a fixed amount of memory and of drawing per frame.
+#[derive(Default)]
+struct ShellTail {
+    text: String,
+    changed: bool,
+}
+
+impl ShellTail {
+    fn push(&mut self, chunk: &str) {
+        self.text.push_str(chunk);
+        self.changed = true;
+        if self.text.len() > 2 * SHELL_BYTES {
+            let mut cut = self.text.len() - SHELL_BYTES - 4;
+            while !self.text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.text.drain(..cut);
+        }
+    }
+    /// The last whole lines within both limits, without the final line break.
+    fn shown(&self) -> &str {
+        let text = self.text.strip_suffix('\n').unwrap_or(&self.text);
+        let mut from = text.len().saturating_sub(SHELL_BYTES);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        if from > 0
+            && !text[..from].ends_with('\n')
+            && let Some(at) = text[from..].find('\n')
+        {
+            from += at + 1;
+        }
+        let kept = &text[from..];
+        kept.rmatch_indices('\n').nth(SHELL_LINES - 1).map_or(kept, |(at, _)| &kept[at + 1..])
     }
 }
 
@@ -291,6 +434,34 @@ struct LiveTurn {
     trusted: bool,
     cache_mode: &'static str,
     command_threads: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    /// Templates, skills and extension commands by name.
+    known: Vec<String>,
+    /// `/skill:name` can also name a guide that is looked up when sent.
+    guides: bool,
+}
+
+/// What to say instead of sending a `/word` that is no command, by the idle prompt's
+/// rule, and whether more than the name was typed, so a second Enter may send it.
+fn mistyped(text: &str, known: &[String], guides: bool) -> Option<(String, bool)> {
+    let word = text.split_whitespace().next()?;
+    let bare = word.strip_prefix('/')?;
+    if bare.is_empty() || bare.contains('/') || text.contains('\n')
+        || crate::interactive::is_builtin_name(bare)
+        || matches!(bare, "debug" | "?")
+        || crate::editor_completion::builtin_names().any(|name| name == bare)
+        || known.iter().any(|name| name == bare)
+        || guides && crate::freepi::skill_lookup::command(text).is_some()
+    {
+        return None;
+    }
+    let others: Vec<&str> = known.iter().map(String::as_str).collect();
+    let suggestion = crate::interactive::unknown_command(bare, &others);
+    let more = text != word;
+    if more && suggestion.is_none() {
+        return None;
+    }
+    let message = suggestion.unwrap_or_else(|| format!("Unknown command \"{word}\". Type /help to see commands."));
+    Some((message, more))
 }
 
 impl LiveTurn {
@@ -348,6 +519,7 @@ impl LiveTurn {
                 &mut select_session,
             );
             if let Err(error) = result {
+                let error = crate::interactive::strip_ansi_and_controls(&error.to_string(), true);
                 update_live.write(&format!("Extension command /{name}: {error}"));
             }
         });
@@ -393,6 +565,29 @@ impl LiveTurn {
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+    /// `Shift+Tab` during a reply: the request under way keeps its level, the next
+    /// model call gets the new one.
+    fn cycle_thinking(&self, editor: &mut Editor) {
+        let mut active = self.active.lock().unwrap();
+        let Some(level) = active.next_thinking() else {
+            drop(active);
+            self.write("Current model does not support thinking");
+            return;
+        };
+        let changed = active.set_thinking(level);
+        let model = active.selected_name();
+        drop(active);
+        let saved = changed.and_then(|_| {
+            model.map_or(Ok(()), |model| crate::interactive::save_thinking_level(&model, level, &self.commands))
+        });
+        match saved {
+            Ok(()) => {
+                editor.set_footer_thinking(level);
+                self.write(&format!("Thinking level: {level}, from the next model call."));
+            }
+            Err(error) => self.write(&error.to_string()),
         }
     }
     /// `ctx.waitForIdle()` resolves with a fresh context after the turn's
@@ -483,8 +678,8 @@ impl LiveTurn {
     /// `/session` and `/name` only need the live session, not the worker's
     /// `Agent`, so they can answer at the moment they are submitted.
     fn local(&self, text: &str) -> bool {
-        if text == "/session" || text == "/status" || text == "/usage" {
-            self.write_session_info();
+        if text == "/session" || text == "/status" {
+            self.write_session_info(false);
             true
         } else if text == "/name" || text.starts_with("/name ") {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
@@ -511,7 +706,7 @@ impl LiveTurn {
             false
         }
     }
-    fn write_session_info(&self) {
+    fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
         let session = active.journal.writer.lock().unwrap();
         let file = session.path.to_string_lossy();
@@ -525,7 +720,7 @@ impl LiveTurn {
         });
         let status = active.cache_warming_status(self.cache_mode);
         let selected = active.selected_name();
-        let text = crate::interactive::session_info_text(&crate::interactive::SessionInfo {
+        let text = crate::interactive::session_info_block(&crate::interactive::SessionInfo {
             stats: &stats,
             name: session.name(),
             cache_mode: self.cache_mode,
@@ -533,6 +728,7 @@ impl LiveTurn {
             report: &report,
             cost: stats["cost"].as_f64().unwrap_or(0.),
             selected: selected.as_deref(),
+            cost_first,
         });
         drop(session);
         drop(active);
@@ -543,8 +739,27 @@ impl LiveTurn {
         Ok(())
     }
     fn write(&self, text: &str) {
-        self.hooks.write_output(text);
+        let block = crate::interactive::notice_block(text);
+        self.hooks.notes.lock().unwrap().push(block.trim_end_matches('\n').to_owned());
+        self.hooks.write_output(&block);
     }
+}
+
+/// The byte offset just past the last blank row (ignoring styling) in
+/// flushed rows: where a paragraph ended.
+fn paragraph_end(output: &[u8]) -> Option<usize> {
+    let mut end = None;
+    let mut start = 0;
+    for (i, &byte) in output.iter().enumerate() {
+        if byte == b'\n' {
+            let row = String::from_utf8_lossy(&output[start..i]);
+            if crate::interactive::strip_ansi_and_controls(&row, false).trim().is_empty() {
+                end = Some(i + 1);
+            }
+            start = i + 1;
+        }
+    }
+    end
 }
 
 pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
@@ -555,10 +770,16 @@ pub(crate) fn restored_editor_text(queued: String, current: &str) -> String {
     }
 }
 
+/// Invisible, on every line of a notice written into a running reply: the reply rewrites
+/// its own last lines by count, and those counts must pass over notices.
+// ponytail: fullscreen only. Inline mode leaves those rewrites to the terminal, which
+// cannot skip a line; holding notices to the end of the block would cover it.
+pub(crate) const LIVE_NOTE: &str = "\x1b]typo-live\x07";
+
 /// Live::render overwrites a partial tool result using a carriage return and
 /// erase-line, or cursor-up and erase-display. Apply those edits to the view's
 /// text and return how many previously published lines the replacement spans.
-fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
+pub(crate) fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
     if !stream.contains(&b'\r') {
         return 0;
     }
@@ -592,7 +813,9 @@ fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
             .rposition(|&b| b == b'\n')
             .map_or(0, |i| i + 1);
         stream.truncate(line_start);
-        for remaining in (1..=rows).rev() {
+        let mut notices = Vec::new();
+        let mut remaining = rows;
+        while remaining > 0 {
             if stream.is_empty() {
                 rewind = rewind.saturating_add(remaining);
                 break;
@@ -602,7 +825,16 @@ fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
                 .iter()
                 .rposition(|&b| b == b'\n')
                 .map_or(0, |i| i + 1);
-            stream.truncate(start);
+            let line = stream.split_off(start);
+            if line.windows(LIVE_NOTE.len()).any(|w| w == LIVE_NOTE.as_bytes()) {
+                notices.push(line);
+            } else {
+                remaining -= 1;
+            }
+        }
+        for line in notices.into_iter().rev() {
+            stream.extend(line);
+            stream.push(b'\n');
         }
     }
     stream.extend_from_slice(rest);
@@ -635,7 +867,9 @@ pub(crate) fn run(
     sink: &mut Events,
     editor: &mut Editor,
     prompt: String,
+    commands_allowed: bool,
     images: Vec<Value>,
+    prepared: Option<crate::rpc::Prompt>,
 ) -> Result<Turn, Error> {
     let markdown = crate::interactive::markdown::Markdown::for_agent(agent);
     editor.set_scrollbar(
@@ -649,7 +883,14 @@ pub(crate) fn run(
     editor.commands = crate::editor_completion::Catalog::load(agent);
     editor.set_shortcuts(&agent.extension_commands().shortcuts);
     editor.set_widget_host(agent.extension_commands().widget_host());
-    editor.set_footer(crate::footer::Footer::from_agent(agent));
+    let mut footer = crate::footer::Footer::from_agent(agent);
+    // The conversation does not hold this message yet, and it may start or end planning.
+    if prompt.starts_with("/plan ") {
+        footer.planning = true;
+    } else if crate::builtin_files::go_ahead(&prompt) {
+        footer.planning = false;
+    }
+    editor.set_footer(footer);
     let external = agent.settings.external_editor.clone();
     sink.hide_thinking = agent.settings.hide_thinking;
     sink.transcript_display = agent.settings.transcript_display.clone();
@@ -665,8 +906,17 @@ pub(crate) fn run(
     }
     let queue = sink.queue.clone().unwrap_or_default();
     let mut hooks = Hooks::new(queue.clone(), sink.cancel.clone(), sink.draft_handle());
+    let live_hide_thinking = Arc::new(AtomicBool::new(agent.settings.hide_thinking));
+    sink.hide_thinking_live = Some(Arc::clone(&live_hide_thinking));
+    hooks.hide_thinking = live_hide_thinking;
+    hooks.transcript_display = agent.settings.transcript_display.clone();
+    hooks.transcript_display.lock().unwrap().pins_notices = true;
     hooks.subagents = Some(agent.subagents.clone());
+    let mut source = crate::interactive::panel::Source::from_agent(agent);
+    source.turn = Some(Arc::clone(&hooks.done));
+    hooks.panel = Some(Arc::new(source));
     hooks.shutdown = sink.shutdown_handle();
+    hooks.flush_held_text = sink.held_text_flusher();
     hooks.hint = editor
         .turn_key_label(Key::Edit(EditKey::App(EditorEvent::Dequeue)), "Alt+Up")
         .to_owned();
@@ -680,6 +930,15 @@ pub(crate) fn run(
     };
     let pending = crate::working_indicator::framed(true);
     hooks.stream().extend(pending);
+    // Working from the moment the message is sent, not from the first event.
+    crate::working_indicator::stop_key(&sink.interrupt_key);
+    let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
+    let view = hooks.clone();
+    if shell {
+        crate::freepi::checkpoints::settle();
+    }
+    let message = shell.then(|| crate::working_indicator::swap_message("Running"));
+    crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
     let active = Arc::new(Mutex::new(crate::agent::ActiveRun::begin(agent)));
@@ -702,23 +961,28 @@ pub(crate) fn run(
         trusted: agent.prompt_resources.trusted,
         cache_mode: agent.settings.cache_warming_mode,
         command_threads: Arc::new(Mutex::new(Vec::new())),
+        known: agent.commands().iter().filter_map(|c| c["name"].as_str().map(str::to_owned)).collect(),
+        guides: agent.accepts_guide_command("/skill:guide"),
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
-
-    let narrator_handle = aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
+    aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
         let terminal = crate::terminal::ParentTerminal::capture();
+        terminal.publish();
         let worker = scope.spawn(move || {
             let _done = done;
             terminal.enter_turn_thread();
-            worker_agent
-                .prompt(prompt, images, worker_sink)
-                .map_err(|error| error.to_string())
+            match prepared {
+                None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, move |chunk| view.shell_output(chunk))
+                    .map(|()| String::new()),
+                Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
+                None => worker_agent.prompt(prompt, images, worker_sink),
+            }.map_err(|error| error.to_string())
         });
         let commands = drive(editor, &hooks, &external, &live);
         let result = match worker.join() {
@@ -728,27 +992,42 @@ pub(crate) fn run(
         };
         (result, commands)
     });
+    live.join_commands();
+    agent.settings.hide_thinking = hooks.hide_thinking.load(Ordering::SeqCst);
+    sink.hide_thinking = agent.settings.hide_thinking;
+    sink.hide_thinking_live = None;
+    agent.finish_rpc_run();
+    crate::editor::unpin_exit_notice();
+    editor.set_turn(None);
     hooks.finish();
     aside_mgr.notify_turn_end();
-    let _ = narrator_handle.join();
-    live.join_commands();
-    agent.finish_rpc_run();
-    editor.set_turn(None);
+    // A turn that failed before it started never reports `agent_end`.
+    crate::working_indicator::active(false)?;
+    if let Some(message) = message {
+        crate::working_indicator::swap_message(&message);
+    }
     let leftover = crate::working_indicator::framed(false);
     hooks.stream().extend(leftover);
-    editor.finish_turn_output(&hooks)?;
-    sink.frame_terminal_progress(false)?;
+    // A failed write must not bypass progress cleanup or lose queued commands.
+    let output = editor.finish_turn_output(&hooks);
+    let progress = sink.frame_terminal_progress(false);
+    let result = result.and_then(|reply| {
+        output?;
+        progress?;
+        Ok(reply)
+    });
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();
-        let queued = if hooks.cancel.aborted() {
-            remaining.join("\n\n")
+        let mut draft = hooks.draft.lock().unwrap();
+        let mut queued = std::mem::take(&mut draft.declined_prompts);
+        if hooks.cancel.aborted() {
+            queued.extend(remaining);
         } else {
             // The agent may have completed its last queue check just before Enter.
             commands.extend(remaining);
-            String::new()
-        };
-        editor.finish_turn_input(&mut hooks.draft.lock().unwrap(), queued);
+        }
+        editor.finish_turn_input(&mut draft, queued.join("\n\n"));
     }
     if installing {
         sink.queue = None;
@@ -756,17 +1035,62 @@ pub(crate) fn run(
     Ok(Turn { result, commands })
 }
 
+/// Open the panel over the running turn. Returns changes to the draft.
+fn open_panel(
+    editor: &mut Editor,
+    hooks: &Hooks,
+    live: &LiveTurn,
+    target: Option<Result<(crate::interactive::panel::Section, crate::interactive::tasks::TaskFilter), &'static str>>,
+    draft: (&str, &str),
+    commands: &mut Vec<String>,
+) -> Vec<EditorChange> {
+    let asked = match target.transpose() {
+        Ok(asked) => asked,
+        Err(usage) => {
+            editor.show_turn_error(&crate::canvas::warning(usage));
+            return Vec::new();
+        }
+    };
+    let Some(source) = &hooks.panel else { return Vec::new() };
+    let cost = {
+        let active = live.active.lock().unwrap();
+        let session = active.journal.writer.lock().unwrap();
+        crate::interactive::panel::Cost::of(&session, |provider, model| active.cache_read_price(provider, model))
+    };
+    // One total: the footer's. The panel adds the running agents back itself.
+    let mut cost = cost;
+    if let Some(total) = editor.footer_cost() {
+        let agents = hooks.subagents.as_ref().and_then(|s| s.uncounted_usage(false));
+        cost.total = total - agents.and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+    }
+    let changes = crate::interactive::panel::live(source, cost, asked, draft, commands);
+    editor.mark_viewport_dirty();
+    changes
+}
+
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
 fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
     let mut commands = Vec::new();
+    let mut asked_to_leave = false;
+    let mut held: Option<String> = None;
+    // It was open when this turn started, for example because a scheduled prompt was due.
+    let mut changes = if crate::interactive::panel::kept() {
+        open_panel(editor, hooks, live, None, ("", ""), &mut commands)
+    } else {
+        Vec::new()
+    };
     loop {
+        if hooks.finished() {
+            break;
+        }
         let read = editor.read(
-            Vec::new(),
+            std::mem::take(&mut changes),
             external,
             || hooks.finished(),
             || (false, false),
+            None,
             |editor, event, before, after| match event {
                 EditorEvent::AbortTurn => {
                     if hooks.cancel.retry_pending() {
@@ -777,12 +1101,16 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         hooks.cancel.abort_retry();
                         return Vec::new();
                     }
+                    // With agents running, the first press only offers: the turn goes on.
+                    if editor.escape_agents() == crate::editor::AgentEsc::Offer {
+                        return Vec::new();
+                    }
                     let restored = hooks.restore(&format!("{before}{after}"));
                     hooks.cancel.abort();
-                    if let Some(subagents) = hooks.subagents.clone() {
-                        let _ = std::thread::Builder::new()
-                            .name("typo-abort-subagents".into())
-                            .spawn(move || subagents.abort_all());
+                    let shells = crate::background_shells::manager().running_count();
+                    if shells > 0 {
+                        let what = if shells == 1 { "1 background command still running".to_owned() } else { format!("{shells} background commands still running") };
+                        editor.show_status(&format!("{what}. /shells stops it."));
                     }
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
@@ -791,6 +1119,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
+                EditorEvent::RoomActivity | EditorEvent::DreamActivity => Vec::new(),
                 EditorEvent::PasteImage => {
                     match crate::clipboard_image::paste_changes(&before, &after) {
                         Ok(changes) => changes,
@@ -802,9 +1131,45 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         }
                     }
                 }
+                EditorEvent::ToggleThinking => {
+                    let hidden = !hooks.hide_thinking.load(Ordering::SeqCst);
+                    hooks.hide_thinking.store(hidden, Ordering::SeqCst);
+                    let _ = crate::resources::update_global_settings(|s| {
+                        s["hideThinkingBlock"] = hidden.into();
+                        Ok(())
+                    });
+                    crate::sound::play_max(crate::sound::Cue::Toggle);
+                    editor.show_status(if hidden {
+                        "Thinking hidden (Ctrl+T to show)"
+                    } else {
+                        "Thinking shown (Ctrl+T to hide)"
+                    });
+                    Vec::new()
+                }
+                EditorEvent::ExpandTools => {
+                    let expanded = {
+                        let mut display = hooks.transcript_display.lock().unwrap();
+                        display.expanded = !display.expanded;
+                        display.expanded
+                    };
+                    crate::sound::play_max(crate::sound::Cue::Toggle);
+                    editor.show_status(if expanded {
+                        "Tool details open for new calls; earlier ones open when the turn ends (Ctrl+O to close)"
+                    } else {
+                        "Tool details closed (Ctrl+O to open)"
+                    });
+                    Vec::new()
+                }
+                EditorEvent::CycleThinking => {
+                    live.cycle_thinking(editor);
+                    Vec::new()
+                }
                 EditorEvent::Debug => {
                     commands.push("/debug".to_owned());
                     Vec::new()
+                }
+                EditorEvent::SessionCommand("/panel") => {
+                    open_panel(editor, hooks, live, crate::interactive::panel::parse("/panel"), (&before, &after), &mut commands)
                 }
                 EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript => {
                     // Fullscreen redraws come from the session after the turn;
@@ -817,10 +1182,13 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
         match read {
             Ok(Some(text)) => {
                 let text = text.trim().to_owned();
+                // Any new input takes the exit warning off the screen, so it starts over.
+                let asked = !text.is_empty() && std::mem::take(&mut asked_to_leave);
                 let follow_up = editor.submitted_follow_up;
                 // Extensions are dispatched immediately, even with Alt+Enter:
                 // upstream sends the submission through `session.prompt`, which
                 // checks extension commands before deciding to queue it.
+                let text = crate::interactive::canonical_command(&text).to_owned();
                 if live.is_extension_command(&text) {
                     live.spawn_command(&text);
                     editor.add_history(&text);
@@ -904,18 +1272,44 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     if cmd_name.eq_ignore_ascii_case("/aside") {
                         if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
                             let arg = cmd_arg.trim();
-                            let low = arg.to_ascii_lowercase();
-                            if low == "on" {
-                                aside.set_enabled(true);
-                                aside.narrate_async(ctx.clone());
-                            } else if low == "off" {
-                                aside.set_enabled(false);
-                            } else if low == "clear" {
-                                aside.clear();
-                            } else if low == "status" || arg.is_empty() {
-                                aside.narrate_async(ctx.clone());
-                            } else {
-                                aside.ask_async(ctx.clone(), arg.to_owned());
+                            let mut parts = arg.splitn(2, char::is_whitespace);
+                            let sub = parts.next().unwrap_or("").to_ascii_lowercase();
+                            let rest = parts.next().unwrap_or("").trim();
+                            match sub.as_str() {
+                                "on" if rest.is_empty() => {
+                                    aside.set_enabled(true);
+                                    aside.narrate_async(ctx.clone());
+                                }
+                                "off" if rest.is_empty() => {
+                                    aside.set_enabled(false);
+                                }
+                                "clear" if rest.is_empty() => {
+                                    aside.clear();
+                                }
+                                "" | "status" if rest.is_empty() => {
+                                    aside.narrate_async(ctx.clone());
+                                }
+                                "interval" => {
+                                    if let Ok(secs) = rest.parse::<u64>() {
+                                        aside.set_interval_secs(secs);
+                                        editor.show_status(&format!(
+                                            "Aside update interval set to {}s.",
+                                            aside.config().interval_secs
+                                        ));
+                                    } else {
+                                        editor.show_turn_error(&crate::canvas::warning(
+                                            "Usage: /aside interval <seconds> (10..=120)",
+                                        ));
+                                    }
+                                }
+                                "model" => {
+                                    editor.show_status(
+                                        "Run `/aside model` once this turn finishes to open the model picker.",
+                                    );
+                                }
+                                _ => {
+                                    aside.ask_async(ctx.clone(), arg.to_owned());
+                                }
                             }
                         }
                         editor.add_history(&text);
@@ -925,64 +1319,54 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         }
                         continue;
                     }
-                    if cmd_name.eq_ignore_ascii_case("/tasks")
-                        || cmd_name.eq_ignore_ascii_case("/subagents")
-                    {
-                        if let Some(filter) =
-                            crate::interactive::tasks::TaskFilter::from_arg(cmd_arg)
-                        {
-                            if let Some(subagents) = hooks.subagents.as_ref() {
-                                let _ = crate::working_indicator::dialog(true);
-                                let _ = crate::interactive::tasks::run_with_manager(
-                                    subagents, filter,
-                                );
-                                let _ = crate::working_indicator::dialog(false);
-                                editor.mark_viewport_dirty();
-                            }
-                        } else {
-                            editor.show_turn_error(&crate::canvas::warning(
-                                "Usage: /tasks [all|running|done|peers]",
-                            ));
-                        }
+                    if let Some(target) = crate::interactive::panel::parse(&text) {
                         editor.add_history(&text);
                         hooks.clear_draft();
-                        if hooks.finished() {
-                            break;
-                        }
+                        // After the cleared draft, so what the panel puts there stays.
+                        let put = open_panel(editor, hooks, live, Some(target), ("", ""), &mut commands);
+                        hooks.draft.lock().unwrap().changes.extend(put);
                         continue;
                     }
-                    if cmd_name.eq_ignore_ascii_case("/peers")
-                        && matches!(
-                            cmd_arg.trim().to_ascii_lowercase().as_str(),
-                            "ui" | "open"
-                        )
-                    {
-                        if let Some(subagents) = hooks.subagents.as_ref() {
-                            let _ = crate::working_indicator::dialog(true);
-                            let _ = crate::interactive::tasks::run_with_manager(
-                                subagents,
-                                crate::interactive::tasks::TaskFilter::Peers,
-                            );
-                            let _ = crate::working_indicator::dialog(false);
-                            editor.mark_viewport_dirty();
-                        }
+                }
+                if !follow_up && crate::interactive::exit_word(&text) {
+                    // With agents or background commands running, leaving asks first, and
+                    // nothing stops until the answer: stopping the reply would end its agents.
+                    let work = crate::interactive::running_work(
+                        hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
+                        crate::background_shells::manager().running_count(),
+                    );
+                    if work.is_some() && !asked {
+                        asked_to_leave = true;
+                        // No count: it would be wrong as soon as one of them finishes.
+                        crate::editor::pin_notice(
+                            "Exiting now stops the agents and commands still running. Enter /quit again to exit, or keep working.",
+                        );
                         editor.add_history(&text);
                         hooks.clear_draft();
-                        if hooks.finished() {
-                            break;
-                        }
                         continue;
                     }
+                    hooks.shutdown.store(true, Ordering::SeqCst);
+                    hooks.cancel.abort();
+                    break;
+                }
+                // Not a prompt: as a steering message /plan would expand and plan again.
+                // /connect and /disconnect are not in every `/` list: they wait like
+                // other commands and are answered there.
+                let word = text.split_whitespace().next().unwrap_or_default();
+                if crate::builtin_files::plan_off(&text) || text.trim() == "/plan"
+                    || matches!(word, "/connect" | "/disconnect")
+                        && !live.known.iter().any(|name| *name == word[1..])
+                {
+                    live.write(&format!("Queued: {text}. It runs when this reply ends."));
+                    commands.push(text.clone());
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    continue;
                 }
                 if editor.commands.immediate_command(&text) {
                     // A built-in command with Alt+Enter is a follow-up prompt in
                     // Pi. Enter runs it now, before the turn settles.
                     if !follow_up {
-                        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
-                            hooks.shutdown.store(true, Ordering::SeqCst);
-                            hooks.cancel.abort();
-                            break;
-                        }
                         if matches!(text.as_str(), "/new" | "/clear") {
                             if let Some(subagents) = hooks.subagents.clone() {
                                 if subagents.has_running() {
@@ -998,16 +1382,44 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             break;
                         }
+                        // `/goal clear` must stop the goal now, not after the queued
+                        // goal turns finish.
+                        if text.strip_prefix("/goal ").is_some_and(crate::tasks_loop::is_goal_clear) {
+                            live.write(if editor.clear_goal() {
+                                "Goal cleared. Its task list is removed; the current reply finishes first."
+                            } else {
+                                crate::tasks_loop::NO_GOAL
+                            });
+                            editor.add_history(&text);
+                            hooks.clear_draft();
+                            continue;
+                        }
                         if live.local(&text) {
                             editor.add_history(&text);
                             hooks.clear_draft();
                             continue;
                         }
+                        // Say so, or the command looks lost until the turn ends.
+                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
                         commands.push(text.clone());
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;
                     }
+                }
+                if held.take().as_deref() != Some(text.as_str())
+                    && let Some((mut message, more)) = mistyped(&text, &live.known, live.guides)
+                {
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    if more {
+                        message.push_str(" Press Enter again to send it as a message.");
+                        // What was typed after it stays in the box to be corrected.
+                        hooks.draft.lock().unwrap().changes.push(EditorChange::Set(text.clone()));
+                        held = Some(text);
+                    }
+                    editor.show_turn_error(&crate::canvas::warning(&message));
+                    continue;
                 }
                 if hooks.cancel.aborted() || hooks.finished() {
                     // Input submitted while the canceled stream unwinds belongs
@@ -1040,8 +1452,79 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
 }
 
 #[cfg(test)]
+mod mistyped_tests {
+    use super::mistyped;
+
+    #[test]
+    fn only_what_is_no_command_is_held_back_during_a_reply() {
+        let known = ["mine", "review", "skill:pdf"].map(str::to_owned);
+        let held = |text: &str| mistyped(text, &known, false);
+        assert_eq!(held("/modle"), Some(("Unknown command \"/modle\". Did you mean /model?".to_owned(), false)));
+        assert!(held("/seetings now").is_some_and(|(_, more)| more));
+        assert!(held("/wallet").is_some() || crate::timp::enabled());
+        for sent in [
+            "/mine", "/review this", "/skill:pdf", "/connect", "/q", "/d 1", "/model x", "/usr/bin",
+            "//modle", "/modle\nmore", "/", "plain words", "/zzzzzz is a folder",
+        ] {
+            assert_eq!(held(sent), None, "{sent}");
+        }
+        assert!(mistyped("/skill:remote", &known, false).is_some());
+        assert_eq!(mistyped("/skill:remote", &known, true), None);
+    }
+}
+
+#[cfg(test)]
 mod progress_rewrite_tests {
-    use super::apply_progress_rewrites;
+    use super::{Hooks, apply_progress_rewrites};
+
+    /// A reply that redraws its last line after a notice was written below it replaces its
+    /// own line, not the notice, within one frame or across two.
+    #[test]
+    fn a_rewritten_reply_line_leaves_the_notice_below_it() {
+        for split in [true, false] {
+            let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+            let mut viewport = crate::editor_viewport::Viewport::new(Vec::new(), crate::editor_viewport::Scrollbar::Hidden, Default::default(), true);
+            let draw = |viewport: &mut crate::editor_viewport::Viewport| {
+                let (rewind, output) = hooks.take_output(true, false);
+                viewport.rewind_output(rewind);
+                viewport.append(std::str::from_utf8(&output).unwrap());
+            };
+            hooks.stream().extend_from_slice(b"- Event\n");
+            if split {
+                draw(&mut viewport);
+            }
+            hooks.write_output("Queued: /undo.");
+            if split {
+                draw(&mut viewport);
+            }
+            hooks.stream().extend_from_slice(b"\r\x1b[1A\x1b[J- Event handling\n");
+            draw(&mut viewport);
+            let shown = viewport.recent().tail(40, 10).iter()
+                .map(|row| crate::interactive::strip_ansi_and_controls(row, false))
+                .collect::<Vec<_>>().join("\n");
+            assert_eq!(shown.matches("Event").count(), 1, "split {split}: {shown}");
+            assert!(shown.contains("Event handling") && shown.contains("Queued: /undo."), "split {split}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_flood_of_command_output_keeps_only_its_end() {
+        let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+        let chunk = "abcdefgh\n".repeat(1000);
+        for _ in 0..1000 {
+            hooks.shell_output(&chunk);
+        }
+        hooks.shell_output("DONE\n");
+        assert!(hooks.shell.lock().unwrap().text.len() <= 2 * super::SHELL_BYTES);
+        assert!(hooks.needs_flush());
+        let live = hooks.live_tail_text();
+        assert!(live.len() <= super::SHELL_BYTES && live.starts_with("abcdefgh\n") && live.ends_with("DONE"));
+        assert!(live.lines().count() <= super::SHELL_LINES);
+        // Once the command ends, that end joins the conversation, once.
+        let (_, output) = hooks.take_output(true, true);
+        assert_eq!(output, format!("{live}\n").into_bytes());
+        assert!(hooks.take_output(true, true).1.is_empty() && hooks.live_tail_text().is_empty());
+    }
 
     #[test]
     fn replaces_progress_within_and_across_published_chunks() {
@@ -1060,5 +1543,19 @@ mod progress_rewrite_tests {
         let mut split = b"c\r\x1b[2A\x1b[J\x1b[39mfinal\n".to_vec();
         assert_eq!(apply_progress_rewrites(&mut split), 2);
         assert_eq!(split, b"\x1b[39mfinal\n");
+    }
+}
+
+#[cfg(test)]
+mod paragraph_tests {
+    use super::paragraph_end;
+
+    #[test]
+    fn finds_the_last_blank_row_anywhere_in_a_drain() {
+        assert_eq!(paragraph_end(b"last words.\n\n"), Some(13));
+        assert_eq!(paragraph_end(b"one.\n\x1b[0m  \nnext line\n"), Some(12));
+        assert_eq!(paragraph_end(b"middle of a\nparagraph\n"), None);
+        assert_eq!(paragraph_end(b""), None);
+        assert_eq!(paragraph_end(b"\n"), Some(1));
     }
 }

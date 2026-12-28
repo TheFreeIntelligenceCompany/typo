@@ -10,12 +10,41 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod freepi_recovery;
+
 pub fn millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
+
+fn transcript_uses_freepi(transcript: &[Value], leaf: &Value) -> bool {
+    branch_entries_value(transcript, Some(leaf.clone()))
+        .find_map(|entry| {
+            if entry["type"] == "model_change" {
+                return Some(
+                    entry["provider"]
+                        .as_str()
+                        .is_some_and(crate::freepi::is_freepi_provider),
+                );
+            }
+            if entry["type"] == "message"
+                && entry["message"]["role"] == "assistant"
+                && let Some(provider) = entry["message"]["provider"].as_str()
+            {
+                return Some(crate::freepi::is_freepi_provider(provider));
+            }
+            None
+        })
+        .unwrap_or(false)
+}
+
+/// Saved when closing the terminal, not the user, ended a reply.
+pub(crate) const CLOSED_ENTRY: &str = "typo.closed";
+/// The background commands that closing Typo stopped.
+pub(crate) const STOPPED_COMMANDS_ENTRY: &str = "typo.commands-stopped";
+
 pub fn timestamp(ms: u64) -> String {
     // Gregorian civil date from Unix days, using 400-year eras.
     let days = ms / 86_400_000 + 719468;
@@ -193,8 +222,13 @@ fn format_uuid(bytes: [u8; 16]) -> String {
         &h[20..]
     )
 }
+fn lines(count: usize) -> String {
+    format!("{count} line{}", if count == 1 { "" } else { "s" })
+}
+
 fn parse_entry(line: &[u8]) -> Option<Value> {
-    json::parse(&String::from_utf8_lossy(line))
+    // Windows editors start a file with a byte order mark.
+    json::parse(String::from_utf8_lossy(line).trim_start_matches('\u{feff}'))
         .ok()
         .filter(Value::is_object)
 }
@@ -230,7 +264,16 @@ pub fn read_header(input: &mut impl BufRead) -> Option<Value> {
     }
 }
 
+/// Refuses a pipe or a device, which would block the read or never end it.
+fn regular_file(path: &Path) -> Result<(), Error> {
+    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) {
+        return Err(format!("Not a session file: {}", path.display()).into());
+    }
+    Ok(())
+}
+
 fn header(path: &Path) -> Option<Value> {
+    regular_file(path).ok()?;
     read_header(&mut BufReader::new(File::open(path).ok()?))
 }
 
@@ -357,6 +400,11 @@ fn discover(
     Ok(best.map(|(_, _, p)| p))
 }
 
+/// A file error with the path it happened at; the kind stays, for callers that test it.
+fn at(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// Upgrade historical Pi transcripts before projecting their active branch.
 fn migrate(raw: &[u8]) -> Result<Option<String>, Error> {
     let mut entries_in = raw.split(|b| *b == b'\n').filter_map(parse_entry);
@@ -480,6 +528,16 @@ pub fn branch_entries<'a>(
     branch_entries_value(entries, leaf.map(Value::from))
 }
 
+/// Whether an entry is a request, a reply, a tool result or the note about a cut-off one:
+/// `!cmd`, /undo, a model change or an extension's message is not a new request.
+fn asks_or_answers(entry: &Value) -> bool {
+    match entry["type"].as_str() {
+        Some("message") => matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")),
+        Some("custom_message") => entry["customType"] == "cut-off-reply",
+        _ => false,
+    }
+}
+
 pub(crate) fn branch_entries_value(
     entries: &[Value],
     leaf: Option<Value>,
@@ -594,6 +652,35 @@ pub(crate) struct RunJournal {
     pub(crate) writer: std::sync::Arc<std::sync::Mutex<Session>>,
 }
 
+impl RunJournal {
+    /// Return entries the consumer has not synced yet. Before file recovery the
+    /// writer contains only this run's tail; after recovery it contains the full
+    /// transcript, so consumers must validate and offset from their current prefix.
+    pub(crate) fn unsynced_entries<'a>(
+        &self,
+        current: &[Value],
+        writer: &'a Session,
+    ) -> Option<&'a [Value]> {
+        let offset = if writer.complete_transcript {
+            if writer.transcript.len() < current.len()
+                || writer.transcript[..current.len()] != current[..]
+            {
+                return None;
+            }
+            current.len()
+        } else {
+            let synced = current.len().checked_sub(self.start)?;
+            if synced > writer.transcript.len()
+                || writer.transcript[..synced] != current[self.start..]
+            {
+                return None;
+            }
+            synced
+        };
+        (offset <= writer.transcript.len()).then(|| &writer.transcript[offset..])
+    }
+}
+
 pub(crate) fn trim_name(name: &str) -> &str {
     name.trim_matches(typo::ecmascript_whitespace)
 }
@@ -602,6 +689,7 @@ pub struct Session {
     journal: Option<RunJournal>,
     pub header: Value,
     ephemeral: bool,
+    complete_transcript: bool,
     pub path: PathBuf,
     pub transcript: Vec<Value>,
     pending: String,
@@ -609,13 +697,93 @@ pub struct Session {
     ids: HashSet<String>,
     size: u64,
     pub history: Vec<Value>,
+    /// What to say when lines of the loaded file could not be read.
+    pub damage: Option<String>,
+    /// The request the loaded file ends with, when no reply to it was saved.
+    unanswered: Value,
 }
+/// What a second Typo says that would write into a session another one works in.
+pub(crate) const BUSY: &str = "Another Typo is still working in this session. When it is done, open it again with /resume. To go on now, use /new, or start Typo with --fork to work in a copy.";
+
+/// Held while a run works in a session, so that a second Typo writes nothing into it: it would
+/// repeat calls that have no result yet, and the first one's results could no longer be saved.
+pub(crate) struct Working(PathBuf, File);
+
+impl Working {
+    pub(crate) fn is_for(&self, session: &Session) -> bool {
+        session.working_file().is_ok_and(|path| path == self.0)
+    }
+}
+
+/// The lock that stands for a session file.
+fn working_file(session: &Path) -> Result<PathBuf, Error> {
+    use std::hash::{Hash, Hasher};
+    let mut name = std::hash::DefaultHasher::new();
+    // The file of a new session does not exist yet, its folder does.
+    let folder = session.parent().and_then(|folder| folder.canonicalize().ok());
+    folder.map_or_else(|| session.to_path_buf(), |folder| folder.join(session.file_name().unwrap_or_default())).hash(&mut name);
+    Ok(crate::resources::agent_dir()?.join("working").join(format!("{:016x}", name.finish())))
+}
+
+/// Whether another Typo works in the session at `session` at this moment.
+pub(crate) fn busy_elsewhere(session: &Path) -> bool {
+    let Ok(path) = working_file(session) else { return false };
+    let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    if mine.contains(&path) {
+        return false;
+    }
+    // Shared, so that two that only ask do not take each other for a run.
+    OpenOptions::new().read(true).open(&path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+}
+
+/// The locks this process holds. A second handle of the same process would not get past them.
+static MINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        // The file stays: whoever opened it before it was removed would hold a lock nobody sees.
+        // Unlocked while still on the list, or this process would take itself for another one.
+        let _ = self.1.unlock();
+        MINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|path| *path != self.0);
+    }
+}
+
 impl Session {
+    fn working_file(&self) -> Result<PathBuf, Error> {
+        working_file(&self.path)
+    }
+    /// `Ok(None)` when another run works in this session. Without a lock file nothing is refused.
+    pub(crate) fn start_working(&self) -> Result<Option<Working>, Error> {
+        // The lock is named after the real folder, which a link leads to once it exists.
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let path = self.working_file()?;
+        fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        let mut mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+        match file.try_lock() {
+            Ok(()) => {
+                mine.push(path.clone());
+                Ok(Some(Working(path, file)))
+            }
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+    /// Whether another Typo works in this session at this moment.
+    pub(crate) fn busy_elsewhere(&self) -> bool {
+        !self.ephemeral && busy_elsewhere(&self.path)
+    }
+    pub(crate) fn is_saved(&self) -> bool {
+        !self.ephemeral
+    }
     pub(crate) fn begin_run_journal(&mut self) -> RunJournal {
         let writer = Self {
             journal: None,
             header: self.header.clone(),
             ephemeral: self.ephemeral,
+            complete_transcript: false,
             path: self.path.clone(),
             transcript: Vec::new(),
             pending: std::mem::take(&mut self.pending),
@@ -623,6 +791,8 @@ impl Session {
             ids: std::mem::take(&mut self.ids),
             size: self.size,
             history: Vec::new(),
+            damage: None,
+            unanswered: Value::Null,
         };
         let journal = RunJournal {
             start: self.transcript.len(),
@@ -631,15 +801,16 @@ impl Session {
         self.journal = Some(journal.clone());
         journal
     }
-    fn sync_run_entries(&mut self, start: usize, writer: &Session) {
-        self.transcript
-            .extend_from_slice(&writer.transcript[self.transcript.len() - start..]);
+    fn sync_run_entries(&mut self, journal: &RunJournal, writer: &Session) {
+        if let Some(entries) = journal.unsynced_entries(&self.transcript, writer) {
+            self.transcript.extend_from_slice(entries);
+        }
         self.leaf = writer.leaf.clone();
     }
     pub(crate) fn finish_run_journal(&mut self) {
         if let Some(journal) = self.journal.take() {
             let mut writer = journal.writer.lock().unwrap();
-            self.sync_run_entries(journal.start, &writer);
+            self.sync_run_entries(&journal, &writer);
             self.pending = std::mem::take(&mut writer.pending);
             self.ids = std::mem::take(&mut writer.ids);
             self.size = writer.size;
@@ -647,7 +818,7 @@ impl Session {
     }
     pub(crate) fn sync_run_journal(&mut self) {
         if let Some(journal) = self.journal.clone() {
-            self.sync_run_entries(journal.start, &journal.writer.lock().unwrap());
+            self.sync_run_entries(&journal, &journal.writer.lock().unwrap());
         }
     }
     /// Shared append position and file writer for threads that finish work while
@@ -663,8 +834,43 @@ impl Session {
             return append(self);
         };
         let mut writer = journal.writer.lock().unwrap();
+        if writer.size > 0
+            && !writer.ephemeral
+            && matches!(fs::symlink_metadata(&writer.path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            let transcript = if writer.complete_transcript {
+                if writer.transcript.len() < self.transcript.len()
+                    || writer.transcript[..self.transcript.len()] != self.transcript[..]
+                {
+                    return Err("Cannot recover an inconsistent run journal".into());
+                }
+                writer.transcript.clone()
+            } else {
+                let synced = self
+                    .transcript
+                    .len()
+                    .checked_sub(journal.start)
+                    .ok_or("Run journal starts beyond the session transcript")?;
+                if synced > writer.transcript.len()
+                    || writer.transcript[..synced] != self.transcript[journal.start..]
+                {
+                    return Err("Cannot recover an incomplete run journal".into());
+                }
+                let mut transcript = self.transcript.clone();
+                transcript.extend_from_slice(&writer.transcript[synced..]);
+                transcript
+            };
+            if transcript_uses_freepi(&transcript, &writer.leaf) {
+                let contents = freepi_recovery::encode_jsonl(&self.header, &transcript);
+                writer.size =
+                    freepi_recovery::restore_missing_file(&writer.path, contents.as_bytes())?;
+                writer.pending.clear();
+                writer.transcript = transcript;
+                writer.complete_transcript = true;
+            }
+        }
         let result = append(&mut writer);
-        self.sync_run_entries(journal.start, &writer);
+        self.sync_run_entries(&journal, &writer);
         result
     }
     pub fn boundary_preview(&self) -> Self {
@@ -674,6 +880,7 @@ impl Session {
             journal: None,
             header: self.header.clone(),
             ephemeral: true,
+            complete_transcript: true,
             path: PathBuf::new(),
             ids: branch
                 .iter()
@@ -684,6 +891,8 @@ impl Session {
             leaf: self.leaf.clone(),
             size: 0,
             history: Vec::new(),
+            damage: None,
+            unanswered: Value::Null,
         }
     }
     pub fn memory(id: Option<&str>) -> Result<Self, Error> {
@@ -708,7 +917,7 @@ impl Session {
         }
     }
     pub(crate) fn accept_reopen_appends(&mut self, outgoing: &Self) {
-        if self.path == outgoing.path
+        if same_file(&self.path, &outgoing.path)
             && self.header == outgoing.header
             && self.size < outgoing.size
             && outgoing.transcript.starts_with(&self.transcript)
@@ -743,6 +952,7 @@ impl Session {
         Ok(Self {
             journal: None,
             ephemeral: path.is_none(),
+            complete_transcript: true,
             header,
             path: path.unwrap_or_default(),
             pending,
@@ -751,6 +961,8 @@ impl Session {
             size: 0,
             transcript: vec![],
             history: vec![],
+            damage: None,
+            unanswered: Value::Null,
         })
     }
     pub fn successor(
@@ -777,6 +989,13 @@ impl Session {
             return Err(format!("Stored session working directory does not exist: {}\nSession file: {}\nCurrent working directory: {}",cwd.display(),self.path.display(),fallback.display()).into());
         }
         Ok(cwd)
+    }
+    /// The name, or else the first message, as in the list of saved sessions.
+    pub(crate) fn title(&self) -> Option<String> {
+        self.name().map(str::to_owned).or_else(|| {
+            let entry = self.transcript.iter().find(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")?;
+            Some(crate::session_list::first_words(&entry["message"]["content"])).filter(|text| !text.is_empty())
+        })
     }
     pub fn name(&self) -> Option<&str> {
         self.transcript
@@ -980,14 +1199,19 @@ impl Session {
                 )
                 .into());
             }
-            if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
-                || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            {
-                return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
-            }
+            Self::check_id(id)?;
+        }
+        Ok(())
+    }
+    /// An id becomes part of a file name, so it cannot name a path.
+    pub(crate) fn check_id(id: &str) -> Result<(), Error> {
+        if !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !id.ends_with(|c: char| c.is_ascii_alphanumeric())
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err("Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character".into());
         }
         Ok(())
     }
@@ -1200,10 +1424,22 @@ impl Session {
             std::io::copy(&mut File::open(source)?, &mut output)?;
             output.sync_all()?;
             drop(output);
-            let mut imported = Self::load(temporary.clone())?;
+            // The user chose `source`; the copy being read is gone by the time they look.
+            let mut imported = Self::load(temporary.clone()).map_err(|error| {
+                error.to_string().replace(&temporary.display().to_string(), &source.display().to_string())
+            })?;
             match fs::hard_link(&temporary, destination) {
                 Ok(()) => {
                     imported.path = destination.to_owned();
+                    // Loading kept the lines it could not read beside the temporary copy.
+                    let kept = temporary.with_extension("jsonl.damaged");
+                    if kept.try_exists()? {
+                        let beside = destination.with_extension("jsonl.damaged");
+                        // A file of that name is from an earlier session: leave both.
+                        let beside = if beside.try_exists()? { kept.clone() } else { fs::rename(&kept, &beside)?; beside };
+                        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        imported.damage = imported.damage.map(|said| said.replace(&name(&kept), &name(&beside)));
+                    }
                     Ok(Some(imported))
                 }
                 // Windows reports an existing destination as PermissionDenied
@@ -1224,6 +1460,7 @@ impl Session {
         result
     }
     pub fn read_export(path: PathBuf) -> Result<Self, Error> {
+        regular_file(&path)?;
         let raw = fs::read(&path)?;
         let upgraded = migrate(&raw)?;
         Self::from_raw(
@@ -1232,7 +1469,8 @@ impl Session {
         )
     }
     pub(crate) fn load(path: PathBuf) -> Result<Self, Error> {
-        let raw = fs::read(&path)?;
+        regular_file(&path)?;
+        let raw = fs::read(&path).map_err(|error| at(&path, error))?;
         if raw.is_empty() {
             // An explicitly selected empty file already exists, so initialize it under its lock.
             let mut file = OpenOptions::new().write(true).open(&path)?;
@@ -1255,11 +1493,24 @@ impl Session {
         let Some(upgraded) = upgraded else {
             let mut session = Self::from_raw(path, &raw)?;
             if !session.pending.is_empty() {
-                session.flush()?;
+                // A file that cannot be written still opens for reading. The missing newline
+                // stays queued, and the next save reports why it cannot be written.
+                let _ = session.flush();
             }
             return Ok(session);
         };
-        let session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        let mut session = Self::from_raw(path.clone(), upgraded.as_bytes())?;
+        // The upgrade rewrites the file, so lines it cannot read are kept in a copy.
+        let lost = raw.split(|b| *b == b'\n').filter(|line| !line.iter().all(u8::is_ascii_whitespace) && parse_entry(line).is_none()).count();
+        if lost > 0 {
+            let copy = path.with_extension("jsonl.damaged");
+            fs::copy(&path, &copy).map_err(|error| at(&copy, error))?;
+            session.damage = Some(format!(
+                "{} of this session could not be read. The rest was kept; the old file is saved as {}.",
+                lines(lost),
+                copy.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
         let original = File::open(&path)?;
         original.lock()?;
         #[cfg(windows)]
@@ -1283,7 +1534,9 @@ impl Session {
         if current != raw {
             return Err("Session changed during migration".into());
         }
-        let temporary = path.with_extension(format!("{}.tmp", uuid()?));
+        // Through a link, the file it leads to is replaced, so that the link stays.
+        let target = path.canonicalize()?;
+        let temporary = target.with_extension(format!("{}.tmp", uuid()?));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -1296,7 +1549,7 @@ impl Session {
             file.set_permissions(original.metadata()?.permissions())?;
             file.write_all(upgraded.as_bytes())?;
             file.sync_all()?;
-            fs::rename(&temporary, &path)
+            fs::rename(&temporary, &target)
         })();
         if let Err(e) = result {
             let _ = fs::remove_file(temporary);
@@ -1332,15 +1585,21 @@ impl Session {
                 entries.insert(id, index);
             }
         }
+        let mut cut = false;
         let mut ancestry: Vec<_> = branch_entries_value(&transcript, Some(leaf.clone())).collect();
         if let Some(last) = ancestry.last() {
             let parent = &last["parentId"];
             if !parent.is_null() && parent != false && parent.as_f64() != Some(0.0) && parent != ""
             {
                 if ancestry.iter().any(|entry| entry["id"] == *parent) {
-                    return Err("Cycle in session tree".into());
+                    return Err(format!(
+                        "Cycle in session tree: {} cannot be opened because its history loops. Start a new session with /new, or run typo without --session or -c.",
+                        path.display()
+                    )
+                    .into());
                 }
                 if skipped_corrupt > 0 {
+                    cut = true;
                     eprintln!(
                         "Warning: session {} skipped {skipped_corrupt} malformed JSONL line(s); branch ancestry stopped at missing parent {}.",
                         path.display(),
@@ -1349,8 +1608,18 @@ impl Session {
                 }
             }
         }
+        // Typo was killed or crashed before the reply was saved.
+        let unanswered = ancestry
+            .iter()
+            .find(|entry| asks_or_answers(entry))
+            .filter(|entry| entry["message"]["role"] == "user")
+            .map_or(Value::Null, |entry| entry["id"].clone());
         ancestry.reverse();
         let history = session_message::project(ancestry)?;
+        let damage = (skipped_corrupt > 0).then(|| {
+            let kept = if cut { "Messages before the damage are not shown" } else { "The rest was kept" };
+            format!("{} of this session could not be read. {kept}; the file was not rewritten.", lines(skipped_corrupt))
+        });
         Ok(Self {
             journal: None,
             path,
@@ -1358,6 +1627,7 @@ impl Session {
             transcript,
             header: h,
             ephemeral: false,
+            complete_transcript: true,
             pending: if raw.ends_with(b"\n") {
                 String::new()
             } else {
@@ -1366,6 +1636,8 @@ impl Session {
             ids: entries.into_keys().collect(),
             leaf,
             history,
+            damage,
+            unanswered,
         })
     }
     fn stage(&mut self, mut entry: Value, identity: Option<(String, String)>) -> Result<(), Error> {
@@ -1414,7 +1686,18 @@ impl Session {
         entry["type"] = "custom_message".into();
         self.with_writer(|writer| writer.stage_entry(entry, writer.size > 0))
     }
-    pub(crate) fn append_extension_entry(&mut self, entry: Value) -> Result<(), Error> {
+    pub(crate) fn append_extension_entry(&mut self, mut entry: Value) -> Result<(), Error> {
+        // A late `appendEntry` names the session the extension saw: never write it
+        // into another one.
+        // ponytail: no branch check; a run journal holds only the entries added since
+        // the turn began, so it cannot tell which branch a parent is on. An entry left
+        // waiting while idle lands on the branch current when it is written.
+        let expect = entry.remove("expect");
+        if let Some(id) = expect["sessionId"].as_str()
+            && self.header["id"].as_str() != Some(id)
+        {
+            return Err("The session changed before this entry could be written".into());
+        }
         let id = entry["id"]
             .as_str()
             .filter(|value| value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1475,6 +1758,92 @@ impl Session {
             .ok_or("Missing failed assistant message")?;
         self.append_entry(object! {"type":"context_edit",targetId:id,replacement:Value::Null})
     }
+    /// Whether the newest reply was stopped after `ms` (Unix time).
+    pub(crate) fn stopped_since(&self, ms: u64) -> bool {
+        self.branch_entries()
+            .find(|entry| matches!(entry["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")))
+            .is_some_and(|entry| {
+                entry["message"]["stopReason"] == "aborted" && entry["timestamp"].as_str().is_some_and(|at| *at >= *timestamp(ms))
+            })
+    }
+    /// The hidden note the next message carries when the last request was stopped, or
+    /// its reply was lost to an error: neither attempt is replayed to the model, which
+    /// would otherwise take the request up again or know nothing of what was said.
+    /// Only text is carried, so a half-made tool call is never run or replayed.
+    pub(crate) fn cut_off_note(&self) -> Option<Value> {
+        const CLOSED: &str = "Note from Typo, not written by the user: Typo was closed before the previous request finished. The user did not stop it. Do not continue it unless asked.";
+        let note = |content: String| object! {customType:"cut-off-reply",display:false,content:content};
+        if !self.unanswered.is_null()
+            && self.branch_entries().find(|entry| asks_or_answers(entry)).is_some_and(|entry| entry["id"] == self.unanswered)
+        {
+            return Some(note(CLOSED.to_owned()));
+        }
+        let mut attempts = self
+            .branch_entries()
+            .filter(|entry| asks_or_answers(entry))
+            .map(|entry| &entry["message"])
+            .take_while(|message| message["role"] == "assistant")
+            .peekable();
+        let closed = self
+            .branch_entries()
+            .take_while(|entry| entry["message"]["role"] != "assistant")
+            .any(|entry| entry["customType"] == CLOSED_ENTRY);
+        let content = match attempts.peek()?["stopReason"].as_str()? {
+            "aborted" if closed => CLOSED.to_owned(),
+            "aborted" => "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked.".to_owned(),
+            "error" => {
+                let text = attempts
+                    .take_while(|message| matches!(message["stopReason"].as_str(), Some("error" | "aborted")))
+                    .map(crate::session_message::user_text)
+                    .find(|text| !text.trim().is_empty())?;
+                format!("Note from Typo, not written by the user: an error cut off your previous reply. This is as much of your reply as the user saw:\n\n{text}")
+            }
+            _ => return None,
+        };
+        Some(note(content))
+    }
+    /// The hidden note that tells the model what closing Typo stopped, until a message
+    /// has carried it once.
+    pub(crate) fn closed_agents_note(&self) -> Option<Value> {
+        let since: Vec<_> = self
+            .branch_entries()
+            .take_while(|entry| entry["customType"] != "agents-stopped-note")
+            .collect();
+        let short = |text: &Value, most: usize| text.as_str().unwrap_or_default().chars().take(most).collect::<String>();
+        let agents: Vec<String> = since
+            .iter()
+            .filter(|entry| entry["customType"] == crate::subagent::STOPPED_ENTRY)
+            .flat_map(|entry| entry["data"]["records"].members())
+            .map(|agent| {
+                let said = if agent["status"] == "completed" {
+                    format!(" It had finished and answered: {}", short(&agent["finalOutput"], 2000))
+                } else if agent["status"] == "failed" {
+                    format!(" It had failed: {}", short(&agent["error"], 500))
+                } else {
+                    " It was stopped and did not finish.".into()
+                };
+                format!("- {}: {}\n {said}", agent["id"].as_str().unwrap_or_default(), short(&agent["task"], 200))
+            })
+            .collect();
+        let commands: Vec<String> = since
+            .iter()
+            .filter(|entry| entry["customType"] == STOPPED_COMMANDS_ENTRY)
+            .flat_map(|entry| entry["data"].members())
+            .map(|command| format!("- {}", short(command, 200)))
+            .collect();
+        let parts: Vec<String> = [
+            ("Typo closed this conversation before you had the results of these agents", agents),
+            ("Closing Typo stopped these background commands, so they are no longer running", commands),
+        ]
+        .into_iter()
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(title, lines)| format!("{title}:\n{}", lines.join("\n")))
+        .collect();
+        (!parts.is_empty()).then(|| {
+            let content = format!("Note from Typo, not written by the user: {}", parts.join("\n"));
+            object! {customType:"agents-stopped-note",display:false,content:content}
+        })
+    }
     pub fn record(&mut self, msg: &Value) -> Result<(), Error> {
         self.with_writer(|writer| {
             let persist =
@@ -1483,13 +1852,18 @@ impl Session {
         })
     }
     fn flush(&mut self) -> Result<(), Error> {
+        // A new name is taken in by the other Typo, see `adopt_renames`.
+        let renames = || self.pending.lines().all(|line| line.is_empty() || json::parse(line).is_ok_and(|e| e["type"] == "session_info"));
+        if self.size > 0 && self.busy_elsewhere() && !renames() {
+            return Err(BUSY.into());
+        }
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?
+            fs::create_dir_all(parent).map_err(|error| at(parent, error))?
         }
         let mut options = OpenOptions::new();
         // Windows cannot lock an append-only handle. Seek while holding the
         // lock so validation and the following write use the same end offset.
-        options.write(true);
+        options.read(true).write(true);
         if self.size == 0 {
             options.create_new(true);
         }
@@ -1498,17 +1872,77 @@ impl Session {
             use std::os::unix::fs::OpenOptionsExt;
             options.append(true).mode(0o600);
         }
-        let mut file = options.open(&self.path)?;
+        let mut file = match options.open(&self.path) {
+            Ok(file) => file,
+            Err(error)
+                if self.size > 0
+                    && self.complete_transcript
+                    && transcript_uses_freepi(&self.transcript, &self.leaf)
+                    && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                let contents = freepi_recovery::encode_jsonl(&self.header, &self.transcript);
+                let recovered_size =
+                    freepi_recovery::restore_missing_file(&self.path, contents.as_bytes())?;
+                self.size = recovered_size;
+                self.pending.clear();
+                return Ok(());
+            }
+            Err(error) => return Err(at(&self.path, error).into()),
+        };
         file.lock()?;
         if file.seek(SeekFrom::End(0))? != self.size {
-            return Err("Session changed in another process".into());
+            self.adopt_renames(&mut file)?;
         }
-        file.write_all(self.pending.as_bytes())?;
-        file.sync_data()?;
+        if let Err(error) = file
+            .write_all(self.pending.as_bytes())
+            .and_then(|()| file.sync_data())
+        {
+            // Undo a partial write while still locked, or no later save can succeed.
+            let _ = if self.size == 0 {
+                fs::remove_file(&self.path)
+            } else {
+                file.set_len(self.size)
+            };
+            return Err(error.into());
+        }
         self.size += self.pending.len() as u64;
         self.pending.clear();
         Ok(())
     }
+    /// Another process may rename an open session from `/resume`. Take in those
+    /// lines and keep the current branch; any other appended data is a conflict.
+    fn adopt_renames(&mut self, file: &mut fs::File) -> Result<(), Error> {
+        const CONFLICT: &str = "Session changed in another process";
+        let mut added = Vec::new();
+        file.seek(SeekFrom::Start(self.size))?;
+        file.read_to_end(&mut added)?;
+        let added = String::from_utf8(added).map_err(|_| CONFLICT)?;
+        if !added.ends_with('\n') {
+            return Err(CONFLICT.into());
+        }
+        let renames = added
+            .lines()
+            .map(|line| {
+                json::parse(line)
+                    .ok()
+                    .filter(|e| e["type"] == "session_info" && e["id"].is_string())
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(CONFLICT)?;
+        // They precede the entries still waiting to be written.
+        let waiting = self.pending.lines().filter(|line| !line.is_empty()).count();
+        let at = self.transcript.len().saturating_sub(waiting);
+        self.ids
+            .extend(renames.iter().filter_map(|e| e["id"].as_str().map(str::to_owned)));
+        self.transcript.splice(at..at, renames);
+        self.size += added.len() as u64;
+        Ok(())
+    }
+}
+
+/// Whether two paths name one file, however each was spelled.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]
@@ -1583,6 +2017,232 @@ mod discovery_tests {
             .append_entry(object! { "type":"session_info",name:"  " })
             .unwrap();
         assert_eq!(session.name(), None);
+    }
+
+    #[test]
+    fn recreates_a_disappeared_session_from_header_and_transcript() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before deletion"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.header, session.header);
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.history.len(), 2);
+        assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn run_journal_recovers_the_full_freepi_session_after_file_disappears() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before journal"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        journal
+            .writer
+            .lock()
+            .unwrap()
+            .record(&object! {role:"assistant",content:"journal tail"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+        session.finish_run_journal();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.transcript.len(), 4);
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.history.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_personal_provider_session_is_not_recreated() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            session
+                .record(&object! {role:"assistant",content:"not persisted"})
+                .is_err()
+        );
+        assert!(!path.exists());
+        // Live writes update the transcript. History is projected on load.
+        assert_eq!(session.transcript.len(), 1);
+        assert_eq!(session.transcript[0]["message"]["content"], "saved");
+        assert!(session.pending.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn incomplete_freepi_journal_writer_fails_closed_after_file_disappears() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            journal
+                .writer
+                .lock()
+                .unwrap()
+                .record(&object! {role:"assistant",content:"not persisted"})
+                .is_err()
+        );
+        session.finish_run_journal();
+        assert!(!path.exists());
+        assert_eq!(session.transcript.len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn latest_personal_model_selection_disables_freepi_recovery() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"openai",
+                modelId:"gpt-5"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            session
+                .record(&object! {role:"assistant",content:"not recovered"})
+                .is_err()
+        );
+        assert!(!path.exists());
+        assert_eq!(session.transcript.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn full_run_journal_transcript_recovers_again_after_a_second_disappearance() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"saved"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+        let path = session.path.clone();
+        session.begin_run_journal();
+
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"first recovery"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"second recovery"})
+            .unwrap();
+        session.finish_run_journal();
+
+        let restored = Session::load(path.clone()).unwrap();
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(restored.transcript.len(), 4);
+        assert_eq!(restored.history.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_import_names_the_chosen_file() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("bad.jsonl");
+        fs::write(&source, "garbage\n").unwrap();
+        let error = Session::import(&source, &root.join("stored"), |_| Ok(true))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("bad.jsonl") && !error.contains(".import-"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_old_session_keeps_its_backup_beside_the_import() {
+        let root = std::env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let source = root.join("old.jsonl");
+        fs::write(&source, "{\"type\":\"session\",\"version\":2,\"id\":\"old\",\"cwd\":\"/tmp\"}\ngarbage line\n").unwrap();
+        let imported = Session::import(&source, &root.join("stored"), |_| Ok(true)).unwrap().unwrap();
+        assert!(root.join("stored/old.jsonl.damaged").is_file());
+        let said = imported.damage.unwrap();
+        assert!(said.contains("saved as old.jsonl.damaged"), "{said}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1662,6 +2322,36 @@ mod discovery_tests {
         assert_eq!(fork[3]["targetId"], "c");
         assert_eq!(fork[3]["parentId"], "c");
         assert_eq!(fork[3]["timestamp"], "t");
+    }
+
+    #[test]
+    fn late_extension_entry_is_refused_in_another_session() {
+        use super::*;
+        let mut session = Session::memory(None).unwrap();
+        let user = |text: &str| object! { "type":"message", "message":{role:"user",content:text,timestamp:1} };
+        session.append_entry(user("a")).unwrap();
+        let a = session.leaf_id().as_str().unwrap().to_owned();
+        session.append_entry(user("a2")).unwrap();
+        let own = session.header["id"].as_str().unwrap().to_owned();
+        let late = |id: &str, session_id: &str, parent: &str| object! {
+            "type":"custom", id:id, timestamp:"2026-01-01T00:00:00Z", customType:"late", data:{},
+            expect:{sessionId:session_id, parentId:parent}
+        };
+        // Leaf moved on along the same branch: written, parented to the current leaf.
+        let leaf = session.leaf_id().clone();
+        session.append_extension_entry(late("aaaaaaa1", &own, &a)).unwrap();
+        let saved = session.transcript.last().unwrap();
+        assert_eq!(saved["parentId"], leaf);
+        assert!(!saved.has_key("expect"));
+        // Another session.
+        let err = session.append_extension_entry(late("aaaaaaa2", "other", &a)).unwrap_err();
+        assert!(err.to_string().contains("session changed"), "{err}");
+        assert_eq!(session.transcript.len(), 3);
+        // A run journal starts with no transcript; the session check still holds there.
+        let journal = session.begin_run_journal();
+        let mut writer = journal.writer.lock().unwrap();
+        writer.append_extension_entry(late("aaaaaaa3", &own, &a)).unwrap();
+        assert!(writer.append_extension_entry(late("aaaaaaa4", "other", &a)).is_err());
     }
 
     #[test]
@@ -2104,6 +2794,114 @@ mod discovery_tests {
     }
 
     #[test]
+    fn commands_stopped_by_closing_are_told_once() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.record(&object! {role:"user",content:"start the server"}).unwrap();
+        session.append_custom(STOPPED_COMMANDS_ENTRY, json::array!["npm run dev"]).unwrap();
+        let note = session.closed_agents_note().unwrap();
+        let said = note["content"].as_str().unwrap();
+        assert!(said.contains("background commands") && said.contains("- npm run dev"), "{said}");
+        session.append_custom_message(&note).unwrap();
+        assert!(session.closed_agents_note().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cut_off_or_stopped_reply_is_told_to_the_next_request() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str, text: &str| {
+            object! {role:"assistant",stopReason:stop,content:[
+                {"type":"text",text:text},
+                {"type":"toolCall",id:"half",name:"bash",arguments:{command:"rm -r x"}}
+            ]}
+        };
+        let empty = object! {role:"assistant",stopReason:"error",content:[]};
+        session.record(&object! {role:"user",content:"write an essay"}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&reply("error", "Once upon a time")).unwrap();
+        for _ in 0..2 {
+            session.omit_last_attempt().unwrap();
+            session.record(&empty).unwrap();
+        }
+        let note = session.cut_off_note().unwrap();
+        assert_eq!(note["display"], false);
+        let said = note["content"].as_str().unwrap();
+        assert!(said.ends_with("Once upon a time") && !said.contains("rm -r"), "{said}");
+        // Read back from the file, and only told once.
+        let mut session = Session::load(session.path.clone()).unwrap();
+        assert_eq!(session.cut_off_note().unwrap(), note);
+        session.append_custom_message(&note).unwrap();
+        assert!(session.cut_off_note().is_none());
+        // A retry that succeeds replaces what was lost.
+        session.record(&object! {role:"user",content:"again"}).unwrap();
+        session.record(&reply("error", "lost")).unwrap();
+        session.omit_last_attempt().unwrap();
+        session.record(&reply("stop", "done")).unwrap();
+        assert!(session.cut_off_note().is_none());
+        session.record(&object! {role:"user",content:"another"}).unwrap();
+        session.record(&reply("aborted", "")).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("user stopped"));
+        assert!(session.stopped_since(0) && !session.stopped_since(crate::hot_reload::now_ms() + 60_000));
+        // Closing the terminal is not the user stopping it.
+        session.append_custom(CLOSED_ENTRY, Value::Null).unwrap();
+        assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("The user did not stop it"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_request_is_not_forgotten_when_other_entries_follow_it() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        let reply = |stop: &str| object! {role:"assistant",stopReason:stop,content:[{"type":"text",text:"x"}]};
+        session.record(&object! {role:"user",content:"write a story"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        // `!ls`, /undo, a tool list change, an extension's message, /model and compaction.
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        session.append_custom_message(&object! {role:"custom",customType:"undo",content:"files put back",display:false}).unwrap();
+        session.record(&object! {role:"system",content:""}).unwrap();
+        session.append_entry(object! {"type":"model_change",provider:"p",modelId:"m"}).unwrap();
+        session.append_entry(object! {"type":"thinking_level_change",thinkingLevel:"low"}).unwrap();
+        let note = session.cut_off_note().expect("the request stays stopped");
+        assert!(note["content"].as_str().unwrap().contains("user stopped"));
+        session.append_custom_message(&note).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none(), "told once");
+        // An older stop that a later request got past is never brought up.
+        session.record(&object! {role:"user",content:"one"}).unwrap();
+        session.record(&reply("aborted")).unwrap();
+        session.record(&object! {role:"user",content:"two"}).unwrap();
+        session.record(&reply("stop")).unwrap();
+        session.record(&object! {role:"bashExecution",command:"ls",output:""}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_request_without_a_reply_is_not_carried_on_after_a_reopen() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.record(&object! {role:"user",content:"one"}).unwrap();
+        session.record(&object! {role:"assistant",stopReason:"stop",content:[]}).unwrap();
+        session.record(&object! {role:"user",content:"write zed.txt"}).unwrap();
+        // Messages delivered together in a running Typo are one request.
+        assert!(session.cut_off_note().is_none());
+        let mut session = Session::load(session.path.clone()).unwrap();
+        let note = session.cut_off_note().expect("killed before the reply");
+        assert!(note["content"].as_str().unwrap().contains("Do not continue it unless asked"));
+        session.append_custom_message(&note).unwrap();
+        assert!(session.cut_off_note().is_none(), "told once");
+        session.record(&object! {role:"user",content:"what is 3+3?"}).unwrap();
+        assert!(session.cut_off_note().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn non_object_jsonl_lines_do_not_wipe_session_leaf() {
         let root = env::temp_dir().join(uuid().unwrap());
         fs::create_dir(&root).unwrap();
@@ -2119,6 +2917,7 @@ mod discovery_tests {
         assert_eq!(loaded.transcript.len(), 1);
         assert_eq!(loaded.leaf.as_str(), Some("u1"));
         assert_eq!(loaded.history.len(), 1);
+        assert_eq!(loaded.damage.as_deref(), Some("3 lines of this session could not be read. The rest was kept; the file was not rewritten."));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2151,5 +2950,133 @@ mod discovery_tests {
             let formatted = local_datetime(x.wrapping_mul(0x2545_F491_4F6C_DD1D));
             assert!(formatted.len() >= 19);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod write_tests {
+    use super::*;
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    fn dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-{label}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn user(text: &str) -> Value {
+        object! {role:"user",content:text}
+    }
+    fn assert_lines_parse(path: &Path, lines: usize) {
+        let raw = fs::read_to_string(path).unwrap();
+        assert!(raw.ends_with('\n'));
+        assert_eq!(raw.lines().count(), lines, "{raw}");
+        assert!(raw.lines().all(|line| json::parse(line).is_ok()), "{raw}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_reopened_through_a_link_takes_in_what_was_appended_meanwhile() {
+        let dir = dir("reopen-link");
+        fs::create_dir_all(dir.join("real")).unwrap();
+        let _ = fs::remove_file(dir.join("link"));
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let mut outgoing =
+            Session::fresh(None, &dir, None, Some(dir.join("real/s.jsonl"))).unwrap();
+        outgoing.record(&user("first")).unwrap();
+        let mut next = Session::load(dir.join("link/s.jsonl")).unwrap();
+        // The outgoing run records its cancelled command after the replacement was loaded.
+        outgoing.record(&user("second")).unwrap();
+        next.accept_reopen_appends(&outgoing);
+        next.record(&user("third")).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Root can write any file, so this shows the fault only as another user.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_written_still_opens_when_its_last_newline_is_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = dir("unterminated-read-only");
+        let path = dir.join("s.jsonl");
+        let _ = fs::remove_file(&path);
+        fs::write(&path, format!("{}", memory_header(None).unwrap())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(Session::load(path).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The file size limit is per process, so the body runs in a child test process.
+    #[test]
+    fn failed_write_is_undone_so_later_saves_work() {
+        const CHILD: &str = "TYPO_TEST_FSIZE_DIR";
+        let Some(dir) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = dir("fsize");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "session::write_tests::failed_write_is_undone_so_later_saves_work"])
+                .arg("--nocapture")
+                .env(CHILD, &dir)
+                .status()
+                .unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            assert!(status.success());
+            return;
+        };
+        // With a handler installed, a write past the limit fails with EFBIG instead of killing.
+        let _hit = signal_hook::flag::register(
+            signal_hook::consts::signal::SIGXFSZ,
+            Default::default(),
+        )
+        .unwrap();
+        let unlimited = getrlimit(Resource::Fsize);
+        let limit = |bytes| {
+            let current = Some(bytes);
+            setrlimit(Resource::Fsize, Rlimit { current, ..unlimited }).unwrap()
+        };
+        let mut session = Session::fresh(None, &dir, Some(&dir), None).unwrap();
+
+        // The first write creates the file: a partial one must not stay behind.
+        limit(10);
+        assert!(session.record(&user("first")).is_err());
+        setrlimit(Resource::Fsize, unlimited.clone()).unwrap();
+        assert!(!session.path.exists());
+        session.record(&user("first")).unwrap();
+
+        limit(fs::metadata(&session.path).unwrap().len() + 10);
+        assert!(session.record(&user("second")).is_err());
+        setrlimit(Resource::Fsize, unlimited.clone()).unwrap();
+        session.record(&user("third")).unwrap();
+        assert_lines_parse(&session.path, 3);
+    }
+
+    #[test]
+    fn a_rename_from_another_process_does_not_block_saving() {
+        let dir = dir("foreign-rename");
+        let mut open = Session::fresh(None, &dir, Some(&dir), None).unwrap();
+        open.record(&user("first")).unwrap();
+        let mut other = Session::load(open.path.clone()).unwrap();
+        other.rename("renamed elsewhere").unwrap();
+
+        open.record(&user("second")).unwrap();
+        assert_eq!(open.name(), Some("renamed elsewhere"));
+        open.record(&user("third")).unwrap();
+        assert_lines_parse(&open.path, 5);
+        let reloaded = Session::load(open.path.clone()).unwrap();
+        assert_eq!(reloaded.name(), Some("renamed elsewhere"));
+        // The open session keeps its branch: the rename is not an ancestor of its messages.
+        let branch: Vec<_> = reloaded
+            .branch_entries()
+            .map(|e| e["message"]["content"].to_string())
+            .collect();
+        assert_eq!(branch, ["third", "second", "first"]);
+
+        // Any other appended data is still a conflict.
+        other.record(&user("from elsewhere")).unwrap_err();
+        let mut other = Session::load(open.path.clone()).unwrap();
+        other.record(&user("from elsewhere")).unwrap();
+        assert_eq!(
+            open.record(&user("fourth")).unwrap_err().to_string(),
+            "Session changed in another process"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

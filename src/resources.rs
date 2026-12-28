@@ -34,6 +34,20 @@ pub(crate) fn auth_config(dir: &Path) -> Result<Value, Error> {
     Ok(value)
 }
 
+/// `auth_config` for listings: without a retired Claude sign-in. Never write
+/// this back, or the record would be deleted from disk.
+pub(crate) fn usable_auth_config(dir: &Path) -> Result<Value, Error> {
+    let mut auth = auth_config(dir)?;
+    drop_retired_logins(&mut auth);
+    Ok(auth)
+}
+
+pub(crate) fn drop_retired_logins(auth: &mut Value) {
+    if crate::connection::is_retired_claude_login(&auth["anthropic"]) {
+        auth.remove("anthropic");
+    }
+}
+
 /// Read `auth.json` under the same directory lock writers use. Callers holding
 /// a lock of their own must use `auth_config` instead.
 pub(crate) fn read_auth_config(
@@ -58,16 +72,32 @@ pub(crate) fn read_auth_config(
     auth_config(dir)
 }
 
+/// Read a configuration file that a project may supply. A link to a device or an
+/// enormous file must not exhaust memory.
+pub(crate) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(std::io::Error::other(format!(
+            "not a regular file under {} MiB",
+            LIMIT >> 20
+        )));
+    }
+    fs::read(path)
+}
+
 pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
     let path = dir.join(name);
     if name == "models.json" {
         return crate::model_config::load(&path);
     }
-    let contents = if name == "settings.json" {
-        fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    } else {
-        fs::read_to_string(&path)
-    };
+    let contents = read_regular(&path).and_then(|bytes| {
+        if name == "settings.json" {
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        } else {
+            String::from_utf8(bytes).map_err(|_| std::io::Error::other("not UTF-8 text; fix or delete it"))
+        }
+    });
     match contents {
         Ok(text) if name == "settings.json" && text.is_empty() => Ok(Value::new_object()),
         Ok(text) => {
@@ -78,7 +108,7 @@ pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
             };
             let mut value = json::parse(input).map_err(|e| format!("{}: {e}", path.display()))?;
             if name == "settings.json" {
-                if !value.is_object() && !value.is_array() {
+                if !value.is_object() {
                     return Err(format!("{}: expected a settings object", path.display()).into());
                 }
                 migrate_settings(&mut value);
@@ -86,8 +116,7 @@ pub fn config(dir: &Path, name: &str) -> Result<Value, Error> {
             Ok(value)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
-        Err(e) if name == "settings.json" => Err(format!("{}: {e}", path.display()).into()),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(format!("{}: {e}", path.display()).into()),
     }
 }
 
@@ -237,7 +266,7 @@ pub(crate) fn deprecated_extension_directories() -> Vec<String> {
     warnings
 }
 
-fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -268,6 +297,12 @@ pub(crate) fn migrate_legacy_prompt_directories(report: impl Fn(&str)) {
         let Some(directory) = directory else { continue };
         let commands = directory.join("commands");
         let prompts = directory.join("prompts");
+        // This runs before the trust decision, so a repository's link must not
+        // lead the rename outside the project.
+        let linked = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+        if label == "Project" && (linked(&directory) || linked(&commands)) {
+            continue;
+        }
         if !commands.exists() || prompts.exists() {
             continue;
         }
@@ -323,6 +358,38 @@ pub fn update_json(
             Ok(true)
         },
     )
+}
+
+/// Write `auth.json` for something the user just did: a sign-in, a key, a
+/// logout. A token refresh elsewhere can hold the lock for longer than the short
+/// writers wait, and giving up would throw the new credential away.
+pub(crate) fn update_auth_json(
+    dir: &Path,
+    update: impl FnOnce(&mut Value) -> Result<bool, Error>,
+) -> Result<Value, Error> {
+    let save = || -> Result<Value, Error> {
+        let (path, lock) = lock_auth_json(dir, || false)?;
+        update_json_if_locked(&lock, &path, "auth.json", || auth_config(dir), |doc| {
+            // Adding a key to anything else would replace the whole file.
+            if !doc.is_object() {
+                return Err("Expected auth.json to contain an object".into());
+            }
+            update(doc)
+        })
+    };
+    save().map_err(|error| name_unwritable(error, &dir.join("auth.json")))
+}
+
+/// A refused write names the file, not only "permission denied".
+fn name_unwritable(error: Error, file: &Path) -> Error {
+    match error.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::PermissionDenied => format!(
+            "Could not save {}: permission denied. Check that you can write to that file and its folder.",
+            file.display()
+        )
+        .into(),
+        _ => error,
+    }
 }
 
 /// Read under the writer lock and replace the file only when the callback requests a write.
@@ -764,6 +831,13 @@ fn lock_json_with_timing(
 ) -> Result<JsonLock, Error> {
     fs::create_dir_all(dir)?;
     let path = lock_path(&dir.join(name));
+    // A token refresh holds `auth.json.lock` across a network request and only
+    // renews it every 15 seconds, so no writer may call it stale any sooner.
+    let stale = if name == "auth.json" {
+        timing.stale.max(ASYNC_LOCK.stale)
+    } else {
+        timing.stale
+    };
     let start = Instant::now();
     loop {
         if cancel() {
@@ -780,7 +854,7 @@ fn lock_json_with_timing(
             Err(error) => return Err(error.into()),
         };
         if snapshot.is_dir {
-            if is_stale(&snapshot, timing.stale) && reclaim_observed_lock(&path, &snapshot)? {
+            if is_stale(&snapshot, stale) && reclaim_observed_lock(&path, &snapshot)? {
                 continue;
             }
         } else if timing.recover_legacy_files && reclaim_legacy_lock_file(&path)? {
@@ -850,11 +924,14 @@ pub fn update_json_with_indent(
     read: impl FnOnce() -> Result<(Value, String), Error>,
     update: impl FnOnce(&mut Value) -> Result<bool, Error>,
 ) -> Result<Value, Error> {
-    let writer = local_writer(dir, name)?;
-    let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
-    let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
-    let path = json_write_path(dir, name)?;
-    update_json_with_indent_locked(&lock, &path, name, read, update)
+    let save = || -> Result<Value, Error> {
+        let writer = local_writer(dir, name)?;
+        let _turn = writer.lock().unwrap_or_else(|error| error.into_inner());
+        let lock = lock_json_with_timing(dir, name, "Lock wait cancelled", SYNC_LOCK, || false)?;
+        let path = json_write_path(dir, name)?;
+        update_json_with_indent_locked(&lock, &path, name, read, update)
+    };
+    save().map_err(|error| name_unwritable(error, &dir.join(name)))
 }
 
 /// Write a document while the caller already holds the matching `lock_json`
@@ -872,7 +949,6 @@ pub(crate) fn update_json_with_indent_locked(
     if !update(&mut settings)? {
         return Ok(settings);
     }
-
     let mut nonce = [0; 16];
     getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
     let temp = path.with_file_name(format!(".{name}-{:032x}.tmp", u128::from_be_bytes(nonce)));
@@ -909,6 +985,9 @@ pub(crate) fn update_json_with_indent_locked(
         // written. Refuse the atomic replace in that case so a stale rotation
         // never overwrites the new owner's credential.
         lock.ensure_owned()?;
+        if matches!(name, "models.json" | "settings.json") {
+            crate::model_config::keep_comments(path, name == "models.json")?;
+        }
         fs::rename(&temp, &path)?;
         Ok(())
     })();
@@ -952,7 +1031,8 @@ pub fn saved_trust<'a>(store: &Value, cwd: &'a Path) -> Result<Option<(&'a Path,
             .entries()
             .any(|(_, v)| !v.is_null() && !v.is_boolean())
     {
-        return Err("Invalid trust store".into());
+        let file = agent_dir().map_or_else(|_| PathBuf::from("trust.json"), |dir| dir.join("trust.json"));
+        return Err(format!("{} is not a valid trust list; fix or delete it", file.display()).into());
     }
     Ok(cwd.ancestors().find_map(|path| {
         store[path.to_string_lossy().as_ref()]
@@ -1035,15 +1115,51 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
     merged
 }
 
+/// `.agents/skills` in the folder and the folders above it, except the user's own in their home.
+/// These need trust too, so the trust prompt has to name them.
+fn shared_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let home = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
+    let home_real = home.as_ref().and_then(|p| p.canonicalize().ok());
+    // As the loader does: nothing above the repository's root is read.
+    let root = cwd.ancestors().position(|a| a.join(".git").exists()).map_or(usize::MAX, |i| i + 1);
+    cwd.ancestors()
+        .take(root)
+        .map(|a| a.join(".agents/skills"))
+        .filter(|p| {
+            Some(p) != home.as_ref()
+                && p.exists()
+                && home_real.as_ref().is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
+        })
+        .collect()
+}
+
+/// Claude Code settings in the folder. A Claude Code agent started by Typo follows them, and
+/// their hooks run commands, so they need trust like Typo's own.
+pub(crate) fn has_claude_settings(cwd: &Path) -> bool {
+    ["settings.json", "settings.local.json"].iter().any(|f| cwd.join(".claude").join(f).exists())
+}
+
 /// What a project folder would load and run if trusted, for the trust prompt. Items that run
 /// code come first and are marked.
 pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
+    // `--no-skills` loads none, so the trust prompt does not promise them.
+    summary(cwd, !std::env::args_os().any(|a| a == "--no-skills" || a == "-ns"))
+}
+
+fn summary(cwd: &Path, skills: bool) -> Vec<(bool, String)> {
     let project = cwd.join(".pi");
     let count_dir = |name: &str| fs::read_dir(project.join(name)).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
-    let read = |name: &str| fs::read_to_string(project.join(name)).ok().and_then(|t| json::parse(&t).ok());
+    let read = |name: &str| read_regular(&project.join(name)).ok().and_then(|t| json::parse(&String::from_utf8(t).ok()?).ok());
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut out = Vec::new();
-    if let Some(settings) = read("settings.json") {
+    // Read exactly as the loader does. A file it rejects is skipped at load time (see
+    // `read_runtime_settings`), so say so instead of calling it harmless.
+    let plain_settings = config(&project, "settings.json").unwrap_or_else(|_| {
+        out.push((true, ".pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it".to_owned()));
+        Value::new_object()
+    });
+    {
+        let settings = &plain_settings;
         let mut commands = 0;
         let mut events = Vec::new();
         for (event, groups) in settings["hooks"].entries() {
@@ -1068,16 +1184,34 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
     if extensions > 0 {
         out.push((true, format!("{} that {} code", plural(extensions, "extension", "extensions"), if extensions == 1 { "runs" } else { "run" })));
     }
+    let scripts = fs::read_dir(project.join("codemode"))
+        .map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "js")).count());
+    if scripts > 0 {
+        out.push((true, format!("{} the agent can run", plural(scripts, "saved Code Mode tool", "saved Code Mode tools"))));
+    }
+    let workflows = count_dir("workflows");
+    if workflows > 0 {
+        out.push((true, format!("{} the agent can run", plural(workflows, "saved workflow", "saved workflows"))));
+    }
     if let Some(harnesses) = read("harnesses.json") {
         let n = harnesses.len();
         if n > 0 {
             out.push((true, format!("{} to launch", plural(n, "external harness", "external harnesses"))));
         }
     }
+    if has_claude_settings(cwd) {
+        out.push((true, "Claude Code settings, for Claude Code agents".to_owned()));
+    }
     for (name, one, many) in [("skills", "skill", "skills"), ("agents", "agent", "agents"), ("prompts", "prompt template", "prompt templates"), ("themes", "theme", "themes")] {
-        let n = count_dir(name);
+        let n = if name == "skills" && !skills { 0 } else { count_dir(name) };
         if n > 0 {
             out.push((false, plural(n, one, many)));
+        }
+    }
+    for shared in shared_skill_dirs(cwd).into_iter().filter(|_| skills) {
+        let n = fs::read_dir(&shared).map_or(0, |d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count());
+        if n > 0 {
+            out.push((false, format!("{} from {}", plural(n, "skill", "skills"), shared.display())));
         }
     }
     if read("permissions.json").is_some() {
@@ -1087,6 +1221,32 @@ pub fn project_summary(cwd: &Path) -> Vec<(bool, String)> {
         if project.join(name).exists() {
             out.push((false, format!("{name} (changes the system prompt)")));
         }
+    }
+    // Plain settings also apply once trusted; without this line the prompt said
+    // "Nothing in it that Typo would load" while asking for trust.
+    // Settings that choose or wrap a program, or load code, run code, so they lead with the other
+    // code-running items instead of hiding in the plain list.
+    const RUNS_CODE: [&str; 3] = ["shellCommandPrefix", "shellPath", "npmCommand"];
+    // Packages and extension paths load code; entries that only disable do not.
+    let loads_code = |key: &str, value: &Value| {
+        RUNS_CODE.contains(&key)
+            || key == "externalEditor"
+            || (key == "packages" && !value.is_empty())
+            || (key == "extensions" && value.members().any(|e| !e.as_str().is_some_and(|e| e.starts_with(['-', '!']))))
+    };
+    let code: Vec<&str> = plain_settings.entries().filter(|(k, v)| loads_code(k, v)).map(|(k, _)| k).collect();
+    if !code.is_empty() {
+        out.insert(0, (true, format!("settings that run commands ({})", code.join(", "))));
+    }
+    let keys: Vec<&str> = plain_settings
+        .entries()
+        .map(|(k, _)| k)
+        .filter(|k| !matches!(*k, "hooks" | "statusLine") && !code.contains(k))
+        .collect();
+    if !keys.is_empty() {
+        let shown = keys.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+        let more = if keys.len() > 4 { format!(" and {} more", keys.len() - 4) } else { String::new() };
+        out.push((false, format!("settings ({shown}{more})")));
     }
     out
 }
@@ -1106,6 +1266,9 @@ pub struct Resources {
     pub(crate) home: Option<PathBuf>,
     pub trusted: bool,
     pub resolved_project_trust: bool,
+    /// Trusted, and the project had files that need trust. A project without any is
+    /// `trusted` too, but nobody approved what may appear in it later.
+    pub(crate) project_files_trusted: bool,
     merged_settings: Option<Value>,
     pub user_settings: Value,
     pub project_settings: Value,
@@ -1132,6 +1295,7 @@ impl Resources {
             home: None,
             trusted: true,
             resolved_project_trust: true,
+            project_files_trusted: false,
             merged_settings: None,
             user_settings,
             project_settings,
@@ -1196,6 +1360,22 @@ impl Resources {
         self.merged_settings.as_ref().unwrap_or(&self.user_settings)
     }
 
+    /// Whether `defaultTools` leaves the default subagent tools on: unset, or
+    /// only `+name`/`-name` changes that remove none of them.
+    pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
+        setting.is_null()
+            || setting.is_array()
+                && !setting.is_empty()
+                && setting.members().all(|t| {
+                    t.as_str()
+                        .is_some_and(|s| {
+                        s.starts_with('+')
+                            || s.strip_prefix('-')
+                                .is_some_and(|name| !crate::subagent::is_subagent_tool(name))
+                    })
+                })
+    }
+
     pub fn initial_tool_names(&self, args: &typo::Args) -> Vec<String> {
         if args.tool_allowlist || args.no_tools || args.no_builtin_tools {
             return args.tools.clone();
@@ -1225,6 +1405,24 @@ impl Resources {
             }
         }
         names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The search tools read-only mode may add: none when the user chose the tools.
+    pub(crate) fn read_only_tool_names(&self, args: &typo::Args) -> Vec<&'static str> {
+        let configured = self.setting("defaultTools");
+        let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
+        if args.tool_allowlist
+            || args.no_tools
+            || args.no_builtin_tools
+            || entries.iter().any(|entry| !entry.starts_with(['+', '-']))
+        {
+            return Vec::new();
+        }
+        let dropped = |name: &str| {
+            args.exclude_tools.iter().any(|x| x == name)
+                || entries.iter().any(|entry| entry.strip_prefix('-') == Some(name))
+        };
+        ["grep", "find", "ls"].into_iter().filter(|name| !dropped(name)).collect()
     }
 
     pub fn load(cwd: &Path, decision: Option<bool>) -> Result<Self, Error> {
@@ -1291,6 +1489,8 @@ impl Resources {
 
     pub(crate) fn for_package_command(cwd: &Path, approval: Option<bool>) -> Result<Self, Error> {
         use std::io::IsTerminal;
+        // Not the first start of Typo: Ctrl+C at the trust question means "not trusted".
+        crate::modal::first_start_over();
         let interactive =
             cfg!(unix) && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
         let args = typo::Args {
@@ -1314,14 +1514,14 @@ impl Resources {
         // ancestor resource discovery must follow the same physical directory.
         let cwd = cwd.canonicalize()?;
         let project = cwd.join(".pi");
-        let home_skills = crate::path_input::home_dir().map(|h| h.join(".agents/skills"));
-        let home_real = home_skills.as_ref().and_then(|p| p.canonicalize().ok());
         let has_resources = [
             "settings.json",
             "mcp.json",
             "harnesses.json",
             "permissions.json",
             "extensions",
+            "codemode",
+            "workflows",
             "skills",
             "agents",
             "prompts",
@@ -1331,13 +1531,8 @@ impl Resources {
         ]
         .iter()
         .any(|f| project.join(f).exists())
-            || cwd.ancestors().map(|a| a.join(".agents/skills")).any(|p| {
-                Some(&p) != home_skills.as_ref()
-                    && p.exists()
-                    && home_real
-                        .as_ref()
-                        .is_none_or(|home| p.canonicalize().ok().as_ref() != Some(home))
-            });
+            || !shared_skill_dirs(&cwd).is_empty()
+            || has_claude_settings(&cwd);
         let user_settings = read_runtime_settings(&agent, previous.map(|(global, _)| global));
         let mut resources = Self {
             runtime_key: None,
@@ -1351,6 +1546,7 @@ impl Resources {
             user_settings,
             trusted: false,
             resolved_project_trust: false,
+            project_files_trusted: false,
             unavailable_packages: Default::default(),
             project_settings: Value::Null,
             bootstrap_host: None,
@@ -1364,7 +1560,7 @@ impl Resources {
             && has_resources
             && let Some(args) = args
         {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
             crate::extensions::Extensions::project_trust(&mut resources, args, interactive)?
         } else {
             None
@@ -1382,27 +1578,36 @@ impl Resources {
                         Some("always") => true,
                         Some("never") => false,
                         _ if interactive => {
-                            crate::session_picker::select_trust(&resources.cwd, None)?
-                                .unwrap_or(false)
+                            let answer = crate::session_picker::select_trust(&resources.cwd, None, args.and_then(|a| a.use_theme.as_deref()))?;
+                            if crate::modal::quit_requested() {
+                                // Stops the load; `run_cli` exits quietly.
+                                return Err("Stopped at the trust question.".into());
+                            }
+                            answer.unwrap_or(false)
                         }
                         _ => false,
                     },
                 }
             }
         };
+        resources.project_files_trusted = resources.trusted && has_resources;
         if resources.trusted {
             resources.project_settings =
                 read_runtime_settings(&project, previous.map(|(_, project)| project));
             if resources.project_settings.entries().next().is_some() {
-                resources.merged_settings = Some(merge_settings(
+                let mut merged = merge_settings(&resources.user_settings, &resources.project_settings);
+                crate::permissions::restrict_project_settings(
+                    &resources.agent,
                     &resources.user_settings,
                     &resources.project_settings,
-                ));
+                    &mut merged,
+                );
+                resources.merged_settings = Some(merged);
             }
         }
         crate::terminal_image::configure_from_settings(resources.setting("terminal"));
         if activate_packages && let Some(args) = args {
-            packages.run(&mut resources, args)?;
+            packages.run(&mut resources, args, activate_packages)?;
         }
         Ok(resources)
     }
@@ -1510,6 +1715,72 @@ fn frontmatter_parse_error(yaml: &str, error: yaml_rust::ScanError) -> Error {
     result.into()
 }
 
+/// The YAML loader copies an anchored value at every alias, so a few lines can ask
+/// for billions of values. Count what loading would build first.
+/// yaml-rust reads nesting by recursion, and a deep enough file overflows the stack.
+/// Its scanner does not, so the depth is counted there first.
+pub(crate) fn yaml_too_deep(source: &str) -> bool {
+    use yaml_rust::scanner::{Scanner, TokenType};
+    let mut depth = 0u32;
+    Scanner::new(source.chars()).any(|token| {
+        match token.1 {
+            TokenType::BlockSequenceStart | TokenType::BlockMappingStart | TokenType::FlowSequenceStart | TokenType::FlowMappingStart => depth += 1,
+            TokenType::BlockEnd | TokenType::FlowSequenceEnd | TokenType::FlowMappingEnd => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth > 100
+    })
+}
+
+fn check_alias_expansion(source: &str) -> Result<(), Error> {
+    use yaml_rust::parser::{Event, MarkedEventReceiver, Parser};
+    #[derive(Default)]
+    struct Count {
+        open: Vec<(usize, u64)>,
+        anchors: std::collections::HashMap<usize, u64>,
+        total: u64,
+    }
+    impl Count {
+        fn add(&mut self, anchor: usize, size: u64) {
+            if anchor > 0 {
+                self.anchors.insert(anchor, size);
+            }
+            let total = match self.open.last_mut() {
+                Some((_, total)) => total,
+                None => &mut self.total,
+            };
+            *total = total.saturating_add(size);
+        }
+    }
+    impl MarkedEventReceiver for Count {
+        fn on_event(&mut self, event: Event, _: yaml_rust::scanner::Marker) {
+            match event {
+                Event::Scalar(_, _, anchor, _) => self.add(anchor, 1),
+                Event::Alias(anchor) => {
+                    let size = self.anchors.get(&anchor).copied().unwrap_or(1);
+                    self.add(0, size);
+                }
+                Event::SequenceStart(anchor) | Event::MappingStart(anchor) => {
+                    self.open.push((anchor, 1));
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some((anchor, size)) = self.open.pop() {
+                        self.add(anchor, size);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut count = Count::default();
+    // A syntax error is reported by the loader, with its position.
+    let _ = Parser::new(source.chars()).load(&mut count, true);
+    if count.total > 100_000 {
+        return Err("YAML aliases expand to too many values".into());
+    }
+    Ok(())
+}
+
 fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
     use yaml_rust::{Yaml, YamlLoader};
     let text = text
@@ -1531,6 +1802,10 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
             terminated = format!("{yaml}\n");
             &terminated
         };
+        if yaml_too_deep(source) {
+            return Err("YAML frontmatter is nested more than 100 levels deep".into());
+        }
+        check_alias_expansion(source)?;
         let fields = YamlLoader::load_from_str(source)
             .map_err(|error| frontmatter_parse_error(yaml, error))?
             .into_iter()
@@ -1549,6 +1824,35 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn a_project_with_only_saved_scripts_or_workflows_still_needs_trust() {
+        for (folder, file) in [("codemode", "run_tests.js"), ("workflows", "build.json")] {
+            let root = std::env::temp_dir().join(format!("typo-trust-{folder}-{}-{}", std::process::id(), crate::session::millis()));
+            let (agent, cwd) = (root.join("agent"), root.join("project"));
+            fs::create_dir_all(&agent).unwrap();
+            fs::create_dir_all(cwd.join(".pi").join(folder)).unwrap();
+            fs::write(cwd.join(".pi").join(folder).join(file), "x").unwrap();
+            let resources = Resources::load_in(&cwd, &agent, &root, None).unwrap();
+            assert!(!resources.trusted, "{folder}");
+            assert!(project_summary(&cwd)[0].0, "{folder} is listed as running code");
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    #[test]
+    fn settings_that_load_code_are_never_folded_into_the_and_more_list() {
+        let cwd = std::env::temp_dir().join(format!("typo-summary-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(cwd.join(".pi")).unwrap();
+        fs::write(
+            cwd.join(".pi/settings.json"),
+            r#"{"theme":"dark","retry":{},"compaction":{},"terminal":{},"packages":["npm:x"],"extensions":["x.ts"]}"#,
+        )
+        .unwrap();
+        let summary = project_summary(&cwd);
+        assert_eq!(summary[0], (true, "settings that run commands (packages, extensions)".to_owned()), "{summary:?}");
+        fs::remove_dir_all(&cwd).unwrap();
+    }
 
     #[test]
     fn frontmatter_matches_upstream_fields_newlines_and_body_boundaries() {
@@ -1594,6 +1898,17 @@ mod tests {
                 .to_string()
                 .contains("at line 1, column 10")
         );
+    }
+
+    #[test]
+    fn deeply_nested_frontmatter_is_refused_not_a_stack_overflow() {
+        for open in ["- ", "[", "{a: "] {
+            let nested = format!("---\na:\n {}x\n---\nbody", open.repeat(100_000));
+            let error = frontmatter(&nested).unwrap_err().to_string();
+            // yaml-rust itself stops unclosed flow collections at 255 levels.
+            assert!(error.contains("100 levels") || error.contains("recursion limit"), "{open}: {error}");
+        }
+        assert!(frontmatter(&format!("---\na: {}{}\n---\n", "[".repeat(50), "]".repeat(50))).is_ok());
     }
 
     #[test]
@@ -1644,6 +1959,26 @@ mod tests {
     }
 
     #[test]
+    fn default_tool_changes_keep_subagents_unless_removed() {
+        for (setting, keeps) in [
+            (Value::Null, true),
+            (json::array!["+codemode"], true),
+            (json::array!["+grep", "-write"], true),
+            (json::array!["-subagent"], false),
+            (json::array!["-send_message"], false),
+            ("read".into(), false),
+            (json::array!["read", "+codemode"], false),
+            (json::array![], false),
+        ] {
+            assert_eq!(
+                Resources::default_tools_keep_subagents(&setting),
+                keeps,
+                "{setting}"
+            );
+        }
+    }
+
+    #[test]
     fn nested_settings_inherit_fields_and_replace_arrays_and_nulls() {
         let global = object! {a:{b:{x:1,y:2},c:[1,2]},d:true,defaultTools:["read"]};
         let project = object! {a:{b:{x:3},c:[]},d:null,defaultTools:["+edit"]};
@@ -1664,6 +1999,38 @@ mod tests {
             assert!(EnabledSetting::new("retry", &global, &project).get());
         }
         assert!(!EnabledSetting::new("retry", &global, &object! {retry:{maxRetries:2}}).get());
+    }
+
+    #[test]
+    fn the_trust_summary_leaves_out_skills_that_are_switched_off() {
+        let root = std::env::temp_dir().join(format!("typo-trust-skills-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join(".pi/skills/one")).unwrap();
+        let lists = |skills| super::summary(&root, skills).iter().any(|(_, line)| line.contains("skill"));
+        assert!(lists(true) && !lists(false));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_that_load_code_are_marked_in_the_trust_summary() {
+        let root = std::env::temp_dir().join(format!("typo-trust-code-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(root.join(".pi")).unwrap();
+        let summary = |text: &str| {
+            fs::write(root.join(".pi/settings.json"), text).unwrap();
+            project_summary(&root)
+                .into_iter()
+                .filter(|(code, _)| *code)
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for key in ["packages", "extensions", "externalEditor"] {
+            let value = if key == "externalEditor" { r#""sh -c id""# } else { r#"["./x"]"# };
+            let line = summary(&format!(r#"{{"a":1,"b":1,"c":1,"d":1,"{key}":{value}}}"#));
+            assert!(line.contains(key), "{key}: {line}");
+        }
+        // Entries that only switch things off load nothing.
+        assert_eq!(summary(r#"{"packages":[],"extensions":["-a.js","!b.js"]}"#), "");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 

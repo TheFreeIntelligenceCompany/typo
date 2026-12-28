@@ -1,0 +1,54 @@
+[
+ {
+  "id": "F2-019-001",
+  "story_id": "STORY-019",
+  "severity": "medium",
+  "category": "disclosure",
+  "status": "fixed",
+  "prev_id": "F-STORY-019-001",
+  "description": "Toggle notices not visible",
+  "expected": "Notice visible",
+  "actual": "\"Tool output: expanded\" and \"Thinking blocks: hidden\" shown",
+  "evidence": "screens-run2/ctrl-o.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-019-002",
+  "story_id": "STORY-019",
+  "severity": "medium",
+  "category": "flow",
+  "status": "open",
+  "prev_id": "F-STORY-019-002",
+  "description": "Ctrl+T/Ctrl+O resets scroll to bottom",
+  "expected": "Keep scroll offset",
+  "actual": "Home then Ctrl+T shows transcript bottom",
+  "evidence": "screens-run2/ctrl-t-scrolled.txt",
+  "suggested_fix": "Preserve offset on toggle"
+ },
+ {
+  "id": "F2-019-003",
+  "story_id": "STORY-019",
+  "severity": "low",
+  "category": "layout",
+  "status": "fixed",
+  "prev_id": "F-STORY-019-003",
+  "description": "Scrollbar overwrites card border at 80 cols",
+  "expected": "No overlap",
+  "actual": "Border intact",
+  "evidence": "screens-run2/home-80.txt",
+  "suggested_fix": ""
+ },
+ {
+  "id": "F2-019-004",
+  "story_id": "STORY-019",
+  "severity": "low",
+  "category": "consistency",
+  "status": "open",
+  "prev_id": null,
+  "description": "Collapsed tool rows omit file name and show 1..2001 range when expanded",
+  "expected": "Row names the file; range reflects file length",
+  "actual": "\"\u2713 1 line\" with no name; \"Read README.md:1..2001\"",
+  "evidence": "screens-run2/toolcall.txt, ctrl-o.txt",
+  "suggested_fix": "Show call header in collapsed row"
+ }
+]

@@ -1,5 +1,6 @@
 """Cycle Pi's transport selector and inspect the next streamSimple call."""
 from pty_helpers import drain_wait
+import re
 
 import json
 import os
@@ -26,10 +27,12 @@ with tempfile.TemporaryDirectory() as folder:
         pending=bytearray()
         def expect(needle):
             deadline=time.monotonic()+30
-            while needle not in pending:
+            # The settings list pads its value column; a run of spaces matches any run.
+            pattern=re.compile(re.sub(rb"(\\ ){2,}", rb" +", re.escape(needle)))
+            while not (found:=pattern.search(pending)):
                 assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0],(needle,pending[-500:])
                 pending.extend(os.read(master,16384))
-            end=pending.index(needle)+len(needle)
+            end=found.end()
             seen=bytes(pending[:end])
             del pending[:end]
             return seen
@@ -42,6 +45,8 @@ with tempfile.TemporaryDirectory() as folder:
                 expect(b"request transport = sse")
                 expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
+                # Keys typed before the list is open are lost on a slow machine.
+                expect(b"Search:")
                 os.write(master,b"trans")
                 expect(b"Transport    sse")
                 os.write(master,b"\r")
@@ -59,21 +64,21 @@ with tempfile.TemporaryDirectory() as folder:
                 assert json.loads(settings.read_text()) == {"lastChangelogVersion":version,"transport":"websocket","customSetting":"preserved","images":{"extra":"keep"}}
                 for query, before, after in [
                     ("HTTP idle timeout", "5 min", "disabled"),
-                    ("Auto-compact", "true", "false"),
-                    ("Auto-resize images", "true", "false"),
-                    ("Block images", "false", "true"),
-                    ("Hide thinking", "false", "true"),
+                    ("Auto-compact", "on", "off"),
+                    ("Auto-resize images", "on", "off"),
+                    ("Block images", "off", "on"),
+                    ("Hide thinking", "off", "on"),
                     ("Steering mode", "one-at-a-time", "all"),
                     ("Follow-up mode", "one-at-a-time", "all"),
-                    ("Terminal progress", "false", "true"),
+                    ("Terminal progress", "off", "on"),
                     ("Editor padding", "1", "2"),
                 ]:
                     send("/settings")
                     expect(b"Search:")
                     os.write(master,query.encode())
-                    expect(("> "+query+"    "+before).encode())
+                    expect(("→ "+query+"    "+before).encode())
                     send("")
-                    expect(("> "+query+"    "+after).encode())
+                    expect(("→ "+query+"    "+after).encode())
                     os.write(master,b"\x1b")
                     expect(b"\x1b[7m \x1b[0m")
                 # From below the border and the two footer lines, return to the padded input cell.
@@ -93,12 +98,12 @@ with tempfile.TemporaryDirectory() as folder:
             if fresh:
                 send("show reasoning")
                 hidden = expect(b"partial")
-                assert b"Thinking..." in hidden and b"fixture reasoning" not in hidden, hidden
+                assert b"Thinking..." not in hidden and b"fixture reasoning" not in hidden, hidden
                 expect(b"\x1b[7m \x1b[0m")
                 send("/settings")
                 expect(b"Search:")
                 os.write(master,b"Hide thinking\r")
-                expect(b"> Hide thinking    false")
+                expect("→ Hide thinking    off".encode())
                 os.write(master,b"\x1b")
                 expect(b"\x1b[7m \x1b[0m")
                 send("show reasoning")

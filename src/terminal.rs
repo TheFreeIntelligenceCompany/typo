@@ -33,9 +33,15 @@ pub(crate) fn process_signal() -> i32 {
         0
     }
 }
+static SIGNALLED_AT: std::sync::OnceLock<(std::time::Instant, u64)> = std::sync::OnceLock::new();
+/// When the terminal was closed (or Typo was told to end), as an instant and in Unix ms.
+pub(crate) fn signalled_at() -> Option<(std::time::Instant, u64)> {
+    SIGNALLED_AT.get().copied()
+}
 /// Record the first termination signal; returns true only for that signal.
 #[cfg(unix)]
 pub(crate) fn set_process_signal(signal: i32) -> bool {
+    let _ = SIGNALLED_AT.set((std::time::Instant::now(), crate::hot_reload::now_ms()));
     PROCESS_SIGNAL
         .compare_exchange(
             0,
@@ -55,21 +61,36 @@ impl Drop for SignalHandler {
 }
 /// Mirror upstream `InteractiveMode.registerSignalHandlers` (and print mode):
 /// SIGTERM/SIGHUP abort in-flight work and unwind through normal shutdown so
-/// the session_shutdown hook runs and the terminal is restored.
+/// the session_shutdown hook runs and the terminal is restored. Print mode
+/// passes `include_sigint` so SIGINT does the same; interactive handles
+/// Ctrl+C itself through raw-mode input and leaves SIGINT unregistered.
 #[cfg(unix)]
 pub(crate) fn install_signal_handler(
     cancel: std::sync::Arc<std::sync::Mutex<crate::provider::Cancellation>>,
+    include_sigint: bool,
 ) -> Result<SignalHandler, Error> {
     use signal_hook::{
-        consts::{SIGHUP, SIGTERM},
+        consts::{SIGHUP, SIGINT, SIGTERM},
         iterator::Signals,
     };
-    let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+    let mut registered = vec![SIGTERM, SIGHUP];
+    if include_sigint {
+        registered.push(SIGINT);
+    }
+    let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {
+        let mut interrupts = 0usize;
         for signal in signals.forever() {
+            interrupts += usize::from(signal == SIGINT);
             if set_process_signal(signal) {
                 cancel.lock().unwrap().abort();
+            } else if signal == SIGINT && interrupts >= 2 {
+                // A second Ctrl+C means "stop now", even if shutdown is stuck. A first
+                // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
+                crate::proc::kill_running();
+                crate::background_shells::manager().stop_all_reporting();
+                std::process::exit(130);
             }
         }
     });
@@ -80,26 +101,29 @@ type InputMode = rustix::termios::Termios;
 #[cfg(windows)]
 type InputMode = u32;
 pub(crate) fn publish_working_frame(active: bool, frame: &str, message: &str, verbatim: bool) {
-    if let Some(host) = INPUT_HOST.lock().unwrap().upgrade() {
+    // Upgrade first: a host that stops reading blocks the write, and the key
+    // loop needs this lock to read Ctrl+C.
+    let host = INPUT_HOST.lock().unwrap().upgrade();
+    if let Some(host) = host {
         host.working_frame(active, frame, message, verbatim);
     }
 }
 pub(crate) fn set_input_host(host: Option<std::sync::Arc<crate::extensions::Host>>) {
-    let mut input_host = INPUT_HOST.lock().unwrap();
-    if let Some(host) = &host {
-        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
-    }
-    *input_host = host
+    *INPUT_HOST.lock().unwrap() = host
         .as_ref()
         .map(std::sync::Arc::downgrade)
         .unwrap_or_default();
+    if let Some(host) = &host {
+        host.keyboard_protocol(crate::keyboard_protocol::is_kitty_protocol_active());
+    }
 }
 
 fn update_keyboard_protocol(active: bool) {
-    if crate::keyboard_protocol::set_kitty_protocol_active(active)
-        && let Some(host) = INPUT_HOST.lock().unwrap().upgrade()
-    {
-        host.keyboard_protocol(active);
+    if crate::keyboard_protocol::set_kitty_protocol_active(active) {
+        let host = INPUT_HOST.lock().unwrap().upgrade();
+        if let Some(host) = host {
+            host.keyboard_protocol(active);
+        }
     }
 }
 
@@ -113,12 +137,85 @@ fn dialog_focus(open: bool) -> io::Result<()> {
     crate::working_indicator::dialog(open)
 }
 
+/// Who may read the keyboard. Dialogs can open on several threads at once (a turn's
+/// question over a background agent's approval); only the newest, the one on
+/// screen, takes keys, so an answer never reaches a dialog hidden under it.
+struct Keyboard {
+    dialogs: Vec<u64>,
+    last_id: u64,
+    /// A program such as `$EDITOR` has the terminal: no dialog opens over it.
+    foreground: bool,
+}
+static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false });
+
+fn keyboard() -> std::sync::MutexGuard<'static, Keyboard> {
+    KEYBOARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Keyboard {
+    fn open(&mut self) -> u64 {
+        self.last_id += 1;
+        self.dialogs.push(self.last_id);
+        self.last_id
+    }
+    fn close(&mut self, id: u64) {
+        self.dialogs.retain(|&open| open != id);
+    }
+    /// Another dialog, perhaps of another thread, already has the alternate screen.
+    fn others(&self, id: Option<u64>) -> bool {
+        self.dialogs.iter().any(|&open| Some(open) != id)
+    }
+    fn covers(&self, id: u64) -> bool {
+        self.foreground || self.dialogs.last() != Some(&id)
+    }
+}
+
+/// The terminal belongs to another program until this is dropped.
+struct Foreground;
+impl Foreground {
+    fn begin() -> io::Result<Self> {
+        keyboard().foreground = true;
+        let held = Self;
+        dialog_focus(true)?;
+        Ok(held)
+    }
+}
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        keyboard().foreground = false;
+        let _ = dialog_focus(false);
+    }
+}
+
+/// The console the prompt editor owns, for dialogs opened by threads that did not
+/// start as a turn (a subagent's approval).
+static EDITOR_CONSOLE: Mutex<Option<ParentTerminal>> = Mutex::new(None);
+
+#[derive(Clone)]
 pub(crate) struct ParentTerminal {
     mode: Option<Mode>,
     original: Option<InputMode>,
 }
 
 impl ParentTerminal {
+    /// Nest this thread's dialogs under the editor, so closing one leaves the
+    /// editor's screen and input modes as they were.
+    pub(crate) fn adopt_editor() {
+        if MODES.with_borrow(Vec::is_empty)
+            && let Some(editor) = EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        {
+            editor.enter_turn_thread();
+        }
+    }
+
+    /// Remember the calling thread's console as the editor's.
+    pub(crate) fn publish(&self) {
+        if !matches!(self.mode, Some(Mode::InlineEditor | Mode::FullscreenEditor)) {
+            return;
+        }
+        *EDITOR_CONSOLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.clone());
+    }
+
     pub(crate) fn capture() -> Self {
         Self {
             mode: MODES.with_borrow(|modes| modes.last().copied()),
@@ -296,6 +393,10 @@ impl TerminalInput {
 }
 
 pub(crate) struct Terminal {
+    /// This dialog's place in `KEYBOARD`; `None` for the prompt editor.
+    dialog: Option<u64>,
+    /// Another dialog was on top at the last read, so this one must be redrawn.
+    covered: bool,
     pub(crate) live_reader: bool,
     bindings: crate::keybindings::Bindings,
     pub menu_visible: bool,
@@ -329,6 +430,17 @@ pub(crate) struct Terminal {
     pub height: usize,
     pub width: usize,
 }
+static TYPED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn typed_within(window: std::time::Duration) -> bool {
+    TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < window)
+}
+
+/// What was pressed so far was not writing: it opened the question that follows.
+pub(crate) fn forget_typed() {
+    *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Read shell interrupts while retaining the remaining bytes for the editor.
 /// The outer editor already owns the terminal mode and screen.
 #[cfg(any(unix, windows))]
@@ -435,6 +547,12 @@ impl Terminal {
         #[cfg(windows)]
         return self.output.dimensions();
     }
+    /// The terminal's size now, without taking the resize away from the next read.
+    pub(crate) fn size_now(&self) -> (usize, usize) {
+        self.current_dimensions()
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or((self.width, self.height))
+    }
     pub(crate) fn refresh_dimensions(&mut self) {
         if let Some((w, h)) = self.current_dimensions() {
             if w > 0 && h > 0 {
@@ -498,37 +616,72 @@ impl Terminal {
 
     #[cfg(unix)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let (file, output) = if !mode.is_selector() {
             (
                 File::from(io::stdin().as_fd().try_clone_to_owned()?),
                 File::from(io::stdout().as_fd().try_clone_to_owned()?),
             )
-        } else if io::stdin().is_terminal() && io::stderr().is_terminal() {
-            (
-                File::from(io::stdin().as_fd().try_clone_to_owned()?),
-                File::from(io::stderr().as_fd().try_clone_to_owned()?),
-            )
         } else {
-            let tty = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map_err(|_| {
-                    if mode == Mode::ConfigSelector {
-                        "config requires a terminal"
-                    } else {
-                        "--resume requires a terminal"
-                    }
-                })?;
-            (tty.try_clone()?, tty)
+            let unavailable = |_: io::Error| {
+                if mode == Mode::ConfigSelector {
+                    "config requires a terminal"
+                } else {
+                    "--resume requires a terminal"
+                }
+            };
+            let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
+            let input = Self::selector_input(stdin.as_fd(), [stderr.as_fd(), stdout.as_fd()])
+                .map_err(unavailable)?;
+            let output = if stderr.is_terminal() {
+                File::from(stderr.as_fd().try_clone_to_owned()?)
+            } else {
+                OpenOptions::new()
+                    .write(true)
+                    .open("/dev/tty")
+                    .map_err(unavailable)?
+            };
+            (input, output)
         };
         let restore = rustix::termios::tcgetattr(&file)?;
         let mut term = Self::reader(file, output, mode, restore);
         term.enter()?;
         Ok(term)
     }
+    /// Where a selector reads keys. macOS cannot poll() `/dev/tty` (the read that follows
+    /// blocks, so a lone Esc or a resize goes unseen), so the terminal is taken from stdin,
+    /// or else opened by the device name of one of `screens`.
+    #[cfg(unix)]
+    fn selector_input(
+        stdin: std::os::fd::BorrowedFd,
+        screens: [std::os::fd::BorrowedFd; 2],
+    ) -> io::Result<File> {
+        use std::os::unix::ffi::OsStrExt;
+        if stdin.is_terminal() {
+            return Ok(File::from(stdin.try_clone_to_owned()?));
+        }
+        let open = |path: &std::ffi::OsStr| OpenOptions::new().read(true).write(true).open(path);
+        // ponytail: `/dev/tty` is what is left with all three streams redirected, or when the
+        // device belongs to another user (after `su`). macOS cannot poll it; reading it from a
+        // thread would be the way out.
+        screens
+            .into_iter()
+            .find(|screen| screen.is_terminal())
+            .and_then(|screen| rustix::termios::ttyname(screen, Vec::new()).ok())
+            .and_then(|name| open(std::ffi::OsStr::from_bytes(name.to_bytes())).ok())
+            .map_or_else(|| open("/dev/tty".as_ref()), Ok)
+    }
     #[cfg(windows)]
     pub fn open(mode: Mode) -> Result<Self, Error> {
+        if !matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            while keyboard().foreground && process_signal() == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         if !io::stdin().is_terminal() {
             return Err("Interactive mode requires a terminal".into());
         }
@@ -556,6 +709,8 @@ impl Terminal {
             .dimensions()
             .unwrap_or_else(crate::interactive::fallback_terminal_dimensions);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -581,6 +736,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::load(mode),
             menu_visible: false,
@@ -621,6 +778,8 @@ impl Terminal {
         let mut readiness = popol::Sources::new();
         readiness.register((), &file, popol::interest::READ);
         Self {
+            dialog: None,
+            covered: false,
             live_reader: false,
             bindings: crate::keybindings::Bindings::builtin(Mode::InlineEditor),
             menu_visible: false,
@@ -642,30 +801,21 @@ impl Terminal {
             width,
         }
     }
-    pub fn description(&mut self, text: &str) -> io::Result<()> {
-        for line in text.lines() {
-            let plain: String = line
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            for row in
-                crate::display_rows::display_rows(&plain, self.width.saturating_sub(1).max(1))
-            {
-                writeln!(self.output, "{}\r", row.text(&plain))?;
-            }
-        }
-        Ok(())
-    }
     pub fn branch_summary() -> Result<Self, Error> {
         let mut terminal = Self::open(Mode::Selector)?;
         terminal.summary_status(Self::SUMMARIZING)?;
         Ok(terminal)
     }
-    pub const SUMMARIZING: &str = "Summarizing branch…   Esc cancel";
-    /// Replace the summary screen's single status line.
+    pub const SUMMARIZING: &str = "Summarizing branch…";
+    /// Redraw the summary box with a new status.
     pub fn summary_status(&mut self, status: &str) -> Result<(), Error> {
-        writeln!(self.output, "\x1b[H\x1b[2J{status}")?;
-        self.output.flush()?;
+        use crate::modal::{self, Layout, Modal};
+        Modal {
+            rows: modal::text(status, Layout::of(self).width, crate::session_picker::plain),
+            hint: format!("{} cancel", self.key_label(Key::Cancel, "Esc")),
+            ..Modal::new("Branch summary")
+        }
+        .draw(self)?;
         Ok(())
     }
     pub fn summary_cancelled(&mut self) -> Result<bool, Error> {
@@ -673,6 +823,10 @@ impl Terminal {
             self.poll_key()?,
             Some(Key::Cancel | Key::Interrupt | Key::Eof)
         ))
+    }
+    /// Whether another dialog is on top of this one.
+    pub(crate) fn is_covered(&self) -> bool {
+        self.dialog.is_some_and(|id| keyboard().covers(id))
     }
     pub fn enter(&mut self) -> Result<(), Error> {
         #[cfg(unix)]
@@ -710,10 +864,22 @@ impl Terminal {
             ORIGINAL_INPUT.with_borrow_mut(|slot| *slot = Some(original));
         }
         if !matches!(self.mode, Mode::InlineEditor | Mode::FullscreenEditor) {
+            self.dialog = Some(keyboard().open());
             dialog_focus(true)?;
         }
         if matches!(parent, None | Some(Mode::InlineEditor)) && self.mode != Mode::InlineEditor {
-            write!(self.output, "\x1b[?1049h")?;
+            crate::modal::forget();
+            crate::terminal_image::uploads_lost();
+            if !keyboard().others(self.dialog) {
+                write!(self.output, "\x1b[?1049h")?;
+            }
+        }
+        if parent == Some(Mode::FullscreenEditor)
+            && crate::terminal_image::get_capabilities().images == Some(crate::terminal_image::ImageProtocol::Kitty)
+        {
+            // Images draw over text, so they would cover this dialog. The view below
+            // places them again when it repaints.
+            write!(self.output, "{}", crate::terminal_image::delete_all_kitty_placements())?;
         }
         if self.mode == Mode::FullscreenEditor {
             // The fullscreen renderer paints absolute rows that can end exactly
@@ -722,10 +888,10 @@ impl Terminal {
             // reason and re-enables it when leaving.
             write!(self.output, "\x1b[?7l{}", mouse_enable_sequence())?;
         }
+        // Selectors bracket pastes too: unmarked, a pasted line break is Enter.
+        write!(self.output, "\x1b[?2004h")?;
         if self.mode.is_selector() {
-            write!(self.output, "\x1b[?2004l\x1b[?25l")?;
-        } else {
-            write!(self.output, "\x1b[?2004h")?;
+            write!(self.output, "\x1b[?25l")?;
         }
         if parent.is_none() {
             // The outermost terminal owns the one physical console; nested
@@ -744,46 +910,94 @@ impl Terminal {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn make_fullscreen(&mut self) {
+        self.mode = Mode::FullscreenEditor;
+    }
+
     pub fn is_fullscreen(&self) -> bool {
         self.mode == Mode::FullscreenEditor
     }
 
     pub(crate) fn foreground<T>(&mut self, run: impl FnOnce() -> T) -> Result<T, Error> {
+        let held = Foreground::begin()?;
         self.leave()?;
         #[cfg(windows)]
         let foreground_input = crate::windows_console::RawInput::foreground()?;
         let original = ORIGINAL_INPUT.with_borrow(Clone::clone);
-        let result = if let Some(_original) = original {
+        let (result, restored) = if let Some(_original) = original {
             // A dialog can sit on top of another raw terminal. Restore the
             // original input and screen while the foreground process owns them.
             #[cfg(unix)]
-            let parent = rustix::termios::tcgetattr(&self.file)?;
-            let alternate =
-                MODES.with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &_original)?;
-            let result = (|| -> Result<T, Error> {
-                write!(self.output, "\x1b[?2004l")?;
-                if alternate {
-                    write!(self.output, "\x1b[?1049l")?;
+            let prepared = rustix::termios::tcgetattr(&self.file)
+                .map_err(Error::from)
+                .and_then(|parent| Self::restore_input(&self.file, &_original).map(|()| parent));
+            #[cfg(not(unix))]
+            let prepared: Result<(), Error> = Ok(());
+            match prepared {
+                Err(error) => (Err(error), Ok(())),
+                Ok(_parent) => {
+                    let alternate = MODES
+                        .with_borrow(|modes| modes.iter().any(|&mode| mode != Mode::InlineEditor));
+                    let result = (|| -> Result<T, Error> {
+                        write!(self.output, "\x1b[?2004l")?;
+                        if alternate {
+                            write!(self.output, "\x1b[?1049l")?;
+                        }
+                        self.output.flush()?;
+                        Ok(run())
+                    })();
+                    // Attempt every restore step even if one fails, then
+                    // report the first error, so a failure never leaves the
+                    // parent half-restored.
+                    #[cfg(unix)]
+                    let input = Self::restore_input(&self.file, &_parent);
+                    #[cfg(not(unix))]
+                    let input: Result<(), Error> = Ok(());
+                    let screen = if alternate {
+                        crate::terminal_image::uploads_lost();
+                        write!(self.output, "\x1b[?1049h").map_err(Error::from)
+                    } else {
+                        Ok(())
+                    };
+                    (result, input.and(screen))
                 }
-                self.output.flush()?;
-                Ok(run())
-            })();
-            #[cfg(unix)]
-            Self::restore_input(&self.file, &parent)?;
-            if alternate {
-                write!(self.output, "\x1b[?1049h")?;
             }
-            result?
         } else {
-            self.output.flush()?;
-            run()
+            let flushed = self.output.flush();
+            (Ok(run()), flushed.map_err(Error::from))
         };
         #[cfg(windows)]
         drop(foreground_input);
-        self.enter()?;
+        drop(held);
+        let entered = self.enter();
+        let result = result?;
+        restored?;
+        entered?;
         Ok(result)
+    }
+    /// Run `run` with mouse reporting off, so a sign-in link or code can be selected and
+    /// copied natively. Input stays raw, so `run` can still poll for Esc and Ctrl+C.
+    pub(crate) fn with_text_selection<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> Result<T, Error> {
+        let fullscreen = MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor));
+        if fullscreen {
+            self.output.write_all(MOUSE_DISABLE.as_bytes())?;
+            self.output.flush()?;
+        }
+        let result = run(self);
+        if fullscreen {
+            self.output.write_all(mouse_enable_sequence().as_bytes())?;
+            self.output.flush()?;
+        }
+        Ok(result)
+    }
+    /// Report the wheel to a full-screen view. The full-screen editor below has it on already.
+    pub(crate) fn wheel(&mut self, on: bool) -> std::io::Result<()> {
+        if MODES.with_borrow(|modes| modes.contains(&Mode::FullscreenEditor)) {
+            return Ok(());
+        }
+        self.output.write_all(if on { mouse_enable_sequence() } else { MOUSE_DISABLE }.as_bytes())?;
+        self.output.flush()
     }
     pub fn key(&mut self) -> Result<Key, Error> {
         loop {
@@ -937,6 +1151,20 @@ impl Terminal {
         }
         Ok(key.map(|key| (key, raw)))
     }
+    /// The next key and the bytes it arrived as, so a dialog can hand them on.
+    pub(crate) fn recorded_key(&mut self, timeout: std::time::Duration) -> Result<Option<(Key, Vec<u8>)>, Error> {
+        self.key_bytes = Some(Vec::new());
+        let key = self.wait_key(timeout);
+        let mut raw = self.key_bytes.take().unwrap_or_default();
+        let Some(mut key) = key? else { return Ok(None) };
+        if key == Key::Paste {
+            raw.extend(self.paste_bytes()?);
+            raw.extend_from_slice(b"\x1b[201~");
+        } else if !raw.is_empty() {
+            key = self.bindings.resolve(&raw, key);
+        }
+        Ok(Some((key, raw)))
+    }
     pub(crate) fn replay_component_input(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
@@ -967,40 +1195,47 @@ impl Terminal {
             let up = self.bindings.label(Key::Up, "↑");
             let down = self.bindings.label(Key::Down, "↓");
             if up == "↑" && down == "↓" {
-                hint.push_str("↑↓ select   ");
+                hint.push_str("↑↓ move   ");
             } else {
-                hint.push_str(&format!("{up}/{down} select   "));
+                hint.push_str(&format!("{up}/{down} move   "));
             }
         }
         let confirm = self.bindings.label(Key::Enter, "Enter");
         let cancel = self.bindings.label(Key::Cancel, "Esc");
-        hint.push_str(&format!("{confirm} {verb}   {cancel} cancel"));
+        hint.push_str(&format!("{confirm} {verb}   "));
+        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
+            let save = self.bindings.label(Key::Sort, "Ctrl+S");
+            hint.push_str(&format!("{save} make default   "));
+        }
+        hint.push_str(&format!("{cancel} cancel"));
+        let mut hint = fit_hint(&hint, crate::modal::Layout::of(self).width + 1);
         if self.mode == Mode::TreeSelector {
             let fold = self.bindings.label(Key::TreeFold(true), "Ctrl+←");
             let unfold = self.bindings.label(Key::TreeFold(false), "Ctrl+→");
             let label = self.bindings.label(Key::Text('L'), "Shift+L");
             let timestamp = self.bindings.label(Key::Text('T'), "Shift+T");
+            // Pi's tree help lists the filter key; the header shows which filter is on.
+            let cycle = self.bindings.label(Key::TreeCycle(true), "Ctrl+O");
             hint.push_str(&format!(
-                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time"
-            ));
-        }
-        if matches!(self.mode, Mode::ModelSelector | Mode::ThinkingSelector) {
-            hint.push_str(&format!(
-                "   {} set default",
-                self.bindings.label(Key::Sort, "Ctrl+S")
+                "\r\n{fold}/{unfold} branch   {label} label   {timestamp} label time   {cycle} filter"
             ));
         }
         hint
     }
     pub fn set_shortcuts(&mut self, shortcuts: &[json::JsonValue]) {
         if self.bindings.set_shortcuts(shortcuts) {
-            for warning in self.bindings.shortcut_warnings() {
-                eprintln!("{warning}");
+            let warnings = self.bindings.shortcut_warnings();
+            if self.is_fullscreen() && !warnings.is_empty() {
+                crate::editor::pin_notice(&warnings.join("\n"));
+            } else {
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
             }
         }
     }
-    pub fn print_hotkeys(&self) {
-        self.bindings.print_hotkeys();
+    pub fn hotkeys_text(&self) -> String {
+        self.bindings.format_hotkeys(crate::interactive::terminal_width())
     }
     pub fn reload_bindings(&mut self) {
         self.bindings = crate::keybindings::Bindings::load(self.mode);
@@ -1082,14 +1317,56 @@ impl Terminal {
                 (self.width, self.height) = (width, height);
                 return Ok(NextInput::Resize);
             }
+            if let Some(id) = self.dialog {
+                if keyboard().covers(id) {
+                    self.covered = true;
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        return Ok(NextInput::Idle);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                if std::mem::take(&mut self.covered) {
+                    return Ok(NextInput::Resize);
+                }
+            }
+            // An expired deadline only says nothing was read in time, not that
+            // nothing arrived: a busy or stopped process finds the rest of the
+            // sequence still waiting. Read it before giving up on the partial.
+            let now = Self::now_micros();
+            let (stale, undecoded) = {
+                let input = self.input.lock().unwrap();
+                let stale = !input.eof && input.stdin.deadline().is_some_and(|due| due <= now);
+                (stale, input.decoded.is_empty())
+            };
+            let reply_due = crate::keyboard_protocol::global()
+                .lock()
+                .unwrap()
+                .deadline()
+                .is_some_and(|due| due <= Instant::now());
+            let waiting = (stale || reply_due) && self.wait_input(Duration::ZERO)?;
+            if stale && waiting {
+                let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
+                if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
+                    return Ok(NextInput::Idle);
+                }
+                let board = keyboard();
+                if !self.dialog.is_some_and(|id| board.covers(id)) {
+                    self.read_transport(now)?;
+                }
+                continue;
+            }
             // A buffered reply prefix that never completed is ordinary input.
-            let timed_out = {
+            // Keys already decoded or waiting may be the rest of the reply.
+            let timed_out = if reply_due && undecoded && !waiting {
                 let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
                 let timed_out = protocol.flush_due(Instant::now());
                 let kitty_active = protocol.kitty_active();
                 drop(protocol);
                 update_keyboard_protocol(kitty_active);
                 timed_out
+            } else {
+                None
             };
             if let Some(sequence) = timed_out {
                 self.input
@@ -1098,7 +1375,6 @@ impl Terminal {
                     .negotiation
                     .push_back(InputEvent::Data(sequence));
             }
-            let now = Self::now_micros();
             let (event, due, generation) = {
                 let focus = self.live_reader.then(|| FOCUS_GENERATION.lock().unwrap());
                 if focus.is_some() && crate::working_indicator::open_dialogs() > 0 {
@@ -1159,6 +1435,11 @@ impl Terminal {
                 if focus.as_deref().copied() != generation {
                     return Ok(NextInput::Idle);
                 }
+                // Held while reading, so no dialog can open in between.
+                let board = keyboard();
+                if self.dialog.is_some_and(|id| board.covers(id)) {
+                    continue;
+                }
                 self.read_transport(Self::now_micros())?;
             } else if expired {
                 return Ok(NextInput::Idle);
@@ -1171,6 +1452,12 @@ impl Terminal {
         }
     }
     fn decode_input_event(&mut self, event: InputEvent) -> Key {
+        // What the user writes, as opposed to the arrows, Enter and Esc that answer things.
+        if matches!(&event, InputEvent::Paste(_))
+            || matches!(&event, InputEvent::Data(data) if !data.starts_with(['\x1b', '\r', '\n']))
+        {
+            *TYPED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         match event {
             InputEvent::Paste(content) => {
                 self.record_bytes(b"\x1b[200~");
@@ -1185,6 +1472,9 @@ impl Terminal {
                 let Some(&first) = bytes.first() else {
                     return Key::Ignore;
                 };
+                if first == 3 || first == 27 && decode_escape_sequence(bytes, Mode::InlineEditor) == Key::Interrupt {
+                    crate::modal::ctrl_c_pressed();
+                }
                 if first == 27 {
                     return decode_escape_sequence(bytes, self.mode);
                 }
@@ -1209,6 +1499,12 @@ impl Terminal {
     }
     pub fn paste(&mut self) -> Result<String, Error> {
         Ok(Self::normalize_paste(&self.paste_bytes()?))
+    }
+    /// A paste for a one-line search field. Pi's `Input` drops the line breaks.
+    pub(crate) fn paste_line(&mut self) -> Result<String, Error> {
+        let mut text = self.paste()?;
+        text.retain(|c| c != '\n');
+        Ok(text)
     }
     pub(crate) fn normalize_paste(bytes: &[u8]) -> String {
         static CONTROL_LETTER: std::sync::LazyLock<regex_lite::Regex> =
@@ -1325,7 +1621,7 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
     let csi = kind == b'[';
     // Fullscreen owns mouse input for wheel scrolling and text selection; the
     // regular renderer leaves it to the terminal emulator, like upstream.
-    if csi && mode == Mode::FullscreenEditor {
+    if csi && matches!(mode, Mode::FullscreenEditor | Mode::TreeSelector) {
         if let Some(mouse) = decode_mouse(bytes) {
             return Key::Mouse(mouse);
         }
@@ -1369,7 +1665,7 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         ] if csi => Key::Release,
         b"M" if csi => Key::Ignore,
         b"M" => Key::Enter,
-        b"Z" if !mode.is_selector() => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
+        b"Z" if !mode.is_selector() || mode == Mode::ModelSelector => Key::Edit(EditKey::App(EditorEvent::CycleThinking)),
         b"1;3A" if mode == Mode::ScopedModels => Key::ModelReorder(true),
         b"1;3B" if mode == Mode::ScopedModels => Key::ModelReorder(false),
         b"1;3A" if matches!(mode, Mode::InlineEditor | Mode::FullscreenEditor) => {
@@ -1497,6 +1793,9 @@ fn control_key(byte: u8, mode: Mode) -> Key {
         3 if mode.is_selector() => Key::Cancel,
         3 => Key::Interrupt,
         4 => Key::Delete,
+        18 if !mode.is_selector() && mode != Mode::DialogInput => {
+            Key::Edit(EditKey::App(EditorEvent::SessionCommand("/panel")))
+        }
         18 => Key::Rename,
         1 => Key::Home,
         5 => Key::End,
@@ -1673,7 +1972,7 @@ fn encoded_key(sequence: &[u8], mode: Mode) -> Option<Key> {
     {
         return Some(Key::Edit(EditKey::App(EditorEvent::Debug)));
     }
-    if !mode.is_selector() && modifiers == 1 && code == 9 {
+    if (!mode.is_selector() || mode == Mode::ModelSelector) && modifiers == 1 && code == 9 {
         return Some(Key::Edit(EditKey::App(EditorEvent::CycleThinking)));
     }
     if !mode.is_selector() && modifiers == 5 && matches!(code, 80 | 112) {
@@ -1757,6 +2056,9 @@ impl Terminal {
     pub fn leave(&mut self) -> Result<(), Error> {
         if self.entered {
             self.entered = false;
+            if let Some(id) = self.dialog.take() {
+                keyboard().close(id);
+            }
             let parent = MODES.with_borrow_mut(|modes| {
                 modes.pop();
                 modes.last().copied()
@@ -1767,19 +2069,34 @@ impl Terminal {
             let end = match (parent, self.mode) {
                 (None, Mode::InlineEditor) => "\x1b[?2004l",
                 (None, _) => "\x1b[?2004l\x1b[?1049l",
+                (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor && keyboard().others(None) => {
+                    crate::modal::forget();
+                    "\x1b[H\x1b[J\x1b[?2004h"
+                }
                 (Some(Mode::InlineEditor), mode) if mode != Mode::InlineEditor => {
                     "\x1b[?1049l\x1b[?2004h"
                 }
-                _ => "\x1b[2J\x1b[H\x1b[?2004h",
+                (Some(Mode::FullscreenEditor), _) => {
+                    crate::modal::closed();
+                    "\x1b[?2004h"
+                }
+                (Some(Mode::TreeSelector), _) => {
+                    crate::modal::forget();
+                    "\x1b[H\x1b[J\x1b[?2004h"
+                }
+                _ => "\x1b[?2004h",
             };
             if self.mode == Mode::FullscreenEditor {
-                write!(self.output, "{MOUSE_DISABLE}\x1b[?7h")?;
+                // A failed write must not skip restoring the input modes below.
+                let _ = write!(self.output, "{MOUSE_DISABLE}\x1b[?7h");
+            } else if self.mode == Mode::TreeSelector {
+                // `wheel` may still be on when a panic unwinds through a list.
+                let _ = self.wheel(false);
             }
             if parent.is_none() {
                 let _ = write!(self.output, "\x1b[0m");
-            }
-            let _ = write!(self.output, "\x1b[?25h{end}");
-            if parent.is_none() {
+                // Kitty keeps a flag stack per screen: pop before leaving the
+                // alternate screen, where `enter` pushed.
                 let (writes, kitty_active) = {
                     let mut protocol = crate::keyboard_protocol::global().lock().unwrap();
                     let writes = protocol.stop();
@@ -1789,12 +2106,15 @@ impl Terminal {
                 for write in writes {
                     let _ = self.output.write_all(write.as_bytes());
                 }
+            }
+            let _ = write!(self.output, "\x1b[?25h{end}");
+            if parent.is_none() {
                 let _ = self.output.flush();
             }
             #[cfg(windows)]
             {
                 self.raw.take();
-                self.output.flush()?;
+                let _ = self.output.flush();
             }
             #[cfg(unix)]
             if let Some(restore) = &self.restore {
@@ -1816,10 +2136,12 @@ impl Drop for Terminal {
 pub enum EditorEvent {
     Debug,
     CacheWarmed,
+    IdleCompaction,
     /// A new program is installed or a newer release exists (auto-update).
     UpdateReady,
     Shortcut(usize),
     CopyMessage,
+    CopyCode(bool),
     LoadTranscript,
     RefreshTranscript,
     RefreshHeader,
@@ -1837,6 +2159,8 @@ pub enum EditorEvent {
     /// Escape while a turn is streaming: abort it, restoring the queue.
     AbortTurn,
     PasteImage,
+    RoomActivity,
+    DreamActivity,
     TerminalColors,
 }
 
@@ -1953,6 +2277,79 @@ impl Mouse {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_dialog_reads_keys() {
+        let mut board = Keyboard { dialogs: Vec::new(), last_id: 0, foreground: false };
+        let approval = board.open();
+        assert!(!board.covers(approval));
+        let question = board.open();
+        assert!(board.covers(approval) && !board.covers(question));
+        board.close(question);
+        assert!(!board.covers(approval));
+        board.foreground = true;
+        assert!(board.covers(approval), "an external editor has the keyboard");
+    }
+
+    #[test]
+    fn a_failed_terminal_write_still_restores_the_input_modes() {
+        let (mut term, _master) = pty_terminal_output(Mode::FullscreenEditor, "/dev/null");
+        term.output = File::open("/dev/null").expect("read-only output");
+        let _ = term.leave();
+        let modes = rustix::termios::tcgetattr(&term.file).expect("modes");
+        assert!(modes.local_modes.contains(rustix::termios::LocalModes::ICANON));
+    }
+
+    #[test]
+    fn a_stalled_extension_host_does_not_hold_the_input_host_lock() {
+        let dir = std::env::temp_dir().join(format!("typo-input-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("busy");
+        let _ = std::fs::remove_file(&busy);
+        let extension = dir.join("ext.js");
+        std::fs::write(
+            &extension,
+            format!(
+                "import fs from \"node:fs\";\n\
+                 export default function () {{\n\
+                 setTimeout(() => {{ fs.writeFileSync({busy:?}, \"\"); const end = Date.now() + 3000; while (Date.now() < end); }}, 100);\n}}\n"
+            ),
+        )
+        .unwrap();
+        let args = typo::Args {
+            extension: vec![extension.to_str().unwrap().to_owned()],
+            no_extensions: true,
+            project_trust_override: Some(true),
+            ..Default::default()
+        };
+        let resources = crate::resources::Resources::for_session(&dir, &args).unwrap();
+        let (host, _) = crate::extensions::Extensions::initialize(
+            &resources,
+            &args,
+            std::iter::empty(),
+            &[],
+        )
+        .unwrap();
+        let host = host.expect("extension host");
+        set_input_host(Some(host.clone()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !busy.exists() {
+            assert!(std::time::Instant::now() < deadline, "the extension never got busy");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Larger than the pipe, so the write blocks until the host reads again.
+        let writer = std::thread::spawn(|| {
+            publish_working_frame(true, "", &"x".repeat(4 << 20), false);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let blocked = !writer.is_finished();
+        let free = INPUT_HOST.try_lock().is_ok();
+        writer.join().unwrap();
+        set_input_host(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(blocked, "the frame write did not block");
+        assert!(free, "INPUT_HOST is held during the write");
+    }
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
 
@@ -2019,6 +2416,24 @@ mod tests {
             ..TerminalInput::new()
         }));
         (term, File::from(master))
+    }
+
+    #[test]
+    fn selector_keys_can_be_polled_when_a_stream_is_redirected() {
+        let (term, _master) = pty_terminal();
+        let null = File::open("/dev/null").expect("open /dev/null");
+        let tty = term.file.as_fd();
+        let name = rustix::termios::ttyname(tty, Vec::new()).expect("tty name");
+        // `typo 2>file`, then `echo text | typo`.
+        for (stdin, stderr) in [(tty, null.as_fd()), (null.as_fd(), tty)] {
+            let input = Terminal::selector_input(stdin, [stderr, null.as_fd()]).expect("input");
+            assert_eq!(rustix::termios::ttyname(&input, Vec::new()).expect("name"), name);
+            let mut sources = popol::Sources::new();
+            sources.register((), &input, popol::interest::READ);
+            let mut events = Vec::<popol::Event<()>>::new();
+            let idle = sources.wait_timeout(&mut events, Duration::from_millis(20));
+            assert_eq!(idle.expect_err("nothing was typed").kind(), io::ErrorKind::TimedOut);
+        }
     }
 
     fn send(master: &mut File, bytes: &[u8]) {
@@ -2134,6 +2549,36 @@ mod tests {
     }
 
     #[test]
+    fn text_selection_over_fullscreen_turns_mouse_reporting_off_and_back_on() {
+        let directory = std::env::temp_dir().join(format!(
+            "pi-text-selection-mouse-{}",
+            crate::session::uuid().unwrap()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let editor_path = directory.join("editor");
+        let dialog_path = directory.join("dialog");
+        let (_editor, _editor_master) =
+            pty_terminal_output(Mode::FullscreenEditor, editor_path.to_str().unwrap());
+        let (mut dialog, _dialog_master) =
+            pty_terminal_output(Mode::DialogInput, dialog_path.to_str().unwrap());
+        let during = dialog
+            .with_text_selection(|_| std::fs::read(&dialog_path).unwrap().len())
+            .expect("text selection");
+        let written = std::fs::read(&dialog_path).unwrap();
+        drop(dialog);
+        std::fs::remove_dir_all(&directory).ok();
+        let (before, after) = written.split_at(during);
+        let (before, after) = (
+            String::from_utf8_lossy(before),
+            String::from_utf8_lossy(after),
+        );
+        assert!(before.contains(MOUSE_DISABLE), "{before:?}");
+        // The dialog stays where it is instead of leaving the interface.
+        assert!(!before.contains("\x1b[?1049l"), "{before:?}");
+        assert!(after.contains(mouse_enable_sequence()), "{after:?}");
+    }
+
+    #[test]
     fn inline_editor_never_touches_mouse_reporting() {
         let written = pty_output(Mode::InlineEditor);
         assert!(!written.contains("\x1b[?100"), "{written:?}");
@@ -2208,6 +2653,99 @@ mod tests {
         let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
         assert!(key == Some(Key::Text('b')));
         assert_eq!(bytes, b"b");
+    }
+
+    /// Leave an unfinished unit buffered, let its deadline pass while the rest
+    /// is already waiting in the PTY (a busy or stopped process), then read.
+    #[test]
+    fn an_expired_partial_sequence_is_completed_by_bytes_already_waiting() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[1;");
+        let (key, _) = next_key(&mut term, Duration::ZERO);
+        assert!(key.is_none());
+        send(&mut master, b"5D");
+        std::thread::sleep(Duration::from_millis(80));
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert_eq!(bytes, b"\x1b[1;5D");
+        assert!(key == Some(Key::Edit(EditKey::WordLeft)));
+    }
+
+    #[test]
+    fn an_expired_partial_behind_decoded_keys_still_waits_for_its_tail() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"ab\x1b[1;");
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('a')));
+        send(&mut master, b"5D");
+        std::thread::sleep(Duration::from_millis(80));
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Text('b')));
+        let (_, bytes) = next_key(&mut term, Duration::from_millis(80));
+        assert_eq!(bytes, b"\x1b[1;5D");
+    }
+
+    #[test]
+    fn an_expired_paste_is_completed_by_bytes_already_waiting() {
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[200~hel");
+        let (key, _) = next_key(&mut term, Duration::from_millis(20));
+        assert!(key.is_none());
+        send(&mut master, b"lo\x1b[201~");
+        std::thread::sleep(Duration::from_millis(1600));
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key == Some(Key::Paste));
+        assert_eq!(term.paste_bytes().expect("paste content"), b"hello");
+    }
+
+    /// The Kitty negotiation state is process-wide, so a test that depends on
+    /// it runs alone in a child. True in the parent, which has then finished.
+    fn ran_in_child(test: &str) -> bool {
+        const CHILD: &str = "PI_TEST_TERMINAL_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return false;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("terminal::tests::{test}"), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && text.contains("1 passed"), "{text}");
+        true
+    }
+
+    #[test]
+    fn keyboard_modes_are_popped_on_the_screen_that_pushed_them() {
+        if ran_in_child("keyboard_modes_are_popped_on_the_screen_that_pushed_them") {
+            return;
+        }
+        let written = pty_output(Mode::FullscreenEditor);
+        let push = written.find("\x1b[>7u").expect("kitty flags pushed");
+        let pop = written.find("\x1b[<u").expect("kitty flags popped");
+        let enter = written.find("\x1b[?1049h").expect("alternate screen entered");
+        let leave = written.find("\x1b[?1049l").expect("alternate screen left");
+        assert!(enter < push && pop < leave, "{written:?}");
+    }
+
+    #[test]
+    fn a_late_negotiation_reply_already_waiting_is_not_typed() {
+        if ran_in_child("a_late_negotiation_reply_already_waiting_is_not_typed") {
+            return;
+        }
+        let (mut term, mut master) = pty_terminal();
+        send(&mut master, b"\x1b[?");
+        // Past the reassembly timeout, so the negotiation buffers the prefix.
+        let (key, _) = next_key(&mut term, Duration::from_millis(80));
+        assert!(key.is_none());
+        send(&mut master, b"7u");
+        std::thread::sleep(Duration::from_millis(250));
+        let (key, bytes) = next_key(&mut term, Duration::from_millis(100));
+        assert!(key.is_none(), "reply was delivered as input: {bytes:?}");
+        assert!(crate::keyboard_protocol::is_kitty_protocol_active());
     }
 
     #[test]
@@ -2369,5 +2907,40 @@ mod tests {
             assert!(decode_escape_sequence(b"\x1b[120;3u", mode) == Key::Edit(EditKey::DocClose));
             assert!(decode_meta_key(b'x', mode) == Key::Edit(EditKey::DocClose));
         }
+    }
+}
+
+/// Fit a hint to a narrow terminal before any caller clips it: drop the
+/// arrow-keys part (obvious in a list) and tighten the gaps, so the confirm
+/// and cancel keys survive instead of being cut mid-word.
+fn fit_hint(hint: &str, width: usize) -> String {
+    let fits = |line: &str| crate::width::visible_width(line) < width.max(1);
+    hint.split("\r\n")
+        .map(|line| {
+            if fits(line) {
+                return line.to_owned();
+            }
+            let mut line = line.to_owned();
+            if let Some((_, rest)) = line.split_once(" move   ").filter(|(nav, _)| !nav.contains(' ') || nav.contains('/')) {
+                line = rest.to_owned();
+            }
+            if !fits(&line) {
+                // Two spaces instead of three: one column back per gap.
+                line = line.replace("   ", "  ");
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+#[cfg(test)]
+mod fit_hint_tests {
+    #[test]
+    fn narrow_hints_keep_confirm_and_cancel() {
+        let hint = "↑↓ move   Enter confirm   Esc cancel";
+        assert_eq!(super::fit_hint(hint, 80), hint);
+        assert_eq!(super::fit_hint(hint, 30), "Enter confirm   Esc cancel");
+        assert_eq!(super::fit_hint(hint, 26), "Enter confirm  Esc cancel");
     }
 }

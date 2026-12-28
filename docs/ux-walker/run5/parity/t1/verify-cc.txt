@@ -1,0 +1,23 @@
+--- hidden
+........                                                                 [100%]
+8 passed in 0.01s
+--- repo tests
+.................................                                        [100%]
+321 passed in 0.57s
+--- diffstat
+ CHANGES.rst                           |  4 +++
+ docs/timed.rst                        | 24 +++++++++++++++
+ src/itsdangerous/timed.py             | 27 +++++++++++++++++
+ tests/test_itsdangerous/test_timed.py | 56 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 111 insertions(+)
+--- docs/changes touched?
+ CHANGES.rst    |  4 ++++
+ docs/timed.rst | 24 ++++++++++++++++++++++++
+ 2 files changed, 28 insertions(+)
+--- new tests mention refresh?
+tests/test_itsdangerous/__init__.py:0
+tests/test_itsdangerous/test_encoding.py:0
+tests/test_itsdangerous/test_serializer.py:0
+tests/test_itsdangerous/test_signer.py:0
+tests/test_itsdangerous/test_timed.py:23
+tests/test_itsdangerous/test_url_safe.py:0

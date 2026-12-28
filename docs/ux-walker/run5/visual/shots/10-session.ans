@@ -1,0 +1,36 @@
+
+[2m Session Info[0m
+
+[2m File:[0m
+[2m   /home/user/r4/agent/sessions/--home-user-r4-w--/2026-12-05T18-19-50-136Z_01a2476f-0df7-7037-925e-1f0945e11e9f.jsonl[0m
+[2m ID: 01a2476f-0df7-7037-925e-1f0945e11e9f[0m
+
+[2m Messages[0m
+[2m Total: 19[0m
+[2m User: 5[0m
+[2m Assistant: 9[0m
+[2m Tools: 4 calls, 4 results[0m
+
+[2m Tokens[0m
+[2m Input: 30,159[0m
+[2m  Cached: 21,888 (72.6%)[0m
+[2m  Uncached: 8,271[0m
+[2m Output: 514[0m
+[2m Total: 30,673[0m
+
+[2m Cache Warming[0m
+[2m Mode: streaming[0m
+[2m Status: Inactive (cache lifetime unavailable)[0m
+
+[2m Cost[0m
+[2m Total: $0.005[0m
+[2m  openrouter/openai/gpt-4o-mini: $0.002 (26k tokens)[0m
+[2m  openrouter/deepseek/deepseek-r1-0528: $0.002 (4.7k tokens)
+ Cache Re-billed: $0.001 (3,540 tokens, 1 miss)[0m
+[2m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)[0m[38;2;128;0;128m                                     deepseek/deepseek-r1-0528 • minimal[39m
+

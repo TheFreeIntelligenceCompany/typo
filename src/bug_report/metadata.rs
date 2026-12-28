@@ -207,7 +207,7 @@ pub(super) fn collect(
             .providers
             .describe_provider(&dir, &conn.provider)?;
         let cfg = &config;
-        let auth = resources::auth_config(&dir)?;
+        let auth = resources::usable_auth_config(&dir)?;
         let record = &auth[conn.provider.as_str()];
         let mut auth_types = Vec::new();
         if conn.provider != "openai-codex"

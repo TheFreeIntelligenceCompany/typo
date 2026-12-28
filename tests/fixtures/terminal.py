@@ -1,13 +1,16 @@
 """Exercise the terminal entry point with a real PTY and a controlled transport."""
+import fcntl
 import json
 import os
 import pathlib
 import pty
 import re
 import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 from pty_helpers import drain_wait
@@ -83,7 +86,7 @@ module.exports = pi => {
     # may be followed by a terminal title or progress update before that redraw.
     def prompt_ready(data):
         at = data.rfind(b"\x1b[7m")
-        return at >= 0 and re.search(rb"\x1b\[\d+A\r(?:\x1b\[\d+C)?(?:\x1b\[\?25[hl])?\Z", data[at:]) is not None
+        return at >= 0 and re.search(rb"\x1b\[\d+A\r(?:\x1b\[\d+C)?(?:\x1b\[\?25[hl])?(?:\x1b\[\?2026l)?\Z", data[at:]) is not None
 
     def check_clipboard(data):
         if b"Clipboard unavailable" in data:
@@ -120,10 +123,21 @@ module.exports = pi => {
         os.write(master, text.encode() + b"\r")
         return read_prompt(required)
 
+    def session_report(required=b"Status:"):
+        # /session is taller than 24 rows and its paths wrap at 80 columns; give the
+        # viewport room so every line is painted whole, then restore the size.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 400, 0, 0))
+        read_prompt()
+        # Labels are dim, like Pi: drop styling so "Name: x" reads as one string.
+        report = re.sub(rb"\x1b\[[0-9;]*m", b"", send("/session", required))
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
+        return report
+
     try:
         trust_screen = bytearray()
         deadline = time.monotonic() + 30
-        while b"Esc cancel" not in trust_screen:
+        while b"Esc skip" not in trust_screen:
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], trust_screen
             trust_screen.extend(os.read(master, 8192))
         assert b"Trust this folder?" in trust_screen and b"Trust this session only" in trust_screen and b"This folder contains:" in trust_screen
@@ -149,7 +163,12 @@ module.exports = pi => {
         changelog.unlink()
         send("/changelog", b"No changelog entries found.")
         assert (root / "requests").read_bytes() == before_copy
+        # /hotkeys is a transcript notice taller than 24 rows; paint it whole, as for /session.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 80, 400, 0, 0))
+        read_prompt()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
         assert all(label in hotkeys for label in (b"Keyboard Shortcuts", b"Navigation", b"Editing", b"Ctrl+X"))
         copy_shortcut(b"\x18")
         assert (root / "requests").read_bytes() == before_copy
@@ -165,18 +184,19 @@ module.exports = pi => {
         assert [c["name"] for c in catalog if c["source"]=="extension"] == ["finish", "name", "catalog", "llama", "mcp"], catalog
         assert next(c for c in catalog if c["name"]=="llama")["sourceInfo"]["path"]=="builtin:llama.cpp"
         assert not (root / "wrong-command").exists()
-        stats = send("/session")
+        stats = session_report(b"(13 tokens)")
         for part in [b"Name: morning", b"File: In-memory", b"User: 1", b"Assistant: 1",
                      b"Tools: 0 calls, 0 results", b"Input: 10", b"Cached: 4 (40.0%)", b"Output: 3", b"Total: 13", b"openrouter/physical-model:", b"(13 tokens)"]:
-            assert part in stats, stats
+            assert part in stats, (part, stats)
         (root / "capture-command-input").touch()
-        prompts = [f"/{name} with notes" for name in ("new", "clone", "session", "fork", "tree", "resume")]
-        prompts.append("/name\nheading")
-        for prompt in prompts:
-            assert b"Received prompt" in send(prompt), prompt
-        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == prompts
+        # A command that takes no words refuses them here; only the last line is a message.
+        for name in ("new", "clone", "session", "fork", "tree", "resume"):
+            refusal = b"Usage: /resume" if name == "resume" else f'Unexpected arguments for "/{name}"'.encode()
+            assert refusal in send(f"/{name} with notes", refusal), name
+        assert b"Received prompt" in send("/name\nheading")
+        assert [json.loads(line) for line in (root / "captured-command-input").read_text().splitlines()] == ["/name\nheading"]
         (root / "capture-command-input").unlink()
-        assert b"Name: morning" in send("/session")
+        assert b"Name: morning" in session_report(b" morning\x1b")
         assert b"Model: openai/gpt-4o-mini" in send("/model OPENROUTER/OpenAI/GPT-4O-MINI\x01", b"Model: openai/gpt-4o-mini")
         selected = [json.loads(line) for line in (root / "selection").read_text().splitlines()]
         assert selected[0]["type"] == "session_info_changed" and selected[0]["selected"] == "morning"
@@ -185,10 +205,11 @@ module.exports = pi => {
         (root / "cancel-clone").touch()
         assert b"Clone cancelled" in send("/clone", b"Clone cancelled")
         (root / "cancel-clone").unlink()
-        assert b"Cloned to new session" in send("/clone", b"Cloned to new session")
-        cloned = send("/session")
+        assert b"Cloned to a new session" in send("/clone", b"Cloned to a new session")
+        cloned = session_report()
         def session_id(report):
-            return next(line for line in report.splitlines() if line.startswith(b"ID: "))
+            # The newest report is painted last; earlier ones may still be on screen.
+            return b"ID: " + re.findall(rb"ID: ([^\s\x1b]+)", report)[-1]
         assert session_id(stats) != session_id(cloned)
         assert b"Name: morning" in cloned and b"User: 1" in cloned
         assert b"visible-shell" in send("!printf visible-shell")
@@ -230,7 +251,15 @@ module.exports = pi => {
         before = (root / "requests").read_bytes()
         assert b"Reloaded" in send("/reload", b"Reloaded")
         assert (root / "requests").read_bytes() == before
+        # A broken models.json is reported on reload, not hidden behind "Reloaded".
+        (root / "models.json").write_text('{"providers": {bad')
+        assert b"models.json error" in send("/reload", b"Reloaded")
+        (root / "models.json").unlink()
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 80, 400, 0, 0))
+        read_prompt()
         hotkeys = send("/hotkeys", b"Keyboard Shortcuts")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        read_prompt()
         send("/catalog")
         catalog = json.loads((root / "catalog-result").read_text())
         assert any(c["source"] == "prompt" and c["name"] == "review" for c in catalog)
@@ -261,6 +290,7 @@ module.exports = pi => {
             "wait_subagent",
             "todo",
             "load_tools",
+            "background_shell",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1
@@ -283,14 +313,17 @@ module.exports = pi => {
             if missing_cwd_keys is not None:
                 data.clear()
                 deadline = time.monotonic() + 5
-                while b"Enter select" not in data:
+                while b"Enter choose" not in data:
                     assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
                     data.extend(os.read(master, 8192))
                 assert b"Session cwd not found" in data and "→ Yes".encode() in data and b"No" in data, data
                 os.write(master, missing_cwd_keys)
             return read_prompt(expected)
 
-        assert b"Usage: /import" in send("/import")
+        # Bare /import imports another harness's history, which needs saved sessions;
+        # an empty path still explains the usage.
+        assert b"History import needs session storage" in send("/import")
+        assert b"Usage: /import" in send('/import ""')
         original = root / "snapshots/full conversation.jsonl"
         before_import = original.read_bytes()
         (root / "cancel-switch").touch()
@@ -300,10 +333,10 @@ module.exports = pi => {
         import_session(original, b"\x1b", b"Import cancelled")
         import_session(original, b"\x1b[B\r", b"Import cancelled")
         assert list(root.rglob("full conversation.jsonl")) == [original]
-        assert session_id(send("/session")) != session_id(cloned)
+        assert session_id(session_report()) != session_id(cloned)
         for filename in ["full conversation.jsonl", "full conversation-1.jsonl"]:
             import_session(original, b"\r", b"Session imported from:")
-            report = send("/session")
+            report = session_report()
             assert session_id(report) == session_id(cloned)
             assert ("/" + filename).encode() in report
         stored, = root.rglob("full conversation-1.jsonl")
@@ -315,9 +348,9 @@ module.exports = pi => {
         entries[0].update(id="moved-workspace", cwd=str(root / "no longer here"))
         moved.write_text("".join(json.dumps(row) + "\n" for row in entries))
         import_session(moved, b"\r", b"Import cancelled", b"\x1b[B\r")
-        assert session_id(send("/session")) == session_id(cloned)
+        assert session_id(session_report()) == session_id(cloned)
         import_session(moved, b"\r", b"Session imported from:", b"\r")
-        assert session_id(send("/session")) == b"ID: moved-workspace"
+        assert session_id(session_report()) == b"ID: moved-workspace"
         send("!pwd > imported-cwd")
         assert pathlib.Path((root / "imported-cwd").read_text().strip()).resolve() == root.resolve()
         (root / "settings.json").write_text("{")
@@ -326,14 +359,22 @@ module.exports = pi => {
         send("/catalog")
         assert json.loads((root / "settings-view").read_text())["defaultTools"] == ["read", "+tool_search"]
         assert not any(cmd["name"] == "review" for cmd in json.loads((root / "catalog-result").read_text()))
-        send("/review removed")
-        body = last_request()
-        assert body["messages"][-1]["content"][0]["text"] == "/review removed", body["messages"][-1]
+        # The removed template is now a mistyped command: asked about, not sent.
+        send("/review removed", b"Did you mean /preview?")
+        os.write(master, b"\x03")
+        read_prompt()
+        send("after removal")
+        # The prompt can be ready again before the request is written on a slow machine.
+        deadline = time.monotonic() + 30
+        while (body := last_request())["messages"][-1]["content"][0]["text"] != "after removal" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert body["messages"][-1]["content"][0]["text"] == "after removal", body["messages"][-1]
         assert "tool_search" in {t["function"]["name"] for t in body["tools"]}
         assert (root / "settings.json").read_text() == "{"
         (root / "settings.json").write_text("{}")
         assert b"New session" in send("/new", b"New session")
-        report = send("/session")
+        # Nothing has been asked yet, so there is no cache-warming section to wait for.
+        report = session_report(b"Total:")
         assert str(stored.parent).encode() in report and b"File: In-memory" not in report
         def trust(keys):
             os.write(master, b"/trust\r")
@@ -364,23 +405,40 @@ module.exports = pi => {
         project_config.mkdir(exist_ok=True)
         (project_config / "SYSTEM.md").write_text("trust-reload-marker")
         assert b"Reloaded" in send("/reload", b"Reloaded")
+        before_last = last_request()["messages"][-1]["content"]
         send("test current project decision")
+        # The request follows the checkpoint, which may outlast the returning prompt.
+        deadline = time.monotonic() + 10
+        while last_request()["messages"][-1]["content"] == before_last:
+            assert time.monotonic() < deadline
+            if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
         assert "trust-reload-marker" in last_request()["messages"][0]["content"]
-        os.write(master, b"\x1bOS/finish\r")
+        # Typo drops an extension shortcut pressed before the answer is finished, so press F4 until it runs.
+        shortcut_model = root / "shortcut-model"
+        deadline = time.monotonic() + 30
+        pressed = float("-inf")
+        while not (shortcut_model.exists() and shortcut_model.read_text()):
+            assert time.monotonic() < deadline
+            if time.monotonic() - pressed > 2:
+                os.write(master, b"\x1bOS")
+                pressed = time.monotonic()
+            if select.select([master], [], [], 0.05)[0]: os.read(master, 8192)
+        os.write(master, b"/finish\r")
         assert drain_wait(proc, 5, master) == 0
-        assert json.loads((root / "shortcut-model").read_text()) == [True,"openai/gpt-4o-mini"]
+        assert json.loads(shortcut_model.read_text()) == [True,"openai/gpt-4o-mini"]
         records = [json.loads(line) for line in (root / "session-events").read_text().splitlines()]
         assert all(r["idle"] for r in records)
         assert all(r.get("name") == r.get("contextName") for r in records)
         assert any(r.get("name") == "morning" for r in records)
         assert [r["event"]["reason"] for r in records[::2]] == [
-            "startup", "fork", "new", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
+            "startup", "fork", "new", "reload", "reload", "reload", "resume", "resume", "resume", "resume", "reload", "new", "reload"
         ]
-        for start, end in zip(records[::2], records[1::2], strict=True):
+        assert len(records) % 2 == 0, "every session_start needs its shutdown"
+        for start, end in zip(records[::2], records[1::2]):
             assert start["id"] == end["id"]
             assert start["event"]["type"] == "session_start"
             assert end["event"]["type"] == "session_shutdown"
-        for end, start in zip(records[1:-1:2], records[2::2], strict=True):
+        for end, start in zip(records[1:-1:2], records[2::2]):
             assert end["event"]["reason"] == start["event"]["reason"]
             if start["event"]["reason"] != "reload":
                 assert start["event"].get("previousSessionFile") == end.get("file")

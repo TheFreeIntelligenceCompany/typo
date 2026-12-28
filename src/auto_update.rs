@@ -1,7 +1,8 @@
 //! Automatic updates. At most twice a day an interactive Typo asks GitHub for the latest release.
 //! Where Typo owns the installation (the install script's layout, or a plain copy of the
-//! program) it installs the verified release in the background; a running session switches
-//! with `/reload`. Package managers own their installs, so there Typo only says how to upgrade.
+//! program) it installs the verified release in the background, and in npm's global folder it has
+//! npm do so; a running session switches with `/reload`. For Homebrew and Cargo it only says how
+//! to upgrade.
 use crate::Error;
 use std::{
     fs,
@@ -31,8 +32,13 @@ impl Mode {
     /// `TYPO_AUTO_UPDATE` wins over the `autoUpdate` setting (`"off"`, `"notify"`, `"install"`
     /// or a boolean). The default is `install`.
     pub fn resolve(setting: Option<&str>) -> Self {
-        let env = std::env::var("TYPO_AUTO_UPDATE").ok();
-        match env.as_deref().or(setting).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Self::choose(std::env::var("TYPO_AUTO_UPDATE").ok().as_deref(), setting)
+    }
+
+    /// A blank variable counts as unset.
+    fn choose(env: Option<&str>, setting: Option<&str>) -> Self {
+        let value = env.filter(|v| !v.trim().is_empty()).or(setting);
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             None | Some("" | "install" | "on" | "true" | "1" | "yes" | "auto") => Self::Install,
             Some("off" | "false" | "0" | "no" | "never" | "disabled" | "disable" | "none") => Self::Off,
             // Anything else, a typo included, never installs: replacing the program is the one
@@ -70,7 +76,7 @@ pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
         .parent()
         .and_then(Path::parent)
         .is_some_and(|root| root.join(".crates2.json").is_file());
-    if pair("target", "debug") || pair("target", "release") {
+    if crate::hot_reload::is_development_build(executable) {
         Kind::Development
     } else if has("Cellar") || has("linuxbrew") || has("homebrew") {
         Kind::Homebrew
@@ -87,7 +93,7 @@ pub(crate) fn classify(executable: &Path, managed: bool) -> Kind {
 fn upgrade_command(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Homebrew => Some("brew upgrade free-typo-code"),
-        Kind::Npm => Some("npm i -g free-typo-code@latest"),
+        Kind::Npm => Some(if cfg!(unix) { "/update" } else { "npm i -g free-typo-code@latest" }),
         Kind::Cargo => Some("cargo install --locked --force free-typo-code"),
         Kind::Managed | Kind::Standalone => Some("typo update --self"),
         Kind::Development => None,
@@ -193,6 +199,8 @@ fn check_once(mode: Mode) -> Result<(), Error> {
             crate::packages::update_standalone(&executable, &latest)?;
         }
         (Mode::Install, Kind::Managed | Kind::Standalone) => {}
+        #[cfg(unix)]
+        (Mode::Install, Kind::Npm) if due && crate::packages::update_npm(&executable, &latest).is_ok() => {}
         _ => {
             if let Some(command) = upgrade_command(kind) {
                 notify(format!("↻ typo {latest} is available (you have {current}) · {command}"));
@@ -232,23 +240,23 @@ mod tests {
     #[test]
     fn package_managers_are_never_updated_behind_their_back() {
         assert_eq!(upgrade_command(Kind::Homebrew), Some("brew upgrade free-typo-code"));
-        assert_eq!(upgrade_command(Kind::Npm), Some("npm i -g free-typo-code@latest"));
+        assert_eq!(upgrade_command(Kind::Npm), Some(if cfg!(unix) { "/update" } else { "npm i -g free-typo-code@latest" }));
         assert_eq!(upgrade_command(Kind::Development), None);
     }
 
     #[test]
     fn the_setting_and_environment_choose_the_mode() {
-        // The environment is process-wide, so only the setting is exercised here.
-        if std::env::var_os("TYPO_AUTO_UPDATE").is_some() {
-            return;
-        }
-        assert_eq!(Mode::resolve(None), Mode::Install);
-        assert_eq!(Mode::resolve(Some("off")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("false")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("notify")), Mode::Notify);
-        assert_eq!(Mode::resolve(Some("disabled")), Mode::Off);
-        assert_eq!(Mode::resolve(Some("of")), Mode::Notify, "a misspelling must not install");
-        assert_eq!(Mode::resolve(Some("install")), Mode::Install);
+        // The environment is process-wide, so its value is passed in.
+        assert_eq!(Mode::choose(Some("off"), Some("install")), Mode::Off);
+        assert_eq!(Mode::choose(Some("install"), Some("off")), Mode::Install);
+        assert_eq!(Mode::choose(Some(""), Some("off")), Mode::Off);
+        assert_eq!(Mode::choose(None, None), Mode::Install);
+        assert_eq!(Mode::choose(None, Some("off")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("false")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("notify")), Mode::Notify);
+        assert_eq!(Mode::choose(None, Some("disabled")), Mode::Off);
+        assert_eq!(Mode::choose(None, Some("of")), Mode::Notify, "a misspelling must not install");
+        assert_eq!(Mode::choose(None, Some("install")), Mode::Install);
     }
 
     #[test]

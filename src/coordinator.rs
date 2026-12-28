@@ -379,7 +379,7 @@ impl CoordinatorStore {
     /// scope) and, when `resources.trusted`, `<cwd>/.pi/coordinators.json`
     /// (project scope, overriding same-name profiles case-insensitively).
     /// Always ensures at least the starter `default` profile is present.
-    pub fn load(resources: &Resources, fallback_model: Option<(&str, &str)>) -> Self {
+    pub(crate) fn load(resources: &Resources, fallback_model: Option<(&str, &str)>) -> Self {
         let mut by_key: HashMap<String, CoordinatorProfile> = HashMap::new();
         let mut diagnostics = Vec::new();
         let mut default_profile = "default".to_owned();

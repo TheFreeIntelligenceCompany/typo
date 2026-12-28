@@ -53,6 +53,97 @@ mod batch_tests {
     }
 
     #[test]
+    fn an_oversized_message_closes_the_connection_and_names_the_server() {
+        // Answers the handshake, then a line over the limit; stays up.
+        let script = r#"
+import sys, json
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "big", "version": "1"}}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+    elif "id" in m:
+        print("x" * (17 * 1024 * 1024), flush=True)
+"#;
+        let config = object! {command:"python3",args:["-c",script],timeout:20};
+        let (mut client, _, _) =
+            Client::connect("big", &config, None, &std::env::temp_dir()).unwrap();
+        let said = client.request("ping", object! {}).unwrap_err().to_string();
+        assert!(said.starts_with("MCP server \"big\": ") && said.contains("exceeds"), "{said}");
+        assert!(client.is_closed());
+    }
+
+    /// A listener that takes connections and never answers. The receiver reports
+    /// each one that the client closes, which it does when its curl has ended.
+    fn silent_listener() -> (String, std::sync::mpsc::Receiver<()>) {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let (closed, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut peer in listener.incoming().flatten() {
+                let closed = closed.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    while peer.read(&mut buf).is_ok_and(|n| n > 0) {}
+                    let _ = closed.send(());
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn cancelling_ends_a_handshake_and_a_request_the_server_never_answers() {
+        let cwd = std::env::current_dir().unwrap();
+        for handshake in [true, false] {
+            let (url, closed) = silent_listener();
+            // An authorization header keeps the stored sign-ins out of the test.
+            let config = object! {url:url,headers:{authorization:"Bearer test"},timeout:30};
+            let cancel = crate::provider::Cancellation::default();
+            let stop = cancel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(500));
+                stop.abort();
+            });
+            let began = Instant::now();
+            let error = if handshake {
+                Client::connect_with_cancel("silent", &config, None, &cwd, Some(&cancel))
+                    .err()
+                    .unwrap()
+            } else {
+                let mut client = Client {
+                    server_name: "silent".into(),
+                    instructions: String::new(),
+                    offered_tools: Vec::new(),
+                    transport: Transport::Http(Box::new(
+                        Http::new("silent", &config, None).unwrap(),
+                    )),
+                    root: workspace_root(&cwd),
+                    request_ids: Default::default(),
+                    tools_changed: false,
+                    tool_refresh: None,
+                    http_tool_refresh: None,
+                    refreshed_tools: None,
+                    timeout: Duration::from_secs(30),
+                    has_tools: false,
+                    established: true,
+                    recovering_session: false,
+                    closed: false,
+                };
+                client
+                    .request_with_cancel("ping", object! {}, Some(&cancel))
+                    .unwrap_err()
+            };
+            assert_eq!(error.to_string(), "MCP request aborted");
+            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+            closed
+                .recv_timeout(Duration::from_secs(2))
+                .expect("the curl child must be gone");
+        }
+    }
+
+    #[test]
     fn a_slow_result_handler_does_not_expire_a_buffered_reply() {
         let script = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -148,17 +239,30 @@ impl Batch {
 #[derive(Default)]
 pub(super) struct Pages {
     cursors: HashSet<String>,
+    names: HashSet<String>,
     pub(super) items: Vec<Value>,
 }
 
 impl Pages {
     pub(super) fn append(
         &mut self,
+        // Named in the warning about a tool listed twice.
+        server: &str,
         method: &str,
         key: &str,
         page: &Value,
     ) -> Result<Option<Value>, Error> {
-        self.items.extend(page[key].members().cloned());
+        for item in page[key].members() {
+            // A provider refuses a request that declares one tool name twice.
+            if key == "tools"
+                && let Some(name) = item["name"].as_str()
+                && !self.names.insert(name.to_owned())
+            {
+                eprintln!("Warning: MCP: {server}: lists the tool \"{name}\" twice; the first is used.");
+                continue;
+            }
+            self.items.push(item.clone());
+        }
         let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
@@ -345,7 +449,10 @@ impl Client {
                     }
                     Transport::Stdio(transport) => match transport.messages.recv_timeout(wait) {
                         Ok(frame) => {
-                            let (received, line) = frame?;
+                            let (received, line) = match frame {
+                                Ok(frame) => frame,
+                                Err(error) => return Err(self.frame_error(error)),
+                            };
                             Some(BatchFrame {
                                 received,
                                 request: None,
@@ -355,7 +462,7 @@ impl Client {
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                             self.closed = true;
-                            return Err("MCP connection closed".into());
+                            return Err(transport.closed_error(&self.server_name));
                         }
                     },
                 };
@@ -431,7 +538,7 @@ impl Client {
                             .is_some_and(|call| !call.session_recovered)
                     {
                         let call = batch.complete(id).expect("pending MCP batch request");
-                        let outcome = match self.recover_fresh_session(call.session_generation) {
+                        let outcome = match self.recover_fresh_session(call.session_generation, call.cancel.as_ref()) {
                             Ok(()) => self.start_batch_request_recovering(
                                 batch,
                                 call.index,
@@ -536,7 +643,11 @@ impl Client {
             .collect())
     }
 
-    fn send(&mut self, msg: Value) -> Result<(), Error> {
+    fn send(
+        &mut self,
+        msg: Value,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<(), Error> {
         match &mut self.transport {
             Transport::Stdio(s) => {
                 let result = s.send(msg);
@@ -545,7 +656,7 @@ impl Client {
                 }
                 result
             }
-            Transport::Http(h) => h.send(msg),
+            Transport::Http(h) => h.send(msg, cancel),
         }
     }
     fn send_batch_notification(&mut self, msg: Value) -> Result<(), Error> {
@@ -683,7 +794,7 @@ impl Client {
         if let Transport::Http(http) = &mut self.transport {
             http.set_version(result["protocolVersion"].as_str());
         }
-        self.send(object! {jsonrpc:"2.0",method:"notifications/initialized"})?;
+        self.send(object! {jsonrpc:"2.0",method:"notifications/initialized"}, cancel)?;
         Ok(result)
     }
 
@@ -723,7 +834,7 @@ impl Client {
         }
         // The server did not run this request. Retry it once on a fresh
         // session; a sibling that already recovered shares that session.
-        self.recover_fresh_session(generation)?;
+        self.recover_fresh_session(generation, cancel)?;
         let second = match progress.as_mut() {
             Some(callback) => Some(&mut **callback),
             None => None,
@@ -746,7 +857,11 @@ impl Client {
             && super::http::is_session_expired(error)
     }
 
-    fn recover_fresh_session(&mut self, expected_generation: u64) -> Result<(), Error> {
+    fn recover_fresh_session(
+        &mut self,
+        expected_generation: u64,
+        cancel: Option<&crate::provider::Cancellation>,
+    ) -> Result<(), Error> {
         if self.session_generation() != expected_generation {
             return Ok(());
         }
@@ -754,9 +869,9 @@ impl Client {
         if let Transport::Http(transport) = &mut self.transport {
             transport.begin_session_recovery();
         }
-        let mut outcome = self.initialize().map(|_| ());
+        let mut outcome = self.initialize_with_cancel(cancel).map(|_| ());
         if outcome.is_ok() && self.has_tools {
-            match self.pages("tools/list", "tools") {
+            match self.pages_with_cancel("tools/list", "tools", cancel) {
                 Ok(tools) => {
                     self.remember_offered_tools(&tools);
                     self.refreshed_tools = Some(tools);
@@ -787,7 +902,13 @@ impl Client {
         if progress.is_some() {
             params["_meta"]["progressToken"] = id.into();
         }
-        self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params})?;
+        let sent = self.send(object! {jsonrpc:"2.0",id:id,method:method,params:params}, cancel);
+        if let Err(error) = sent
+            && !cancel.is_some_and(crate::provider::Cancellation::aborted)
+        {
+            return Err(error);
+        }
+        // An abort during the send falls through, so the server is still told.
         let mut start = Instant::now();
         loop {
             let remaining = self.timeout.checked_sub(start.elapsed());
@@ -799,7 +920,7 @@ impl Client {
                     } else {
                         "Request timed out"
                     };
-                    let _ = self.send(object!{jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}});
+                    let _ = self.send(object!{jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:reason}}, None);
                 }
                 return Err(if aborted {
                     "MCP request aborted".into()
@@ -818,14 +939,19 @@ impl Client {
                 wait
             };
             let (received, line) = match self.receive_frame(interval) {
-                Ok(frame) => frame?,
+                Ok(Ok(frame)) => frame,
+                Ok(Err(error)) => return Err(self.frame_error(error)),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     self.expire_tool_refresh(Instant::now());
                     continue;
                 }
                 Err(_) if matches!(self.transport, Transport::Stdio(_)) => {
                     self.closed = true;
-                    return Err("MCP connection closed".into());
+                    // During setup the caller adds the whole stderr tail itself.
+                    return Err(match &self.transport {
+                        Transport::Stdio(s) if self.established => s.closed_error(&self.server_name),
+                        _ => "MCP connection closed".into(),
+                    });
                 }
                 Err(_) => return Err("MCP server closed the response stream".into()),
             };
@@ -869,6 +995,23 @@ impl Client {
         }
     }
 
+    /// A stdio frame that cannot be read ends the reader, so the connection is over and the next
+    /// call reconnects. HTTP errors pass through as they are.
+    fn frame_error(&mut self, error: std::io::Error) -> Error {
+        if !matches!(self.transport, Transport::Stdio(_)) {
+            return error.into();
+        }
+        self.closed = true;
+        if !self.established {
+            return error.into();
+        }
+        format!(
+            "MCP server \"{}\": {error}. The next call restarts it; ask the tool for less output if one result was too large.",
+            self.server_name
+        )
+        .into()
+    }
+
     fn receive_frame(
         &self,
         wait: Duration,
@@ -901,7 +1044,7 @@ impl Client {
             if in_batch {
                 self.send_batch_notification(reply)?;
             } else {
-                self.send(reply)?;
+                self.send(reply, None)?;
             }
         }
         Ok(())
@@ -920,14 +1063,18 @@ impl Client {
                     if matches!(self.transport, Transport::Stdio(_)) =>
                 {
                     self.closed = true;
-                    return Err("MCP connection closed".into());
+                    let Transport::Stdio(s) = &self.transport else { unreachable!() };
+                    return Err(s.closed_error(&self.server_name));
                 }
                 Err(_) => {
                     self.expire_tool_refresh(Instant::now());
                     break;
                 }
             };
-            let (received, line) = frame?;
+            let (received, line) = match frame {
+                Ok(frame) => frame,
+                Err(error) => return Err(self.frame_error(error)),
+            };
             self.expire_tool_refresh(received);
             let Some(msg) = self.decode_message(&line)? else {
                 continue;
@@ -1027,7 +1174,7 @@ impl Client {
 
     fn send_tool_list_page(&mut self, params: Value, pages: Pages) -> Result<(), Error> {
         let id = self.next_request_id();
-        self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params})?;
+        self.send(object! {jsonrpc:"2.0",id:id,method:"tools/list",params:params}, None)?;
         self.tool_refresh = Some(ToolRefresh {
             id,
             sent: Instant::now(),
@@ -1051,7 +1198,7 @@ impl Client {
                 .into())
         } else {
             validated_result("tools/list", msg["result"].clone())
-                .and_then(|page| refresh.pages.append("tools/list", "tools", &page))
+                .and_then(|page| refresh.pages.append(&self.server_name, "tools/list", "tools", &page))
         };
         match outcome {
             Ok(Some(params)) => {
@@ -1075,7 +1222,7 @@ impl Client {
             return;
         };
         let id = refresh.id;
-        let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:"Request timed out"}});
+        let _ = self.send(object! {jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id,reason:"Request timed out"}}, None);
         self.warn_tool_refresh(format_args!(
             "MCP request timed out after {}ms",
             timeout.as_secs_f64() * 1000.0
@@ -1123,7 +1270,7 @@ impl Client {
         let mut pages = Pages::default();
         loop {
             let result = self.request_with_cancel(method, params, cancel)?;
-            let Some(next) = pages.append(method, key, &result)? else {
+            let Some(next) = pages.append(&self.server_name, method, key, &result)? else {
                 return Ok(pages.items);
             };
             params = next;

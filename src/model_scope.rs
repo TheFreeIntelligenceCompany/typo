@@ -8,6 +8,39 @@ pub struct ScopedModel {
     pub level: Option<&'static str>,
 }
 
+pub(crate) fn startup<'a>(
+    scope: &'a [ScopedModel],
+    provider: Option<&str>,
+    model: Option<&str>,
+    preference: Option<bool>,
+    explicit_scope: bool,
+) -> Option<&'a ScopedModel> {
+    let mode = catalog::startup_mode(provider, preference);
+    let mut eligible = scope.iter().filter(|s| {
+        explicit_scope || mode.is_none_or(|free| {
+            s.model["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free
+        })
+    });
+    let preferred = eligible.clone().find(|s| {
+        s.model["provider"].as_str() == provider
+            && model.is_some_and(|id| crate::freepi::catalog::matches_id(&s.model, id))
+    });
+    if provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
+        // An allowlist alone is not permission to drop confidential inference.
+        return preferred;
+    }
+    // Claude Code is a start model only as the saved default or in a list typed for this run.
+    preferred.or_else(|| eligible.find(|s| explicit_scope || s.model["provider"] != crate::claude_code::PROVIDER))
+}
+
+/// The models a name or pattern may match: Claude Code's only when it is asked for by name.
+fn by_name(models: &[Value], claude: bool) -> std::borrow::Cow<'_, [Value]> {
+    if claude || !models.iter().any(|m| m["provider"] == crate::claude_code::PROVIDER) {
+        return models.into();
+    }
+    models.iter().filter(|m| m["provider"] != crate::claude_code::PROVIDER).cloned().collect()
+}
+
 pub fn key(model: &Value) -> (&str, &str) {
     (
         model["provider"].as_str().unwrap_or(""),
@@ -29,7 +62,9 @@ pub fn cycle<'a>(
     direction: Direction,
 ) -> Option<(&'a Value, Option<&'static str>)> {
     let choices: Vec<_> = if scope.is_empty() {
-        available.iter().map(|model| (model, None)).collect()
+        // Without a list of favourites, cycling does not lead into Claude Code.
+        let claude = current["provider"] == crate::claude_code::PROVIDER;
+        available.iter().filter(|m| claude || m["provider"] != crate::claude_code::PROVIDER).map(|model| (model, None)).collect()
     } else {
         let by_id: std::collections::HashMap<_, _> =
             available.iter().map(|m| (key(m), m)).collect();
@@ -139,16 +174,19 @@ pub fn cli_model(
     input: &str,
     thinking: Option<&str>,
 ) -> Result<CliModel, crate::Error> {
+    let models = by_name(models, explicit.is_some_and(crate::claude_code::is) || crate::claude_code::named(input));
+    let models: &[Value] = &models;
     if models.is_empty() {
         return Err(
             "No models available. Check your installation or add models to models.json.".into(),
         );
     }
     let known_provider = |candidate: &str| {
+        let normalized = crate::timp::normalize_provider_name(candidate);
         models
             .iter()
             .map(|m| key(m).0)
-            .find(|p| p.eq_ignore_ascii_case(candidate))
+            .find(|p| p.eq_ignore_ascii_case(normalized))
     };
     let (prefix, tail) = input.split_once('/').unwrap_or(("", input));
     let provider = match explicit {
@@ -244,7 +282,9 @@ pub fn resolve(models: &[Value], patterns: &[&str]) -> (Vec<ScopedModel>, Vec<St
     let mut selected = Vec::new();
     let mut warnings = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let others = by_name(models, false);
     for &pattern in patterns {
+        let models = if crate::claude_code::named(pattern) { models } else { &others };
         let mut matches = Vec::new();
         if pattern.contains(['*', '?', '[']) {
             let (text, thinking) = pattern
@@ -293,6 +333,19 @@ pub fn resolve(models: &[Value], patterns: &[&str]) -> (Vec<ScopedModel>, Vec<St
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn private_default_does_not_fall_through_to_public_scope() {
+        let public = ScopedModel { model: object! {provider:"free-pi", id:"public"}, level: None };
+        let private = ScopedModel { model: object! {provider:"free-pi-private", id:"sealed"}, level: None };
+        let scope = [public, private];
+        let provider = Some("free-pi-private");
+        assert!(startup(&scope[..1], provider, Some("sealed"), Some(true), false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), true).is_none());
+        assert_eq!(startup(&scope, provider, Some("sealed"), Some(true), false).unwrap().model["id"], "sealed");
+        assert_eq!(startup(&scope, Some("free-pi"), Some("missing"), Some(true), false).unwrap().model["id"], "public");
+    }
 
     // Cases from Pi 1.0.0's model-resolver.test.ts, plus ordering and deduplication.
     #[test]

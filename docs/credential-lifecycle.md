@@ -111,8 +111,11 @@ The reference script compares the parsed `auth.json`, the migrated marker, and
   request, writes in place with mode `0600`, and removes the directory on
   release. Rust now does the same: an empty directory lock at the literal
   `<agent>/auth.json.lock` path, a 30-second stale threshold, and removal on
-  drop. The initial synchronous credential read treats a lock older than ten seconds
-  as stale. It makes up to ten attempts about 20 ms apart. A contended read
+  drop. The initial synchronous credential read and the short synchronous writes
+  make up to ten attempts about 20 ms apart. Unlike Pi, which treats a lock older
+  than ten seconds as stale there, Typo uses the 30-second threshold for every
+  `auth.json` contender, so a refresh between two 15-second heartbeats is never
+  taken over. A contended read
   switches to the asynchronous policy, whose stale interval is 30 seconds.
   Credential printing observes its 15-second deadline even while waiting.
   A refreshing `auth check` can wait the full asynchronous lock interval.
@@ -155,6 +158,9 @@ the write. The existing PTY regression
 `tests/terminal.rs::provider_login_rotates_credentials_and_logout_removes_them_live`
 covers login, rotation, logout, file mode, and credential discovery by a later
 process.
+
+Saving a sign-in or key and removing one wait up to 30 seconds for a token
+refresh that holds `auth.json.lock`, so a finished sign-in is not thrown away.
 
 The reference script does not drive interactive login/logout: the representative
 PTY fixture does not exit after `/quit` on this host even with the base revision

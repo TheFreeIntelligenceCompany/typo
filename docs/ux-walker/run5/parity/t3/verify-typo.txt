@@ -1,0 +1,13 @@
+--- tests
+379 passed, 4 skipped, 2 warnings in 1.52s
+--- remaining os.path in cookiecutter/ (should be 0):
+0
+--- files changed
+ cookiecutter/vcs.py        | 11 +++++------
+ cookiecutter/zipfile.py    |  9 ++++-----
+ 10 files changed, 85 insertions(+), 79 deletions(-)
+--- tests dir changed? (should be none)
+--- pathlib imports:
+24
+--- end-to-end cookiecutter run
+fake-project

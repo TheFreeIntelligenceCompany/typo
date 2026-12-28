@@ -12,10 +12,23 @@ Typo can orchestrate official first-party coding-agent CLIs—**Claude Code (`cl
 
 ---
 
+## Claude Code as the Model of a Session
+
+A `claude-code/<model>` model does not use the bridge or the harness driver. Claude Code is then a transport (`src/claude_code.rs`), called from `provider.rs` like the HTTP ones, and the normal agent loop runs the session:
+
+- One `claude -p` process per session, started with the first message and ended on exit, `/new`, a session switch or a change of provider. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself.
+- `loadout` is the one function that decides Claude's system prompt, built-in tools, settings and MCP servers. All of Claude Code's own are off. Typo's prompt goes over stdin in `initialize`, and Typo's tools are an in-process MCP server on the same stdin and stdout (`control_request` / `mcp_message`): no socket, no second Typo.
+- A reply that calls tools ends for the loop at its `message_stop`. Claude Code waits while Typo checks permissions and runs the tools, in parallel where Typo allows it, and gets the results with the loop's next request.
+- `Known` records how far Claude's conversation has come in Typo's, as a count and a digest of the messages. When they still match, only the new messages are sent. When they do not (compaction, another branch, a turn with another model), a new Claude conversation starts and the history is handed over as text. The record is also a `claude-code-session` entry in the session file, for `--resume`.
+- A changed prompt, model or thinking level restarts the process with `--resume`. A changed tool list is announced to the running one.
+- An agent started from such a session is a normal Typo agent with its own `claude` process.
+
+---
+
 ## Why Official Harnesses + Tree Bus Bridge?
 
 - **Cross-harness collaboration**: Different official CLIs normally live in isolated silos. By injecting **`typo mcp bus-bridge`** (a lightweight, pure-Rust stdio MCP server backed by `crate::bus::LocalUdsTransport`), a Claude Code subagent, an OpenAI Codex subagent, an OpenCode/ACP subagent, and a native Typo subagent can discover each other (`list_peers`) and exchange authenticated critiques (`send_message`, `poll_messages`, `wait_for_message`) mid-run.
-- **Unified UX & safety**: Live text deltas, thinking indicators, tool traces, token/cost usage, Kimi cards, `/tasks` 3-pane inspection, monotonic `read_only` sandboxing, and process-group abort (`Esc` / `/tasks` `X`) all work uniformly across native and external harnesses with zero `unsafe` Rust.
+- **Unified UX & safety**: Live text deltas, thinking indicators, tool traces, token/cost usage, transcript cards, `/tasks` inspection, monotonic `read_only` sandboxing, and process-group abort (`Esc` / `/tasks` `X`) all work uniformly across native and external harnesses with zero `unsafe` Rust.
 
 ---
 
@@ -37,7 +50,7 @@ Or interactively inside Typo:
 The interactive hub runs a bounded parallel probe (`--version` + each vendor's official auth status command) and lets you:
 - Launch official CLI sign-in (`claude auth login`, `codex login`, `opencode auth login`, `gemini`).
 - Enable or disable individual harnesses.
-- Set a default model or coding permission mode (`acceptEdits` vs `plan`) per harness.
+- Set a default model per harness, and whether it gets the same rights as your session (the default) or only plans.
 - Register custom ACP or CLI harnesses in `~/.typo/agent/harnesses.json`.
 
 ### 2. Spawn subagents on different harnesses
@@ -146,7 +159,7 @@ External harnesses receive **messaging and discovery tools only** (never `subage
 4. `wait_for_message(from?, topic?, timeout_secs?)` — blocks until a matching message arrives (preserving non-matching messages) or unblocks immediately on coordinator `MessageKind::Abort`.
 
 ### Startup-Race & Reconnect Hardening (`src/bus.rs`)
-- **Pre-registration + `pending_mailboxes`**: Before spawning any external harness, `SubagentManager` pre-registers the peer on `LocalUdsBusServer`. Messages sent before `typo mcp bus-bridge` finishes booting buffer (up to 64/peer) and flush automatically upon `auth_ok`.
+- **Pre-registration + `pending_mailboxes`**: Before spawning any external harness, `SubagentManager` pre-registers the peer on `LocalUdsBusServer`. Messages sent before `typo mcp bus-bridge` finishes booting buffer (up to 64/peer; further direct messages are refused with an error) and flush automatically upon `auth_ok`. A peer that stops reading for 3 seconds is disconnected, and a direct message that reaches no one, including one to a peer that has finished or disconnected, returns an error to the sender.
 - **Reconnect-safe sequence numbers**: `auth_ok` returns `"nextSeq"` from `ReplayGuard`, preventing false replay errors if a harness restarts its MCP server mid-run.
 - **Pointer-safe disconnect cleanup**: Stale connection threads only remove their own writer entry (`Arc::ptr_eq`), never clobbering a freshly reconnected bridge.
 
@@ -167,7 +180,7 @@ Add any ACP-compliant or custom CLI harness globally in `~/.typo/agent/harnesses
       "versionArgs": ["--version"],
       "loginCommand": ["/usr/local/bin/my-agent", "login"],
       "defaultModel": "internal-coder-v2",
-      "permissionMode": "acceptEdits",
+      "permissionMode": "inherit",
       "enabled": true
     }
   }
@@ -177,5 +190,6 @@ Add any ACP-compliant or custom CLI harness globally in `~/.typo/agent/harnesses
 ### Security Invariants
 - **Trust gating**: `.pi/harnesses.json` is ignored unless the workspace is trusted.
 - **Global-only unsafe bypass**: `unsafeBypassPermissions` is NEVER honored from project-local `.pi/harnesses.json`—only from global `~/.typo/agent/settings.json` or `~/.typo/agent/harnesses.json`.
+- **Rights follow the session**: a harness runs without permission checks only when the session that starts it is unrestricted, has `bash`, `edit` and `write`, and has no rules or hooks that check tool calls. A project file can set a harness to `"plan"`, but cannot loosen a limit the user set. See `typo guide subagents`.
 - **Secret isolation**: Typo's `TYPO_SUBAGENT_API_KEY` and `TYPO_SUBAGENT_CUSTOM_*` environment variables are explicitly removed before spawning external harnesses.
 - **Zero-orphan reaping**: Every external harness runs in its own Unix process group (`CommandExt::process_group(0)`). Aborting sends Tree Bus `Abort` → protocol cancel (`session/cancel` / stdin EOF) → PGID `SIGTERM` → PGID `SIGKILL`, reaping the CLI, its `typo mcp bus-bridge`, and any nested child commands cleanly.

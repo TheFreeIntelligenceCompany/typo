@@ -1,0 +1,12 @@
+cc: turns 21 cost 0.3192497 dur_ms 81416 is_error False stop completed denials 0
+result: All 996 tests pass (995 previously + 5 new regression tests, one skipped as before).
+
+**Root cause:** Several JMESPath functions in `jmespath/functions.py` mutated their input arguments in place instead of returning new objects: `reverse()` called `arg.reverse()`, `sort()` called `arg.sort()`, `sort_by()` called `array.sort(key=keyfunc)`, and `merge()` started from `arguments[0]` and called `.update()` on it. A JMESPath expression is supposed to be a read-only query over the input data, so mutating the caller's list/dict as a side effect is a correctness bug, not just a test artifact.
+
+This is exactly what caused the one failing test: the compliance fixtures share a single `given` object by reference across every case in a JSON block (parsed once per block, reused by many `cases`). An earlier case in `functions.json`, `reverse(array)`, permanently reversed the shared `array` list via `arg.reverse()`. A later case in the same block, `array[].to_number(@)`, then ran against the already-corrupted array, producing results in the wrong order.
+
+**Fix:** Changed the four functions to build and return new collections instead of mutating their inputs:
+- `_func_reverse`: `list(reversed(arg))` instead of `arg.reverse(); return arg`
+- `_func_sort`: `sorted(arg)` instead of `arg.sort(); return arg`
+- `_func_sort_by`: `sorted(array, key=keyfunc)` instead of `array.sort(key=keyfunc); return array`
+- `_func_merge`: builds a fresh `{}` and updates it from each argument, rather than mutating `

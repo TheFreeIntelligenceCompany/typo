@@ -1,57 +1,31 @@
-//! `capture_screenshot`: local visual verification tool.
-//!
-//! Captures a loopback dev URL (via installed Chrome/Chromium/Brave/Edge
-//! headless), desktop screen (macOS `screencapture` / Linux `grim` or `scrot` /
-//! Windows PowerShell), or previews an existing project image (`mode: "file"`)
-//! into `<cwd>/.freepi/screenshots/` and renders it inline with
-//! [`crate::image_card`]. Never sends anything over the network or accesses
-//! non-loopback URLs.
+//! Local screenshot capture for loopback pages and the desktop.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 use json::{JsonValue as Value, object};
 
-use crate::image_card::{is_ssh_session, validate_local_image};
+const TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_CAPTURE_BYTES: u64 = 32 * 1024 * 1024;
 
-pub const SCREENSHOT_TOOL_NAME: &str = "capture_screenshot";
-const SCREENSHOTS_REL_DIR: &str = ".freepi/screenshots";
-const CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// OpenAI function-calling schema for `capture_screenshot`.
-pub fn definition() -> Value {
+pub(crate) fn definition() -> Value {
     object! {
         type: "function",
         function: {
-            name: SCREENSHOT_TOOL_NAME,
-            description: "Capture a local screenshot (a localhost URL, desktop screen, or an existing project image) into .freepi/screenshots/ and show it inline to the user. Returns the saved file path.",
+            name: "capture_screenshot",
+            description: "Capture a localhost page, desktop screen, or project image and return its saved path.",
             parameters: {
                 type: "object",
                 properties: {
-                    mode: {
-                        type: "string",
-                        enum: ["url", "screen", "file"],
-                        description: "Capture source: 'url' (localhost only), 'screen' (local OS desktop), or 'file' (existing project image)"
-                    },
-                    url: {
-                        type: "string",
-                        description: "Required for mode 'url': http://localhost:... or http://127.0.0.1:..."
-                    },
-                    path: {
-                        type: "string",
-                        description: "Required for mode 'file': image path inside the project"
-                    },
-                    viewport: {
-                        type: "string",
-                        enum: ["desktop", "mobile"],
-                        description: "Viewport for mode 'url' (default desktop 1440x900; mobile 390x844)"
-                    },
-                    name: {
-                        type: "string",
-                        description: "Optional filename label (e.g. login-page)"
-                    }
+                    mode: { type: "string", enum: ["url", "screen", "file"] },
+                    url: { type: "string", description: "HTTP(S) URL on localhost or a loopback IP." },
+                    path: { type: "string", description: "Existing project image path for file mode." },
+                    viewport: { type: "string", enum: ["desktop", "mobile"] },
+                    name: { type: "string", description: "Optional filename label." }
                 },
                 required: ["mode"]
             }
@@ -59,287 +33,310 @@ pub fn definition() -> Value {
     }
 }
 
-/// Strictly allows only loopback HTTP/HTTPS URLs so `capture_screenshot` can
-/// never act as an SSRF proxy.
-pub fn validate_loopback_url(raw: &str) -> Result<String, &'static str> {
-    let parsed = url::Url::parse(raw).map_err(|_| "Invalid URL.")?;
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err("Only http:// or https:// localhost URLs are allowed.");
+pub(crate) fn validate_loopback_url(raw: &str) -> Result<String, &'static str> {
+    let url = url::Url::parse(raw).map_err(|_| "Invalid URL.")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Only HTTP(S) loopback URLs are allowed.");
     }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
+    if !url.username().is_empty() || url.password().is_some() {
         return Err("URL credentials are not allowed.");
     }
-    let host = parsed
-        .host_str()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let is_loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
-    if !is_loopback {
-        return Err("capture_screenshot only captures localhost / 127.0.0.1 / ::1 URLs.");
+    let host = url.host().ok_or("A loopback host is required.")?;
+    let loopback = match host {
+        url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip == std::net::Ipv4Addr::LOCALHOST,
+        url::Host::Ipv6(ip) => ip == std::net::Ipv6Addr::LOCALHOST,
+    };
+    if !loopback {
+        return Err("capture_screenshot only captures localhost and loopback IP URLs.");
     }
-    Ok(parsed.to_string())
+    Ok(url.to_string())
 }
 
-fn slugify(raw: Option<&str>) -> String {
-    let s = raw.unwrap_or("shot").to_ascii_lowercase();
-    let mut out = String::new();
-    let mut last_dash = true;
-    for ch in s.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch);
-            last_dash = false;
-        } else if !last_dash {
-            out.push('-');
-            last_dash = true;
+fn random_hex() -> Result<String, crate::Error> {
+    let mut bytes = [0_u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+    Ok(bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(""))
+}
+
+struct TempCapture(PathBuf);
+impl TempCapture {
+    fn new() -> Result<Self, crate::Error> {
+        let path = std::env::temp_dir().join(format!(
+            "typo-capture-{}-{}",
+            std::process::id(),
+            random_hex()?
+        ));
+        fs::create_dir(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         }
-        if out.len() >= 32 {
-            break;
-        }
+        Ok(Self(path))
     }
-    let trimmed = out.trim_matches('-');
-    if trimmed.is_empty() {
-        "shot".to_owned()
-    } else {
-        trimmed.to_owned()
+}
+impl Drop for TempCapture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-fn random_hex6() -> String {
-    let mut bytes = [0_u8; 3];
-    let _ = getrandom::getrandom(&mut bytes);
-    format!("{:02x}{:02x}{:02x}", bytes[0], bytes[1], bytes[2])
-}
-
-fn find_chrome_binary() -> Option<PathBuf> {
+fn browser() -> Option<PathBuf> {
+    // An explicit installation path also supports headless Chrome for Testing.
+    if let Some(path) = std::env::var_os("TYPO_CHROME_PATH").map(PathBuf::from) {
+        return (path.is_absolute() && path.is_file()).then_some(path);
+    }
     #[cfg(target_os = "macos")]
-    let candidates: &[&str] = &[
+    let paths = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     ];
     #[cfg(target_os = "windows")]
-    let candidates: &[&str] = &[
+    let paths = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     ];
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let candidates: &[&str] = &[
+    #[cfg(target_os = "linux")]
+    let paths = [
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
         "/usr/bin/google-chrome",
         "/usr/bin/google-chrome-stable",
+        "/usr/bin/microsoft-edge",
     ];
-    candidates.iter().map(PathBuf::from).find(|p| p.exists())
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let paths: [&str; 0] = [];
+    paths.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
-/// Create `<cwd>/.freepi/screenshots` only if neither `.freepi` nor
-/// `.freepi/screenshots` is a symlink, and verify `canonicalize` stays inside `cwd`.
-fn ensure_safe_screenshots_dir(cwd: &Path) -> Result<PathBuf, &'static str> {
-    let freepi_dir = cwd.join(".freepi");
-    let out_dir = freepi_dir.join("screenshots");
-    for d in [&freepi_dir, &out_dir] {
-        match fs::symlink_metadata(d) {
-            Ok(meta) if meta.file_type().is_symlink() => return Err("symlink_not_allowed"),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("unreadable"),
-        }
-    }
-    fs::create_dir_all(&out_dir).map_err(|_| "mkdir_failed")?;
-    for d in [&freepi_dir, &out_dir] {
-        let meta = fs::symlink_metadata(d).map_err(|_| "unreadable")?;
-        if meta.file_type().is_symlink() {
-            return Err("symlink_not_allowed");
-        }
-    }
-    let real_root = fs::canonicalize(cwd).map_err(|_| "unreadable")?;
-    let real_out = fs::canonicalize(&out_dir).map_err(|_| "unreadable")?;
-    if real_out != real_root.join(".freepi").join("screenshots") {
-        return Err("outside_allowed_roots");
-    }
-    Ok(real_out)
-}
-
-fn run_with_timeout(program: &Path, args: &[String], timeout: Duration) -> Result<(), ()> {
-    let mut child = Command::new(program)
+fn run(program: &Path, args: &[String], timeout: Duration) -> Result<(), crate::Error> {
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| ())?;
+        .stderr(Stdio::null());
+    command.env_clear();
+    // Desktop capture tools need display discovery; browser capture receives no
+    // inherited credentials or browser profile settings.
+    for key in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    if let Some(home) = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--user-data-dir="))
+    {
+        command.env("HOME", home);
+    }
+    #[cfg(windows)]
+    if let Some(value) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", value);
+    }
+    crate::harness::process::configure_isolated_process_group(&mut command);
+    let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return if status.success() { Ok(()) } else { Err(()) },
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err("capture process failed".into()),
             Ok(None) if Instant::now() >= deadline => {
+                crate::harness::process::terminate_process_group(
+                    child.id(),
+                    Duration::from_millis(200),
+                );
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(());
+                return Err("capture process timed out".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => return Err(()),
+            Err(error) => {
+                crate::harness::process::terminate_process_group(
+                    child.id(),
+                    Duration::from_millis(200),
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error.into());
+            }
         }
     }
 }
 
-fn done(text: String, path: &str) -> Value {
-    object! {
-        content: [object! { "type": "text", text: text.as_str() }],
-        details: { ok: true, path: path }
+fn validate_capture(path: &Path) -> Result<(Vec<u8>, &'static str), crate::Error> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() || metadata.len() == 0 || metadata.len() > MAX_CAPTURE_BYTES
+    {
+        return Err("capture output is not a bounded regular file".into());
+    }
+    let bytes = fs::read(path)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_CAPTURE_BYTES {
+        return Err("capture output changed size while being read".into());
+    }
+    let mime = crate::image::mime(&bytes).ok_or("capture output is not a supported image")?;
+    if crate::image_render::decode_rgba(&bytes).is_none() {
+        return Err("capture output could not be decoded within image limits".into());
+    }
+    Ok((bytes, mime))
+}
+
+fn result(
+    path: String,
+    bytes: &[u8],
+    mime: &str,
+    model: &Value,
+    resize: bool,
+    summary: String,
+) -> Value {
+    let vision = model["input"].members().any(|input| input == "image");
+    if vision {
+        let blocks = crate::image::read_blocks(bytes, mime, model, resize);
+        let mut content =
+            json::array![object! {type:"text",text:format!("{summary}. Saved to {path}.")}];
+        if let json::JsonValue::Array(blocks) = blocks {
+            for block in blocks {
+                if block["type"] == "image" {
+                    let _ = content.push(block);
+                }
+            }
+        }
+        object! { content: content, details: { ok: true, path: path.as_str(), summary: summary.as_str() } }
+    } else {
+        object! { content: [object! {type:"text",text:format!("{summary}. Saved to {path}. Use look_at_image on {path} to inspect it.")}], details: { ok: true, path: path.as_str(), summary: summary.as_str() } }
     }
 }
 
-fn fail(text: impl Into<String>) -> Value {
-    let t = text.into();
-    object! {
-        content: [object! { "type": "text", text: t.as_str() }],
-        details: { ok: false }
+pub(crate) fn execute(
+    args: &Value,
+    cwd: &Path,
+    model: &Value,
+    resize: bool,
+) -> Result<Value, crate::Error> {
+    match args["mode"].as_str().unwrap_or("") {
+        "file" => {
+            let path = args["path"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .ok_or("mode 'file' requires a project image path")?;
+            let (_resolved, bytes, mime) =
+                crate::media_file::open_image(cwd, path, MAX_CAPTURE_BYTES)?;
+            Ok(result(
+                path.to_owned(),
+                &bytes,
+                mime,
+                model,
+                resize,
+                "Loaded project image".into(),
+            ))
+        }
+        "url" | "screen" => {
+            let mode = args["mode"].as_str().unwrap_or_default();
+            if mode == "screen" && crate::media_file::remote() {
+                return Err("Screen capture is disabled over SSH sessions".into());
+            }
+            let temp = TempCapture::new()?;
+            let output = temp.0.join("capture.png");
+            let summary;
+            if mode == "url" {
+                let raw = args["url"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("mode 'url' requires a localhost URL")?;
+                let url = validate_loopback_url(raw)?;
+                let browser =
+                    browser().ok_or("Install Chrome, Chromium or Edge, or set TYPO_CHROME_PATH to the browser executable.")?;
+                let (w, h) = if args["viewport"].as_str() == Some("mobile") {
+                    (390, 844)
+                } else {
+                    (1440, 900)
+                };
+                let profile = temp.0.join("profile");
+                fs::create_dir(&profile)?;
+                let cli = vec![
+                    "--headless=new".into(),
+                    "--disable-gpu".into(),
+                    "--hide-scrollbars".into(),
+                    "--no-first-run".into(),
+                    "--disable-background-networking".into(),
+                    format!("--user-data-dir={}", profile.display()),
+                    format!("--window-size={w},{h}"),
+                    format!("--screenshot={}", output.display()),
+                    url.clone(),
+                ];
+                run(&browser, &cli, TIMEOUT)?;
+                summary = format!("Captured {url} at {w}x{h}");
+            } else {
+                let program = desktop_capture_program()?;
+                let cli = desktop_capture_args(&output)?;
+                run(&program, &cli, TIMEOUT)?;
+                summary = "Captured desktop screen".into();
+            }
+            let (bytes, mime) = validate_capture(&output)?;
+            let rel = crate::media_file::save(
+                cwd,
+                ".freepi/screenshots",
+                args["name"].as_str().unwrap_or(mode),
+                "png",
+                &bytes,
+            )?;
+            Ok(result(rel, &bytes, mime, model, resize, summary))
+        }
+        _ => Err("mode must be 'url', 'screen', or 'file'".into()),
     }
 }
 
-/// Execute `capture_screenshot` and return a full tool-result JSON object
-/// (`{ content, details }`).
-pub fn execute(args: &Value, cwd: &Path) -> Value {
-    let mode = args["mode"].as_str().unwrap_or("");
-    let name_arg = args["name"].as_str();
-
-    if mode == "file" {
-        let Some(path) = args["path"].as_str().filter(|s| !s.is_empty()) else {
-            return fail("mode 'file' requires a path inside the project.");
-        };
-        let extra = crate::image_paste::allowed_roots_with_paste_cache(cwd);
-        return match validate_local_image(cwd, path, &extra) {
-            Ok(check) => done(
-                format!(
-                    "Showing project image {path} ({}, {} bytes). Call look_at_image on this path to inspect it.",
-                    check.mime.as_str(),
-                    check.data.len()
-                ),
-                path,
-            ),
-            Err(err) => fail(format!("Could not load image at {path} ({}).", err.as_str())),
-        };
-    }
-
-    let file_name = format!("{}-{}.png", slugify(name_arg.or(Some(mode))), random_hex6());
-    let rel = format!("{SCREENSHOTS_REL_DIR}/{file_name}");
-
-    if mode == "url" {
-        let Some(raw_url) = args["url"].as_str().filter(|s| !s.is_empty()) else {
-            return fail("mode 'url' requires a localhost URL.");
-        };
-        let url = match validate_loopback_url(raw_url) {
-            Ok(u) => u,
-            Err(reason) => return fail(reason),
-        };
-        let Some(chrome) = find_chrome_binary() else {
-            return fail("No local Chrome/Chromium binary found for headless capture. Save a screenshot manually and use mode 'file' or look_at_image.");
-        };
-        let safe_dir = match ensure_safe_screenshots_dir(cwd) {
-            Ok(d) => d,
-            Err(reason) => return fail(format!("Refused to write screenshot ({reason}).")),
-        };
-        let abs_out = safe_dir.join(&file_name);
-        let (w, h) = match args["viewport"].as_str() {
-            Some("mobile") => (390, 844),
-            _ => (1440, 900),
-        };
-        let cli_args = vec![
-            "--headless=new".to_owned(),
-            "--disable-gpu".to_owned(),
-            "--hide-scrollbars".to_owned(),
-            "--no-first-run".to_owned(),
-            format!("--window-size={w},{h}"),
-            format!("--screenshot={}", abs_out.display()),
-            url.clone(),
-        ];
-        if run_with_timeout(&chrome, &cli_args, CAPTURE_TIMEOUT).is_err() {
-            return fail(format!(
-                "Failed to capture {url}. Confirm the local server is running and reachable."
-            ));
-        }
-        return match validate_local_image(cwd, &rel, &[]) {
-            Ok(_) => done(
-                format!("Captured {url} ({w}x{h}) to {rel}. Call look_at_image on {rel} to inspect it."),
-                &rel,
-            ),
-            Err(err) => fail(format!(
-                "Headless browser did not produce a valid PNG ({}).",
-                err.as_str()
-            )),
-        };
-    }
-
-    if mode == "screen" {
-        if is_ssh_session() {
-            return fail("Screen capture is disabled over SSH sessions.");
-        }
-        let safe_dir = match ensure_safe_screenshots_dir(cwd) {
-            Ok(d) => d,
-            Err(reason) => return fail(format!("Refused to write screenshot ({reason}).")),
-        };
-        let abs_out = safe_dir.join(&file_name);
-        let abs_str = abs_out.to_string_lossy().into_owned();
-        let captured = capture_desktop_screen(&abs_str);
-        if captured.is_err() {
-            return fail("Screen capture failed (check OS screen-recording permissions or installed capture tool).");
-        }
-        return match validate_local_image(cwd, &rel, &[]) {
-            Ok(_) => done(
-                format!("Captured screen to {rel}. Call look_at_image on {rel} to inspect it."),
-                &rel,
-            ),
-            Err(err) => fail(format!(
-                "Screen capture did not produce a valid PNG ({}).",
-                err.as_str()
-            )),
-        };
-    }
-
-    fail("mode must be 'url', 'screen', or 'file'.")
+#[cfg(target_os = "macos")]
+fn desktop_capture_program() -> Result<PathBuf, crate::Error> {
+    Ok(PathBuf::from("/usr/sbin/screencapture"))
+}
+#[cfg(target_os = "macos")]
+fn desktop_capture_args(path: &Path) -> Result<Vec<String>, crate::Error> {
+    Ok(vec!["-x".into(), path.to_string_lossy().into_owned()])
 }
 
-fn capture_desktop_screen(abs_out: &str) -> Result<(), ()> {
-    #[cfg(target_os = "macos")]
-    {
-        run_with_timeout(
-            Path::new("screencapture"),
-            &["-x".to_owned(), abs_out.to_owned()],
-            CAPTURE_TIMEOUT,
-        )
-    }
-    #[cfg(target_os = "linux")]
-    {
-        run_with_timeout(Path::new("grim"), &[abs_out.to_owned()], CAPTURE_TIMEOUT).or_else(|_| {
-            run_with_timeout(Path::new("scrot"), &[abs_out.to_owned()], CAPTURE_TIMEOUT)
-        })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use base64::Engine as _;
-        let out_b64 = base64::engine::general_purpose::STANDARD.encode(abs_out.as_bytes());
-        let ps = format!(
-            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
-             $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
-             $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; \
-             $g=[System.Drawing.Graphics]::FromImage($bmp); \
-             $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); \
-             $p=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{out_b64}')); \
-             $bmp.Save($p,[System.Drawing.Imaging.ImageFormat]::Png)"
-        );
-        run_with_timeout(
-            Path::new("powershell"),
-            &["-NoProfile".to_owned(), "-Command".to_owned(), ps],
-            CAPTURE_TIMEOUT,
-        )
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        let _ = abs_out;
-        Err(())
-    }
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn desktop_capture_program() -> Result<PathBuf, crate::Error> {
+    Err("Screen capture is not supported on this platform".into())
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn desktop_capture_args(_path: &Path) -> Result<Vec<String>, crate::Error> {
+    Err("Screen capture is not supported on this platform".into())
+}
+#[cfg(target_os = "linux")]
+fn desktop_capture_program() -> Result<PathBuf, crate::Error> {
+    ["/usr/bin/grim", "/usr/bin/scrot"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .ok_or_else(|| "No grim or scrot capture utility found".into())
+}
+#[cfg(target_os = "linux")]
+fn desktop_capture_args(path: &Path) -> Result<Vec<String>, crate::Error> {
+    Ok(vec![path.to_string_lossy().into_owned()])
+}
+#[cfg(target_os = "windows")]
+fn desktop_capture_program() -> Result<PathBuf, crate::Error> {
+    Ok(PathBuf::from(
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+    ))
+}
+#[cfg(target_os = "windows")]
+fn desktop_capture_args(path: &Path) -> Result<Vec<String>, crate::Error> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD
+        .encode(path.as_os_str().to_string_lossy().as_bytes());
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $p=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{encoded}')); $i.Save($p,[System.Drawing.Imaging.ImageFormat]::Png)"
+    );
+    Ok(vec!["-NoProfile".into(), "-Command".into(), script])
 }
 
 #[cfg(test)]
@@ -347,30 +344,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loopback_validator_blocks_ssrf_and_credentials() {
-        assert!(validate_loopback_url("http://localhost:3000/app").is_ok());
-        assert!(validate_loopback_url("http://127.0.0.1:8080").is_ok());
-        assert!(validate_loopback_url("http://[::1]:5173/").is_ok());
-        assert!(validate_loopback_url("https://example.com").is_err());
+    fn loopback_url_validator_rejects_non_loopback_and_credentials() {
+        assert!(validate_loopback_url("http://localhost:3000/").is_ok());
+        assert!(validate_loopback_url("http://127.0.0.1:3000/").is_ok());
+        assert!(validate_loopback_url("http://[::1]:3000/").is_ok());
+        assert!(validate_loopback_url("http://example.com/").is_err());
+        assert!(validate_loopback_url("http://127.0.0.2/").is_err());
+        assert!(validate_loopback_url("http://anything.localhost/").is_err());
+        assert!(validate_loopback_url("http://user:secret@localhost/").is_err());
         assert!(validate_loopback_url("file:///etc/passwd").is_err());
-        assert!(validate_loopback_url("http://user:pass@localhost:3000").is_err());
     }
 
     #[test]
-    fn file_mode_validates_project_image() {
-        let dir = std::env::temp_dir().join(format!("typo-shot-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let img = image_codec::RgbaImage::from_pixel(8, 8, image_codec::Rgba([10, 20, 30, 255]));
-        let png = crate::image::encode_png(&img).unwrap();
-        fs::write(dir.join("ui.png"), png).unwrap();
+    fn file_mode_loads_real_project_image_and_rejects_parent_escape() {
+        let cwd = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let model = json::parse(r#"{"input":["image"]}"#).unwrap();
+        let args = json::parse(r#"{"mode":"file","path":"site/assets/icon-512.png"}"#).unwrap();
+        let loaded = execute(&args, cwd, &model, false).unwrap();
+        assert_eq!(loaded["details"]["ok"], true);
+        assert_eq!(loaded["details"]["path"], "site/assets/icon-512.png");
+        assert!(loaded["content"].members().any(|b| b["type"] == "image"));
 
-        let ok = execute(&object! { mode: "file", path: "ui.png" }, &dir);
-        assert_eq!(ok["details"]["ok"], true);
-        assert_eq!(ok["details"]["path"], "ui.png");
+        // The same real image, reached from a sibling folder.
+        let escape =
+            json::parse(r#"{"mode":"file","path":"../site/assets/icon-512.png"}"#).unwrap();
+        assert!(execute(&escape, &cwd.join("docs"), &model, false).is_err());
+    }
 
-        let bad = execute(&object! { mode: "file", path: "../secret.png" }, &dir);
-        assert_eq!(bad["details"]["ok"], false);
-        let _ = fs::remove_dir_all(&dir);
+    /// Opt in with an actual loopback site and an empty output directory.
+    #[test]
+    #[ignore = "requires a running localhost site and installed Chromium"]
+    fn installed_browser_captures_a_real_page_at_both_viewports() {
+        let cwd = PathBuf::from(std::env::var_os("TYPO_TEST_CAPTURE_DIR").unwrap());
+        let url = std::env::var("TYPO_TEST_CAPTURE_URL").unwrap();
+        let model = object! {input:["text","image"]};
+        for (viewport, size) in [("desktop", (1440, 900)), ("mobile", (390, 844))] {
+            let args = object! {mode:"url",url:url.as_str(),viewport:viewport,name:viewport};
+            let result = execute(&args, &cwd, &model, false).unwrap();
+            assert_eq!(result["details"]["ok"], true);
+            let path = result["details"]["path"].as_str().unwrap();
+            let bytes = fs::read(cwd.join(path)).unwrap();
+            let image = crate::image_render::decode_rgba(&bytes).unwrap();
+            assert_eq!(image.dimensions(), size);
+            assert!(image.pixels().any(|pixel| pixel != image.get_pixel(0, 0)));
+            assert!(result["content"].members().any(|b| b["type"] == "image"));
+        }
     }
 }

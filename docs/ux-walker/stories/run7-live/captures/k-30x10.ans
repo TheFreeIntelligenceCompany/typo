@@ -1,0 +1,10 @@
+[1m[38;2;92;225;230m[48;2;0;0;0mAllow bash to run this comman…
+[0m[38;2;139;149;165m[48;2;0;0;0m  bash -c 'echo 1[39m
+[38;2;139;149;165m…[39m
+
+[38;2;236;234;228m  Allow once[39m
+[38;2;236;234;228m  Allow bash for this session[39m
+[38;2;92;225;230m→ Deny[39m
+[38;2;96;106;122mEnter choose   Esc deny[39m
+
+

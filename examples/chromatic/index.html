@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
+<title>Typo Chromatic</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="binjgb.js"></script>
+<script defer src="assets.js"></script>
+<script defer src="core.js"></script>
+<script defer src="link.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<main>
+    <div class="frame">
+        <header><span class="lamp">POWER</span><strong>TYPO</strong><span class="bars" aria-hidden="true"></span></header>
+        <canvas width="160" height="144" aria-label="Typo Game Boy Color display"></canvas>
+        <div class="badge">CHROMATIC</div>
+    </div>
+    <aside id="ad" hidden></aside>
+    <div class="controls">
+        <div class="pad">
+            <button data-key="up" aria-label="Up">&#9650;</button>
+            <button data-key="left" aria-label="Left">&#9664;</button>
+            <button data-key="right" aria-label="Right">&#9654;</button>
+            <button data-key="down" aria-label="Down">&#9660;</button>
+        </div>
+        <div class="menu">
+            <button data-key="select" aria-label="Select, Shift">SELECT<small>Shift</small></button>
+            <button data-key="start" aria-label="Start, Return">START<small>Return</small></button>
+        </div>
+        <div class="actions">
+            <button data-key="B" aria-label="B, X key">B<small>X</small></button>
+            <button data-key="A" aria-label="A, Z key">A<small>Z</small></button>
+        </div>
+    </div>
+    <section id="transcript" hidden aria-live="polite">
+        <b id="kind"></b><div id="copy"></div>
+    </section>
+    <div id="error" role="alert" hidden></div>
+    <dialog aria-labelledby="title">
+        <h1 id="title">Write a prompt</h1>
+        <p>Type here or use Stream Ring dictation on your Mac.</p>
+        <textarea rows="5" aria-label="Prompt" spellcheck="true" autofocus></textarea>
+        <div class="counter" role="status"></div>
+        <footer><button id="dismiss">Cancel</button><button id="review">Review on screen</button></footer>
+    </dialog>
+</main>
+</body>
+</html>

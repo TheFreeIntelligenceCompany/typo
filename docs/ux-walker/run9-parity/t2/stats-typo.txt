@@ -1,0 +1,22 @@
+typo: tool calls 14 {'bash': 9, 'read': 3, 'edit': 1, 'write': 1} assistant msgs 15 cost 0.1701
+tool errors: 0
+abnormal stops: []
+final text: ## Summary
+
+**What I found:** In `cache.go`, `Delete` and `DeleteExpired` both decide whether an item was evicted (via `c.delete`, which checks `c.onEvicted != nil`) *while holding the lock*, but then unlock first and read `c.onEvicted` again *afterwards*, outside the lock, to actually invoke it:
+
+```go
+v, evicted := c.delete(k)   // reads c.onEvicted under lock
+c.mu.Unlock()
+if evicted {
+    c.onEvicted(k, v)        // reads c.onEvicted again, unsynchronized
+}
+```
+
+If another goroutine calls `OnEvicted(nil)` (or sets a different callback) between the unlock and that final call, this is:
+- a **data race** on the `onEvicted` field (unsynchronized read vs. `OnEvicted`'s locked write) — caught by `go test -race`.
+- a **nil pointer panic**, since `evicted` was already `true` but the field has since become `nil`.
+
+**What I changed:** In both `Delete` and `DeleteExpired`, I capture `onEvicted` into a local variable *while still holding the lock*, right next to the eviction decision, and then invoke the local copy after unlocking. This keeps callbacks running outside the lock (so they can call back into the cache) while making the "was it evicted" decision and "which function to call" decision atomic with respect to `OnEvicted`. Each evicted item still triggers its callback exactly once. No public API or documented semantics changed.
+
+I checked `sharded.go` too — it only delegates to the underlying `*cache` methods I fixed and doesn't touch `onEvicted` itself, so no further changes 

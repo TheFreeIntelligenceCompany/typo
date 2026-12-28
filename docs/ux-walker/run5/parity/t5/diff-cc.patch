@@ -1,0 +1,72 @@
+diff --git a/README.md b/README.md
+index 55f3d9f..9d2e8b3 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+ # durations
+-`parse('1h30m')` returns milliseconds. Run `npm test`.
++`parse('1h30m')` returns milliseconds. `humanize(5400000)` returns `'1h 30m'`. Run `npm test`.
+diff --git a/package-lock.json b/package-lock.json
+index ed9e00e..c490a0f 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,15 +8,15 @@
+       "name": "durations",
+       "version": "1.0.0",
+       "dependencies": {
+-        "ms": "^2.0.0"
++        "ms": "^2.1.3"
+       },
+       "engines": {
+         "node": "^18.0.0"
+       }
+     },
+     "node_modules/ms": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz",
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+       "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+       "license": "MIT"
+     }
+diff --git a/package.json b/package.json
+index a65409f..ecec073 100644
+--- a/package.json
++++ b/package.json
+@@ -4,6 +4,6 @@
+   "private": true,
+   "main": "src/index.js",
+   "engines": { "node": "^18.0.0" },
+-  "scripts": { "test": "node --test test/" },
++  "scripts": { "test": "node --test test/*.js" },
+   "dependencies": { "ms": "^2.1.3" }
+ }
+diff --git a/src/index.js b/src/index.js
+index f2e4b81..c0e9615 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -11,4 +11,23 @@ function parse(str) {
+   }, 0);
+ }
+ 
+-module.exports = { parse };
++/** Turn a millisecond count into a compact 'Xd Xh Xm Xs' string, dropping zero units. */
++function humanize(ms) {
++  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
++    throw new RangeError(`cannot humanize duration: ${ms}`);
++  }
++  let totalSeconds = Math.floor(ms / 1000);
++  const d = Math.floor(totalSeconds / 86400); totalSeconds %= 86400;
++  const h = Math.floor(totalSeconds / 3600); totalSeconds %= 3600;
++  const m = Math.floor(totalSeconds / 60); totalSeconds %= 60;
++  const s = totalSeconds;
++
++  const parts = [];
++  if (d) parts.push(`${d}d`);
++  if (h) parts.push(`${h}h`);
++  if (m) parts.push(`${m}m`);
++  if (s || parts.length === 0) parts.push(`${s}s`);
++  return parts.join(' ');
++}
++
++module.exports = { parse, humanize };

@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-037-01",
+    "story_id": "STORY-037",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": "F-037-01",
+    "description": "'typo install ../local-pkg -l' in an untrusted workspace with no .pi succeeds and creates .pi/settings.json without --approve; once .pi exists the same command is refused ('Project is not trusted. Use --approve ...').",
+    "expected": "Always refuse without --approve (or ask).",
+    "actual": "First run: 'Installed ../local-pkg' rc=0, .pi/ created. Second run: refused rc=1. 'typo remove -l' behaves the same way.",
+    "evidence": "terminal output in walk-report-run2.md",
+    "suggested_fix": "Check trust before creating .pi."
+  },
+  {
+    "id": "F2-037-02",
+    "story_id": "STORY-037",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": "F-037-02",
+    "description": "Relative local sources are stored relative to the settings file location, e.g. '../p37/local-pkg' in agent settings (longer traversals in deeper dirs), and 'typo remove ./local-pkg' from another cwd says 'Removing ./local-pkg...' then 'No matching package found' while '../local-pkg' matches.",
+    "expected": "Absolute or stable path; consistent remove matching.",
+    "actual": "See output.",
+    "evidence": "walk-report-run2.md",
+    "suggested_fix": "Store absolute paths for user scope."
+  }
+]

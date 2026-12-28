@@ -54,13 +54,36 @@ pub(crate) fn wait(
     Ok(())
 }
 
+/// What every sign-in says when it runs out of time.
+pub(crate) fn timed_out(who: &str, command: &str) -> String {
+    format!("{who} sign-in timed out. Run {command} to try again.")
+}
+
 #[cfg(any(unix, windows))]
-pub(crate) fn device_timeout(slowed: bool) -> Error {
+pub(crate) fn device_timeout(provider: &str, slowed: bool) -> Error {
+    let mut message = timed_out(provider, "/login");
     if slowed {
-        "Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again.".into()
-    } else {
-        "Device flow timed out".into()
+        // The usual cause after a slow_down.
+        message.push_str(" In WSL or a virtual machine, sync its clock first.");
     }
+    message.into()
+}
+
+/// A failed sign-in names its next step, unless it already does or the user left it.
+pub(crate) fn with_next_step(error: Error) -> Error {
+    let message = error.to_string();
+    if message.contains("/login") || message == "Login cancelled" {
+        return error;
+    }
+    format!("{}. Run /login to try again.", message.trim_end_matches('.')).into()
+}
+
+/// Make an accepted callback connection wait for its request. macOS and Windows
+/// hand out sockets that inherit the listener's nonblocking mode, where a read
+/// timeout does nothing and a request still in flight fails at once.
+pub(crate) fn prepare_callback(stream: &std::net::TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))
 }
 
 pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
@@ -76,5 +99,39 @@ pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
         if header == b"\r\n" || header == b"\n" {
             return Some(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    #[test]
+    fn a_failed_sign_in_names_its_next_step_once() {
+        let next = |message: &str| super::with_next_step(message.into()).to_string();
+        assert_eq!(next("Kimi Code login was denied."), "Kimi Code login was denied. Run /login to try again.");
+        let timeout = super::timed_out("xAI", "/login");
+        assert_eq!(timeout, "xAI sign-in timed out. Run /login to try again.");
+        assert_eq!(next(&timeout), timeout);
+        assert_eq!(next("Login cancelled"), "Login cancelled");
+    }
+
+    #[test]
+    fn a_callback_socket_waits_for_a_request_that_arrives_late() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            let mut client = std::net::TcpStream::connect(address).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            client.write_all(b"GET").unwrap();
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        // The mode macOS and Windows give a socket from a nonblocking listener.
+        stream.set_nonblocking(true).unwrap();
+        super::prepare_callback(&stream).unwrap();
+        let mut request = [0; 3];
+        stream.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"GET");
+        browser.join().unwrap();
     }
 }

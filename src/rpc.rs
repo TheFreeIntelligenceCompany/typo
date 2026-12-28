@@ -243,15 +243,44 @@ impl Queues {
 }
 
 static DETACHED_SUBAGENT: AtomicBool = AtomicBool::new(false);
+/// The client closed stdout: the server loop ends as on EOF, which stops running commands.
+static CLIENT_GONE: AtomicBool = AtomicBool::new(false);
+
+fn is_subagent() -> bool {
+    std::env::var_os("TYPO_SUBAGENT_ID").is_some()
+}
+
+/// Nobody can see or stop a child's background shells once it is gone, so they end
+/// with it, and the parent is told which ones.
+fn end_child_shells() -> Result<(), Error> {
+    let shells = crate::background_shells::manager();
+    let commands: Vec<String> = shells
+        .list()
+        .into_iter()
+        .filter(|s| s.status.is_running())
+        .map(|s| s.command)
+        .collect();
+    if commands.is_empty() {
+        return Ok(());
+    }
+    shells.stop_all();
+    write(object! {"type":"shells_ended",commands:commands})
+}
 
 pub(crate) fn write(value: Value) -> Result<(), Error> {
+    if value["type"] == "agent_settled" && is_subagent() {
+        end_child_shells()?;
+    }
     let mut out = output::frame();
     if let Err(err) = value
         .write(&mut *out)
         .and_then(|()| out.write_all(b"\n"))
         .and_then(|()| out.flush())
     {
-        if err.kind() == io::ErrorKind::BrokenPipe && DETACHED_SUBAGENT.load(Ordering::Relaxed) {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            if !DETACHED_SUBAGENT.load(Ordering::Relaxed) {
+                CLIENT_GONE.store(true, Ordering::Relaxed);
+            }
             return Ok(());
         }
         return Err(err.into());
@@ -273,6 +302,9 @@ fn response(cmd: &Value, result: Result<Option<Value>, Error>) -> Value {
     r
 }
 fn input_prompt(cmd: &Value) -> Result<Prompt, Error> {
+    if !cmd["images"].is_null() && !cmd["images"].is_array() {
+        return Err("Expected images to be an array".into());
+    }
     crate::input::prompt_parts(&cmd["message"], &cmd["images"])
 }
 
@@ -376,12 +408,16 @@ struct Server {
     settled_prompts: VecDeque<SettledPrompt>,
     settled_command: Option<u64>,
     abort_responses: Vec<Value>,
-    bash: std::collections::HashMap<u64, Cancellation>,
+    /// The session stays held until a command's result is saved.
+    bash: std::collections::HashMap<u64, (Cancellation, Option<Arc<crate::session::Working>>)>,
     bash_seq: u64,
     pending_bash: Vec<Value>,
     idle_history_recorded: bool,
     pending_compact: Option<Value>,
     pending_prompt: Option<Value>,
+    /// The turn being prepared waits on the user, in an extension's dialog. Only then may
+    /// a second prompt compete with it; otherwise one of the two would be dropped.
+    preflight_dialog: bool,
     user_bash_hook: bool,
     before_switch_hook: bool,
     before_fork_hook: bool,
@@ -407,8 +443,9 @@ impl Server {
         if let Some(active) = &self.active {
             let journal = &active.journal;
             let writer = journal.writer.lock().unwrap();
-            self.entries
-                .extend_from_slice(&writer.transcript[self.entries.len() - journal.start..]);
+            if let Some(entries) = journal.unsynced_entries(&self.entries, &writer) {
+                self.entries.extend_from_slice(entries);
+            }
             self.leaf = writer.leaf_id().clone();
         } else if let Some(session) = self.agent.as_ref().and_then(|a| a.session.as_ref()) {
             self.entries
@@ -430,6 +467,12 @@ impl Server {
     }
     fn bind(&mut self, agent: Box<Agent>) -> Result<(), Error> {
         self.bind_preserving(agent, None)
+    }
+    fn watch_subagents(&self) {
+        let events = self.sender.clone();
+        self.subagents.set_event_hook(Arc::new(move |event| {
+            let _ = events.try_send(Input::BusEvent(event));
+        }));
     }
     fn bind_preserving(
         &mut self,
@@ -465,6 +508,11 @@ impl Server {
             if preserve != Some(*seq) {
                 cancel.abort();
             }
+        }
+        // A replaced session brings its own agents and bus; the old ones must not answer for it.
+        if !Arc::ptr_eq(&self.subagents, &agent.subagents) {
+            std::mem::replace(&mut self.subagents, agent.subagents.clone()).shutdown();
+            self.watch_subagents();
         }
         self.extension_commands = agent.extension_commands().clone();
         self.commands = agent.commands();
@@ -535,10 +583,23 @@ impl Server {
         let (shutdown, start) = self.idle()?.replacement_events(Some(&session), reason);
         self.session_hook(shutdown)?;
         self.finish_outgoing_bash()?;
+        // As in the terminal: reopening the same file may add nothing to it, or the
+        // replacement, already loaded, would refuse every later write.
+        let reopened = self.idle()?.session.as_ref().is_some_and(|old| crate::session::same_file(&old.path, &session.path));
         if reason == "resume" {
             session.accept_reopen_appends(self.idle()?.session.as_ref().unwrap());
         }
         let next = Agent::load(&self.args, Some(session))?;
+        // Left running, its agents would also keep the old session locked.
+        let old = self.idle()?;
+        if !reopened
+            && let Some(entry) = old.subagents.stopped_at_close(None)
+            && let Some(session) = old.session.as_mut()
+            && let Err(error) = session.append_entry(entry)
+        {
+            eprintln!("Could not save which agents were stopped: {error}");
+        }
+        old.subagents.abort_all();
         self.bind_preserving(Box::new(next), preserve)?;
         if reason == "resume" {
             self.args.relative_session_dir = None;
@@ -763,6 +824,7 @@ impl Server {
         active.preflight_turns = Some(turns.clone());
         self.active = Some(active);
         self.pending_prompt = request;
+        self.preflight_dialog = false;
         self.cancel = Cancellation::default();
         let mut sink = Events::new(true);
         sink.cancel = self.cancel.clone();
@@ -984,7 +1046,10 @@ impl Server {
                 sink.channel = Some(self.sender.clone());
                 sink.cancel = self.cancel.clone();
                 sink.queue = Some(self.queue.clone());
-                agent.reload(&args, &sink)?;
+                if let Err(error) = agent.reload(&args, &sink) {
+                    self.agent = Some(agent);
+                    return Err(error);
+                }
                 self.bind_preserving(agent, seq)?;
                 return Ok(object! {"__piStale":true});
             }
@@ -1042,15 +1107,17 @@ impl Server {
 
     fn route_extension_user(&mut self, mut prompt: Prompt, options: &Value) -> Result<(), Error> {
         let expand = options["expandPromptTemplates"] == true;
+        // Extension-authored input may expand local skills and templates,
+        // but it must not be treated as a direct user request to fetch a guide.
+        if expand {
+            prompt.0 = self.prompt_resources.expand(prompt.0, write)?;
+        }
         if self.state["isStreaming"] == true {
-            if expand {
-                prompt.0 = self.prompt_resources.expand(prompt.0, write)?;
-            }
             let mut queue = self.queue.lock().unwrap();
             queue.push_user(prompt, &options["deliverAs"])?;
             write(queue.event())
         } else {
-            self.start_extension_input(StartedInput::User(prompt, expand))
+            self.start_extension_input(StartedInput::User(prompt, false))
         }
     }
     fn start_extension_input(&mut self, input: StartedInput) -> Result<(), Error> {
@@ -1358,6 +1425,9 @@ impl Server {
                     .ok_or("send_bus_message requires `message`")?;
                 let topic = cmd["topic"].as_str().map(str::to_owned);
                 let recipient = crate::bus::Recipient::parse_target(to);
+                if let Some(agent) = &self.agent {
+                    agent.sync_delegation_policy();
+                }
                 let msg_id = self.subagents.send_message_direct(
                     recipient.clone(),
                     crate::bus::MessageKind::Direct,
@@ -1439,7 +1509,7 @@ impl Server {
         cmd: Value,
         result: Result<Value, String>,
     ) -> Result<(), Error> {
-        self.bash.remove(&seq);
+        let _working = self.bash.remove(&seq);
         let result = result.map_err(Error::from).and_then(|data| {
             let message = user_bash::message(
                 cmd["command"].as_str().unwrap(),
@@ -1455,7 +1525,7 @@ impl Server {
         if self.bash.is_empty() {
             return Ok(());
         }
-        for cancel in self.bash.values() {
+        for (cancel, _) in self.bash.values() {
             cancel.abort();
         }
         // The outgoing session remains bound until cancelled shell results are saved.
@@ -1480,9 +1550,11 @@ impl Server {
             .ok_or("Expected shell command")?
             .to_owned();
         let cancel = Cancellation::default();
+        // A running turn holds the session itself.
+        let working = self.agent.as_mut().map(|agent| agent.hold()).transpose()?.flatten();
         self.bash_seq += 1;
         let seq = self.bash_seq;
-        self.bash.insert(seq, cancel.clone());
+        self.bash.insert(seq, (cancel.clone(), working));
         let tx = self.sender.clone();
         let progress = tx.clone();
         let id = cmd["id"].clone();
@@ -1634,7 +1706,12 @@ impl Server {
             return Ok(None);
         }
         let (session, reason) = if let Some(path) = path {
-            let session = Session::open_or_create_at(path)?;
+            let session = Session::open_or_create_at(path).map_err(|error| -> Error {
+                match error.downcast_ref::<std::io::Error>() {
+                    Some(_) => format!("{path}: {error}").into(),
+                    None => error,
+                }
+            })?;
             session.workspace()?;
             (session, "resume")
         } else {
@@ -1839,6 +1916,18 @@ impl Server {
         Ok(true)
     }
     fn dispatch_prompt(&mut self, cmd: Value) -> Result<(), Error> {
+        let builtin = cmd["message"].as_str().and_then(|text| {
+            let commands: Vec<Value> = (self.extension_commands.entries.iter())
+                .chain(&self.prompt_resources.templates.commands)
+                .chain(&self.prompt_resources.skills.commands)
+                .cloned()
+                .collect();
+            crate::editor_completion::builtin_in(text, &commands)
+        });
+        if let Some(name) = builtin {
+            let said = crate::editor_completion::terminal_only(name, true);
+            return write(response(&cmd, Err(said.into())));
+        }
         let navigation_prompt = cmd["type"] == "prompt"
             && self.agent.is_none()
             && self.navigating
@@ -1847,15 +1936,19 @@ impl Server {
                 .active
                 .as_ref()
                 .is_some_and(|run| run.preflight_turns.is_some());
+        // An accepted prompt still being prepared counts as running: a second one is
+        // refused or queued by `command`, like one that arrives once it streams.
+        let may_compete = self.pending_prompt.is_none() || self.preflight_dialog;
         if cmd["type"] == "prompt"
             && (self.agent.is_some()
-                || navigation_prompt
-                || (self.state["isStreaming"] != true
-                    && self.state["isCompacting"] != true
-                    && self
-                        .active
-                        .as_ref()
-                        .is_some_and(|run| run.preflight_turns.is_some())))
+                || (may_compete
+                    && (navigation_prompt
+                        || (self.state["isStreaming"] != true
+                            && self.state["isCompacting"] != true
+                            && self
+                                .active
+                                .as_ref()
+                                .is_some_and(|run| run.preflight_turns.is_some())))))
         {
             if navigation_prompt && self.pending_prompt.is_none() {
                 // Inference acknowledges this when PromptStarted arrives;
@@ -2048,6 +2141,18 @@ impl Server {
         }
     }
 
+    /// An accepted prompt that then failed (the session cannot be saved, the extension
+    /// host is gone): Pi's clients read that from an assistant message. It is not stored.
+    fn write_prompt_failure(&self, error: &str) -> Result<(), Error> {
+        let model = &self.state["model"];
+        let message = object! {role:"assistant",content:[],api:model["api"].clone(),
+            provider:model["provider"].clone(),model:model["id"].clone(),
+            usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,
+                cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},
+            stopReason:"error",errorMessage:error,timestamp:crate::session::millis()};
+        write(object! {"type":"message_start",message:message.clone()})?;
+        write(object! {"type":"message_end",message:message})
+    }
     fn write_preflight_collision() -> Result<(), Error> {
         write(
             object! {"type":"extension_error",extensionPath:"<runtime>",event:"send_user_message",
@@ -2167,12 +2272,13 @@ impl Server {
             return Ok(());
         }
         if cmd["type"] == "abort_bash" {
-            for cancel in self.bash.values() {
+            for (cancel, _) in self.bash.values() {
                 cancel.abort()
             }
             return write(response(&cmd, Ok(None)));
         }
         if cmd["type"] == "extension_ui_response" {
+            self.preflight_dialog = false;
             return self.extension_commands.ui_response(&cmd);
         }
         if matches!(cmd["type"].as_str(), Some("prompt" | "steer" | "follow_up")) {
@@ -2181,6 +2287,9 @@ impl Server {
                 return Ok(());
             }
             return self.dispatch_prompt(cmd);
+        }
+        if cmd["type"] == "abort" && !self.active_commands.is_empty() {
+            self.extension_commands.end_if_blocked();
         }
         if cmd["type"] == "abort" && self.agent.is_none() && !self.is_settling() {
             self.cancel.abort();
@@ -2193,7 +2302,14 @@ impl Server {
     }
 }
 
-pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
+pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
+    // A delegated child whose parent has a user asks there instead of refusing.
+    if ["TYPO_SUBAGENT_ID", crate::subagent::ask::ENV_SUBAGENT_ASK]
+        .iter()
+        .all(|key| std::env::var_os(key).is_some())
+    {
+        agent.set_permission_prompter(Some(crate::subagent::ask::child_prompter()));
+    }
     #[cfg(unix)]
     let stdout_flags = output::StdoutFlags::nonblocking()?;
     let (tx, rx) = mpsc::sync_channel(64);
@@ -2252,6 +2368,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         idle_history_recorded: false,
         pending_compact: None,
         pending_prompt: None,
+        preflight_dialog: false,
         user_bash_hook: false,
         before_switch_hook: false,
         before_fork_hook: false,
@@ -2261,12 +2378,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
         navigation_replied: false,
     };
     s.bind(Box::new(agent))?;
-    {
-        let bus_tx = tx.clone();
-        s.subagents.set_event_hook(Arc::new(move |ev| {
-            let _ = bus_tx.try_send(Input::BusEvent(ev));
-        }));
-    }
+    s.watch_subagents();
     s.relative_session_file = s.args.relative_session_dir.is_some()
         && s.state["sessionFile"].as_str().is_some_and(|path| {
             s.args.fork.is_some()
@@ -2306,37 +2418,41 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             // Pi's UTF-8 stream decoder replaces malformed bytes within each record.
             let line = String::from_utf8_lossy(line).into_owned();
+            // Answered here: the server loop is busy with the turn that asked.
+            if crate::subagent::ask::deliver(&line) {
+                bytes.clear();
+                continue;
+            }
             if tx.send(Input::Line(line)).is_err() {
                 return;
             }
             bytes.clear();
         }
+        crate::subagent::ask::parent_gone();
         let _ = tx.send(Input::Eof);
     });
     s.session_hook(object! {"type":"session_start",reason:"startup"})?;
     s.discover_resources("startup")?;
     s.startup_active = false;
+    if let Some(agent) = &s.agent {
+        agent.warn_unknown_tools(&s.args);
+    }
     #[cfg(unix)]
     let signals = {
-        use signal_hook::{
-            consts::{SIGHUP, SIGTERM},
-            iterator::Signals,
-        };
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
         use std::sync::atomic::Ordering;
-        let mut signals = Signals::new([SIGTERM, SIGHUP])?;
-        let handle = signals.handle();
         let sender = s.sender.clone();
-        thread::spawn(move || {
-            for signal in signals.forever() {
-                if output::EXIT_SIGNAL.swap(signal, Ordering::SeqCst) != 0 {
-                    std::process::exit(128 + signal);
-                }
-                if sender.send(Input::Eof).is_err() {
-                    break;
-                }
+        crate::stop_on_signals("typo-rpc-signals", &[SIGTERM, SIGHUP, SIGINT, SIGQUIT], move |signal| {
+            let first = output::EXIT_SIGNAL.swap(signal, Ordering::SeqCst) == 0;
+            if first {
+                // The queue may be full, and this thread has to see a second signal.
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let _ = sender.send(Input::Eof);
+                });
             }
-        });
-        handle
+            first
+        })?
     };
     let detached_subagent =
         std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1");
@@ -2361,12 +2477,16 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             for cancel in s.active_commands.values() {
                 cancel.abort();
             }
-            for cancel in s.bash.values() {
+            for (cancel, _) in s.bash.values() {
                 cancel.abort();
             }
             if s.bash.is_empty() && s.active_commands.is_empty() {
                 break;
             }
+        }
+        if !eof && CLIENT_GONE.load(Ordering::Relaxed) {
+            crate::subagent::ask::parent_gone();
+            s.deferred.push_front(Input::Eof);
         }
         let input = match s.deferred.pop_front() {
             Some(input) => input,
@@ -2401,6 +2521,11 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     s.state["isCompacting"] = true.into();
                 } else if e["type"] == "compaction_end" {
                     s.state["isCompacting"] = false.into();
+                }
+                if e["type"] == "extension_ui_request"
+                    && matches!(e["method"].as_str(), Some("select" | "confirm" | "input" | "editor"))
+                {
+                    s.preflight_dialog = true;
                 }
                 if e["type"] == "message_end" {
                     if result_file.is_some() && e["message"]["role"] == "assistant" {
@@ -2568,10 +2693,13 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     let _ = reply.send(result.map_err(|error| error.to_string()));
                 }
                 s.flush_pending_bash();
-                if let Some(pending) = s.pending_compact.take()
-                    && !eof
-                {
-                    s.start_compaction(pending)?;
+                if let Some(pending) = s.pending_compact.take() {
+                    if eof {
+                        // Every command is answered, also one that can no longer run.
+                        write(response(&pending, Err("Compaction cancelled".into())))?;
+                    } else {
+                        s.start_compaction(pending)?;
+                    }
                 }
             }
             Input::NavigationCommitted(result) => {
@@ -2624,10 +2752,13 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 if let Some(failed) = failed_event {
                     s.session_hook(failed)?;
                 }
-                if let Some(pending) = s.pending_compact.take()
-                    && !eof
-                {
-                    s.start_compaction(pending)?;
+                if let Some(pending) = s.pending_compact.take() {
+                    if eof {
+                        // Every command is answered, also one that can no longer run.
+                        write(response(&pending, Err("Compaction cancelled".into())))?;
+                    } else {
+                        s.start_compaction(pending)?;
+                    }
                 }
                 let answer = result.as_ref().map(Clone::clone).map_err(|e| e.to_string());
                 if !cmd.is_null() {
@@ -2712,7 +2843,9 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     continue;
                 };
                 let failure_event = action.message_error_event();
-                let result = if s.cancel.aborted() {
+                // Pi's appendEntry is a plain session write, also after an abort.
+                let appends = matches!(action, crate::extensions::SessionAction::AppendEntry(_));
+                let result = if s.cancel.aborted() && !appends {
                     Err("Extension operation aborted".into())
                 } else {
                     s.apply_extension_action(action)
@@ -2804,6 +2937,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     if let Some(cmd) = s.pending_prompt.take() {
                         write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
+                        s.write_prompt_failure(error)?;
                         // An aborted preflight that was already acknowledged has
                         // no prompt response left to deliver. Its cancellation is
                         // observable through the settlement/abort response, not a
@@ -2873,6 +3007,7 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                     if let Some(cmd) = s.pending_prompt.take() {
                         write(response(&cmd, Err(error.clone().into())))?;
                     } else if error != "Request aborted" {
+                        s.write_prompt_failure(error)?;
                         eprintln!("{error}");
                     }
                 } else if let Some(cmd) = s.pending_prompt.take() {
@@ -2977,11 +3112,15 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
                 } else {
                     eof = true;
                     s.close_command_input();
-                    for cancel in s.bash.values() {
+                    for (cancel, _) in s.bash.values() {
                         cancel.abort()
                     }
                     s.cancel.abort();
                     s.subagents.shutdown();
+                    // An aborted or timed-out child never settles.
+                    if is_subagent() {
+                        crate::background_shells::manager().stop_all();
+                    }
                 }
             }
         }
@@ -3045,9 +3184,62 @@ pub fn run(args: Args, agent: Agent) -> Result<(), Error> {
             }
             signals.close();
             drop(stdout_flags);
+            crate::background_shells::manager().stop_all_reporting();
             std::process::exit(128 + signal);
         }
         signals.close();
     }
+    if CLIENT_GONE.load(Ordering::Relaxed) {
+        return Err("Broken pipe: the RPC client closed stdout".into());
+    }
     result
+}
+
+#[cfg(test)]
+mod run_journal_tests {
+    use crate::session::Session;
+    use json::object;
+    use std::fs;
+
+    #[test]
+    fn rpc_sync_entries_does_not_duplicate_after_freepi_session_recovery() {
+        let root = std::env::temp_dir().join(crate::session::uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let sessions = root.join("sessions");
+        let mut session = Session::fresh(None, &root, Some(&sessions), None).unwrap();
+        session
+            .record(&object! {role:"user",content:"before journal"})
+            .unwrap();
+        session
+            .append_entry(object! {
+                type:"model_change",
+                provider:"free-pi",
+                modelId:"deepseek/deepseek-v4-flash"
+            })
+            .unwrap();
+
+        let path = session.path.clone();
+        let journal = session.begin_run_journal();
+        let mut rpc_entries = session.transcript.clone();
+        journal
+            .writer
+            .lock()
+            .unwrap()
+            .record(&object! {role:"assistant",content:"run journal tail"})
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        session
+            .record(&object! {role:"assistant",content:"after recovery"})
+            .unwrap();
+
+        let writer = journal.writer.lock().unwrap();
+        let unsynced = journal.unsynced_entries(&rpc_entries, &writer).unwrap();
+        rpc_entries.extend_from_slice(unsynced);
+        drop(writer);
+        session.finish_run_journal();
+        let restored = Session::load(path).unwrap();
+        assert_eq!(restored.transcript, session.transcript);
+        assert_eq!(rpc_entries, restored.transcript);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

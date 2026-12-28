@@ -54,6 +54,12 @@ struct Artifact {
     size_bytes: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReleaseReference {
+    version: String,
+    tag: Option<String>,
+}
+
 #[derive(Debug)]
 struct Stage {
     directory: PathBuf,
@@ -194,7 +200,8 @@ pub(super) fn run(install: ManagedInstall, force: bool) -> Result<(), Error> {
 /// version, or `None` when this one is already the latest. Prints nothing.
 pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>, Error> {
     let current = env!("CARGO_PKG_VERSION");
-    let latest = latest_version()?;
+    let release = latest_release()?;
+    let latest = release.version;
     if !is_newer(&latest, current)? {
         return Ok(None);
     }
@@ -203,6 +210,9 @@ pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>,
     cleanup_staging(&install.root);
 
     let releases = install.root.join("releases");
+    // `latest` is newer than the running release, so it is not the one in use.
+    lock.ensure_owned()?;
+    discard_broken_release(&releases, &latest)?;
     if reusable_release(&releases, &latest)?.is_some() {
         lock.ensure_owned()?;
         activate(&install.root, &latest)?;
@@ -211,7 +221,7 @@ pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>,
     let release_dir = releases.join(&latest);
 
     let stage = Stage::create(&install.root)?;
-    let artifact = fetch_artifact(&latest)?;
+    let artifact = fetch_artifact(&latest, release.tag.as_deref())?;
     let archive = stage.directory.join(STAGED_ARCHIVE);
     download_archive(&artifact, &archive)?;
     extract_archive(
@@ -251,12 +261,23 @@ pub(crate) fn update_managed(install: &ManagedInstall) -> Result<Option<String>,
 #[cfg(unix)]
 pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
+    let requested = parse_release_reference(latest)?;
+    let release = latest_release()?;
+    if requested.version != release.version {
+        return Err(format!(
+            "The latest release changed from {} to {} while updating; retry the update.",
+            requested.version, release.version
+        )
+        .into());
+    }
+    let latest = release.version;
     let parent = executable
         .parent()
         .ok_or("The typo executable has no directory")?;
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
+    sweep_standalone_staging(parent, Duration::from_secs(3600));
     let directory = parent.join(format!(".typo-update-{}-{seed}", std::process::id()));
     fs::create_dir(&directory)
         .map_err(|error| format!("Cannot update in {}: {error}", parent.display()))?;
@@ -269,7 +290,7 @@ pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), E
     let _cleanup = Cleanup(directory.clone());
     let payload = directory.join("payload");
     fs::create_dir(&payload)?;
-    let artifact = fetch_artifact(latest)?;
+    let artifact = fetch_artifact(&latest, release.tag.as_deref())?;
     let archive = directory.join(STAGED_ARCHIVE);
     download_archive(&artifact, &archive)?;
     extract_archive(&archive, &payload, artifact.kind, artifact.strip_components)?;
@@ -278,7 +299,7 @@ pub(crate) fn update_standalone(executable: &Path, latest: &str) -> Result<(), E
     if !binary.is_file() {
         return Err(format!("typo release {latest} does not contain {}.", artifact.binary.display()).into());
     }
-    verify_binary(&binary, latest)?;
+    verify_binary(&binary, &latest)?;
     let staged = directory.join("typo");
     fs::copy(&binary, &staged)?;
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
@@ -330,29 +351,31 @@ fn validate_marker(marker: &JsonValue) -> Result<(), String> {
 }
 
 pub(crate) fn latest_version() -> Result<String, Error> {
+    latest_release().map(|release| release.version)
+}
+
+fn latest_release() -> Result<ReleaseReference, Error> {
     let url = env::var("PI_LATEST_VERSION_URL")
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| LATEST_RELEASE.to_owned());
+    latest_release_from(&url)
+}
+
+/// The host of `url` alone, so a message never repeats a path, query or userinfo it may carry.
+fn host_of(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "the update server".to_owned())
+}
+
+fn latest_release_from(url: &str) -> Result<ReleaseReference, Error> {
     let mut last_error = None;
     for attempt in 0..3 {
-        match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
-            Ok(body) => {
-                let body = std::str::from_utf8(&body)
-                    .map_err(|_| "The latest typo version response is not UTF-8")?;
-                let payload = json::parse(body)?;
-                let version = payload["version"]
-                    .as_str()
-                    .or_else(|| payload["tag_name"].as_str()?.strip_prefix('v'))
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or("The latest typo version response has no version")?;
-                Version::parse(version).map_err(|error| {
-                    format!("Invalid managed release version {version:?}: {error}")
-                })?;
-                return Ok(version.to_owned());
-            }
+        match fetch_limited(url, MAX_MANIFEST_BYTES, "application/json") {
+            Ok(body) => return parse_latest(&body, &host_of(url)),
             Err(error) => {
                 last_error = Some(error);
                 if attempt < 2 {
@@ -362,10 +385,49 @@ pub(crate) fn latest_version() -> Result<String, Error> {
         }
     }
     Err(format!(
-        "Could not determine the latest typo version: {}",
+        "Could not reach the update server ({}): {}",
+        host_of(url),
         last_error.unwrap_or_else(|| "unknown error".into())
     )
     .into())
+}
+
+/// The version in a latest-release answer. A body without one usually comes from something in
+/// the way (a proxy, a captive portal, a rate limit), so the message says what answered instead.
+fn parse_latest(body: &[u8], host: &str) -> Result<ReleaseReference, Error> {
+    let unusable = |detail: &str| format!("The update server ({host}) did not send a release version{detail}. It may be blocked or offline.");
+    let payload = std::str::from_utf8(body)
+        .ok()
+        .and_then(|body| json::parse(body).ok())
+        .ok_or_else(|| unusable(""))?;
+    let Some(reference) = payload["tag_name"]
+        .as_str()
+        .or_else(|| payload["version"].as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        let detail = payload["message"].as_str().map(|m| format!(" (it said: {})", m.chars().take(200).collect::<String>())).unwrap_or_default();
+        return Err(unusable(&detail).into());
+    };
+    parse_release_reference(reference)
+        .map_err(|error| format!("Invalid managed release version {reference:?}: {error}").into())
+}
+
+fn parse_release_reference(reference: &str) -> Result<ReleaseReference, Error> {
+    let reference = reference.trim();
+    let (version, tag) = if let Some(version) = reference.strip_prefix("freepi-v") {
+        (version, Some(reference.to_owned()))
+    } else if let Some(version) = reference.strip_prefix('v') {
+        (version, Some(reference.to_owned()))
+    } else {
+        (reference, None)
+    };
+    Version::parse(version)
+        .map_err(|error| format!("Invalid managed release version {reference:?}: {error}"))?;
+    Ok(ReleaseReference {
+        version: version.to_owned(),
+        tag,
+    })
 }
 
 pub(crate) fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
@@ -375,45 +437,65 @@ pub(crate) fn is_newer(latest: &str, current: &str) -> Result<bool, Error> {
     Ok(latest > current)
 }
 
-fn release_base(version: &str, api_base: Option<&str>) -> Result<String, Error> {
-    let version_segment = if api_base.is_some() {
-        version.to_owned()
+/// An exact release tag is honored. A bare version prefers legacy `v<version>`
+/// because same-version builds may differ, then tries `freepi-v<version>` if absent.
+/// A custom installer base retains its established `<base>/<version>` layout.
+fn release_bases(
+    version: &str,
+    api_base: Option<&str>,
+    release_tag: Option<&str>,
+) -> Result<Vec<String>, Error> {
+    Version::parse(version)
+        .map_err(|error| format!("Invalid managed release version {version:?}: {error}"))?;
+    let segments = if api_base.is_some() {
+        vec![version.to_owned()]
+    } else if let Some(tag) = release_tag {
+        let parsed = parse_release_reference(tag)?;
+        if parsed.version != version || parsed.tag.as_deref() != Some(tag) {
+            return Err("Managed release tag does not match its semantic version".into());
+        }
+        vec![tag.to_owned()]
     } else {
-        format!("v{version}")
+        vec![format!("v{version}"), format!("freepi-v{version}")]
     };
-    let mut release_url = url::Url::parse(api_base.unwrap_or(GITHUB_RELEASES))
+    let release_url = url::Url::parse(api_base.unwrap_or(GITHUB_RELEASES))
         .map_err(|error| format!("Invalid managed installer API base: {error}"))?;
-    release_url
-        .path_segments_mut()
-        .map_err(|_| "Invalid managed installer API base")?
-        .pop_if_empty()
-        .push(&version_segment);
-    Ok(release_url.as_str().trim_end_matches('/').to_string())
+    let mut bases = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let mut base = release_url.clone();
+        base.path_segments_mut()
+            .map_err(|_| "Invalid managed installer API base")?
+            .pop_if_empty()
+            .push(&segment);
+        bases.push(base.as_str().trim_end_matches('/').to_string());
+    }
+    Ok(bases)
 }
 
-fn fetch_artifact(version: &str) -> Result<Artifact, Error> {
+fn fetch_artifact(version: &str, release_tag: Option<&str>) -> Result<Artifact, Error> {
     let api_base = env::var("PI_INSTALLER_API_BASE")
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_owned())
         .filter(|value| !value.is_empty());
-    let release_base = release_base(version, api_base.as_deref())?;
     let target = env!("PI_PORT_TARGET");
-    let urls = [
-        format!("{release_base}/manifest.json"),
-        format!("{release_base}/typo-{version}-{target}.manifest.json"),
-    ];
-
+    let release_bases = release_bases(version, api_base.as_deref(), release_tag)?;
     let mut errors = Vec::new();
-    for url in urls {
-        match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
-            Ok(body) => {
-                let body = std::str::from_utf8(&body)
-                    .map_err(|_| format!("Managed release manifest {url} is not UTF-8"))?;
-                let manifest = json::parse(body)
-                    .map_err(|error| format!("Invalid managed release manifest {url}: {error}"))?;
-                return parse_manifest(&manifest, version, target, &release_base);
+    for release_base in release_bases {
+        let urls = [
+            format!("{release_base}/manifest.json"),
+            format!("{release_base}/typo-{version}-{target}.manifest.json"),
+        ];
+        for url in urls {
+            match fetch_limited(&url, MAX_MANIFEST_BYTES, "application/json") {
+                Ok(body) => {
+                    let body = std::str::from_utf8(&body)
+                        .map_err(|_| format!("Managed release manifest {url} is not UTF-8"))?;
+                    let manifest = json::parse(body)
+                        .map_err(|error| format!("Invalid managed release manifest {url}: {error}"))?;
+                    return parse_manifest(&manifest, version, target, &release_base);
+                }
+                Err(error) => errors.push(format!("{url}: {error}")),
             }
-            Err(error) => errors.push(format!("{url}: {error}")),
         }
     }
     Err(format!(
@@ -610,13 +692,71 @@ fn safe_relative_path(value: &str) -> Option<PathBuf> {
     (!result.as_os_str().is_empty()).then_some(result)
 }
 
+fn archive_command(url: &str, destination: &Path) -> Command {
+    let mut command = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream");
+    // A release is far larger than a manifest: allow slow links, but give up on
+    // a stalled one. curl takes the last value of a repeated option.
+    command.args([
+        "--max-time",
+        "900",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "30",
+    ]);
+    command.arg("--output").arg(destination).arg("--").arg(url);
+    command
+}
+
+/// Remove what an interrupted standalone update left beside the program. The age
+/// limit protects a concurrent update.
+#[cfg(unix)]
+fn sweep_standalone_staging(parent: &Path, older_than: Duration) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let numbered = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".typo-update-"))
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(pid, seed)| {
+                [pid, seed]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            });
+        let stale = entry.metadata().is_ok_and(|metadata| {
+            metadata.is_dir()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+        });
+        if numbered && stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Remove a release that is not current and fails verification, so that the
+/// download can replace it.
+fn discard_broken_release(releases: &Path, version: &str) -> Result<(), Error> {
+    let release_dir = releases.join(version);
+    let real_directory = fs::symlink_metadata(&release_dir).is_ok_and(|m| m.is_dir());
+    // Symlinks are left for `reusable_release` to refuse.
+    if real_directory
+        && reject_symlinks(&release_dir).is_ok()
+        && verify_release(&release_dir, version).is_err()
+    {
+        fs::remove_dir_all(&release_dir)?;
+    }
+    Ok(())
+}
+
 fn download_archive(artifact: &Artifact, destination: &Path) -> Result<(), Error> {
-    let output = fetch_command(MAX_ARCHIVE_BYTES, "application/octet-stream")
-        .arg("--output")
-        .arg(destination)
-        .arg("--")
-        .arg(&artifact.archive_url)
-        .output()?;
+    let output = archive_command(&artifact.archive_url, destination).output()?;
     check_fetch(&output)?;
     let mut file = fs::File::open(destination)?;
     let size = file.metadata()?.len();
@@ -658,7 +798,10 @@ fn extract_archive(
     kind: ArchiveKind,
     strip_components: u32,
 ) -> Result<(), Error> {
-    let mut command = crate::process_env::command("tar");
+    // The system's own tar, not the first one on PATH, and without options from the environment.
+    let tar = ["/usr/bin/tar", "/bin/tar"].into_iter().find(|path| cfg!(unix) && Path::new(path).is_file());
+    let mut command = crate::process_env::command(tar.unwrap_or("tar"));
+    command.env_remove("TAR_OPTIONS").env_remove("BSDTAR_OPTIONS");
     command.arg("-C").arg(destination);
     if strip_components > 0 {
         command
@@ -878,6 +1021,34 @@ mod tests {
     }
 
     #[test]
+    fn a_download_that_differs_from_the_manifest_is_refused() {
+        let root = std::env::temp_dir().join(format!("typo-download-check-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("release.tar.gz");
+        fs::write(&source, "abc").unwrap();
+        let destination = root.join("download");
+        let mut artifact = Artifact {
+            archive_url: url::Url::from_file_path(&source).unwrap().to_string(),
+            kind: ArchiveKind::Tar,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned(),
+            binary: PathBuf::from("bin/typo"),
+            strip_components: 1,
+            size_bytes: Some(3),
+        };
+        download_archive(&artifact, &destination).unwrap();
+
+        artifact.size_bytes = Some(4);
+        let error = download_archive(&artifact, &destination).unwrap_err();
+        assert!(error.to_string().contains("size mismatch"), "{error}");
+
+        artifact.size_bytes = None;
+        artifact.sha256 = "0".repeat(64);
+        let error = download_archive(&artifact, &destination).unwrap_err();
+        assert!(error.to_string().contains("checksum mismatch"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn marker_requires_the_releases_layout() {
         let valid =
             manifest(r#"{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}"#);
@@ -991,13 +1162,61 @@ mod tests {
     #[test]
     fn release_urls_select_the_project_and_preserve_custom_layouts() {
         assert_eq!(
-            release_base("1.2.3", None).unwrap(),
-            "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3"
+            release_bases("1.2.3", None, None).unwrap(),
+            [
+                "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3",
+                "https://github.com/TheFreeIntelligenceCompany/typo/releases/download/freepi-v1.2.3",
+            ]
         );
         assert_eq!(
-            release_base("1.2.3", Some("https://example.test/artifacts/")).unwrap(),
-            "https://example.test/artifacts/1.2.3"
+            release_bases("1.2.3", Some("https://example.test/artifacts/"), Some("freepi-v1.2.3")).unwrap(),
+            ["https://example.test/artifacts/1.2.3"]
         );
+        assert_eq!(
+            release_bases("1.2.3", None, Some("freepi-v1.2.3")).unwrap(),
+            ["https://github.com/TheFreeIntelligenceCompany/typo/releases/download/freepi-v1.2.3"]
+        );
+        assert_eq!(
+            release_bases("1.2.3", None, Some("v1.2.3")).unwrap(),
+            ["https://github.com/TheFreeIntelligenceCompany/typo/releases/download/v1.2.3"]
+        );
+    }
+
+    #[test]
+    fn latest_release_tag_supports_legacy_and_freepi_prefixes() {
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"v1.2.3"}"#, "api.github.com").unwrap(),
+            ReleaseReference { version: "1.2.3".into(), tag: Some("v1.2.3".into()) }
+        );
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"freepi-v1.2.3"}"#, "api.github.com").unwrap(),
+            ReleaseReference { version: "1.2.3".into(), tag: Some("freepi-v1.2.3".into()) }
+        );
+        assert_eq!(
+            parse_latest(br#"{"version":"freepi-v1.2.3"}"#, "api.github.com").unwrap(),
+            ReleaseReference { version: "1.2.3".into(), tag: Some("freepi-v1.2.3".into()) }
+        );
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"v1.2.3","version":"1.2.3"}"#, "api.github.com").unwrap(),
+            ReleaseReference { version: "1.2.3".into(), tag: Some("v1.2.3".into()) }
+        );
+        assert_eq!(
+            parse_latest(br#"{"version":"1.2.3"}"#, "api.github.com").unwrap(),
+            ReleaseReference { version: "1.2.3".into(), tag: None }
+        );
+        assert!(parse_latest(br#"{"tag_name":"freepi-vlatest"}"#, "api.github.com").is_err());
+    }
+
+    #[test]
+    fn an_unreachable_or_unhelpful_update_server_is_named_without_credentials() {
+        // Port 1 on loopback refuses the connection: real curl, no network needed.
+        let error = latest_release_from("http://user:pw@127.0.0.1:1/latest?token=t").unwrap_err().to_string();
+        assert!(error.starts_with("Could not reach the update server (127.0.0.1): curl: ("), "{error}");
+        assert!(!error.contains("pw") && !error.contains("token=t"), "{error}");
+        let error = parse_latest(br#"{"message":"API rate limit exceeded"}"#, "api.github.com").unwrap_err().to_string();
+        assert!(error.contains("api.github.com") && error.contains("API rate limit exceeded") && !error.contains("has no version"), "{error}");
+        assert!(parse_latest(b"<html>sign in</html>", "h").unwrap_err().to_string().contains("did not send a release version"));
+        assert_eq!(parse_latest(br#"{"tag_name":"v1.2.3"}"#, "h").unwrap().version, "1.2.3");
     }
 
     #[test]
@@ -1079,5 +1298,51 @@ mod tests {
         );
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_archive_download_is_not_cut_off_after_thirty_seconds() {
+        let command = archive_command("https://example.invalid/a.tar.gz", Path::new("/tmp/a"));
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        // curl takes the last value of a repeated option.
+        let last = |flag: &str| {
+            args.iter()
+                .rposition(|a| a == flag)
+                .map(|at| args[at + 1].clone())
+        };
+        assert_eq!(last("--max-time").as_deref(), Some("900"));
+        assert!(last("--speed-limit").is_some() && last("--speed-time").is_some());
+        assert_eq!(args.last().unwrap(), "https://example.invalid/a.tar.gz");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_update_staging_is_removed() {
+        let dir = std::env::temp_dir().join(format!("typo-staging-sweep-{}", std::process::id()));
+        for name in [".typo-update-1-2", ".typo-update-notes", "keep"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        sweep_standalone_staging(&dir, Duration::from_secs(3600));
+        assert!(dir.join(".typo-update-1-2").exists(), "a running update keeps its files");
+        sweep_standalone_staging(&dir, Duration::ZERO);
+        assert!(!dir.join(".typo-update-1-2").exists());
+        assert!(dir.join(".typo-update-notes").exists() && dir.join("keep").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_release_that_is_not_current_is_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("typo-broken-release-{}", std::process::id()));
+        let releases = dir.join("releases");
+        fs::create_dir_all(releases.join("9.9.9/bin")).unwrap();
+        discard_broken_release(&releases, "9.9.9").unwrap();
+        assert!(!releases.join("9.9.9").exists());
+        // Symlinks are still refused rather than removed.
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), releases.join("9.9.8")).unwrap();
+        discard_broken_release(&releases, "9.9.8").unwrap();
+        assert!(releases.join("9.9.8").exists() && dir.join("elsewhere").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

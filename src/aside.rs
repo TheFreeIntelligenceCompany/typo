@@ -142,10 +142,9 @@ impl AsideRuntimeContext {
         let working_status = crate::working_indicator::current_phase_summary()
             .unwrap_or_else(|| "Idle".to_owned());
 
-        let (goal_summary, todos_summary) = {
-            let todo_guard = self.todos.lock().unwrap();
+        let goal_summary = {
             let goal_guard = self.goal.lock().unwrap();
-            let goal_s = goal_guard
+            goal_guard
                 .as_ref()
                 .map(|g| {
                     format!(
@@ -155,18 +154,21 @@ impl AsideRuntimeContext {
                         g.max_continuations
                     )
                 })
-                .unwrap_or_default();
-            let todo_lines: Vec<String> = todo_guard
+                .unwrap_or_default()
+        };
+        let todos_summary = {
+            let todo_guard = self.todos.lock().unwrap();
+            todo_guard
                 .items
                 .iter()
                 .take(12)
                 .map(|item| format!("- [{}] {}", item.status.as_str(), item.title))
-                .collect();
-            (goal_s, todo_lines.join("\n"))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
 
         let subagents_summary = {
-            let (records, _) = self.subagents.live_panel_records(true);
+            let records = self.subagents.live_panel_records();
             records
                 .iter()
                 .take(8)
@@ -234,7 +236,7 @@ struct AsideState {
     latest_narration: Option<AsideEntry>,
     latest_qa: Option<(String, String, String, Instant)>,
     qa_history: Vec<(String, String)>,
-    busy: bool,
+    in_flight: usize,
     busy_label: Option<String>,
     last_error: Option<String>,
 }
@@ -301,24 +303,28 @@ impl AsideManager {
         self.dirty.swap(false, Ordering::SeqCst)
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.state.lock().unwrap().in_flight > 0
+    }
+
     pub fn has_visible_content(&self) -> bool {
         let st = self.state.lock().unwrap();
         st.config.enabled
-            || st.busy
+            || st.in_flight > 0
             || st.latest_qa.is_some()
             || st.latest_narration.is_some()
             || st.last_error.is_some()
     }
 
-    /// Spawn a background narrator thread for the duration of one turn. Exits
-    /// cleanly as soon as `done` becomes `true`.
+    /// Spawn a detached background narrator thread for the duration of one turn.
+    /// Exits cleanly as soon as `done` becomes `true` without blocking turn completion.
     pub(crate) fn spawn_turn_narrator(
         self: &Arc<Self>,
         ctx: AsideRuntimeContext,
         done: Arc<AtomicBool>,
-    ) -> std::thread::JoinHandle<()> {
+    ) {
         let mgr = Arc::clone(self);
-        std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("typo-aside-narrator".into())
             .spawn(move || {
                 // First check happens quickly (8-12s) so long thinking pauses
@@ -332,15 +338,14 @@ impl AsideManager {
                 while !done.load(Ordering::SeqCst) {
                     let cfg = mgr.config();
                     if cfg.enabled {
-                        mgr.run_narration_once(&ctx);
+                        mgr.run_narration_once(&ctx, Some(&done));
                     }
                     let wait = Duration::from_secs(cfg.interval_secs);
                     if !wait_or_done(&mgr, &done, wait) {
                         break;
                     }
                 }
-            })
-            .expect("spawn typo-aside-narrator")
+            });
     }
 
     /// Trigger an immediate status narration on a background thread.
@@ -349,20 +354,20 @@ impl AsideManager {
         let _ = std::thread::Builder::new()
             .name("typo-aside-status".into())
             .spawn(move || {
-                mgr.run_narration_once(&ctx);
+                mgr.run_narration_once(&ctx, None);
             });
     }
 
     /// Ask the Aside model a question on a background thread without
     /// interrupting the main agent.
     pub(crate) fn ask_async(self: &Arc<Self>, ctx: AsideRuntimeContext, question: String) {
-        let q = question.trim().to_owned();
+        let q = crate::interactive::strip_ansi_and_controls(question.trim(), false);
         if q.is_empty() {
             return;
         }
         {
             let mut st = self.state.lock().unwrap();
-            st.busy = true;
+            st.in_flight += 1;
             st.busy_label = Some(format!("Answering: {}", truncate_chars(&q, 48)));
             st.last_error = None;
             st.latest_qa = Some((
@@ -380,8 +385,10 @@ impl AsideManager {
             .spawn(move || {
                 let outcome = mgr.run_question(&ctx, &q);
                 let mut st = mgr.state.lock().unwrap();
-                st.busy = false;
-                st.busy_label = None;
+                st.in_flight = st.in_flight.saturating_sub(1);
+                if st.in_flight == 0 {
+                    st.busy_label = None;
+                }
                 match outcome {
                     Ok((answer, model_label)) => {
                         st.last_error = None;
@@ -393,7 +400,17 @@ impl AsideManager {
                         }
                     }
                     Err(err) => {
-                        st.last_error = Some(err.to_string());
+                        let clean = crate::interactive::strip_ansi_and_controls(
+                            &err.to_string(),
+                            false,
+                        );
+                        st.last_error = Some(clean.clone());
+                        if let Some((ref cur_q, ref cur_a, _, _)) = st.latest_qa
+                            && cur_q == &q
+                            && cur_a == "Thinking..."
+                        {
+                            st.latest_qa = None;
+                        }
                     }
                 }
                 mgr.dirty.store(true, Ordering::SeqCst);
@@ -405,13 +422,16 @@ impl AsideManager {
         self.wake.notify_all();
     }
 
-    fn run_narration_once(&self, ctx: &AsideRuntimeContext) {
+    fn run_narration_once(&self, ctx: &AsideRuntimeContext, done: Option<&AtomicBool>) {
+        if done.is_some_and(|d| d.load(Ordering::SeqCst)) {
+            return;
+        }
         {
             let mut st = self.state.lock().unwrap();
-            if st.busy {
+            if st.in_flight > 0 {
                 return;
             }
-            st.busy = true;
+            st.in_flight += 1;
             st.busy_label = Some("Summarizing progress...".to_owned());
         }
         self.dirty.store(true, Ordering::SeqCst);
@@ -426,12 +446,15 @@ impl AsideManager {
                 snapshot.format_for_prompt()
             );
             let text = run_one_shot(&conn, system, &user_msg, 180)?;
-            Ok((collapse_whitespace(&text), model_label))
+            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
+            Ok((clean, model_label))
         });
 
         let mut st = self.state.lock().unwrap();
-        st.busy = false;
-        st.busy_label = None;
+        st.in_flight = st.in_flight.saturating_sub(1);
+        if st.in_flight == 0 {
+            st.busy_label = None;
+        }
         match result {
             Ok((text, model)) => {
                 st.last_error = None;
@@ -442,7 +465,10 @@ impl AsideManager {
                 });
             }
             Err(err) => {
-                st.last_error = Some(err.to_string());
+                st.last_error = Some(crate::interactive::strip_ansi_and_controls(
+                    &err.to_string(),
+                    false,
+                ));
             }
         }
         self.dirty.store(true, Ordering::SeqCst);
@@ -473,14 +499,15 @@ impl AsideManager {
         user_msg.push_str(&format!("\nUser's side question: {question}"));
 
         let answer = run_one_shot(&conn, system, &user_msg, 400)?;
-        Ok((collapse_whitespace(&answer), model_label))
+        let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
+        Ok((clean, model_label))
     }
 
     /// Render the compact Aside panel lines to place above the prompt box.
     pub fn render_panel_lines(&self, width: usize) -> Vec<String> {
         let st = self.state.lock().unwrap();
         let has_content = st.config.enabled
-            || st.busy
+            || st.in_flight > 0
             || st.latest_qa.is_some()
             || st.latest_narration.is_some()
             || st.last_error.is_some();
@@ -504,7 +531,7 @@ impl AsideManager {
             })
             .unwrap_or_else(|| "auto".to_owned());
 
-        let age_tag = if st.busy {
+        let age_tag = if st.in_flight > 0 {
             format!(" · {}", st.busy_label.as_deref().unwrap_or("updating..."))
         } else if let Some(ref n) = st.latest_narration {
             format!(" · {}s ago", n.updated_at.elapsed().as_secs())
@@ -512,7 +539,8 @@ impl AsideManager {
             String::new()
         };
 
-        let title = format!(" Aside ({model_tag}{age_tag}) · ? <q> to ask ");
+        let raw_title = format!(" Aside ({model_tag}{age_tag}) · ? <q> to ask ");
+        let title = crate::session_picker::clipped_ellipsis(&raw_title, width.saturating_sub(3));
         let top_fill = width.saturating_sub(crate::width::visible_width(&title) + 3);
         let mut lines = Vec::new();
         lines.push(crate::canvas::border_accent(&format!(
@@ -521,12 +549,14 @@ impl AsideManager {
         )));
 
         let push_wrapped = |lines: &mut Vec<String>, text: &str, style: fn(&str) -> String, max_rows: usize| {
-            for chunk in wrap_plain(text, inner_w).into_iter().take(max_rows) {
-                let pad = inner_w.saturating_sub(crate::width::visible_width(&chunk));
+            let safe = crate::interactive::strip_ansi_and_controls(text, false);
+            for chunk in wrap_plain(&safe, inner_w).into_iter().take(max_rows) {
+                let clipped = crate::session_picker::clipped_ellipsis(&chunk, inner_w);
+                let pad = inner_w.saturating_sub(crate::width::visible_width(&clipped));
                 lines.push(format!(
                     "{} {}{} {}",
                     crate::canvas::border_accent("│"),
-                    style(&chunk),
+                    style(&clipped),
                     " ".repeat(pad),
                     crate::canvas::border_accent("│")
                 ));
@@ -535,7 +565,7 @@ impl AsideManager {
 
         if let Some(ref nar) = st.latest_narration {
             push_wrapped(&mut lines, &nar.text, |s| s.to_owned(), 2);
-        } else if st.config.enabled && !st.busy && st.latest_qa.is_none() {
+        } else if st.config.enabled && st.in_flight == 0 && st.latest_qa.is_none() {
             push_wrapped(
                 &mut lines,
                 "Listening — live updates will stream here during active turns.",
@@ -865,8 +895,7 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
                 cur.push_str(word);
                 cur_w = w;
             } else {
-                cur.push_str(&truncate_chars(word, width.saturating_sub(1)));
-                lines.push(std::mem::take(&mut cur));
+                lines.push(crate::session_picker::clipped_ellipsis(word, width));
                 cur_w = 0;
             }
         } else if cur_w + 1 + w <= width {
@@ -879,8 +908,7 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
                 cur.push_str(word);
                 cur_w = w;
             } else {
-                cur.push_str(&truncate_chars(word, width.saturating_sub(1)));
-                lines.push(std::mem::take(&mut cur));
+                lines.push(crate::session_picker::clipped_ellipsis(word, width));
                 cur_w = 0;
             }
         }

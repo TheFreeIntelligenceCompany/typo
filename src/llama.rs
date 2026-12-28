@@ -13,6 +13,12 @@ pub(crate) fn handles_command(text: &str) -> bool {
 pub(crate) fn command() -> Value {
     object! {name:"llama",description:"Manage llama.cpp router models",source:"extension",sourceInfo:{path:"builtin:llama.cpp",source:"builtin",scope:"temporary",origin:"top-level"}}
 }
+/// `normalize` for an address a person typed, where the scheme may be left out.
+pub(crate) fn typed_url(value: &str) -> Result<String, Error> {
+    let value = value.trim();
+    // `localhost:8080` would otherwise parse with the scheme `localhost`.
+    normalize(&if value.starts_with("http:/") || value.starts_with("https:/") || value.contains("://") { value.to_owned() } else { format!("http://{value}") })
+}
 pub(crate) fn normalize(value: &str) -> Result<String, Error> {
     let mut url = url::Url::parse(value.trim())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -58,6 +64,16 @@ impl Client {
             .or_else(|| std::env::var("LLAMA_API_KEY").ok())
             .filter(|v| !v.is_empty());
         Ok(Some(Self::new(&url, key)?))
+    }
+    /// `configured`, for callers that send the key: an `auth.json` record holds
+    /// a key template, such as `$NAME`, not the key itself.
+    pub(crate) fn with_stored_key(record: &Value) -> Result<Option<Self>, Error> {
+        let mut record = record.clone();
+        if let Some(spec) = record["key"].as_str().filter(|s| !s.is_empty()) {
+            record["key"] =
+                crate::connection::resolve_value(spec, &record["env"], true)?.into();
+        }
+        Self::configured(&record)
     }
     pub(crate) fn inference_key(&self) -> &str {
         self.key.as_deref().unwrap_or("local")
@@ -290,7 +306,7 @@ pub(crate) fn refresh_scoped(
     }
     let dir = resources::agent_dir()?;
     let auth = resources::auth_config(&dir)?;
-    if let Some(mut client) = Client::configured(&auth[ID])? {
+    if let Some(mut client) = Client::with_stored_key(&auth[ID])? {
         client.cancel = Some(cancel.clone());
         let started = crate::session::millis();
         client.refresh_at(&dir, &client.list(false)?, started)?;
@@ -314,8 +330,31 @@ pub(crate) fn refresh_stored(
     {
         return Ok(());
     }
-    if let Some(client) = Client::configured(record)? {
+    if let Some(client) = Client::with_stored_key(record)? {
         client.refresh(&dir, &client.list(false)?)?
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_key_template_is_resolved_before_it_is_sent() {
+        let record = object! {type:"api_key", key:"$LLAMA_TOKEN", env:{LLAMA_BASE_URL:"http://127.0.0.1:8080", LLAMA_TOKEN:"abc"}};
+        let client = Client::with_stored_key(&record).unwrap().unwrap();
+        assert_eq!(client.inference_key(), "abc");
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    #[test]
+    fn a_typed_host_and_port_is_an_http_address() {
+        for typed in ["localhost:8080", "127.0.0.1:8080", " http://127.0.0.1:8080/v1 ", "http:/127.0.0.1:8080"] {
+            assert!(super::typed_url(typed).unwrap().ends_with(":8080"), "{typed}");
+        }
+        assert!(super::typed_url("ftp://host").is_err());
+    }
 }

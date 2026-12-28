@@ -57,7 +57,7 @@ def check_paste_with_restored_queue(executable, mode):
             return any(fragment in row["text"] for row in term.screen.snapshot())
 
         os.write(term.master, b"steer-one\r")
-        assert wait(lambda: visible("Steering: steer-one"))
+        assert wait(lambda: visible("Queued: steer-one"))
         os.write(term.master, b"prefix " + paste(b"u", 1001))
         assert wait(lambda: visible("prefix [paste #1 1001 chars]"))
         os.write(term.master, b"\x1b")

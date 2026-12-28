@@ -34,19 +34,19 @@ def serve():
                          verification_uri_complete="https://example.invalid/device?code=KIMI-123")
             if (root/"bad-uri").exists():
                 reply["verification_uri_complete"] = "file:///etc/hosts"
-            (root/"started").write_text(str(time.monotonic()))
+            (root/"started").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
         elif form.pop("grant_type") == ["refresh_token"]:
             assert form == {"refresh_token": ["fixture-refresh-device"]}
             flag = root/"refresh-attempt"
             if not flag.exists():
-                flag.write_text(str(time.monotonic()))
+                flag.write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
                 status, reply = 429, {"error": "busy"}
             else:
-                assert time.monotonic()-float(flag.read_text()) >= 1
+                assert time.clock_gettime(time.CLOCK_MONOTONIC)-float(flag.read_text()) >= 1
                 reply = dict(access_token="fixture-access-rotated", refresh_token="fixture-refresh-rotated", expires_in=7200)
         else:
             assert form == {"device_code": ["fixture-device"]}
-            assert time.monotonic()-float((root/"started").read_text()) >= 1
+            assert time.clock_gettime(time.CLOCK_MONOTONIC)-float((root/"started").read_text()) >= 1
             count = root/"poll-count"
             n = int(count.read_text()) if count.exists() else 0
             count.write_text(str(n+1))
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as directory:
     curl = root/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{root}/errors"\n')
     curl.chmod(0o700)
-    env = dict(HOME=directory, PI_CODING_AGENT_DIR=directory, PATH=directory+":/bin:/usr/bin",TERM="xterm",
+    env = dict(SSH_CONNECTION="test", HOME=directory, PI_CODING_AGENT_DIR=directory, PATH=directory+":/bin:/usr/bin",TERM="xterm",
                KIMI_CODE_OAUTH_HOST="https://oauth.example.invalid/tenant/", KIMI_OAUTH_HOST="https://unused.invalid")
     master, slave = pty.openpty()
     cmd = [sys.argv[1],"--no-session","--tui-mode","regular"]
@@ -117,6 +117,8 @@ with tempfile.TemporaryDirectory() as directory:
         login()
         expect(b"example.invalid/device?code=KIMI-123")
         os.write(master,b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert not (root/"poll-count").exists()
         (root/"denied").touch()
@@ -127,7 +129,7 @@ with tempfile.TemporaryDirectory() as directory:
         (root/"denied").unlink()
         (root/"poll-count").unlink()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         auth = root/"auth.json"
         doc = json.loads(auth.read_text())

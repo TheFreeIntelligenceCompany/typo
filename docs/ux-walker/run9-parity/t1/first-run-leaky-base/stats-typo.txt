@@ -1,0 +1,15 @@
+typo: tool calls 22 {'bash': 20, 'edit': 1, 'write': 1} assistant msgs 23 cost 0.1482
+tool errors: 0
+abnormal stops: []
+final text: All 995 tests pass (991 original + 4 new regression tests).
+
+**Root cause:** The `reverse`, `sort`, and `sort_by` JMESPath functions in `jmespath/functions.py` mutated their input list in place (`arg.reverse()`, `arg.sort()`, `array.sort(key=keyfunc)`) instead of returning a new sorted/reversed list. This is a general correctness bug: calling `reverse(x)` or `sort(x)` should produce a new value without side-effecting the caller's data. It surfaced in the test suite because the compliance test harness parses each fixture's `"given"` block once and reuses the same Python object across all cases in that block — so an earlier case like `reverse(array)` permanently reversed the shared `array` list, breaking a later, unrelated case (`array[].to_number(@)`). Outside the test suite this is the same class of bug: any caller holding a reference to data passed into `jmespath.search` could see it silently corrupted after evaluating a `sort`/`sort_by`/`reverse` expression.
+
+**Fix:** In `jmespath/functions.py`, changed:
+- `_func_reverse` to return `list(reversed(arg))` instead of mutating via `arg.reverse()`.
+- `_func_sort` to return `sorted(arg)` instead of `arg.sort(); return arg`.
+- `_func_sort_by` to return `sorted(array, key=keyfunc)` instead of `array.sort(key=keyfunc); return array`.
+
+None of these functions needed in-place mutation; all now return new lists and leave the caller's input untouched.
+
+Added `tests/test_regression.py` with 4 tests covering: `reverse` non-mutation, `sort

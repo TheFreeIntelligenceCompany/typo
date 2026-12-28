@@ -1,0 +1,24 @@
+  [38;2;128;0;128m/permissions [mode][39m       [38;2;114;114;115mTool permissions: unrestricted, ask, auto,[39m
+                            [38;2;114;114;115mread-only, reload[39m
+  [38;2;128;0;128m/agent, /mode[39m             [38;2;114;114;115mSwitch the agent persona[39m
+  [38;2;128;0;128m/dream[39m                    [38;2;114;114;115mSuggest prompt, skill and script changes from past[39m
+                            [38;2;114;114;115msessions[39m
+  [38;2;128;0;128m/reload-app[39m               [38;2;114;114;115mHot-reload the Typo binary, keeping running[39m
+                            [38;2;114;114;115msubagents[39m
+  [38;2;128;0;128m/exit, /quit, /q[39m          [38;2;114;114;115mExit Typo (or press Ctrl+D on empty prompt)[39m
+
+ [1m[38;2;128;0;128mFreePi[0m
+  [38;2;128;0;128m/free [on|off|model][39m      [38;2;114;114;115mToggle FreePi Mode (free + ads) vs Normal Mode[39m
+                            [38;2;114;114;115m(own provider)[39m
+  [38;2;128;0;128m/usage, /buy-credits[39m      [38;2;114;114;115mCredits and session cost, top-up packs,[39m
+                            [38;2;114;114;115m/dashboard, /redeem, /invite, /referrals[39m
+  [38;2;128;0;128m/whats-new, /gift[39m         [38;2;114;114;115mFreePi release notes, gift codes,[39m
+                            [38;2;114;114;115m/close-other-session[39m
+  [38;2;128;0;128m/update, /feedback[39m        [38;2;114;114;115mCLI updates, feedback, /tools, /copy-code, /tos,[39m
+                            [38;2;114;114;115m/privacy-policy[39m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────
+[39m [7m [0m
+[38;2;0;0;128m────────────────────────────────────────────────────────────────────────────────
+[39m [38;2;114;114;115m~/w[39m
+ [2m↑8.6k ↓535 R29k CH97.3% $0.005 2.9%/128k (auto)[0m[38;2;128;0;128m             openai/gpt-4o-mini[39m
+

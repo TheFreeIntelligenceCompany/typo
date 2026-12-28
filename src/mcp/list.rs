@@ -1,4 +1,5 @@
 use super::client::Client;
+use crate::interactive::printable;
 use crate::{Error, resources};
 use json::{JsonValue as Value, object};
 use std::{env, path::Path};
@@ -316,6 +317,16 @@ fn report(server: Server) -> Value {
     report
 }
 
+/// A server in this file whose tools would be named like `name`'s (`-` and `_` are alike).
+pub(super) fn clashing_name(dir: &Path, scope: &'static str, name: &str) -> Option<String> {
+    let mut entries = Vec::new();
+    load(dir, scope, &mut entries, &mut Vec::new());
+    entries
+        .into_iter()
+        .map(|s| s.name)
+        .find(|other| other != name && other.replace('-', "_") == name.replace('-', "_"))
+}
+
 pub(super) fn definition_in(dir: &Path, scope: &'static str, name: &str) -> Option<String> {
     let mut entries = Vec::new();
     load(dir, scope, &mut entries, &mut Vec::new());
@@ -404,7 +415,7 @@ pub fn login(args: &[String]) -> Result<(), Error> {
         Err(e) => match e.downcast_ref::<super::http::AuthRequired>() {
             Some(challenge) => {
                 super::oauth_login::sign_in(name, &url, &cfg["oauth"], challenge, timeout)
-                    .map_err(|e| if e.is::<super::oauth_login::Cancelled>() {
+                    .map_err(|e| if e.is::<super::oauth_login::Cancelled>() || e.is::<super::oauth_login::TimedOut>() {
                         format!("Sign-in to MCP server \"{name}\" was cancelled or not completed within {} seconds.",timeout.as_secs_f64().round())
                     } else {format!("Sign-in to MCP server \"{name}\" failed: {e}")})?
             }
@@ -428,6 +439,11 @@ pub fn logout(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// What a server or its file says, without the characters that drive a terminal.
+fn shown(value: &Value) -> String {
+    printable(&value.to_string())
+}
+
 pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
     let parsed = super::Options::parse(args, &["json"], &[], usize::MAX)?;
     if !parsed.positional.is_empty() {
@@ -439,7 +455,19 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
         errors,
         note,
     } = configured()?;
-    let reports = super::map_servers(servers, report);
+    let mut reports = super::map_servers(servers, report);
+    let no_node = matches!(
+        crate::process_env::command("node").arg("--version").output(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    );
+    for r in &mut reports {
+        if no_node
+            && r["enabled"] == true
+            && (r["exposure"] == "codemode" || r["toolExposure"].entries().any(|(_, e)| *e == "codemode"))
+        {
+            r["warning"] = "Its tools run in codemode, which needs Node.js: there is no `node` on PATH. Install Node.js, or add the server again with --exposure direct.".into();
+        }
+    }
     let failed = !errors.is_empty()
         || reports
             .iter()
@@ -452,10 +480,7 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
         println!("{}", doc.pretty(2));
     } else {
         if reports.is_empty() && errors.is_empty() {
-            println!(
-                "No MCP servers configured. Add them to {} or .pi/mcp.json.",
-                agent.join("mcp.json").display()
-            );
+            println!("No MCP servers yet. Add one with: typo mcp add <name> -- <command>");
         }
         for r in reports {
             let tools = &r["tools"];
@@ -469,7 +494,7 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
             };
             println!(
                 "{}: {state} ({}, {})\n  {}",
-                r["name"], r["exposure"], r["scope"], r["transport"]
+                shown(&r["name"]), r["exposure"], r["scope"], shown(&r["transport"])
             );
             if n > 0 {
                 println!(
@@ -479,9 +504,9 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
                         .filter_map(Value::as_str)
                         .map(|name| {
                             if let Some(e) = r["toolExposure"][name].as_str() {
-                                format!("{name} [{e}]")
+                                format!("{} [{e}]", printable(name))
                             } else {
-                                name.into()
+                                printable(name)
                             }
                         })
                         .collect::<Vec<_>>()
@@ -495,14 +520,17 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
                 );
             }
             if r["state"] == "needs-auth" {
-                println!("  sign in with: typo mcp login {}", r["name"]);
+                println!("  sign in with: typo mcp login {}", shown(&r["name"]));
             }
             if let Some(err) = r["error"].as_str() {
-                println!("  {}", err.replace('\n', "\n  "));
+                println!("  {}", printable(err).replace('\n', "\n  "));
+            }
+            if let Some(warning) = r["warning"].as_str() {
+                println!("  {}", printable(warning));
             }
         }
         for e in errors {
-            println!("config error: {e}");
+            println!("config error: {}", printable(&e));
         }
         if let Some(n) = note {
             println!("{n}");

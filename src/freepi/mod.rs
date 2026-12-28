@@ -11,23 +11,206 @@
 
 pub mod ads;
 pub mod api;
+pub(crate) mod artifacts;
 pub mod auth;
 pub mod catalog;
+pub(crate) mod checkpoints;
+pub(crate) mod choice;
 pub mod commands;
+pub(crate) mod copy_blocks;
 pub mod credentials;
 pub mod credits;
+#[cfg(any(unix, windows))]
+pub(crate) mod dream;
+pub(crate) mod drive;
 pub mod errors;
+pub(crate) mod external;
+pub(crate) mod fusion;
 pub mod guard;
 pub mod header;
+pub(crate) mod herdr;
 pub mod http;
+pub(crate) mod images;
+pub(crate) mod import;
+pub(crate) mod jobs;
+pub(crate) mod mobile;
+pub(crate) mod private;
+pub(crate) mod recap;
+pub(crate) mod recovery;
+pub(crate) mod relay;
+pub(crate) mod room_policy;
+pub(crate) mod rooms;
+pub(crate) mod shield;
+#[cfg(any(unix, windows))]
+pub(crate) mod shield_prompt;
+pub(crate) mod sites;
+pub(crate) mod second_task_hint;
+pub(crate) mod skill_lookup;
+pub(crate) mod skills;
+pub(crate) mod spending;
+pub(crate) mod tool_view;
 pub mod tools;
+pub(crate) mod video;
+pub(crate) mod video_links;
+pub(crate) mod video_models;
+pub(crate) mod video_notify;
+pub(crate) mod web;
 
+use std::collections::BTreeMap;
 use std::sync::{
     Mutex, OnceLock,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 static UI_REVISION: AtomicU64 = AtomicU64::new(0);
+/// Set on a subagent child process to the session id it must send.
+pub(crate) const ENV_SUBAGENT_SESSION: &str = "TYPO_SUBAGENT_FREEPI_SESSION";
+/// In-process subagents: their own session id to the one they send.
+static SUBAGENTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// `<parent>~sub-<n>`: FreePi takes the session slot under the parent id, so
+/// parallel children are not refused. It accepts digits only for `n`, so a
+/// nested id such as `sa-1.2` becomes `1002`.
+pub(crate) fn subagent_session_id(child_id: &str) -> String {
+    let root = std::env::var(ENV_SUBAGENT_SESSION)
+        .ok()
+        .or_else(|| state().lock().ok().map(|st| st.session_id.clone()))
+        .unwrap_or_default();
+    let root = root.split("~sub-").next().unwrap_or_default();
+    let number: Vec<&str> = child_id.trim_start_matches("sa-").split('.').collect();
+    format!("{root}~sub-{}", number.join("00"))
+}
+
+pub(crate) fn register_subagent(session: &str, child_id: &str) {
+    let header = subagent_session_id(child_id);
+    if let Ok(mut all) = SUBAGENTS.lock() {
+        all.insert(session.to_owned(), header);
+    }
+}
+
+/// The `x-session-id` of a subagent request, or `None` for the main session.
+pub(crate) fn subagent_header_session(request_session: Option<&str>) -> Option<String> {
+    std::env::var(ENV_SUBAGENT_SESSION).ok().or_else(|| {
+        SUBAGENTS.lock().ok()?.get(request_session?).cloned()
+    })
+}
+
+/// A `--redeem` code waiting for a sign-in.
+static PENDING_REDEEM: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn redeem_after_sign_in(code: &str) {
+    if let Ok(mut pending) = PENDING_REDEEM.lock() {
+        *pending = Some(code.to_owned());
+    }
+}
+
+fn redeem_pending(base: &str, token: &str) {
+    let Some(code) = PENDING_REDEEM.lock().ok().and_then(|mut pending| pending.take()) else {
+        return;
+    };
+    let notice = match api::redeem_code(base, token, &code) {
+        Ok(reply) => format!(
+            "Redeemed code {code}: +{} credits added.",
+            reply["credits_added"].as_i64().map_or_else(String::new, credits::format_number)
+        ),
+        Err(error) => format!("Couldn't redeem code {code}: {error}. Run /redeem {code} to retry."),
+    };
+    if let Ok(mut st) = state().lock() {
+        st.last_notice = Some(ads::sanitize_text(&notice));
+    }
+    bump_ui_revision();
+}
+
+/// Whether the session's selected model is a FreePi one.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether a person is at an interactive terminal that can draw ads.
+static INTERACTIVE: AtomicBool = AtomicBool::new(false);
+/// How long the ad fetched at launch still covers the first prompt.
+const LAUNCH_AD_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+pub(crate) fn set_interactive(interactive: bool) {
+    INTERACTIVE.store(interactive, Ordering::Release);
+}
+
+/// Off until Typo launches (owner, 2026-12-22): nothing requests, shows or reports an ad.
+const ADS_ON: bool = false;
+
+/// Ads are requested and reported only for an interactive FreePi terminal:
+/// never for -p, JSON, RPC, ACP, SDK or subagent runs.
+pub(crate) fn ads_live() -> bool {
+    ADS_ON && active_now() && INTERACTIVE.load(Ordering::Acquire)
+}
+
+/// Whether the launch ad, fetched with `token`, still covers this first prompt.
+pub(crate) fn take_launch_ad(token: Option<&str>) -> bool {
+    state().lock().is_ok_and(|mut st| {
+        st.launch_ad.take().is_some_and(|(owner, at)| {
+            Some(owner.as_str()) == token && at.elapsed() < LAUNCH_AD_MAX_AGE
+        })
+    })
+}
+
+/// Record the selected provider. Background FreePi work stops once it is false.
+pub(crate) fn set_active(active: bool) {
+    ACTIVE.store(active, Ordering::Release);
+}
+
+pub(crate) fn active_now() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+fn explicit_provider(name: &str) -> bool {
+    is_freepi_provider(&crate::timp::normalize_provider_name(name.trim()).to_ascii_lowercase())
+}
+
+/// Whether a model reference such as `free-pi/model` or `harness:x/free-pi/model` names FreePi.
+fn names_freepi(model: &str) -> bool {
+    let model = model.strip_prefix("harness:").and_then(|m| m.split_once('/')).map_or(model, |m| m.1);
+    model.split_once('/').is_some_and(|(provider, _)| explicit_provider(provider))
+}
+
+/// A subagent request must not move a parent's work to FreePi. Checks what the
+/// call named and the provider it resolved to.
+pub(crate) fn subagent_would_leak(
+    parent: &str,
+    child: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> bool {
+    !is_freepi_provider(parent)
+        && (explicit_provider(child)
+            || provider.is_some_and(explicit_provider)
+            || model.is_some_and(names_freepi))
+}
+
+/// FreePi session tokens are HS256 JWTs.
+fn freepi_token_shape(key: &str) -> bool {
+    use base64::Engine as _;
+    let mut parts = key.split('.');
+    let (Some(head), Some(_), Some(_), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(head)
+        .ok()
+        .and_then(|bytes| json::parse(std::str::from_utf8(&bytes).ok()?).ok())
+        .is_some_and(|header| header["alg"] == "HS256")
+}
+
+/// Whether `--api-key` may be bound to a FreePi provider: only when FreePi was
+/// named on the command line, or the key is a FreePi token.
+pub(crate) fn accepts_runtime_key(
+    provider: Option<&str>,
+    model: Option<&str>,
+    scope: &[String],
+    key: &str,
+) -> bool {
+    provider.is_some_and(explicit_provider)
+        || model.is_some_and(names_freepi)
+        || scope.iter().any(|pattern| names_freepi(pattern))
+        || freepi_token_shape(key)
+}
 
 /// Monotonic revision bumped whenever FreePi credits/meter or ad banner state changes.
 pub fn ui_revision() -> u64 {
@@ -43,6 +226,7 @@ pub fn bump_ui_revision() {
 pub const PROVIDER_ID: &str = "free-pi";
 /// Opt-in defense model group provider identifier.
 pub const DEFENSE_PROVIDER_ID: &str = "free-pi-defense";
+pub const PRIVATE_PROVIDER_ID: &str = "free-pi-private";
 /// Default FreePi API origin.
 pub const DEFAULT_BASE_URL: &str = "https://api.freepi.ai";
 /// Default fallback model when `/client-version` does not advertise a catalog.
@@ -67,6 +251,9 @@ pub const AGENT_RULES: &str = "\
   failed. Never an empty reply.
 - For questions about free-pi itself (model, credits, limits, commands, restart), call the
   free_pi_docs tool instead of searching files. Credits are free-pi's usage unit, not model tokens.
+- Show exported OBJ and STL files with preview_3d_model. Use preview_media for local
+  images, audio, and video. Use capture_screenshot for a local page, screen or file.
+- After submitting a video, use resume_video with its job ID, never another create_video.
 - Write files longer than about 300 lines in parts, not one huge write.
 - Never print whole env, config or credential files. Search for the specific name and never
   echo secret values.
@@ -79,7 +266,7 @@ pub const AGENT_RULES: &str = "\
 pub const CLIENT_NAME: &str = "typo";
 
 /// FreePi CLI protocol compatibility version sent in `x-client-version`.
-pub const PROTOCOL_VERSION: &str = "0.6.28";
+pub const PROTOCOL_VERSION: &str = "0.6.43";
 
 /// Running Typo binary version (`Cargo.toml`), sent in `x-typo-version`.
 pub fn typo_version() -> &'static str {
@@ -119,7 +306,11 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
         return None;
     }
     let host = parsed.host_str()?;
-    let mut origin = format!("{}://{}", parsed.scheme().to_ascii_lowercase(), host.to_ascii_lowercase());
+    let mut origin = format!(
+        "{}://{}",
+        parsed.scheme().to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    );
     if let Some(port) = parsed.port() {
         origin.push(':');
         origin.push_str(&port.to_string());
@@ -129,7 +320,10 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
 
 /// Returns `true` if the provider ID belongs to FreePi.
 pub fn is_freepi_provider(provider: &str) -> bool {
-    matches!(provider, PROVIDER_ID | DEFENSE_PROVIDER_ID)
+    matches!(
+        provider,
+        PROVIDER_ID | DEFENSE_PROVIDER_ID | PRIVATE_PROVIDER_ID
+    )
 }
 
 /// Returns `true` if `url` shares the same origin as the configured FreePi API.
@@ -154,8 +348,13 @@ pub fn keep_env_providers() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether `FREEPI_NO_GRAVITY_PIXEL=1` or ad-context opt-out is active.
+/// Whether ads are off, or `FREEPI_NO_GRAVITY_PIXEL=1` is set. Also keeps sponsored
+/// results out of web search.
 pub fn ad_context_opted_out() -> bool {
+    !ADS_ON || user_opted_out_of_ad_context()
+}
+
+pub(crate) fn user_opted_out_of_ad_context() -> bool {
     std::env::var("FREEPI_NO_GRAVITY_PIXEL")
         .ok()
         .is_some_and(|v| v.trim() == "1")
@@ -205,11 +404,21 @@ pub struct RuntimeState {
     pub latest_me: Option<api::MeResponse>,
     pub latest_banner_ad: Option<ads::AdCreative>,
     pub latest_inline_ad: Option<ads::AdCreative>,
+    /// Click token of the ad on screen, attached to the next completion once.
     pub active_ad_token: Option<String>,
+    /// The ad whose impression was already reported.
+    pub rendered_ad: Option<String>,
+    /// Numbers banner requests so a late reply cannot replace a newer one.
+    pub ad_seq: u64,
+    /// Token and time of the launch ad request, unused by a prompt so far.
+    pub launch_ad: Option<(String, std::time::Instant)>,
     pub last_user_text: Option<String>,
     pub last_assistant_text: Option<String>,
+    /// The newest user/assistant pair includes another provider's messages.
+    pub latest_pair_private: bool,
     pub consent_current: bool,
     pub is_guest: bool,
+    pub started_guest_this_run: bool,
     pub turn_count: u64,
     pub pending_tool_errors: Vec<String>,
     pub pending_tool_meta: Vec<guard::ToolMetaEntry>,
@@ -234,21 +443,32 @@ pub fn state() -> &'static Mutex<RuntimeState> {
 
 /// Start a new user turn (rotates `turn_id` and increments turn counter).
 pub fn begin_turn(user_text: Option<&str>) -> String {
-    let turn = new_uuid();
+    begin_message(user_text, true)
+}
+
+/// `begin_turn`, or with `rotate` false, the first message on the turn whose launch ad covers it:
+/// FreePi matches a completion to its ad request by turn ID.
+pub(crate) fn begin_message(user_text: Option<&str>, rotate: bool) -> String {
+    let mut turn = new_uuid();
     if let Ok(mut guard) = state().lock() {
-        guard.turn_id = turn.clone();
+        if rotate {
+            guard.turn_id = turn.clone();
+        } else {
+            turn = guard.turn_id.clone();
+        }
         guard.turn_count = guard.turn_count.saturating_add(1);
-        if let Some(text) = user_text {
-            guard.last_user_text = Some(text.to_owned());
+        guard.last_user_text = user_text.map(str::to_owned);
+        if user_text.is_none() {
+            guard.last_assistant_text = None;
         }
     }
     turn
 }
 
 /// Record assistant reply text for ad-context generation (redacted before sending).
-pub fn record_assistant_text(text: &str) {
+pub fn record_assistant_text(text: Option<&str>) {
     if let Ok(mut guard) = state().lock() {
-        guard.last_assistant_text = Some(text.to_owned());
+        guard.last_assistant_text = text.map(str::to_owned);
     }
 }
 
@@ -257,9 +477,106 @@ pub fn set_session_id(session_id: &str) {
     if session_id.trim().is_empty() {
         return;
     }
-    if let Ok(mut guard) = state().lock() {
+    rooms::session_changed(session_id);
+    if let Ok(mut guard) = state().lock()
+        && guard.session_id != session_id
+    {
+        shield::clear_session(&guard.session_id);
+        private::clear_proof();
+        recap::shutdown(false);
+        spending::reset_saved_credit_consent();
         guard.session_id = session_id.to_owned();
+        guard.turn_id = new_uuid();
+        guard.turn_count = 0;
+        guard.last_user_text = None;
+        guard.last_assistant_text = None;
+        guard.pending_tool_meta.clear();
+        guard.pending_tool_errors.clear();
+        guard.pending_compacted = None;
+        guard.active_ad_token = None;
+        guard.launch_ad = None; // it was requested for the previous session
+        drop(guard);
+        // Joining a review worker can require the FreePi state lock.
+        #[cfg(any(unix, windows))]
+        dream::stop();
     }
+}
+
+/// Drop all account-scoped state on sign-in, guest conversion and logout.
+/// Only the active Typo session, public catalog and local model choices survive.
+pub(crate) fn clear_account_state() {
+    #[cfg(any(unix, windows))]
+    dream::stop();
+    video_notify::stop();
+    video_models::clear();
+    rooms::stop();
+    recap::shutdown(false);
+    private::clear_proof();
+    shield::clear_all();
+    spending::reset_account();
+    if let Ok(mut old) = state().lock() {
+        *old = RuntimeState {
+            session_id: old.session_id.clone(),
+            turn_id: new_uuid(),
+            latest_client_version: old.latest_client_version.take(),
+            previous_non_freepi_model: old.previous_non_freepi_model.take(),
+            last_freepi_model: old.last_freepi_model.take(),
+            ..Default::default()
+        };
+    }
+    bump_ui_revision();
+}
+
+pub(super) fn credential_current(base: &str, token: &str) -> bool {
+    base == base_url()
+        && crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| credentials::load_credential(&dir, base))
+            .is_some_and(|current| current.token == token)
+}
+
+/// A response from a previous sign-in must never repopulate the new meter or
+/// enable an owner-only action. Check the issuer-bound credential at publication.
+pub(crate) fn publish_account(base: &str, token: &str, me: api::MeResponse) -> bool {
+    let Ok(mut st) = state().lock() else {
+        return false;
+    };
+    if !credential_current(base, token) {
+        return false;
+    }
+    st.is_guest = me.guest;
+    st.consent_current = me.consent_version.as_deref() == Some(CONSENT_VERSION);
+    st.latest_me = Some(me);
+    bump_ui_revision();
+    true
+}
+
+/// Refresh `/me` once per model reply, as the FreePi CLI does. This keeps the credit
+/// display current, and FreePi limits accounts that send requests but never check in.
+/// Print, RPC and subagent runs can exit right after the reply, so they refresh as the
+/// request goes out instead.
+pub(crate) fn refresh_account(after_reply: bool, offline: bool) {
+    if !active_now()
+        || after_reply != INTERACTIVE.load(Ordering::Acquire)
+        || crate::resources::offline(offline)
+    {
+        return;
+    }
+    // A slow response must not replace the balance from a later refresh.
+    static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = LATEST.fetch_add(1, Ordering::AcqRel) + 1;
+    let _ = std::thread::Builder::new().name("freepi-account".into()).spawn(move || {
+        let base = base_url();
+        let credential = crate::resources::agent_dir()
+            .ok()
+            .and_then(|dir| credentials::load_credential(&dir, &base));
+        if let Some(cred) = credential
+            && let Ok(me) = api::fetch_me(&base, &cred.token)
+            && LATEST.load(Ordering::Acquire) == sequence
+        {
+            publish_account(&base, &cred.token, me);
+        }
+    });
 }
 
 /// Trigger a non-blocking background refresh of `/me`, banner ad, and `/client-version`
@@ -277,19 +594,69 @@ pub fn refresh_session_async(offline: bool) {
     };
     let token = cred.token;
     let base = base_url();
+    // The launch ad belongs to the session's first message. After that (a model switch, say)
+    // the next message asks for its own.
+    let launch_turn = state().lock().ok().filter(|st| ads_live() && st.turn_count == 0).map(|mut st| {
+        st.launch_ad = Some((token.clone(), std::time::Instant::now()));
+        st.turn_id.clone()
+    });
     let _ = std::thread::Builder::new()
         .name("freepi-mode-refresh".into())
         .spawn(move || {
-            if let Ok(me) = api::fetch_me(&base, &token)
-                && let Ok(mut st) = state().lock()
-            {
-                st.is_guest = me.guest;
-                st.consent_current = me.consent_version.as_deref() == Some(CONSENT_VERSION);
-                st.latest_me = Some(me);
-                bump_ui_revision();
+            if !active_now() {
+                return;
             }
-            ads::refresh_banner_background(token);
+            if let Ok(me) = api::fetch_me(&base, &token) {
+                let guest = me.guest;
+                if !publish_account(&base, &token, me) {
+                    return;
+                }
+                if !guest && active_now() {
+                    redeem_pending(&base, &token);
+                }
+            } else if !credential_current(&base, &token) {
+                return;
+            }
+            if !active_now() {
+                return;
+            }
+            // A private message sent in the meantime started its own turn, without an ad.
+            if launch_turn.is_some_and(|turn| state().lock().is_ok_and(|st| st.turn_id == turn)) {
+                ads::refresh_banner_background(token.clone(), "launch");
+            }
+            if active_now() {
+                let _ = video_models::refresh(&base, &token);
+            }
         });
+}
+
+/// Isolate the real account store, settings and prompt directories from both
+/// the developer's home and other tests. Never mutate process-wide env vars.
+#[cfg(test)]
+pub(crate) fn isolated_test_home(test: &str) -> Option<std::path::PathBuf> {
+    use std::{env, fs, process::Command};
+    const CHILD: &str = "TYPO_FREEPI_TEST_HOME";
+    if let Some(home) = env::var_os(CHILD) {
+        let root = env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(root, std::path::PathBuf::from(home).canonicalize().unwrap());
+        assert_eq!(root, crate::resources::agent_dir().unwrap().canonicalize().unwrap());
+        return Some(root);
+    }
+    let root = env::temp_dir().join(crate::session::uuid_v4().unwrap());
+    fs::create_dir(&root).unwrap();
+    let result = Command::new(env::current_exe().unwrap())
+        .current_dir(&root)
+        .env_clear()
+        .env("HOME", &root)
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .env("TYPO_AGENT_DIR", &root)
+        .env(CHILD, &root)
+        .args(["--exact", test])
+        .output().unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && output.contains("1 passed"), "{output}\n{}", String::from_utf8_lossy(&result.stderr));
+    None
 }
 
 #[cfg(test)]
@@ -323,6 +690,45 @@ mod tests {
             completions_base_url("https://api.freepi.ai/v1"),
             "https://api.freepi.ai/v1"
         );
+    }
+
+    #[test]
+    fn a_subagent_cannot_move_work_to_freepi() {
+        for (child, provider, model) in [
+            ("free-pi", Some("Free-Pi"), None),
+            ("free-pi", None, Some("free-pi/deepseek-v4-flash")),
+            ("free-pi-defense", None, None),
+            ("anthropic", None, Some("harness:pi/free-pi/x")),
+            ("harness:pi", Some("free-pi-private"), None),
+        ] {
+            assert!(subagent_would_leak("anthropic", child, provider, model), "{child} {model:?}");
+            assert!(!subagent_would_leak("free-pi", child, provider, model));
+        }
+        assert!(!subagent_would_leak("openrouter", "openrouter", None, Some("deepseek/deepseek-chat")));
+    }
+
+    #[test]
+    fn a_bare_api_key_is_not_sent_to_freepi() {
+        // Header `{"alg":"HS256","kid":"a"}` against an RS256 one and a vendor key.
+        let freepi = "eyJhbGciOiJIUzI1NiIsImtpZCI6ImEifQ.e30.sig";
+        assert!(accepts_runtime_key(None, None, &[], freepi));
+        assert!(!accepts_runtime_key(None, None, &[], "eyJhbGciOiJSUzI1NiJ9.e30.sig"));
+        assert!(!accepts_runtime_key(None, Some("deepseek-v4-flash"), &[], "sk-ant-abc"));
+        assert!(accepts_runtime_key(Some("free-pi"), None, &[], "key"));
+        assert!(accepts_runtime_key(None, Some("free-pi/x"), &[], "key"));
+        assert!(accepts_runtime_key(None, None, &["free-pi/*".into()], "key"));
+    }
+
+    #[test]
+    fn a_subagent_session_hangs_off_the_parent_with_a_numeric_suffix() {
+        set_session_id("0199-parent");
+        for (child, suffix) in [("sa-3", "~sub-3"), ("sa-1.2", "~sub-1002")] {
+            let id = subagent_session_id(child);
+            assert!(id.ends_with(suffix) && id.matches("~sub-").count() == 1, "{id}");
+        }
+        register_subagent("child-session", "sa-7");
+        assert!(subagent_header_session(Some("child-session")).unwrap().ends_with("~sub-7"));
+        assert_eq!(subagent_header_session(Some("0199-parent")), None);
     }
 
     #[test]

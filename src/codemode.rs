@@ -9,6 +9,7 @@ use std::{
 };
 
 mod declarations;
+pub(crate) mod library;
 pub(crate) use declarations::identifier;
 
 const WORKER: &str = include_str!("codemode/worker.cjs");
@@ -23,7 +24,7 @@ SOURCE: /[\s\S]+/
 "#;
 
 pub fn definition() -> Value {
-    object! {"type":"function",function:{name:"codemode",description:"Run JavaScript that calls other tools. Find tools with ALL_TOOLS or await searchTools(query). Inspect a tool with await describeTool(name) or a server with await describeNamespace(name). Call await tools.<name>(args). Use text(value), image(item), console.log(), or return a value to show output. Look up chat, image, and classifier model metadata with await models.getModelsOfType(type, provider?), models.getAvailableOfType(type, provider?), or models.getModelOfType(type, provider, id). Classify with await models.classify(model, {state, questions}). Generate images with await models.generateImages(model, {input: [{type: \"text\", text: prompt}]}), then show the image blocks with image(block). Use store(key, value) and load(key) for small values shared by scripts on this session branch.",parameters:{"type":"object",properties:{code:{"type":"string",description:"Raw JavaScript source."}},required:["code"]}},constrainedSampling:{"type":"grammar",variants:{openai_lark:GRAMMAR}}}
+    object! {"type":"function",function:{name:"codemode",description:"Run JavaScript that calls other tools. Find tools with ALL_TOOLS or await searchTools(query). Inspect a tool with await describeTool(name) or a server with await describeNamespace(name). Call await tools.<name>(args). Use text(value), image(item), console.log(), or return a value to show output. Look up chat, image, and classifier model metadata with await models.getModelsOfType(type, provider?), models.getAvailableOfType(type, provider?), or models.getModelOfType(type, provider, id). Classify with await models.classify(model, {state, questions}). Generate images with await models.generateImages(model, {input: [{type: \"text\", text: prompt}]}), then show the image blocks with image(block). Use store(key, value) and load(key) for small values shared by scripts on this session branch. Build up reusable tools: searchTools(query) also finds functions saved by earlier scripts, so search before writing one again. When a function is likely to be useful again, call await saveTool({name, description, inputs, run, example, scope}) instead of running it yourself. It runs run(example), returns the result, and saves the function so later scripts can call tools.<name>(args). run must be a self-contained async (args) => {...} that uses only args and globals such as tools. inputs is a JSON Schema for args. scope is \"project\" (default), or \"global\" for a function that is useful in every project.",parameters:{"type":"object",properties:{code:{"type":"string",description:"Raw JavaScript source."}},required:["code"]}},constrainedSampling:{"type":"grammar",variants:{openai_lark:GRAMMAR}}}
 }
 
 struct Source<'a> {
@@ -268,6 +269,7 @@ fn call_outcome(name: &str, result: Result<Value, Error>) -> (Value, Option<Stri
 }
 
 fn add_model_usage(total: &mut Value, usage: &Value) {
+    crate::timp::add_unknown(total, usage);
     for key in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
         total[key] = total[key]
             .as_u64()
@@ -286,6 +288,8 @@ pub struct Bindings {
     pub tools: Vec<Value>,
     pub store: Value,
     pub providers: crate::catalog::ProviderRegistrations,
+    /// What the script's model calls may cost. `None` when nothing limits it.
+    pub spend_left: Option<f64>,
 }
 pub(crate) struct ToolCompletion {
     events: Option<mpsc::Sender<WorkerEvent>>,
@@ -353,6 +357,15 @@ fn send_reply(stdin: &mut impl Write, id: u64, mut response: Value) -> Result<()
     }
 }
 
+/// The tools among `calls` that `which` picks, each with how many calls it was.
+fn counted(calls: &[Value], which: impl Fn(&Value) -> bool) -> String {
+    let mut names = std::collections::BTreeMap::new();
+    for call in calls.iter().filter(|call| which(call)) {
+        *names.entry(call["name"].as_str().unwrap_or("?")).or_insert(0_usize) += 1;
+    }
+    names.iter().map(|(name, count)| format!("{name} ({count})")).collect::<Vec<_>>().join(", ")
+}
+
 pub fn execute(
     args: Value,
     bindings: Bindings,
@@ -372,6 +385,7 @@ pub fn execute(
         tools: available,
         store,
         providers,
+        spend_left,
     } = bindings;
     let args =
         crate::tool_arguments::validate("codemode", args, &definition()["function"]["parameters"])?;
@@ -385,7 +399,11 @@ pub fn execute(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Could not start Node.js for Code Mode: {e}"))?;
+        .map_err(|e| match e.kind() {
+            // Said to the model, which would otherwise try the same script again.
+            io::ErrorKind::NotFound => "Code Mode cannot run: there is no `node` on PATH. Do not call codemode again in this session, it will fail the same way. Tell the user: Install Node.js, or give the MCP server `--exposure direct` (typo mcp add), then start Typo again.".to_owned(),
+            _ => format!("Could not start Node.js for Code Mode: {e}"),
+        })?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let child = Mutex::new(child);
@@ -437,7 +455,13 @@ pub fn execute(
             frame(&mut stdin, include_bytes!("codemode/guest.js"))?;
             let tools: Vec<Value> = available
                 .iter()
-                .map(|f| object! {name:f["name"].clone(),jsName:f["jsName"].clone(),description:declarations::sample(f)})
+                .map(|f| {
+                    let mut tool = object! {name:f["name"].clone(),jsName:f["jsName"].clone(),description:declarations::sample(f)};
+                    if f["source"].is_string() {
+                        tool["source"] = f["source"].clone();
+                    }
+                    tool
+                })
                 .collect();
             frame(
                 &mut stdin,
@@ -530,7 +554,14 @@ pub fn execute(
                                 events.send(WorkerEvent::Tool { reply, result:Err(format!("Tool {name} not found")) })?;
                             }
                         } else if matches!(name, "models.classify" | "models.generateImages") {
-                            match crate::model_call::Request::prepare(name, args, &providers) {
+                            // Calls already in flight may still go past the limit.
+                            let spent = model_usage["cost"]["total"].as_f64().unwrap_or(0.);
+                            let prepared = if spend_left.is_some_and(|left| spent >= left) {
+                                Err(format!("{name}() did not run: stopped at the spending limit.").into())
+                            } else {
+                                crate::model_call::Request::prepare(name, args, &providers)
+                            };
+                            match prepared {
                                 Err(error) => send_reply(&mut stdin, reply, object! {error:error.to_string()})?,
                                 Ok(request) => {
                                     model_calls += 1;
@@ -546,6 +577,15 @@ pub fn execute(
                                     });
                                 }
                             }
+                        } else if matches!(name, "models.getModelsOfType" | "models.getModelOfType") {
+                            // Answered here, one at a time: each catalog is megabytes, and a
+                            // thread apiece would hold them all at once, outside the script's limit.
+                            let response = match discover(name, args, &available, &providers, nested) {
+                                Ok(Some(value)) => object! {value:value},
+                                Ok(None) => Value::new_object(),
+                                Err(error) => object! {error:error.to_string()},
+                            };
+                            send_reply(&mut stdin, reply, response)?;
                         } else {
                             let name = name.to_owned();
                             let args = args.clone();
@@ -567,7 +607,7 @@ pub fn execute(
             }
         })();
         drop(finished);
-        timed_out = nested.aborted();
+        timed_out = source.timeout.is_some() && nested.aborted();
         nested.abort();
         for pending in running.values() {
             let record = &mut calls[pending.index];
@@ -614,6 +654,17 @@ pub fn execute(
             "type": "text",
             text: "(No output was printed. Call console.log(...) or return a value from the script to inspect tool results.)"
         });
+    }
+    // What the script did not wait for it never saw, so neither would whoever reads its output.
+    if result.is_ok() {
+        let cancelled = counted(&calls, |c| c["status"] == "cancelled");
+        if !cancelled.is_empty() {
+            items.push(object! {"type":"text",text:format!("Warning: the script ended before these calls finished, so they were cancelled and may not have run: {cancelled}. Await every tool call.")});
+        }
+        let failed = counted(&calls, |c| c["status"] == "error" && (c["name"] == "edit" || c["name"] == "write"));
+        if !failed.is_empty() {
+            items.push(object! {"type":"text",text:format!("Note: these calls failed and did not change their file: {failed}.")});
+        }
     }
     let status = if result.is_ok() {
         "Script completed"
@@ -682,6 +733,7 @@ mod tests {
                 tools: vec![],
                 store: Value::new_object(),
                 providers: Default::default(),
+                spend_left: None,
             },
             "script",
             &Cancellation::default(),
@@ -691,6 +743,194 @@ mod tests {
         .unwrap()
         .0
     }
+    #[test]
+    fn a_saved_function_works_in_a_later_script_and_a_failing_one_is_not_saved() {
+        let run = |code: &str, tools: Vec<Value>| {
+            execute(
+                object! {code:code},
+                Bindings { tools, store: Value::new_object(), providers: Default::default(), spend_left: None },
+                "script", &Cancellation::default(), |_| Ok(()),
+                |_, _, _, _, _, _| panic!("unexpected tool call"),
+            )
+            .unwrap()
+        };
+        let (result, writes) = run(
+            r#"return await saveTool({name:"add_up", description:"Add numbers", inputs:{n:{type:"array"}},
+                run: async ({n}) => n.reduce((a, b) => a + b, 0), example:{n:[1,2]}})"#,
+            vec![],
+        );
+        assert_eq!(result["content"][1]["text"], "3");
+        let request = &writes["saves"][0];
+        library::check(request).unwrap();
+        let saved = library::Saved {
+            name: "add_up".into(), scope: "project", path: "add_up.js".into(),
+            description: "Add numbers".into(), inputs: request["inputs"].clone(),
+            source: request["source"].as_str().unwrap().into(),
+        };
+        let (result, _) = run(
+            r#"const hits = await searchTools("add numbers"); return [hits[0].name, await tools.add_up({n:[4,5]})]"#,
+            vec![saved.function()],
+        );
+        assert_eq!(result["content"][1]["text"], r#"["add_up",9]"#);
+
+        let (result, writes) = run(
+            r#"const outer = 1; return await saveTool({name:"uses_outer", description:"x", run: async () => outer})"#,
+            vec![],
+        );
+        assert_eq!(result["isError"], true);
+        assert!(result["content"][1]["text"].as_str().unwrap().contains("self-contained"), "{}", result.dump());
+        assert!(writes["saves"].is_empty());
+    }
+
+    #[test]
+    fn calls_the_script_did_not_see_the_end_of_are_named() {
+        let tool = |name: &str| object! {name:name,jsName:name,description:name,parameters:{type:"object"}};
+        let mut held = Vec::new();
+        let result = execute(
+            object! {code:"tools.write({}); try { await tools.edit({}) } catch {} return 'saved'"},
+            Bindings { tools: vec![tool("write"), tool("edit")], store: Value::new_object(), providers: Default::default(), spend_left: None },
+            "script", &Cancellation::default(), |_| Ok(()),
+            |function, _, _, _, _, complete| {
+                if function["name"] == "edit" {
+                    complete.finish(Err("Could not find the exact text".into()));
+                } else {
+                    held.push(complete);
+                }
+                Ok(())
+            },
+        )
+        .unwrap()
+        .0;
+        let said = result.dump();
+        assert!(said.contains("saved"), "{said}");
+        assert!(said.contains("cancelled and may not have run: write (1)"), "{said}");
+        assert!(said.contains("did not change their file: edit (1)"), "{said}");
+    }
+
+    /// Runs itself in a process of its own, so that its peak memory is only the script's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn catalog_lookups_made_at_once_are_not_all_held_at_once() {
+        const ALONE: &str = "TYPO_TEST_CATALOG_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let test = "codemode::tests::catalog_lookups_made_at_once_are_not_all_held_at_once";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test, "--exact", "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            return;
+        }
+        run("await Promise.all(Array.from({length: 60}, () => models.getModelsOfType('chat')))");
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let peak: usize = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap()
+            .trim().trim_end_matches(" kB").parse().unwrap();
+        assert!(peak < 200_000, "peak memory was {peak} kB");
+    }
+
+    #[test]
+    fn script_output_has_a_limit() {
+        let result = run("// @options: {\"timeout_ms\":30000}\nwhile (true) text('x'.repeat(1 << 20))");
+        assert_eq!(result["isError"], true);
+        assert!(result.dump().contains("script output is larger than"), "the flood was not stopped");
+        let result = run("// @options: {\"timeout_ms\":60000}\nwhile (true) text('')");
+        assert!(result.dump().contains("script output is larger than"), "empty items were not counted");
+    }
+
+    #[test]
+    fn a_method_shorthand_can_be_saved() {
+        for run_source in ["async run({ n }) { return n }", "run({ n }) { return n }"] {
+            let result = run(&format!(
+                "return await saveTool({{name:\"echo\", description:\"d\", {run_source}, example:{{n:7}}}})"
+            ));
+            assert_eq!(result["content"][1]["text"], "7", "{}", result.dump());
+        }
+    }
+
+    /// Runs itself again as the parent, so that it can be killed outright.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_node_worker_does_not_outlive_a_killed_parent() {
+        if std::env::var_os("TYPO_TEST_ORPHAN").is_some() {
+            run("while (true) {}");
+            return;
+        }
+        let mut parent = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codemode::tests::the_node_worker_does_not_outlive_a_killed_parent"])
+            .env("TYPO_TEST_ORPHAN", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let children = || -> Vec<u32> {
+            std::fs::read_dir(format!("/proc/{}/task", parent.id()))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+                .flat_map(|list| list.split_whitespace().filter_map(|pid| pid.parse().ok()).collect::<Vec<_>>())
+                .collect()
+        };
+        let wait = |what: &str, mut done: Box<dyn FnMut() -> bool + '_>| {
+            let started = std::time::Instant::now();
+            while !done() {
+                assert!(started.elapsed() < std::time::Duration::from_secs(30), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        let mut workers = Vec::new();
+        wait("node never started", Box::new(|| {
+            workers = children();
+            !workers.is_empty()
+        }));
+        // Let the script reach its loop.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        let alive = |pid: &u32| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')))
+        };
+        wait("the node worker survived its parent", Box::new(|| !workers.iter().any(alive)));
+    }
+
+    /// Runs itself again with no `node` on `PATH`.
+    #[test]
+    fn a_missing_node_says_what_to_do() {
+        if std::env::var_os("TYPO_TEST_NO_NODE").is_some() {
+            let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default(), spend_left: None };
+            let error = execute(object! {code:"return 1"}, bindings, "call", &Cancellation::default(), |_| Ok(()), |_, _, _, _, _, _| Ok(()))
+                .unwrap_err()
+                .to_string();
+            for expected in ["Install Node.js", "--exposure direct", "Do not call codemode again"] {
+                assert!(error.contains(expected), "{error}");
+            }
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codemode::tests::a_missing_node_says_what_to_do"])
+            .env("TYPO_TEST_NO_NODE", "1")
+            .env("PATH", "")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn a_script_makes_no_model_call_once_the_money_is_spent() {
+        let bindings = Bindings { tools: Vec::new(), store: object! {}, providers: Default::default(), spend_left: Some(0.) };
+        let code = "return await models.classify({provider:'x', id:'y'}, {})";
+        let (result, _) = execute(object! {code:code}, bindings, "call", &Cancellation::default(), |_| Ok(()), |_, _, _, _, _, _| Ok(()))
+            .unwrap();
+        assert!(result["content"].dump().contains("stopped at the spending limit"), "{}", result.dump());
+    }
+
+    #[test]
+    fn a_large_single_output_arrives_whole() {
+        let result = run("text('y'.repeat(200000)); return 1");
+        assert!(result["isError"] != true, "{}", result["content"][0]["text"]);
+    }
+
     #[test]
     fn isolates_scripts_and_reports_timeout_and_unsettled_promises() {
         let result = run(

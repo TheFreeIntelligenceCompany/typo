@@ -1,0 +1,30 @@
+[48;2;0;0;0m
+[1m[38;2;92;225;230m Fork from Message[0m[48;2;0;0;0m
+[38;2;139;149;165m Select a user message to copy the active path up to that point into a new session[39m
+
+[38;2;56;67;84m───────────────────────────────────────────────────────────────────────────────────────────────────[39m
+
+[38;2;236;234;228m  Write a 500 word essay about rivers[39m
+[38;2;139;149;165m  Message 1 of 4[39m
+
+[38;2;236;234;228m  Run sleep 40 in bash[39m
+[38;2;139;149;165m  Message 2 of 4[39m
+
+[38;2;236;234;228m  What was my first message in this session? Answer briefly.[39m
+[38;2;139;149;165m  Message 3 of 4[39m
+
+[38;2;92;225;230m› [1m[38;2;236;234;228mAnd what did I ask to run in bash?[0m[48;2;0;0;0m
+[38;2;139;149;165m  Message 4 of 4[39m
+
+
+[38;2;56;67;84m───────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;96;106;122m↑↓ select   Enter fork   Esc cancel[39m
+
+
+
+
+
+
+
+
+

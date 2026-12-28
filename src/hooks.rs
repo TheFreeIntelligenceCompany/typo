@@ -117,6 +117,8 @@ pub(crate) struct Input<'a> {
     pub target: Option<&'a str>,
     /// Event-specific fields merged into the JSON the commands receive.
     pub fields: Value,
+    /// Aborting it kills the hooks that are running (never `SessionEnd`'s).
+    pub cancel: Option<&'a crate::provider::Cancellation>,
 }
 
 fn anchored(pattern: &str) -> Result<Option<Regex>, String> {
@@ -158,7 +160,24 @@ impl Hooks {
                 ));
                 continue;
             };
+            if !groups.is_array() {
+                self.warnings.push(format!(
+                    "{scope} settings: {name} must be an array of {{\"matcher\", \"hooks\"}} groups; its hooks are not installed"
+                ));
+                continue;
+            }
             for group in groups.members() {
+                if !group["hooks"].is_array() {
+                    self.warnings.push(format!(
+                        "{scope} settings: {name}: each group needs a `hooks` array of {{\"command\"}} objects; one without it is not installed"
+                    ));
+                    continue;
+                }
+                if !group["matcher"].is_null() && !group["matcher"].is_string() {
+                    self.warnings.push(format!(
+                        "{scope} settings: {name}: `matcher` must be a string such as \"bash|write\"; this group matches everything"
+                    ));
+                }
                 let matcher = match anchored(group["matcher"].as_str().unwrap_or("")) {
                     Ok(matcher) => matcher,
                     Err(error) => {
@@ -174,7 +193,14 @@ impl Hooks {
                             .push(format!("{scope} settings: {name}: only `command` hooks with a command are supported"));
                         continue;
                     };
-                    let timeout = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds).unwrap_or(DEFAULT_TIMEOUT);
+                    let given = hook["timeout"].as_f64().and_then(crate::proc::timeout_from_seconds);
+                    if given.is_none() && !hook["timeout"].is_null() {
+                        self.warnings.push(format!(
+                            "{scope} settings: {name}: `timeout` must be a number of seconds above 0; using {}",
+                            DEFAULT_TIMEOUT.as_secs()
+                        ));
+                    }
+                    let timeout = given.unwrap_or(DEFAULT_TIMEOUT);
                     let entry = Entry {
                         matcher: matcher.clone(),
                         pattern: group["matcher"].as_str().unwrap_or("").trim().to_owned(),
@@ -212,11 +238,19 @@ impl Hooks {
 
     /// Run every matching command for the event and merge what they decided.
     pub(crate) fn run(&self, input: &Input) -> Outcome {
+        if self.has(input.event) {
+            crate::freepi::checkpoints::settle();
+        }
         let mut matching: Vec<&Entry> = Vec::new();
         for entry in self.entries.get(&input.event).into_iter().flatten() {
             let applies = match (&entry.matcher, input.target) {
                 (None, _) => true,
-                (Some(matcher), Some(target)) => matcher.is_match(target),
+                (Some(matcher), Some(target)) => {
+                    matcher.is_match(target)
+                        || crate::permissions::shell_aliases(target, &input.fields["tool_input"])
+                            .iter()
+                            .any(|name| matcher.is_match(name))
+                }
                 (Some(_), None) => false,
             };
             // The same command twice (user and project) runs once.
@@ -239,12 +273,15 @@ impl Hooks {
             payload[key] = value.clone();
         }
         let stdin = payload.dump();
+        // `SessionEnd` hooks run after an abort, so none cancels them. Nor does an abort
+        // from before the event: the signal to stop is one that arrives while they run.
+        let cancel = input.cancel.filter(|c| input.event != Event::SessionEnd && !c.aborted());
         let results: Vec<Result<crate::proc::Captured, String>> = thread::scope(|scope| {
             let handles: Vec<_> = matching
                 .iter()
                 .map(|entry| {
                     let stdin = &stdin;
-                    scope.spawn(move || execute(&entry.command, input, stdin, entry.timeout))
+                    scope.spawn(move || execute(&entry.command, input, stdin, entry.timeout, cancel))
                 })
                 .collect();
             handles
@@ -256,17 +293,29 @@ impl Hooks {
         for (entry, result) in matching.iter().zip(results) {
             merge(&mut outcome, interpret(input.event, &entry.command, result));
         }
+        // A hook that was stopped may have been about to refuse.
+        if matches!(input.event, Event::PreToolUse | Event::UserPromptSubmit)
+            && cancel.is_some_and(crate::provider::Cancellation::aborted)
+        {
+            outcome.block.get_or_insert_with(|| "cancelled while a hook was deciding".to_owned());
+        }
         outcome
     }
 }
 
-fn execute(command: &str, input: &Input, stdin: &str, timeout: Duration) -> Result<crate::proc::Captured, String> {
+fn execute(
+    command: &str,
+    input: &Input,
+    stdin: &str,
+    timeout: Duration,
+    cancel: Option<&crate::provider::Cancellation>,
+) -> Result<crate::proc::Captured, String> {
     let mut cmd = crate::proc::shell(command);
     cmd.current_dir(input.cwd)
         .env("TYPO_PROJECT_DIR", input.project_dir)
         .env("CLAUDE_PROJECT_DIR", input.project_dir)
         .env("TYPO_HOOK_EVENT", input.event.name());
-    crate::proc::capture(cmd, stdin, timeout, MAX_OUTPUT)
+    crate::proc::capture_cancellable(cmd, stdin, timeout, MAX_OUTPUT, cancel)
 }
 
 fn first_line(text: &str) -> &str {
@@ -301,6 +350,16 @@ fn interpret(event: Event, command: &str, result: Result<crate::proc::Captured, 
         }
     }
     let text = finished.stdout.trim();
+    if finished.truncated {
+        outcome.notices.push(format!("hook `{command}` wrote over 1 MiB; the rest was cut off"));
+        // A cut JSON reply cannot be read, and it may have said no.
+        if text.is_empty() || text.starts_with('{') {
+            if matches!(event, Event::PreToolUse | Event::UserPromptSubmit) {
+                outcome.block = Some(format!("blocked because hook `{command}` replied with over 1 MiB, which cannot be read"));
+            }
+            return outcome;
+        }
+    }
     let parsed = if text.starts_with('{') { json::parse(text).ok().filter(Value::is_object) } else { None };
     let Some(reply) = parsed else {
         if event.text_is_context() && !text.is_empty() {
@@ -382,7 +441,7 @@ mod tests {
     }
 
     fn input<'a>(event: Event, target: Option<&'a str>, cwd: &'a Path) -> Input<'a> {
-        Input { event, session_id: "s1", transcript_path: None, cwd, project_dir: cwd, target, fields: object! { tool_name: "bash" } }
+        Input { event, session_id: "s1", transcript_path: None, cwd, project_dir: cwd, target, fields: object! { tool_name: "bash" }, cancel: None }
     }
 
     #[test]
@@ -398,6 +457,19 @@ mod tests {
     }
 
     #[test]
+    fn settings_in_the_wrong_shape_are_reported() {
+        for (settings, said) in [
+            (r#"{"hooks":{"PreToolUse":{"hooks":[{"command":"x"}]}}}"#, "must be an array"),
+            (r#"{"hooks":{"UserPromptSubmit":[{"command":"exit 2"}]}}"#, "needs a `hooks` array"),
+            (r#"{"hooks":{"PreToolUse":[{"matcher":["bash"],"hooks":[{"command":"x"}]}]}}"#, "`matcher` must be a string"),
+            (r#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"x","timeout":"5"}]}]}}"#, "`timeout` must be a number"),
+        ] {
+            let warnings = load(settings).warnings;
+            assert!(warnings.len() == 1 && warnings[0].contains(said), "{settings}: {warnings:?}");
+        }
+    }
+
+    #[test]
     fn matchers_are_anchored_case_insensitive_regular_expressions() {
         assert!(anchored("*").unwrap().is_none());
         assert!(anchored("").unwrap().is_none());
@@ -405,6 +477,17 @@ mod tests {
         assert!(m.is_match("edit") && m.is_match("WRITE"));
         assert!(!m.is_match("notebookedit") && !m.is_match("editor"));
         assert!(anchored("mcp__.*").unwrap().unwrap().is_match("mcp__echo__upper"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bash_matcher_also_checks_background_commands() {
+        let hooks = load(r#"{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"command":"exit 2"}]}]}}"#);
+        let mut call = input(Event::PreToolUse, Some("background_shell"), Path::new("/"));
+        call.fields = object! { tool_name: "background_shell", tool_input: { action: "start", command: "x" } };
+        assert!(hooks.run(&call).block.is_some());
+        call.fields = object! { tool_name: "background_shell", tool_input: { action: "status" } };
+        assert!(hooks.run(&call).block.is_none());
     }
 
     #[test]
@@ -420,7 +503,7 @@ mod tests {
 
     #[test]
     fn exit_codes_and_json_replies_become_decisions() {
-        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into() });
+        let done = |code: i32, stdout: &str, stderr: &str| Ok(crate::proc::Captured { code: Some(code), stdout: stdout.into(), stderr: stderr.into(), truncated: false });
         let blocked = interpret(Event::PreToolUse, "c", done(2, "", "not here\n"));
         assert_eq!(blocked.block.as_deref(), Some("not here"));
         let warned = interpret(Event::PreToolUse, "c", done(1, "", "oops\nmore"));
@@ -452,6 +535,59 @@ mod tests {
         merge(&mut merged, Outcome { permission: Some(Permission::Ask), block: Some("b".into()), ..Default::default() });
         assert_eq!(merged.permission, Some(Permission::Deny));
         assert_eq!(merged.block.as_deref(), Some("a\nb"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_over_the_output_limit_is_reported_and_does_not_let_the_action_through() {
+        // A deny whose reason pushes the JSON past 1 MiB.
+        let deny = r#"printf '{"decision":"block","reason":"'; head -c 1100000 /dev/zero | tr '\\0' x; printf '"}'"#;
+        let run = |event: Event, command: &str| {
+            let settings = object! {hooks: {[event.name()]: [ {hooks: [ {command: command} ]} ]}};
+            Hooks::load(&settings, None).run(&input(event, None, Path::new("/")))
+        };
+        for event in [Event::PreToolUse, Event::UserPromptSubmit] {
+            let outcome = run(event, deny);
+            assert!(outcome.block.as_deref().is_some_and(|b| b.contains("over 1 MiB")), "{:?}", outcome.notices);
+            assert!(outcome.context.is_empty());
+            assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+        }
+        for event in [Event::PostToolUse, Event::SessionStart, Event::Stop] {
+            let outcome = run(event, deny);
+            assert!(outcome.block.is_none() && outcome.context.is_empty(), "{:?}", outcome.block);
+            assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+        }
+        // Plain text is cut, not refused.
+        let outcome = run(Event::UserPromptSubmit, "head -c 1100000 /dev/zero | tr '\\0' y");
+        assert!(outcome.block.is_none());
+        assert_eq!(outcome.context[0].len(), MAX_OUTPUT);
+        assert!(outcome.notices.iter().any(|n| n.contains("over 1 MiB")), "{:?}", outcome.notices);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_abort_kills_running_hooks_blocks_what_they_guard_and_spares_session_end() {
+        let run = |event: Event| {
+            let settings = object! {hooks: {[event.name()]: [ {hooks: [ {command: "sleep 2"} ]} ]}};
+            let cancel = crate::provider::Cancellation::default();
+            let aborting = cancel.clone();
+            let abort = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                aborting.abort();
+            });
+            let mut call = input(event, None, Path::new("/"));
+            call.cancel = Some(&cancel);
+            let started = std::time::Instant::now();
+            let outcome = Hooks::load(&settings, None).run(&call);
+            abort.join().unwrap();
+            (outcome, started.elapsed())
+        };
+        let (outcome, took) = run(Event::PreToolUse);
+        assert!(took < Duration::from_millis(1500) && outcome.block.is_some(), "{took:?} {outcome:?}");
+        let (outcome, took) = run(Event::Stop);
+        assert!(took < Duration::from_millis(1500) && outcome.block.is_none(), "{took:?} {outcome:?}");
+        let (outcome, took) = run(Event::SessionEnd);
+        assert!(took >= Duration::from_secs(2) && outcome == Outcome::default(), "{took:?} {outcome:?}");
     }
 
     #[cfg(unix)]

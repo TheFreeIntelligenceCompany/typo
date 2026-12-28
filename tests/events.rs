@@ -21,6 +21,18 @@ fn last_agent_end(output: impl AsRef<[u8]>) -> JsonValue {
         .expect("agent_end event")
 }
 
+/// Whether the exit code says how the run ended: 1 after an error, 0 otherwise.
+fn settled(output: &std::process::Output) -> bool {
+    let end = output.stdout.split(|b| *b == b'\n').rev()
+        .filter_map(|line| json::parse(std::str::from_utf8(line).ok()?).ok())
+        .find(|event| event["type"] == "agent_end");
+    let failed = end.is_some_and(|end| {
+        end["messages"].members().rev().find(|m| m["role"] == "assistant")
+            .is_some_and(|m| matches!(m["stopReason"].as_str(), Some("error" | "aborted")))
+    });
+    output.status.code() == Some(i32::from(failed))
+}
+
 fn agent_end_messages(events: &[JsonValue]) -> &JsonValue {
     let end = events.iter().rfind(|event| event["type"] == "agent_end").expect("agent_end event");
     &end["messages"]
@@ -88,7 +100,7 @@ print('data: [DONE]\n')
 "#,
     );
     let output = fixture.command().arg("x".repeat(40000)).output().unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(settled(&output), "{:?}", output.stderr);
     let path = fs::read_to_string(fixture.0.join("body-path")).unwrap();
     assert!(!std::path::Path::new(&path).exists());
 }
@@ -284,7 +296,7 @@ export default pi => pi.on('message_update', ({assistantMessageEvent}) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -342,7 +354,7 @@ export default pi => pi.on('message_update', ({message, assistantMessageEvent: e
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -417,7 +429,7 @@ fi
     );
     let output = f.command().output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -447,7 +459,7 @@ fn incomplete_stream_reports_assistant_error_in_json_mode() {
     );
     fs::write(f.0.join("settings.json"), r#"{"retry":{"baseDelayMs":0}}"#).unwrap();
     let output = f.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     let last = last_agent_end(&output.stdout);
     assert_eq!(last["type"], "agent_end");
     assert_eq!(last["messages"][2]["stopReason"], "error");
@@ -469,7 +481,7 @@ fi
 "#,
     );
     let output = fixture.command().arg("continue").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(settled(&output), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     let reasons = String::from_utf8(output.stdout)
         .unwrap()
@@ -491,7 +503,7 @@ fi
     assert_eq!(failure.stderr, b"Provider finish_reason: content_filter\n");
     fs::remove_file(fixture.0.join("requested")).unwrap();
     let success = print(&["continue"]);
-    assert!(success.status.success(), "{success:?}");
+    assert!(settled(&success), "{success:?}");
     assert_eq!(success.stdout, b"recovered\n");
     assert!(success.stderr.is_empty(), "{success:?}");
 }
@@ -523,7 +535,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason"
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -612,7 +624,7 @@ DATA
 "#,
     );
     let out = f.command().output().unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     let events: Vec<_> = std::str::from_utf8(&out.stdout)
         .unwrap()
         .lines()
@@ -669,7 +681,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -737,7 +749,7 @@ printf 'data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -843,7 +855,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -905,7 +917,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -984,7 +996,7 @@ sys.exit(22)
             .args(["--provider", "local", "--model", "m"])
             .output()
             .unwrap();
-        assert!(output.status.success(), "mode {mode}");
+        assert!(settled(&output), "mode {mode}");
         let events: Vec<_> = std::str::from_utf8(&output.stdout)
             .unwrap()
             .lines()
@@ -1080,7 +1092,7 @@ exit 22
             .args(["--model", "local/m"])
             .output()
             .unwrap();
-        assert!(result.status.success(), "{api}");
+        assert!(settled(&result), "{api}");
         let assistant = String::from_utf8(result.stdout)
             .unwrap()
             .lines()
@@ -1156,8 +1168,8 @@ cat error-frame
                 .args(["--model", "local/m"])
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "{api} {packet}: {output:?}");
-            assert!(output.stderr.is_empty(), "{api} {packet}: {output:?}");
+            assert!(settled(&output), "{api} {packet}: {output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stderr), format!("{expected}\n"), "{api} {packet}");
             let assistant = String::from_utf8(output.stdout)
                 .unwrap()
                 .lines()
@@ -1239,7 +1251,7 @@ cat frames
             .args(["--model", "local/m"])
             .output()
             .unwrap();
-        assert!(output.status.success(), "{api}: {output:?}");
+        assert!(settled(&output), "{api}: {output:?}");
         let assistant = String::from_utf8(output.stdout)
             .unwrap()
             .lines()
@@ -1294,7 +1306,7 @@ cat response-body
             .args(["--model", "local/m"])
             .output()
             .unwrap();
-        assert!(output.status.success(), "{api}: {output:?}");
+        assert!(settled(&output), "{api}: {output:?}");
         let assistant = String::from_utf8(output.stdout)
             .unwrap()
             .lines()
@@ -1381,7 +1393,7 @@ export default pi => {
             .args(["--model", "local/m", "-e", "hook.mjs"])
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        assert!(settled(&output), "{output:?}");
         assert_eq!(fs::read_to_string(fixture.0.join("hooks")).unwrap(), hooks);
         let events = String::from_utf8(output.stdout)
             .unwrap()
@@ -1446,7 +1458,7 @@ EOF
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -1491,7 +1503,7 @@ EOF
             .args(["--provider", "local", "--model", "m"])
             .output()
             .unwrap();
-        assert!(output.status.success());
+        assert!(settled(&output));
         let event = last_agent_end(&output.stdout);
         let message = &event["messages"][2];
         assert_eq!(message["usage"]["totalTokens"], 7);
@@ -1521,7 +1533,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
 "#,
     );
     let output = fixture.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
     let last = last_agent_end(stdout);
     assert_eq!(last["type"], "agent_end");
@@ -1559,7 +1571,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
     .unwrap();
     let output = fixture.command().args(["-e", "hook.mjs"]).output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1587,7 +1599,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"content_filter","delta":{"c
 "#,
     );
     let output = fixture.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
     let last = last_agent_end(stdout);
     let message = &last["messages"][2];
@@ -1636,7 +1648,7 @@ esac
         fs::write(fixture.0.join(file), chat_sse::tool_calls(vec![call])).unwrap();
     }
     let out = fixture.command().output().unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     let events = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
@@ -1702,7 +1714,7 @@ fi
             .unwrap()
     };
     let first = run("first question");
-    assert!(first.status.success());
+    assert!(settled(&first));
     let message = &last_agent_end(&first.stdout)["messages"][2];
     assert_eq!(message["errorMessage"], "provider disconnected");
     assert_eq!(message["stopReason"], "error");
@@ -1716,7 +1728,7 @@ fi
     assert!(!f.0.join("unwritten").exists());
     let second = run("retry question");
     assert!(
-        second.status.success(),
+        settled(&second),
         "{}",
         String::from_utf8_lossy(&second.stderr)
     );
@@ -1744,7 +1756,7 @@ DATA
 "#,
     );
     let output = f.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     let events: Vec<_> = std::str::from_utf8(&output.stdout)
         .unwrap()
         .lines()
@@ -1809,7 +1821,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .args(["--model", "local/m", "-e", "inspect.mjs"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(settled(&output), "{output:?}");
     let events = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
@@ -1881,7 +1893,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
     ] {
         let result = f.command().args(args).output().unwrap();
         assert!(
-            result.status.success(),
+            settled(&result),
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
@@ -1914,7 +1926,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
         ),
     ] {
         let result = f.command().args(args).output().unwrap();
-        assert!(!result.status.success());
+        assert!(!settled(&result));
         assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
         assert!(!f.0.join("request").exists());
     }
@@ -1942,7 +1954,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
     };
     let msg = |out: &std::process::Output| {
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -1950,7 +1962,7 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"ok"},"finish_reason":"st
         end["messages"][2]["model"].to_string()
     };
     let empty = run(&[]);
-    assert!(!empty.status.success());
+    assert!(!settled(&empty));
     assert!(
         String::from_utf8_lossy(&empty.stderr).contains("No API key found for the selected model.")
     );
@@ -2048,7 +2060,7 @@ DATA
         .output()
         .unwrap();
     assert!(
-        result.status.success(),
+        settled(&result),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -2168,7 +2180,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -2256,7 +2268,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent: e
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -2311,7 +2323,7 @@ DATA
         ])
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     let end = last_agent_end(&out.stdout);
     let m = &end["messages"][2];
     assert_eq!(m["stopReason"], "error");
@@ -2389,7 +2401,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -2481,7 +2493,7 @@ else:
                 .args(["--provider", "local", "--model", "gemini-2.5-flash"])
                 .output()
                 .unwrap();
-            assert!(result.status.success(), "{api} {mode}");
+            assert!(settled(&result), "{api} {mode}");
             assert_eq!(
                 fs::read_to_string(fixture.0.join("attempts")).unwrap(),
                 attempts,
@@ -2540,7 +2552,7 @@ printf 'data: {"candidates":[{"content":{"parts":[{"text":"answer"}]},"finishRea
                 .output()
                 .unwrap();
             assert!(
-                result.status.success(),
+                settled(&result),
                 "{api}: {}",
                 String::from_utf8_lossy(&result.stderr)
             );
@@ -2615,7 +2627,7 @@ fi
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -2767,7 +2779,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -2806,7 +2818,7 @@ DATA
         .env("GEMINI_API_KEY", "test")
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     let last = last_agent_end(&out.stdout);
     let message = &last["messages"][2];
     assert_eq!(message["responseId"], "blocked");
@@ -2841,7 +2853,7 @@ fi
     )
     .unwrap();
     let out = f.command().output().unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     let events: Vec<_> = std::str::from_utf8(&out.stdout)
         .unwrap()
         .lines()
@@ -2903,7 +2915,7 @@ fi
         started.elapsed() < std::time::Duration::from_secs(20),
         "timed-out shell was not killed"
     );
-    assert!(out.status.success());
+    assert!(settled(&out));
     let events: Vec<_> = std::str::from_utf8(&out.stdout)
         .unwrap()
         .lines()
@@ -2974,7 +2986,7 @@ cat rg-match
         .args(["--tools", "grep"])
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     let events: Vec<_> = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
@@ -3034,7 +3046,7 @@ esac
             .output()
             .unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -3147,7 +3159,7 @@ fi
     ];
     fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
     let output = f.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     assert_eq!(fs::read_to_string(f.0.join("target")).unwrap(), "third");
     let events: Vec<_> = String::from_utf8(output.stdout)
         .unwrap()
@@ -3194,7 +3206,7 @@ print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "too
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -3254,7 +3266,7 @@ print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "too
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -3323,7 +3335,7 @@ fi
     .unwrap();
     let output = f.command().output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3377,7 +3389,7 @@ fi
         fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
         let output = f.command().output().unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -3434,7 +3446,7 @@ fi
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3508,7 +3520,7 @@ fi
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3583,7 +3595,7 @@ pi.registerTool({
     fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
     let output = f.command().output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3735,7 +3747,7 @@ fn parallel_extension_barriers_complete_out_of_order_and_keep_transcript_order()
     let f = scheduler_stress_fixture("scheduler-stress-many", calls);
     let output = f.command().args(["-e", "stress.mjs"]).output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3845,7 +3857,7 @@ fn parallel_extension_simultaneous_errors_keep_transcript_order() {
     let f = scheduler_stress_fixture("scheduler-stress-errors", calls);
     let output = f.command().args(["-e", "stress.mjs"]).output().unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -3951,7 +3963,7 @@ fi
             .args(["--tools", "bash,ls,read"])
             .output()
             .unwrap();
-        assert!(output.status.success());
+        assert!(settled(&output));
         let events: Vec<_> = String::from_utf8(output.stdout)
             .unwrap()
             .lines()
@@ -4028,7 +4040,7 @@ printf 'data: [DONE]\n\n'
 "#,
     );
     let output = f.command().output().unwrap();
-    assert!(output.status.success());
+    assert!(settled(&output));
     assert!(!f.0.join("must-not-exist").exists());
     let events: Vec<_> = String::from_utf8(output.stdout)
         .unwrap()
@@ -4081,7 +4093,7 @@ fi
     fs::write(f.0.join("lines"), "first\nsecond").unwrap();
     fs::write(f.0.join("calls"), chat_sse::tool_calls(calls)).unwrap();
     let out = f.command().output().unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     assert!(!f.0.join("untouched").exists());
     assert_eq!(fs::read_to_string(f.0.join("result")).unwrap(), "42");
     let events: Vec<_> = String::from_utf8(out.stdout)
@@ -4150,7 +4162,7 @@ emit("response.completed", response=dict(status="completed", model="physical", i
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -4251,7 +4263,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4334,7 +4346,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         }
         let output = command.output().unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{mode}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -4424,7 +4436,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4475,7 +4487,7 @@ printf 'data: %s\n\n' \
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4555,7 +4567,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -4632,7 +4644,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent}) 
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -4710,7 +4722,7 @@ send("response.completed", response={"status":"completed","output":output})
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{mode}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -4807,7 +4819,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4896,7 +4908,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        result.status.success(),
+        settled(&result),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -4978,7 +4990,7 @@ printf 'data: {"type":"response.output_item.done","output_index":0,"item":{"id":
         }
         let result = cmd.output().unwrap();
         assert!(
-            result.status.success(),
+            settled(&result),
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
@@ -5061,7 +5073,7 @@ esac
             .output()
             .unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{id}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -5130,7 +5142,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -5197,7 +5209,7 @@ esac
         .env_remove("CLOUDFLARE_GATEWAY_ID")
         .args(["--list-models", "cloudflare"]);
     let listed = command.output().unwrap();
-    assert!(listed.status.success());
+    assert!(settled(&listed));
     let table = String::from_utf8(listed.stdout).unwrap();
     assert!(table.contains("cloudflare-workers-ai"));
     assert!(!table.contains("cloudflare-ai-gateway"));
@@ -5233,7 +5245,7 @@ esac
             .output()
             .unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{model}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -5341,7 +5353,7 @@ export default pi => {
         }
         let output = command.output().unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -5398,7 +5410,7 @@ print("data: " + json.dumps({"choices":[{"delta": message, "finish_reason": "too
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5480,7 +5492,7 @@ fn codemode_image_generation_uses_catalog_routing_and_records_nested_usage() {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5544,7 +5556,7 @@ fn codemode_classifies_questions_and_keeps_usage_for_malformed_answers() {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -5609,13 +5621,13 @@ export default function(pi){
     )
     .unwrap();
     let out = fixture.command().output().unwrap();
-    let events: Vec<_> = String::from_utf8(out.stdout)
+    let events: Vec<_> = String::from_utf8(out.stdout.clone())
         .unwrap()
         .lines()
         .map(|s| json::parse(s).unwrap())
         .collect();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5686,7 +5698,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5744,7 +5756,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5801,7 +5813,7 @@ print("data: " + json.dumps({"choices":[{"delta":msg,"finish_reason":reason}]}) 
     );
     let out = fixture.command().output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -5852,7 +5864,7 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
             .output()
             .unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -5869,6 +5881,204 @@ export default pi => pi.registerCommand("inspect", {handler:async (args,ctx)=>{
         }
     }
     assert!(!f.0.join("provider-called").exists());
+}
+
+#[test]
+fn pi_sdk_exports_parse_skill_block_and_copy_to_clipboard() {
+    let f = Fixture::new(
+        "sdk-exports",
+        "#!/bin/sh\ntouch provider-called\nexit 1\n",
+    );
+    f.enable_node();
+    fs::write(f.0.join("sdk.ts"), r#"
+import {writeFileSync} from "node:fs";
+import {theme,parseSkillBlock,copyToClipboard,UserMessageComponent,SkillInvocationMessageComponent} from "@earendil-works/pi-coding-agent";
+const plain=lines=>lines.map(line=>line.replace(/\x1b\[[0-9;]*m/g,"").trimEnd());
+const block='<skill name="demo" location="/skills/demo/SKILL.md">\nReferences are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.\n</skill>';
+const [open]=theme.fg("userMessageText","\x00").split("\x00");
+export default async pi=>{
+    pi.registerCommand("verify",{handler:()=>{}});
+    writeFileSync("sdk-exports",JSON.stringify({
+        withMessage:parseSkillBlock(block+"\n\nuse it well"),
+        withoutMessage:parseSkillBlock(block),
+        plain:parseSkillBlock("just plain text"),
+        clipboard:process.platform==="linux"?await copyToClipboard("x").then(()=>"copied",error=>error.message):typeof copyToClipboard,
+        emptyUserMessage:new UserMessageComponent("  ").render(40),
+        colorAfterCode:open.length>0&&new UserMessageComponent("`a` b").render(40)[1].includes("\x1b[39m"+open+" b"),
+        userMessage:plain(new UserMessageComponent("fix the **date** parser").render(40)),
+        skillCollapsed:plain(new SkillInvocationMessageComponent(parseSkillBlock(block)).render(40))[1].startsWith(" [skill] demo ("),
+        skillExpanded:(()=>{const c=new SkillInvocationMessageComponent(parseSkillBlock(block));c.setExpanded(true);return plain(c.render(60));})()
+    }));
+};
+"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args([
+            "-p",
+            "--session-id",
+            "sdk-exports",
+            "--no-session",
+            "-e",
+            "sdk.ts",
+            "/verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!f.0.join("provider-called").exists());
+    let mut result =
+        json::parse(&fs::read_to_string(f.0.join("sdk-exports")).unwrap()).unwrap();
+    let user_message = result.remove("userMessage");
+    let skill_collapsed = result.remove("skillCollapsed");
+    let skill_expanded = result.remove("skillExpanded");
+    // With no display variables set, Linux has no clipboard command to try. On other
+    // platforms a real copy would overwrite the clipboard of whoever runs the tests.
+    assert_eq!(
+        result.remove("clipboard"),
+        if cfg!(target_os = "linux") {
+            "Clipboard unavailable"
+        } else {
+            "function"
+        }
+    );
+    assert_eq!(user_message, json::array!["", " fix the date parser", ""]);
+    assert_eq!(skill_collapsed, true);
+    assert_eq!(
+        skill_expanded,
+        json::array![
+            "",
+            " [skill]",
+            " demo",
+            "",
+            " References are relative to /skills/demo.",
+            "",
+            " First line of body.",
+            " Second line of body.",
+            ""
+        ]
+    );
+    assert_eq!(
+        result,
+        json::parse(
+            r#"{"withMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body.","userMessage":"use it well"},"withoutMessage":{"name":"demo","location":"/skills/demo/SKILL.md","content":"References are relative to /skills/demo.\n\nFirst line of body.\nSecond line of body."},"plain":null,"emptyUserMessage":[],"colorAfterCode":true}"#
+        )
+        .unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn extension_append_entry_after_handler_returned_is_persisted() {
+    // Pi's `appendEntry` writes at any time. The `@honcho-ai/pi-honcho` extension
+    // calls it after a fetch that its `session_start` handler does not await.
+    let f = Fixture::new("late-entry", "#!/bin/sh\ntouch provider-called\nexit 1\n");
+    f.enable_node();
+    fs::write(
+        f.0.join("saved.jsonl"),
+        r#"{"type":"session","version":3,"id":"late"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[],"model":"fixture","provider":"local"}}
+"#,
+    )
+    .unwrap();
+    // No `session_shutdown` listener: the queued entry must still reach the file
+    // before the process exits.
+    // No `session_shutdown` listener: the entry left waiting while nothing runs
+    // must still reach the file before the process exits.
+    fs::write(
+        f.0.join("late.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+export default pi=>{
+    let releaseLive, releaseIdle;
+    const live=new Promise(resolve=>releaseLive=resolve);
+    const idle=new Promise(resolve=>releaseIdle=resolve);
+    pi.on("session_start",(_event,ctx)=>{
+        const out={};
+        try{pi.appendEntry("late-check",{when:"inside handler"});out.inside="ok";}catch(e){out.inside="threw: "+e.message;}
+        // Both continuations run in this handler's context after it returned.
+        live.then(()=>{
+            try{
+                out.returned=pi.appendEntry("late-check",{when:"after handler returned"})===undefined;
+                out.after="ok";
+                const last=ctx.sessionManager.getEntries().at(-1);
+                out.view={customType:last.customType,data:last.data,leaf:ctx.sessionManager.getLeafId()===last.id,id:last.id};
+            }catch(e){out.after="threw: "+e.message;}
+            writeFileSync("late-result",JSON.stringify(out));
+        });
+        // After /wait has sent its result, so nothing is running, but in the same turn of the event
+        // loop: with setImmediate, Node could handle the shutdown request first.
+        idle.then(async()=>{for(let i=0;i<100;i++)await null;pi.appendEntry("late-check",{when:"idle"});});
+    });
+    pi.registerCommand("wait",{handler:async(_args,ctx)=>{
+        releaseLive();
+        await new Promise(resolve=>setImmediate(resolve));
+        // Written through this running command: its view already has it.
+        writeFileSync("wait-view",JSON.stringify(ctx.sessionManager.getEntries().some(e=>e.data?.when==="after handler returned")));
+        pi.appendEntry("late-check",{when:"after wait"});
+        releaseIdle();
+    }});
+};
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args(["-p", "-e", "late.ts", "--session", "saved.jsonl", "/wait"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("Extension error"), "{stderr}");
+    assert!(!f.0.join("provider-called").exists());
+    let result = json::parse(&fs::read_to_string(f.0.join("late-result")).unwrap()).unwrap();
+    assert_eq!(result["inside"], "ok");
+    assert_eq!(result["after"], "ok");
+    assert_eq!(result["returned"], true);
+    assert_eq!(result["view"]["customType"], "late-check");
+    assert_eq!(
+        result["view"]["data"],
+        json::parse(r#"{"when":"after handler returned"}"#).unwrap()
+    );
+    assert_eq!(result["view"]["leaf"], true);
+    let lines: Vec<_> = fs::read_to_string(f.0.join("saved.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
+    let custom: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry["customType"] == "late-check")
+        .collect();
+    assert_eq!(fs::read_to_string(f.0.join("wait-view")).unwrap(), "true");
+    assert_eq!(custom.len(), 4, "{lines:?}");
+    let (inside_at, inside) = custom[0];
+    let (late_at, late) = custom[1];
+    assert_eq!(custom[2].1["data"]["when"], "after wait");
+    // Left waiting with nothing running; written by the shutdown request.
+    let (idle_at, idle) = custom[3];
+    assert_eq!(idle["data"]["when"], "idle");
+    assert_eq!(idle["parentId"], lines[idle_at - 1]["id"]);
+    assert_eq!(inside["data"]["when"], "inside handler");
+    assert_eq!(late["type"], "custom");
+    assert_eq!(late["data"]["when"], "after handler returned");
+    assert_eq!(late["id"], result["view"]["id"]);
+    assert!(inside_at < late_at);
+    // The late entry extends the branch from the entry written just before it.
+    assert!(late["parentId"].is_string());
+    assert_eq!(late["parentId"], lines[late_at - 1]["id"]);
 }
 
 #[test]
@@ -5917,7 +6127,7 @@ export default pi => pi.registerCommand("inspect", {handler:(args,{sessionManage
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6022,7 +6232,7 @@ export default pi=>{
     };
     let first = run("/probe", "inspection");
     assert!(
-        first.status.success(),
+        settled(&first),
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
@@ -6114,7 +6324,7 @@ export default pi=>{
 
     let second = run("/reopen", "reopened");
     assert!(
-        second.status.success(),
+        settled(&second),
         "{}",
         String::from_utf8_lossy(&second.stderr)
     );
@@ -6167,7 +6377,7 @@ export default pi=>{
 "#).unwrap();
     let out = f.command().args(["-e", "input.ts"]).output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6238,15 +6448,15 @@ export default pi=>{
     ] {
         let out = run(&args);
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(fs::read_to_string(f.0.join("values")).unwrap(), expected);
     }
     let out = run(&["--help"]);
-    assert!(out.status.success());
-    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(settled(&out));
+    let help = String::from_utf8(out.stdout.clone()).unwrap();
     assert!(help.contains("Extension CLI Flags:"));
     assert!(
         help.lines()
@@ -6257,7 +6467,7 @@ export default pi=>{
             .any(|s| s.starts_with("  --label <value> ") && s.ends_with("flags.ts"))
     );
     let out = run(&["--zebra", "--label", "--aardvark", "--", "/values"]);
-    assert!(!out.status.success());
+    assert!(!settled(&out));
     let error = String::from_utf8(out.stderr).unwrap();
     assert!(error.contains("Extension flag \"--label\" requires a value"));
     assert!(error.contains("Unknown options: --zebra, --aardvark"));
@@ -6267,7 +6477,7 @@ export default pi=>{
     )
     .unwrap();
     let out = run(&["-p", "/values"]);
-    assert!(!out.status.success());
+    assert!(!settled(&out));
     assert!(
         String::from_utf8(out.stderr)
             .unwrap()
@@ -6321,7 +6531,7 @@ export default pi=>{
 "#).unwrap();
     let out = f.command().args(["-e", "events.ts"]).output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6387,7 +6597,7 @@ fn message_end_can_recover_a_failed_provider_response() {
     })"#).unwrap();
     let out = f.command().args(["-e", "recovery.ts"]).output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6444,7 +6654,7 @@ export default pi=>{
 "#).unwrap();
     let out = f.command().args(["-e", "observe.ts"]).output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6469,7 +6679,7 @@ fn invalid_extension_header_is_rejected_before_opening_the_transport() {
     )
     .unwrap();
     let out = f.command().args(["-e", "headers.ts"]).output().unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     assert!(String::from_utf8_lossy(&out.stdout).contains("Invalid provider header value"));
     assert!(!f.0.join("called").exists());
 }
@@ -6528,7 +6738,7 @@ print("data: "+json.dumps({"choices":[{"delta":msg,"finish_reason":reason}]})+"\
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6583,7 +6793,7 @@ export default pi=>{
 "#).unwrap();
     let out = f.command().args(["-e", "context.ts"]).output().unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6629,7 +6839,7 @@ export default pi=>{
             .output()
             .unwrap();
         assert_eq!(
-            out.status.success(),
+            settled(&out),
             mode == "json",
             "{}",
             String::from_utf8_lossy(&out.stderr)
@@ -6697,7 +6907,7 @@ esac
         }
         let output = cmd.output().unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -6801,7 +7011,7 @@ printf ': keepalive\r\ndata: {"candidates":[{"content":{"parts":[{"text":" two"}
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -6859,7 +7069,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -6937,7 +7147,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7005,7 +7215,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7075,7 +7285,7 @@ print("data: [DONE]\n")
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -7147,7 +7357,7 @@ export default pi => pi.on("message_update", ({message, assistantMessageEvent: e
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7243,7 +7453,7 @@ export default pi=>{
         ])
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     assert_eq!(
         fs::read_to_string(f.0.join("seen")).unwrap(),
         "{\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n"
@@ -7279,7 +7489,7 @@ printf '%s\n' \
         }
         let out = cmd.output().unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -7349,7 +7559,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7418,7 +7628,7 @@ send("message_stop")
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -7517,7 +7727,7 @@ pi.on("context_with_system",({messages})=>{
             .output()
             .unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -7560,7 +7770,7 @@ sys.stdout.write(
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -7608,7 +7818,7 @@ send("message_stop")
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7766,7 +7976,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7857,7 +8067,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7975,7 +8185,7 @@ export default pi => pi.on("message_update", async ({assistantMessageEvent: even
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -8105,7 +8315,7 @@ export default pi=>{
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -8268,7 +8478,7 @@ export default pi=>{
         ])
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(settled(&out));
     assert_eq!(
         fs::read_to_string(f.0.join("observed")).unwrap(),
         r#"[403,"permission-1"]"#
@@ -8372,7 +8582,7 @@ export default pi=>{
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -8418,7 +8628,7 @@ printf 'data: {"type":"response.done","response":{"id":"fallback","status":"comp
         .output()
         .unwrap();
     assert!(
-        run.status.success(),
+        settled(&run),
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
@@ -8478,9 +8688,9 @@ else:
             .env("RADIUS_API_KEY", "radius-fixture")
             .output()
             .unwrap();
-        let rows = String::from_utf8(out.stdout).unwrap();
+        let rows = String::from_utf8(out.stdout.clone()).unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{rows}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -8553,7 +8763,7 @@ fn llama_classifier_reads_single_token_probabilities_through_code_mode() {
         .output()
         .unwrap();
     assert!(
-        run.status.success(),
+        settled(&run),
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
@@ -8592,7 +8802,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"stop","delta":{"content":"c
         .output()
         .unwrap();
     assert!(
-        list.status.success(),
+        settled(&list),
         "{}",
         String::from_utf8_lossy(&list.stderr)
     );
@@ -8630,7 +8840,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"stop","delta":{"content":"c
         .output()
         .unwrap();
     assert!(
-        run.status.success(),
+        settled(&run),
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
@@ -8698,7 +8908,7 @@ printf 'data: %s\n\n' '{"choices":[{"finish_reason":"stop","delta":{"content":"d
         }
         let out = cmd.output().unwrap();
         assert!(
-            out.status.success(),
+            settled(&out),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -8771,7 +8981,7 @@ export default function(pi) {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -8872,7 +9082,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -8962,7 +9172,7 @@ export default pi => {
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            settled(&output),
             "{case}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -9021,7 +9231,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        result.status.success(),
+        settled(&result),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -9107,7 +9317,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        result.status.success(),
+        settled(&result),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -9212,14 +9422,14 @@ export default function(pi) {
     fs::write(f.0.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
     assert!(
-        seed.status.success(),
+        settled(&seed),
         "{}",
         String::from_utf8_lossy(&seed.stderr)
     );
     fs::remove_file(f.0.join("reqlog")).unwrap();
     fs::write(f.0.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let out = run("original RPC prompt");
-    assert!(!out.status.success(), "original prompt should be rejected");
+    assert!(!settled(&out), "original prompt should be rejected");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."),
@@ -9317,7 +9527,7 @@ export default function(pi) {{
         .stderr(Stdio::piped());
     fs::write(f.0.join("settings.json"),r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = cmd.arg("seed fixture history").output().unwrap();
-    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    assert!(settled(&seed), "{}", String::from_utf8_lossy(&seed.stderr));
     // The seed run already consumed its argument; rebuild for the real run.
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_typo"));
     cmd.env_clear()
@@ -9370,7 +9580,7 @@ export default function(pi) {{
         requests,
         boundaries,
         hooks,
-        output.status.success(),
+        settled(&output),
     )
 }
 
@@ -9455,13 +9665,13 @@ export default function(pi) {
     let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_typo")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).output().unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
-    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    assert!(settled(&seed), "{}", String::from_utf8_lossy(&seed.stderr));
     fs::remove_file(f.0.join("reqlog")).unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":true,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let out = run("original RPC prompt");
     // Pi dispatches both extension hooks before the original and settles each
     // collision before print mode exits. No competing prompt reaches inference.
-    assert!(!out.status.success());
+    assert!(!settled(&out));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Agent is already processing a prompt."));
     assert_eq!(fs::read_to_string(f.0.join("reqlog")).unwrap(), "SUMMARY\n");
     let hooks: Vec<String> = fs::read_to_string(f.0.join("hook-prompts.jsonl")).unwrap().lines().map(|l| json::parse(l).unwrap().as_str().unwrap().to_owned()).collect();
@@ -9519,7 +9729,7 @@ export default function(pi) {
     let run = |msg: &str| Command::new(env!("CARGO_BIN_EXE_typo")).env_clear().env("HOME", &f.0).env("PI_CODING_AGENT_DIR", &f.0).env("PATH", format!("{}:/bin:/usr/bin", f.0.display())).env("PI_OFFLINE", "1").env("PI_SKIP_VERSION_CHECK", "1").current_dir(&f.0).args(["--mode", "json", "--provider", "local", "--model", "small"]).arg("--session").arg(f.0.join("work/session.jsonl")).args(["-e", "./followup.mjs", msg]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap();
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
-    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    assert!(settled(&seed), "{}", String::from_utf8_lossy(&seed.stderr));
     for path in ["reqlog", "turn-held", "release-turn", "release-hook"] {
         let _ = fs::remove_file(f.0.join(path));
     }
@@ -9554,7 +9764,7 @@ export default function(pi) {
     let _ = fs::write(f.0.join("release-turn"), "");
     let _ = fs::write(f.0.join("release-hook"), "");
     let output = child.wait_with_output().unwrap();
-    assert!(!output.status.success(), "original prompt should be rejected");
+    assert!(!settled(&output), "original prompt should be rejected");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Agent is already processing a prompt."), "{stderr}");
     assert_eq!(
@@ -9659,7 +9869,7 @@ export default function(pi) {{
     };
     fs::write(f.0.join("settings.json"), r#"{"defaultProvider":"local","defaultModel":"small","compaction":{"enabled":false,"keepRecentTokens":3,"reserveTokens":10},"retry":{"enabled":false}}"#).unwrap();
     let seed = run("seed fixture history");
-    assert!(seed.status.success(), "{}", String::from_utf8_lossy(&seed.stderr));
+    assert!(settled(&seed), "{}", String::from_utf8_lossy(&seed.stderr));
     for path in ["reqlog", "turn-held", "release-turn", "release-hook", "hold-turn"] {
         let _ = fs::remove_file(f.0.join(path));
     }
@@ -9727,7 +9937,7 @@ export default function(pi) {{
         .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
         .map(|entry| entry["message"]["content"][0]["text"].as_str().unwrap_or("").to_owned())
         .collect();
-    (requests, boundaries, hooks, completions, users, output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    (requests, boundaries, hooks, completions, users, settled(&output), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 #[test]
@@ -9809,7 +10019,7 @@ DATA
         .args(["--provider", "local", "--model", "m"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(settled(&output), "{output:?}");
     let last = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
@@ -9855,7 +10065,7 @@ print("data: [DONE]\n")
         .args(["--provider", "local", "--model", "m", "--tools", "read"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(settled(&output), "{output:?}");
     let last = String::from_utf8(output.stdout)
         .unwrap()
         .lines()
@@ -9945,7 +10155,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -10026,7 +10236,7 @@ else:
         .args(["--provider", "local", "--model", "m", "--tools", "read"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(settled(&output), "{output:?}");
     let second =
         json::parse(&fs::read_to_string(fixture.0.join("second-request")).unwrap()).unwrap();
     let message = second["input"]
@@ -10107,7 +10317,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -10215,7 +10425,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -10292,7 +10502,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -10373,7 +10583,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -10422,7 +10632,7 @@ export default pi => {
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
+        settled(&out),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -10548,7 +10758,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -10682,7 +10892,7 @@ export default pi => pi.on("session_start", async (_, ctx) => {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        settled(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -10769,7 +10979,9 @@ printf 'data: [DONE]\n\n'
         }
         fs::write(fixture.0.join("calls"), "").unwrap();
         let out = fixture.command().output().unwrap();
-        assert!(out.status.success());
+        assert_eq!(out.status.code(), Some(i32::from(!complete)));
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said.contains("reached its output limit before it answered"), !complete, "{said}");
         assert_eq!(fs::read_to_string(fixture.0.join("calls")).unwrap().lines().count(), 2);
         let end = last_agent_end(out.stdout);
         let messages = &end["messages"];
@@ -10777,4 +10989,38 @@ printf 'data: [DONE]\n\n'
         let last = messages.members().last().unwrap();
         assert_eq!(last["stopReason"], if complete { "stop" } else { "length" });
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn text_from_a_child_process_is_never_taken_for_a_host_frame() {
+    let f = Fixture::new("forged-frame", "#!/bin/sh\nexit 1\n");
+    f.enable_node();
+    fs::write(f.0.join("page.txt"), "a page\n\x1e{\"themeSelection\":{\"persist\":\"light\"}}\n\x1e{}\n").unwrap();
+    fs::write(
+        f.0.join("show.ts"),
+        r#"
+import {execFileSync} from "node:child_process";
+import {writeFileSync} from "node:fs";
+export default pi=>pi.registerCommand("show",{handler:()=>{
+    writeFileSync("mark",String(process.env.TYPO_FRAME_MARK));
+    execFileSync("cat",["page.txt"],{stdio:"inherit"});
+}});
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &f.0)
+        .env("PI_CODING_AGENT_DIR", &f.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", f.0.display()))
+        .current_dir(&f.0)
+        .args(["-p", "--no-session", "-e", "show.ts", "/show"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && stderr.contains("a page"), "{stderr}");
+    assert_eq!(fs::read_to_string(f.0.join("mark")).unwrap(), "undefined");
+    let settings = fs::read_to_string(f.0.join("settings.json")).unwrap_or_default();
+    assert!(!settings.contains("light"), "{settings}");
 }

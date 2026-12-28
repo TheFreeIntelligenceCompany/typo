@@ -1,6 +1,13 @@
 use crate::{Error, image};
 use json::{JsonValue, object};
-use std::{fmt::Write, fs};
+use std::{
+    fmt::Write,
+    fs,
+    io::Read as _,
+};
+
+/// A device such as `/dev/zero` never ends, so no attachment is read past this.
+const ATTACHMENT_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Assemble the initial turn in the order used by Pi's buildInitialMessage.
 pub fn prompts(stdin: &str, file_text: &str, arguments: Vec<String>) -> Vec<String> {
@@ -19,13 +26,23 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
     let mut text = String::new();
     for name in files {
         let path = crate::tools::read_path(std::path::Path::new("."), name)?;
-        let bytes = fs::read(&path).map_err(|e| {
+        // Not `fs::read`: a pipe has no size to check beforehand.
+        let mut bytes = Vec::new();
+        fs::File::open(&path).and_then(|file| file.take(ATTACHMENT_LIMIT + 1).read_to_end(&mut bytes)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 format!("Error: File not found: {}", path.display())
             } else {
                 format!("Error: Could not read file {}: {e}", path.display())
             }
         })?;
+        if bytes.len() as u64 > ATTACHMENT_LIMIT {
+            return Err(format!(
+                "Error: {} is larger than {} MiB and cannot be attached",
+                path.display(),
+                ATTACHMENT_LIMIT >> 20
+            )
+            .into());
+        }
         if bytes.is_empty() {
             continue;
         }
@@ -36,6 +53,8 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
             if let Some(encoded) = image.encoded {
                 let url = format!("data:{};base64,{encoded}", image.mime);
                 images.push(object! {"type":"image_url",image_url:object!{url:url}});
+            } else {
+                eprintln!("Warning: {} was not attached. {}", path.display(), image.hints.join(" "));
             }
             writeln!(
                 text,
@@ -44,6 +63,15 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
                 image.hints.join("\n")
             )?;
             continue;
+        }
+        // Pi pastes any other file as text. A NUL byte marks one that is not text,
+        // and pasting it would fill the model's context with noise.
+        if bytes.contains(&0) {
+            return Err(format!(
+                "Error: {} is a binary file, and only text and PNG, JPEG, GIF, WebP or BMP images can be attached",
+                path.display()
+            )
+            .into());
         }
         let content =
             String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes));
@@ -123,7 +151,34 @@ pub(crate) fn normalize_prompt_images(
 
 #[cfg(test)]
 mod tests {
-    use super::prompts;
+    use super::{attachments, prompts};
+
+    #[test]
+    fn a_damaged_image_is_unreadable_and_a_binary_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("typo-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let attach = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            attachments(&[path.to_string_lossy().into_owned()])
+        };
+        let (text, images) = attach("cut.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0").unwrap();
+        assert!(images.is_empty(), "{images:?}");
+        assert!(text.contains("could not be read"), "{text}");
+        let error = attach("scan.tiff", b"II*\0\x08\0\0\0").unwrap_err().to_string();
+        assert!(error.contains("scan.tiff") && error.contains("binary"), "{error}");
+        // A text file in an older encoding is still read, as Pi reads it.
+        assert!(attach("latin1.txt", b"caf\xe9").unwrap().0.contains("caf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_attachment_that_never_ends_is_refused() {
+        let error = attachments(&["/dev/zero".to_owned()]).unwrap_err().to_string();
+        assert!(error.contains("/dev/zero") && error.contains("64 MiB"), "{error}");
+    }
+
     #[test]
     fn initial_message_cases_from_pi() {
         assert_eq!(

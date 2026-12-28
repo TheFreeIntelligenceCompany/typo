@@ -31,6 +31,9 @@ pub enum EditorChange {
 }
 #[derive(Default)]
 pub(crate) struct Draft {
+    /// Keep declined submissions out of the live queue. The idle editor
+    /// restores them ahead of any text typed while the worker was running.
+    pub(crate) declined_prompts: Vec<String>,
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) changes: Vec<EditorChange>,
@@ -343,12 +346,15 @@ impl Drop for PrintRunGuard {
 }
 
 pub struct Events {
+    /// Another program sends these prompts, so terminal commands are refused.
+    pub(crate) from_client: bool,
     enabled: bool,
     terminal: bool,
     fullscreen: bool,
-    terminal_output: std::sync::Mutex<()>,
-    transcript: Option<std::sync::Mutex<crate::interactive::transcript::Live>>,
+    terminal_output: Arc<std::sync::Mutex<()>>,
+    transcript: Option<Arc<std::sync::Mutex<crate::interactive::transcript::Live>>>,
     pub hide_thinking: bool,
+    pub hide_thinking_live: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) interrupt_key: String,
     show_cache_miss_notices: std::sync::atomic::AtomicBool,
     pub(crate) transcript_display: crate::interactive::transcript::SharedDisplay,
@@ -374,12 +380,14 @@ pub struct Events {
 impl Events {
     pub fn new(enabled: bool) -> Self {
         Self {
+            from_client: false,
             enabled,
             terminal: false,
             fullscreen: false,
             terminal_output: Default::default(),
             transcript: None,
             hide_thinking: false,
+            hide_thinking_live: None,
             interrupt_key: "escape".into(),
             show_cache_miss_notices: Default::default(),
             transcript_display: Default::default(),
@@ -428,6 +436,7 @@ impl Events {
             fullscreen,
             transcript: Some(Default::default()),
             hide_thinking,
+            hide_thinking_live: None,
             show_cache_miss_notices: show_cache_miss_notices.into(),
             ..Self::new(false)
         }
@@ -442,6 +451,23 @@ impl Events {
             live.images = crate::interactive::transcript::Images::for_agent(agent);
             live.show_response_stats = agent.settings.show_response_stats;
         }
+    }
+    /// Shows streamed text the renderer held back to limit repaints. Without it
+    /// the end of a sentence stays hidden while the model pauses.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn held_text_flusher(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let live = Arc::clone(self.transcript.as_ref()?);
+        let order = Arc::clone(&self.terminal_output);
+        Some(Arc::new(move || {
+            // A busy worker is printing already; the next tick tries again.
+            let Ok(_output) = order.try_lock() else {
+                return;
+            };
+            let mut output = Vec::new();
+            if live.lock().unwrap().flush_held(&mut output).is_ok() {
+                let _ = crate::working_indicator::output(&output);
+            }
+        }))
     }
     pub fn set_cache_miss_notices(&self, shown: bool) {
         self.show_cache_miss_notices
@@ -570,15 +596,22 @@ impl Events {
             #[cfg(any(unix, windows))]
             match v["type"].as_str() {
                 Some("turn_start") => crate::working_indicator::active(true)?,
-                Some("agent_end" | "compaction_start") => {
-                    crate::working_indicator::active(false)?
+                Some("agent_end") => crate::working_indicator::active(false)?,
+                Some("compaction_start") => crate::working_indicator::compacting(true)?,
+                Some("compaction_end") => crate::working_indicator::compacting(false)?,
+                Some("auto_retry_start") => {
+                    // A crowded account gets more tries than the setting: keep hiding each failure.
+                    self.transcript_display.lock().unwrap().attempts = v["maxAttempts"].as_u32().unwrap_or(0);
+                    crate::working_indicator::retry_start(
+                        v["attempt"].as_u64().unwrap_or(0),
+                        v["maxAttempts"].as_u64().unwrap_or(0),
+                        &self.interrupt_key,
+                        &crate::interactive::transcript::retry_reason(
+                            v["errorMessage"].as_str().unwrap_or(""),
+                            self.transcript_display.lock().unwrap().endpoint.as_ref(),
+                        ),
+                    )?
                 }
-                Some("auto_retry_start") => crate::working_indicator::retry_start(
-                    v["attempt"].as_u64().unwrap_or(0),
-                    v["maxAttempts"].as_u64().unwrap_or(0),
-                    v["delayMs"].as_u64().unwrap_or(0),
-                    &self.interrupt_key,
-                )?,
                 Some("auto_retry_end") => {
                     crate::working_indicator::retry_end(v["success"] == true)?
                 }
@@ -618,10 +651,14 @@ impl Events {
                 }
                 if let Some(renderer) = &self.transcript {
                     let display = self.transcript_display.lock().unwrap().clone();
+                    let hide_thinking = self
+                        .hide_thinking_live
+                        .as_ref()
+                        .map_or(self.hide_thinking, |flag| flag.load(std::sync::atomic::Ordering::SeqCst));
                     renderer.lock().unwrap().render(
                         &v,
                         self.fullscreen,
-                        self.hide_thinking,
+                        hide_thinking,
                         &display,
                         &mut output,
                     )?;

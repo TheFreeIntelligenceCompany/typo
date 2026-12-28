@@ -30,11 +30,11 @@ def mock():
         reply = dict(device_code="device-secret-fixture", user_code="META-42",
                      verification_uri_complete="javascript:untrusted", verification_uri="https://valid.invalid/device",
                      interval=1, expires_in=90)
-        (root/"started").write_text(str(time.monotonic()))
+        (root/"started").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
     elif url == "https://auth.meta.com/oidc/device/token/":
         assert parse_qs(data) == dict(client_id=["1031625952748946"], device_code=["device-secret-fixture"],
                                       grant_type=["urn:ietf:params:oauth:grant-type:device_code"])
-        assert time.monotonic()-float((root/"started").read_text()) >= 1
+        assert time.clock_gettime(time.CLOCK_MONOTONIC)-float((root/"started").read_text()) >= 1
         count = root/"polls"
         n = int(count.read_text()) if count.exists() else 0
         count.write_text(str(n+1))
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
     curl=d/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{d}/errors"\n')
     curl.chmod(0o700)
-    env=dict(HOME=temp,PI_CODING_AGENT_DIR=temp,PATH=temp+":/bin:/usr/bin",TERM="xterm")
+    env=dict(SSH_CONNECTION="test", HOME=temp,PI_CODING_AGENT_DIR=temp,PATH=temp+":/bin:/usr/bin",TERM="xterm",PYTHONDONTWRITEBYTECODE="1")
     m,s=pty.openpty()
     p=subprocess.Popen([exe,"--offline","--no-session","--tui-mode","regular"],cwd=d,env=env,stdin=s,stdout=s,stderr=s)
     os.close(s)
@@ -97,13 +97,15 @@ with tempfile.TemporaryDirectory() as temp:
             send("/login meta\t")
             expect(b"Sign in with Meta")
             send("")
-            expect(b"Open https://valid.invalid/device and enter code META-42")
+            expect(b"META-42")
             if cancel:
+                os.write(m,b"\x1b")
+                expect(b"Use an API key")  # Esc goes back one screen
                 os.write(m,b"\x1b")
                 expect(b"\x1b[7m \x1b[0m")
                 assert (d/"auth.json").read_bytes() == b"{}" and not (d/"polls").exists()
         expect(b"Enabling Meta Model API access")
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         (d/"denied").touch()
         send("/login meta\t")
@@ -122,7 +124,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert creds["refresh"]=="identity-secret-fixture" and creds["access"]=="first-secret-fixture"
     assert 23.9*3600 < creds["expires"]/1000-time.time() <= 24*3600
     def run(*args):
-        return subprocess.run([exe,*args],env=env,cwd=d,capture_output=True,timeout=60)
+        return subprocess.run([exe,*args],env=env,cwd=d,stdin=subprocess.DEVNULL,capture_output=True,timeout=60)
     records=json.loads(auth.read_text())
     records["meta"]["expires"]=0
     auth.write_text(json.dumps(records))

@@ -32,7 +32,7 @@ const HELP: &str = "Usage:
 (`'0 9 * * 1-5'`). <job> is an id or a name.
 
 Options for add:
-  --name NAME             Short name (default: the first words of the prompt)
+  --name NAME             Short, unique name (default: the prompt's first four words)
   --cwd DIR               Working directory (default: the current one)
   --model PROVIDER/MODEL  Model for this job (default: your default model)
   --permission-mode MODE  unrestricted, ask, auto or read-only (default: auto). Nobody is there to
@@ -50,8 +50,61 @@ pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
 
 pub(crate) fn dir() -> Result<PathBuf, Error> {
     let dir = crate::resources::agent_dir()?.join("automation");
-    fs::create_dir_all(&dir)?;
+    create_private_dir(&dir)?;
     Ok(dir)
+}
+
+/// `create_dir_all`, but the directories it makes are owner-only: run logs hold prompts and
+/// model output (a trigger's payload can be untrusted), so nothing under `automation/` should
+/// be readable by other users. Directories that already exist keep their mode.
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::PermissionsExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    // Directories made by older versions were 0755; tighten our own folder on upgrade
+    // (never through a symlink, which may point at something that isn't ours).
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && meta.permissions().mode() & 0o077 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> Result<(), Error> {
+    fs::create_dir_all(path)?;
+    Ok(())
+}
+
+/// Open `path` for appending, creating it owner-only when it does not exist. An existing file
+/// keeps the mode it has.
+pub(crate) fn private_log(path: &Path) -> Result<fs::File, Error> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    // Logs written by older versions were 0644; tighten them before appending more output
+    // (a symlinked log, e.g. to /dev/null, is left alone).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_file() && meta.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(file)
+}
+
+/// The scheduler's own output file. launchd and cron append to it themselves, so create it
+/// owner-only first rather than letting them leave a world-readable file.
+#[cfg(unix)]
+fn tick_log() -> Result<PathBuf, Error> {
+    let path = dir()?.join("tick.log");
+    private_log(&path)?;
+    Ok(path)
 }
 
 fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
@@ -178,17 +231,58 @@ pub(crate) fn next_fire(schedule: &str, after_ms: u64) -> Result<u64, Error> {
 
 fn next_fire_in(schedule: &str, after_ms: u64, zone: Option<&str>) -> Result<u64, Error> {
     let spec = ScheduleSpec::parse(schedule)?;
-    Ok(match spec {
-        ScheduleSpec::IntervalMs(_) => spec.next_fire_ms(after_ms),
-        ScheduleSpec::Cron(_) => {
-            let offset = utc_offset_at(after_ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
-            let guess = shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
-            match utc_offset_at(guess, zone) {
-                Some(at_fire) if at_fire != offset => shift(spec.next_fire_ms(shift(after_ms, at_fire)), -at_fire),
-                _ => guess,
-            }
+    if matches!(spec, ScheduleSpec::IntervalMs(_)) {
+        return Ok(spec.next_fire_ms(after_ms));
+    }
+    let offset_at = |ms| utc_offset_at(ms, zone).or_else(crate::session::local_utc_offset_ms).unwrap_or(0);
+    let first = |offset: i64| shift(spec.next_fire_ms(shift(after_ms, offset)), -offset);
+    let mut offset = offset_at(after_ms);
+    let mut guess = first(offset);
+    let around = |ms: u64| (offset_at(ms.saturating_sub(DAY_MS)), offset_at(ms.saturating_add(DAY_MS)));
+    let (mut before, mut later) = around(guess);
+    if before == later && before != offset {
+        offset = before;
+        guess = first(offset);
+        (before, later) = around(guess);
+    }
+    if before == later {
+        return Ok(guess);
+    }
+    // The clocks change around this time: find when, to the minute.
+    let (mut low, mut high) = (guess.saturating_sub(DAY_MS) / 60_000, guess.saturating_add(DAY_MS) / 60_000);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if offset_at(middle * 60_000) == before { low = middle } else { high = middle }
+    }
+    let every = schedule.split_whitespace().take(2).any(|field| field.starts_with('*'));
+    Ok(across_change(&spec, after_ms, high * 60_000, before, later, every).unwrap_or(guess))
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+/// The first firing after `after_ms` around a clock change at `change`, as cron does it: a fixed
+/// time that happens twice runs the first time only, and one that is skipped runs as the clocks
+/// move. A schedule for every hour or minute follows the clock as it reads.
+fn across_change(spec: &ScheduleSpec, after_ms: u64, change: u64, before: i64, later: i64, every: bool) -> Option<u64> {
+    let mut wall = shift(after_ms, before.min(later)).saturating_sub(60_000);
+    let mut best: Option<u64> = None;
+    for _ in 0..5_000 {
+        wall = spec.next_fire_ms(wall);
+        if best.is_some_and(|best| shift(wall, -before.max(later)) >= best) {
+            break;
         }
-    })
+        let old = Some(shift(wall, -before)).filter(|at| *at < change);
+        let new = Some(shift(wall, -later)).filter(|at| *at >= change);
+        let instances = match (old, new) {
+            (None, None) => [(!every).then_some(change), None],
+            (Some(old), Some(new)) => [Some(old), every.then_some(new)],
+            (old, new) => [old, new],
+        };
+        for at in instances.into_iter().flatten().filter(|at| *at > after_ms) {
+            best = Some(best.map_or(at, |best| best.min(at)));
+        }
+    }
+    best
 }
 
 struct Store {
@@ -211,6 +305,9 @@ impl Store {
             return Ok(Self { jobs: Vec::new() });
         }
         let document = json::parse(&text).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        if !(document.is_object() && (document.is_empty() || document.len() == 1 && document["jobs"].is_array())) {
+            return Err(format!("{} is not a list of jobs this version of Typo can read, so it is left alone. Fix or remove it by hand.", path.display()).into());
+        }
         let jobs: Vec<Job> = document["jobs"].members().filter_map(Job::from_json).collect();
         // Saving would drop what this version cannot read (a newer file format, a damaged entry),
         // so refuse to touch the file instead.
@@ -279,7 +376,59 @@ pub(crate) struct RunRecord {
 }
 
 fn log_name(started_ms: u64) -> String {
-    format!("{}.log", crate::clock::file_stamp(started_ms))
+    // Milliseconds keep two quick runs apart; names still sort by time.
+    format!("{}-{:03}.log", crate::clock::file_stamp(started_ms), started_ms % 1000)
+}
+
+/// Headless runs this process is waiting on. Each has its own process group, so a Ctrl-C or a
+/// stop request reaches only this process, which has to pass it on.
+#[cfg(unix)]
+mod interrupt {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    use std::sync::{Mutex, Once, atomic::{AtomicBool, Ordering}};
+    use std::{thread, time::{Duration, Instant}};
+
+    static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
+    pub(super) static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) struct Guard(Pid);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|pid| *pid != self.0);
+        }
+    }
+
+    /// Stop `child`'s group if this process is interrupted while the guard lives.
+    pub(super) fn guard(child: &std::process::Child) -> Guard {
+        static WATCH: Once = Once::new();
+        WATCH.call_once(|| {
+            use signal_hook::consts::{SIGINT, SIGTERM};
+            let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else { return };
+            thread::spawn(move || {
+                if let Some(signal) = signals.forever().next() {
+                    REQUESTED.store(true, Ordering::SeqCst);
+                    let groups = RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::TERM);
+                    }
+                    let grace = Instant::now() + Duration::from_secs(10);
+                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()) && Instant::now() < grace {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    for group in &groups {
+                        let _ = kill_process_group(*group, Signal::KILL);
+                    }
+                    // Long enough for the run's result to be recorded.
+                    thread::sleep(Duration::from_millis(500));
+                    let _ = signal_hook::low_level::emulate_default_handler(signal);
+                }
+            });
+        });
+        let pid = Pid::from_child(child);
+        RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pid);
+        Guard(pid)
+    }
 }
 
 /// Start `typo -p` headless with the prompt on standard input. All output goes to a log file, so it
@@ -292,7 +441,7 @@ pub(crate) fn execute(spec: &RunSpec) -> Result<RunRecord, Error> {
 /// was skipped because the previous run of the same key is still going.
 pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<PathBuf>)) -> Result<RunRecord, Error> {
     let runs = dir()?.join("runs").join(&spec.key);
-    fs::create_dir_all(&runs)?;
+    create_private_dir(&runs)?;
     let started_ms = crate::session::millis();
     let log_path = runs.join(log_name(started_ms));
     let Some(_running) = lock(&runs.join(".running"), false)? else {
@@ -300,7 +449,7 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
         return Ok(RunRecord { status: "skipped (previous run still going)".into(), exit_code: None, duration_ms: 0, log: log_path });
     };
     started(Some(log_path.clone()));
-    let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+    let mut log = private_log(&log_path)?;
     writeln!(log, "# {} · {} · {}", spec.key, crate::clock::short(started_ms), spec.cwd.display())?;
     writeln!(log, "# permission mode: {} · timeout: {}s", spec.permission_mode, spec.timeout.as_secs())?;
     writeln!(log, "# prompt: {}\n", spec.prompt.lines().next().unwrap_or(""))?;
@@ -328,6 +477,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let started = Instant::now();
     let mut child = command.spawn().map_err(|e| format!("Could not start typo: {e}"))?;
+    #[cfg(unix)]
+    let _interrupt = interrupt::guard(&child);
     if let Some(mut stdin) = child.stdin.take() {
         let prompt = spec.prompt.clone();
         thread::spawn(move || {
@@ -364,6 +515,8 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
             None => thread::sleep(Duration::from_millis(100)),
         }
     };
+    #[cfg(unix)]
+    let status = if interrupt::REQUESTED.load(std::sync::atomic::Ordering::SeqCst) { "interrupted".to_owned() } else { status };
     let duration_ms = started.elapsed().as_millis() as u64;
     writeln!(log, "\n# {status} · {:.1}s", duration_ms as f64 / 1000.0)?;
     Ok(RunRecord { status, exit_code, duration_ms, log: log_path })
@@ -437,10 +590,20 @@ fn work(key: &str) -> Result<ExitCode, Error> {
         store.jobs[store.find(key)?].clone()
     };
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
     if record.status.starts_with("skipped") {
         with_store(|store| {
             if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
+                // The claim may have paused it as its last run, which has not happened.
+                if j.max_runs.is_some_and(|max| j.runs == max) {
+                    j.enabled = true;
+                }
                 j.runs = j.runs.saturating_sub(1);
             }
             Ok(())
@@ -456,12 +619,19 @@ fn work(key: &str) -> Result<ExitCode, Error> {
 // ---------------------------------------------------------------------------------------------
 
 /// Local wall-clock time to the minute (`2026-12-02 09:00`), UTC-marked if the offset is unknown.
+/// The offset is the one in force at that time, which for a later run may not be today's.
 fn local_short(ms: u64) -> String {
-    let text = crate::session::local_datetime(ms);
-    format!("{}{}", &text[..16.min(text.len())], text.get(19..).unwrap_or(""))
+    short_in(ms, None)
 }
 
-fn relative(target_ms: u64, now_ms: u64) -> String {
+fn short_in(ms: u64, zone: Option<&str>) -> String {
+    let offset = utc_offset_at(ms, zone);
+    let (year, month, day, hour, minute, _) = crate::clock::civil(shift(ms, offset.unwrap_or(0)));
+    let suffix = if offset.is_some() { "" } else { " UTC" };
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}{suffix}")
+}
+
+pub(crate) fn relative(target_ms: u64, now_ms: u64) -> String {
     let (past, secs) = if target_ms >= now_ms { (false, (target_ms - now_ms) / 1000) } else { (true, (now_ms - target_ms) / 1000) };
     let text = match secs {
         0..=59 => format!("{secs}s"),
@@ -472,7 +642,7 @@ fn relative(target_ms: u64, now_ms: u64) -> String {
     if past { format!("{text} ago") } else { format!("in {text}") }
 }
 
-fn last_summary(job: &Job, now_ms: u64) -> String {
+pub(crate) fn last_summary(job: &Job, now_ms: u64) -> String {
     job.last.as_ref().map_or_else(|| "never run".to_owned(), |l| format!("{} {}", l.status, relative(l.at_ms, now_ms)))
 }
 
@@ -491,7 +661,7 @@ fn job_table(jobs: &[Job]) -> String {
 }
 
 pub(crate) fn parse_duration(text: &str) -> Option<u64> {
-    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000)
+    crate::tasks_loop::parse_interval_ms(text).map(|ms| ms / 1000).filter(|seconds| *seconds > 0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -525,6 +695,9 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     let [schedule, prompt_parts @ ..] = positional.as_slice() else {
         return Err(format!("Give a schedule and a prompt\n\n{HELP}").into());
     };
+    if name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err("--name is empty. Leave it out to name the job after the prompt's first words.".into());
+    }
     let mut prompt = prompt_parts.join(" ");
     if prompt == "-" {
         prompt = std::io::read_to_string(std::io::stdin())?;
@@ -563,16 +736,48 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
     if !cwd.is_dir() {
         return Err(format!("{} is not a directory", cwd.display()).into());
     }
-    let name = new.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" "));
+    let name = match new.name.filter(|n| !n.trim().is_empty()) {
+        Some(name) => {
+            check_name(&name)?;
+            name
+        }
+        None => derived_name(&prompt),
+    };
     let job = Job {
         id: new_id(), name, schedule: new.schedule.trim().to_owned(), prompt, cwd, model: new.model, permission_mode: new.permission_mode,
-        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs, runs: 0, created_ms: now, next_fire_ms: next, last: None,
+        tools: new.tools, timeout_secs: new.timeout_secs, enabled: true, max_runs: new.max_runs.filter(|n| *n > 0), runs: 0, created_ms: now, next_fire_ms: next, last: None,
     };
     with_store(|store| {
+        // `show`, `rm` and the rest accept a name, which must then pick out one job.
+        if let Some(existing) = store.jobs.iter().find(|j| j.name == job.name) {
+            return Err(format!("A job named `{}` already exists ({}). Choose another name with --name.", job.name, existing.id).into());
+        }
         store.jobs.push(job.clone());
         Ok(())
     })?;
     Ok(job)
+}
+
+/// `rm all` removes every job, and names are printed to the terminal.
+fn check_name(name: &str) -> Result<(), Error> {
+    if name.trim().eq_ignore_ascii_case("all") {
+        return Err("`all` means every job, so it cannot be a job's name. Choose another name.".into());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("A job name cannot contain control characters.".into());
+    }
+    Ok(())
+}
+
+/// A name from the prompt's first words that `check_name` accepts.
+fn derived_name(prompt: &str) -> String {
+    let words = prompt.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+    let name: String = words.chars().filter(|c| !c.is_control()).collect();
+    match name.trim() {
+        "" => "job".into(),
+        name if name.eq_ignore_ascii_case("all") => format!("{name} job"),
+        name => name.into(),
+    }
 }
 
 fn show_text(key: &str) -> Result<String, Error> {
@@ -580,12 +785,13 @@ fn show_text(key: &str) -> Result<String, Error> {
     let job = &store.jobs[store.find(key)?];
     let now = crate::session::millis();
     let next = if job.enabled { format!("{} ({})", local_short(job.next_fire_ms), relative(job.next_fire_ms, now)) } else { "paused".into() };
-    Ok(format!(
+    // The model can write a job, so none of it reaches the terminal as control codes.
+    Ok(crate::interactive::strip_controls_keep_tabs(&format!(
         "{}  {}\n  schedule   {}{}\n  next run   {next}\n  directory  {}\n  model      {}\n  mode       {}\n  timeout    {}s\n  runs       {}{}\n  last       {}\n  prompt     {}",
         job.id, job.name, job.schedule, if job.enabled { "" } else { "  (paused)" }, job.cwd.display(),
         job.model.as_deref().unwrap_or("default"), job.permission_mode, job.timeout_secs, job.runs,
         job.max_runs.map_or_else(String::new, |m| format!(" of {m}")), last_summary(job, now), job.prompt
-    ))
+    )))
 }
 
 fn run_now(key: &str) -> Result<ExitCode, Error> {
@@ -595,71 +801,137 @@ fn run_now(key: &str) -> Result<ExitCode, Error> {
     };
     println!("Running {} ({})…", job.id, job.name);
     let started = crate::session::millis();
-    let record = execute(&spec_for(&job))?;
+    // This process has nowhere to print, so a run that could not start is recorded on the job.
+    let record = execute(&spec_for(&job)).unwrap_or_else(|error| RunRecord {
+        status: format!("failed: {error}"),
+        exit_code: None,
+        duration_ms: 0,
+        log: PathBuf::new(),
+    });
+    if record.status.starts_with("skipped") {
+        println!("{}", record.status);
+        return Ok(ExitCode::FAILURE);
+    }
     record_result(&job.id, &record, started)?;
     with_store(|store| {
         if let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) {
             j.runs += 1;
+            if j.max_runs.is_some_and(|max| j.runs >= max) {
+                j.enabled = false;
+            }
         }
         Ok(())
     })?;
-    if let Ok(text) = fs::read_to_string(&record.log) {
+    if let Ok(text) = read_log(&record.log) {
         print!("{text}");
     }
     println!("\n{} · {:.1}s · {}", record.status, record.duration_ms as f64 / 1000.0, record.log.display());
     Ok(if record.status == "ok" { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+/// Every scheduled job, for the panel.
+pub(crate) fn jobs() -> Result<Vec<Job>, Error> {
+    Ok(Store::load()?.jobs)
+}
+
 pub(crate) fn set_enabled(key: &str, enabled: bool) -> Result<String, Error> {
     let now = crate::session::millis();
-    let id = with_store(|store| {
+    let name = with_store(|store| {
         let index = store.find(key)?;
         let job = &mut store.jobs[index];
+        if enabled && let Some(max) = job.max_runs.filter(|max| job.runs >= *max) {
+            return Err(format!(
+                "{} has used all {max} of its runs. Remove it and add it again, or ask the agent to raise its max_runs.",
+                job.name
+            )
+            .into());
+        }
         job.enabled = enabled;
         if enabled {
             job.next_fire_ms = next_fire(&job.schedule, now)?;
         }
-        Ok(job.id.clone())
+        Ok(job.name.clone())
     })?;
-    Ok(format!("{} {id}.", if enabled { "Resumed" } else { "Paused" }))
+    Ok(said_of(if enabled { "Resumed" } else { "Paused" }, &name))
+}
+
+/// What was done, naming the job or prompt, with one period at the end.
+pub(crate) fn said_of(done: &str, name: &str) -> String {
+    format!("{done} {}.", name.trim_end_matches('.'))
 }
 
 pub(crate) fn remove(key: &str) -> Result<String, Error> {
-    let removed = with_store(|store| {
+    let (removed, name) = with_store(|store| {
         if key.eq_ignore_ascii_case("all") {
             let count = store.jobs.len();
             store.jobs.clear();
-            return Ok(count);
+            return Ok((count, None));
         }
         let index = store.find(key)?;
-        store.jobs.remove(index);
-        Ok(1)
+        Ok((1, Some(store.jobs.remove(index).name)))
     })?;
-    Ok(format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }))
+    Ok(match name {
+        Some(name) => said_of("Removed 1 job:", &name),
+        None => format!("Removed {removed} job{}.", if removed == 1 { "" } else { "s" }),
+    })
 }
 
-pub(crate) fn update(key: &str, schedule: Option<&str>, prompt: Option<&str>, timeout_secs: Option<u64>, max_runs: Option<u64>) -> Result<String, Error> {
+/// The `scheduled_job` update: every field given replaces the job's. `cwd` is relative to the
+/// session's folder, and a permission mode is capped like a new job's.
+fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Result<String, Error> {
     let now = crate::session::millis();
+    let text = |field: &str| arguments[field].as_str().map(str::trim);
     with_store(|store| {
         let index = store.find(key)?;
-        let job = &mut store.jobs[index];
-        if let Some(schedule) = schedule {
-            job.next_fire_ms = next_fire(schedule, now)?;
-            job.schedule = schedule.trim().to_owned();
+        if let Some(name) = text("name") {
+            if name.is_empty() {
+                return Err("The name is empty.".into());
+            }
+            check_name(name)?;
+            if store.jobs.iter().enumerate().any(|(other, job)| other != index && job.name == name) {
+                return Err(format!("A job named `{name}` already exists.").into());
+            }
         }
-        if let Some(prompt) = prompt.map(str::trim) {
+        let job = &mut store.jobs[index];
+        if let Some(name) = text("name") {
+            job.name = name.to_owned();
+        }
+        if let Some(schedule) = text("schedule") {
+            job.next_fire_ms = next_fire(schedule, now)?;
+            job.schedule = schedule.to_owned();
+        }
+        if let Some(prompt) = text("prompt") {
             if prompt.is_empty() {
                 return Err("The prompt is empty.".into());
             }
             job.prompt = prompt.to_owned();
         }
-        if let Some(seconds) = timeout_secs.filter(|s| *s > 0) {
-            job.timeout_secs = seconds;
+        if let Some(folder) = text("cwd") {
+            let folder = std::path::absolute(cwd.join(folder))?;
+            if !folder.is_dir() {
+                return Err(format!("{} is not a directory", folder.display()).into());
+            }
+            job.cwd = folder;
         }
-        if let Some(max) = max_runs {
+        if let Some(model) = text("model") {
+            job.model = (!model.is_empty()).then(|| model.to_owned());
+        }
+        if let Some(tools) = text("tools") {
+            job.tools = (!tools.is_empty()).then(|| tools.to_owned());
+        }
+        if let Some(mode) = text("permission_mode") {
+            if crate::permissions::PermissionMode::parse(mode).is_none() {
+                return Err(format!("Invalid permission mode `{mode}` (unrestricted, ask, auto or read-only)").into());
+            }
+            job.permission_mode = capped_mode(Some(mode), session_mode);
+        }
+        if let Some(raw) = text("timeout") {
+            job.timeout_secs = parse_duration(raw).ok_or_else(|| format!("Invalid timeout `{raw}` (try 90s, 30m, 2h)"))?;
+        }
+        if let Some(max) = arguments["max_runs"].as_u64() {
             job.max_runs = (max > 0).then_some(max);
         }
-        Ok(format!("Updated {} ({}).", job.id, job.name))
+        Ok(format!("Updated {} ({}), permission mode {}.", job.id, job.name, job.permission_mode))
     })
 }
 
@@ -673,6 +945,11 @@ fn job_logs(job: &Job) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
+/// A log holds the run's raw output, which need not be UTF-8.
+fn read_log(path: &Path) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
 pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
@@ -682,7 +959,7 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     }
     let mut out = Vec::new();
     for file in files.iter().rev().take(last.max(1)).rev() {
-        let text = fs::read_to_string(file)?;
+        let text = read_log(file)?;
         let lines: Vec<&str> = text.lines().collect();
         let skipped = lines.len().saturating_sub(200);
         out.push(if skipped > 0 { format!("… {skipped} earlier lines omitted\n{}", lines[skipped..].join("\n")) } else { text });
@@ -690,10 +967,23 @@ pub(crate) fn latest_logs(key: &str, last: usize) -> Result<String, Error> {
     Ok(out.join("\n\n"))
 }
 
+/// The job, `--list` and `--last N` of `typo cron logs`. A job's name may be a number.
+fn log_arguments(args: &[String]) -> Result<(&String, bool, usize), Error> {
+    let (mut key, mut list, mut last) = (None, false, 1);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--list" => list = true,
+            "--last" => last = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
+            _ if !arg.starts_with("--") => key = key.or(Some(arg)),
+            _ => {}
+        }
+    }
+    Ok((key.ok_or("Give a job")?, list, last))
+}
+
 fn logs(args: &[String]) -> Result<ExitCode, Error> {
-    let key = args.iter().find(|a| !a.starts_with("--") && a.parse::<usize>().is_err()).ok_or("Give a job")?;
-    let list = args.iter().any(|a| a == "--list");
-    let last = args.iter().position(|a| a == "--last").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
+    let (key, list, last) = log_arguments(args)?;
     let store = Store::load()?;
     let job = &store.jobs[store.find(key)?];
     let files = job_logs(job)?;
@@ -703,13 +993,13 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
     }
     if list {
         for file in &files {
-            let status = fs::read_to_string(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
+            let status = read_log(file).ok().and_then(|t| t.lines().rev().find(|l| l.starts_with("# ")).map(str::to_owned)).unwrap_or_default();
             println!("{}  {}", file.file_name().unwrap_or_default().to_string_lossy(), status.trim_start_matches("# "));
         }
         return Ok(ExitCode::SUCCESS);
     }
     for file in files.iter().rev().take(last).rev() {
-        print!("{}", fs::read_to_string(file)?);
+        print!("{}", read_log(file)?);
         println!();
     }
     Ok(ExitCode::SUCCESS)
@@ -717,6 +1007,9 @@ fn logs(args: &[String]) -> Result<ExitCode, Error> {
 
 fn next(args: &[String]) -> Result<ExitCode, Error> {
     let count = args.first().and_then(|n| n.parse::<usize>().ok()).unwrap_or(10);
+    if count > 1000 {
+        return Err("typo cron next shows at most 1000 runs. Use a smaller number.".into());
+    }
     let now = crate::session::millis();
     let store = Store::load()?;
     let mut upcoming: Vec<(u64, &Job)> = Vec::new();
@@ -818,7 +1111,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
                 schedule: arguments["schedule"].as_str().ok_or("`create` needs a `schedule`")?.to_owned(),
                 prompt: arguments["prompt"].as_str().ok_or("`create` needs a `prompt`")?.to_owned(),
                 name: arguments["name"].as_str().map(str::to_owned),
-                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), PathBuf::from)),
+                cwd: Some(arguments["cwd"].as_str().map_or_else(|| cwd.to_path_buf(), |folder| cwd.join(folder.trim()))),
                 model: arguments["model"].as_str().map(str::to_owned),
                 permission_mode: mode.clone(),
                 tools: arguments["tools"].as_str().map(str::to_owned),
@@ -837,7 +1130,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
         "show" => show_text(job()?),
         "update" => {
             within_session(job()?, session_mode)?;
-            update(job()?, arguments["schedule"].as_str(), arguments["prompt"].as_str(), timeout("timeout")?, arguments["max_runs"].as_u64())
+            update(job()?, arguments, cwd, session_mode)
         }
         "pause" => set_enabled(job()?, false),
         "resume" => {
@@ -900,7 +1193,7 @@ pub(crate) fn xml(text: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn plist(program: &Path) -> Result<String, Error> {
-    let log = dir()?.join("tick.log");
+    let log = tick_log()?;
     let mut environment = format!("<key>PATH</key><string>{}</string>", xml(&std::env::var("PATH").unwrap_or_default()));
     for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"] {
         if let Ok(value) = std::env::var(name) {
@@ -924,7 +1217,7 @@ fn crontab_line(program: &Path) -> Result<String, Error> {
             env.push_str(&format!(" {name}={}", quote(&value)));
         }
     }
-    let log = dir()?.join("tick.log");
+    let log = tick_log()?;
     // `%` means a newline to cron, even inside quotes.
     let line = format!("* * * * * {env} {} cron tick >> {} 2>&1 {CRON_MARK}", quote(&scheduled_program()?.to_string_lossy()), quote(&log.to_string_lossy()));
     Ok(line.replace('%', "\\%"))
@@ -956,7 +1249,7 @@ fn current_crontab() -> Result<String, Error> {
     }
 }
 
-fn installed() -> bool {
+pub(crate) fn installed() -> bool {
     #[cfg(target_os = "macos")]
     {
         return plist_path().is_ok_and(|p| p.is_file());
@@ -1098,6 +1391,91 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
 mod tests {
     use super::*;
 
+    /// The agent directory comes from the environment, so these tests run again in a child process
+    /// that gets a private one. `true` in the child, which then does the work.
+    #[cfg(unix)]
+    fn in_own_agent_dir(test: &str) -> bool {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_OWN_DIR";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-{test}-{}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("automation::tests::{test}")])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+        false
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_used_up_its_runs_is_not_resumed() {
+        if !in_own_agent_dir("a_job_that_used_up_its_runs_is_not_resumed") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "once", max_runs: 1 }, &cwd, "auto").unwrap();
+        with_store(|store| {
+            (store.jobs[0].runs, store.jobs[0].enabled) = (1, false);
+            Ok(())
+        })
+        .unwrap();
+        assert!(set_enabled("once", true).unwrap_err().to_string().contains("max_runs"));
+        assert!(!jobs().unwrap()[0].enabled);
+    }
+
+    #[test]
+    fn a_job_named_by_a_number_can_have_its_logs_shown() {
+        for (args, expected) in [(vec!["2024"], ("2024", false, 1)), (vec!["--last", "3", "2024"], ("2024", false, 3)), (vec!["2024", "--list"], ("2024", true, 1))] {
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            let (key, list, last) = log_arguments(&args).unwrap();
+            assert_eq!((key.as_str(), list, last), expected);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shown_job_holds_no_control_codes() {
+        if !in_own_agent_dir("a_shown_job_holds_no_control_codes") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "x \u{1b}]0;T\u{7}\u{1b}[2J\n\ty", name: "e" }, &cwd, "auto").unwrap();
+        let shown = show_text("e").unwrap();
+        assert!(!shown.contains('\u{1b}') && !shown.contains('\u{7}') && shown.contains("\n\ty"), "{shown:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_with_a_byte_that_is_not_utf8_is_still_shown() {
+        if !in_own_agent_dir("a_log_with_a_byte_that_is_not_utf8_is_still_shown") {
+            return;
+        }
+        let cwd = std::env::current_dir().unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "u" }, &cwd, "auto").unwrap();
+        let runs = dir().unwrap().join("runs").join(&jobs().unwrap()[0].id);
+        fs::create_dir_all(&runs).unwrap();
+        fs::write(runs.join("1.log"), b"hi \xff\n# ok\n").unwrap();
+        assert!(latest_logs("u", 1).unwrap().contains("# ok"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_jobs_relative_folder_is_under_the_sessions() {
+        if !in_own_agent_dir("a_new_jobs_relative_folder_is_under_the_sessions") {
+            return;
+        }
+        let session = dir().unwrap().join("session");
+        fs::create_dir_all(session.join("only-here")).unwrap();
+        tool(&object! { action: "create", schedule: "1h", prompt: "p", cwd: "only-here" }, &session, "auto").unwrap();
+        assert_eq!(jobs().unwrap()[0].cwd, session.join("only-here"));
+    }
+
     #[test]
     fn jobs_survive_a_round_trip_through_json() {
         let job = Job {
@@ -1150,6 +1528,107 @@ mod tests {
         assert_eq!(next_fire_in("0 9 * * *", after, Some("America/New_York")).unwrap(), 1_805_029_200_000);
         // A zone without daylight saving is unaffected: 9:00 in Tokyo is 00:00 UTC.
         assert_eq!(next_fire_in("0 9 * * *", after, Some("Asia/Tokyo")).unwrap(), 1_804_982_400_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clock_changes_neither_repeat_nor_advance_a_fixed_time() {
+        let next = |schedule: &str, after| next_fire_in(schedule, after, Some("America/New_York")).unwrap();
+        // 2027-11-07: 01:00-02:00 happens twice. A 1:30 job runs in the first only.
+        assert_eq!(next("30 1 * * *", 1_825_563_600_000), 1_825_565_400_000);
+        assert_eq!(next("30 1 * * *", 1_825_565_400_000), 1_825_655_400_000);
+        // A job that runs every hour or every few minutes keeps running through both.
+        assert_eq!(next("30 * * * *", 1_825_565_400_000), 1_825_569_000_000);
+        assert_eq!(next("*/5 * * * *", 1_825_566_900_000), 1_825_567_200_000);
+        // 2027-03-14: 02:00-03:00 does not happen. A 2:30 job runs as the clocks go forward.
+        assert_eq!(next("30 2 * * *", 1_805_000_400_000), 1_805_007_600_000);
+        assert_eq!(next("30 2 * * *", 1_805_007_600_000), 1_805_092_200_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_run_is_printed_with_the_offset_in_force_then() {
+        // 9:00 in New York, once in winter and once in summer: whatever today's offset is.
+        assert_eq!(short_in(1_805_029_200_000, Some("America/New_York")), "2027-03-14 09:00");
+        assert_eq!(short_in(1_804_946_400_000, Some("America/New_York")), "2027-03-13 09:00");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tool_update_changes_every_field_it_is_given() {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_UPDATE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let cwd = dir().unwrap();
+            let other = cwd.join("other");
+            fs::create_dir_all(&other).unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "a", permission_mode: "auto" }, &cwd, "auto").unwrap();
+            tool(&object! { action: "create", schedule: "1h", prompt: "p", name: "taken" }, &cwd, "auto").unwrap();
+            assert!(tool(&object! { action: "update", job: "a", name: "taken" }, &cwd, "auto").is_err());
+            tool(&object! { action: "update", job: "a", name: "b", model: "x/y", tools: "read", permission_mode: "read-only", cwd: "other" }, &cwd, "auto").unwrap();
+            let job = &jobs().unwrap()[0];
+            assert_eq!((job.name.as_str(), job.model.as_deref(), job.tools.as_deref(), job.permission_mode.as_str()), ("b", Some("x/y"), Some("read"), "read-only"));
+            assert_eq!(job.cwd, other);
+            // The session's mode still caps what it can ask for.
+            tool(&object! { action: "update", job: "b", permission_mode: "unrestricted" }, &cwd, "auto").unwrap();
+            assert_eq!(jobs().unwrap()[0].permission_mode, "auto");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-update-{}", std::process::id()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "automation::tests::the_tool_update_changes_every_field_it_is_given"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The agent directory comes from the environment, so this runs in a child process that gets
+    /// a private one (the same pattern as resources::auth_storage_tests).
+    #[cfg(unix)]
+    #[test]
+    fn run_directories_and_logs_are_owner_only() {
+        const CHILD: &str = "TYPO_TEST_AUTOMATION_MODES_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            let base = dir().unwrap();
+            assert_eq!(mode(&base), 0o700, "automation dir");
+            let runs = base.join("runs").join("j-x");
+            create_private_dir(&runs).unwrap();
+            assert_eq!(mode(&base.join("runs")), 0o700);
+            assert_eq!(mode(&runs), 0o700);
+            let log = runs.join("r.log");
+            private_log(&log).unwrap();
+            assert_eq!(mode(&log), 0o600);
+            assert_eq!(mode(&tick_log().unwrap()), 0o600);
+            // Files and folders left readable by older versions are tightened on next use.
+            fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+            private_log(&log).unwrap();
+            assert_eq!(mode(&log), 0o600);
+            fs::set_permissions(&runs, fs::Permissions::from_mode(0o755)).unwrap();
+            create_private_dir(&runs).unwrap();
+            assert_eq!(mode(&runs), 0o700);
+            // A log that is a symlink is written through but its target's mode is left alone.
+            let shared = runs.join("shared.log");
+            fs::write(&shared, "").unwrap();
+            fs::set_permissions(&shared, fs::Permissions::from_mode(0o644)).unwrap();
+            let linked = runs.join("linked.log");
+            std::os::unix::fs::symlink(&shared, &linked).unwrap();
+            private_log(&linked).unwrap();
+            assert_eq!(mode(&shared), 0o644);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-automation-modes-{}", std::process::id()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "automation::tests::run_directories_and_logs_are_owner_only"])
+            .env(CHILD, "1")
+            .env("TYPO_AGENT_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stdout));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,0 +1,24 @@
+  ╭ Select model (439) ──────────────────────────────────────────────────────╮
+  │ [ OpenRouter ]  + Add provider                                           │
+  │ Search: █                                                                │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │ → openrouter/openai/gpt-4o-mini              OpenAI: GPT-4o-mini · defa… │
+  │   openrouter/anthropic/claude-fable-5        Anthropic: Claude Fable 5   │
+  │   openrouter/anthropic/claude-fable-5.1      Anthropic: Claude Fable 5.1 │
+  │   openrouter/anthropic/claude-haiku-4.5      Anthropic: Claude Haiku 4.5 │
+  │   openrouter/anthropic/claude-opus-4.1       Anthropic: Claude Opus 4.1  │
+  │   openrouter/anthropic/claude-opus-4.5       Anthropic: Claude Opus 4.5  │
+  │   openrouter/anthropic/claude-opus-4.6       Anthropic: Claude Opus 4.6  │
+  │   openrouter/anthropic/claude-opus-4.7       Anthropic: Claude Opus 4.7  │
+  │   openrouter/anthropic/claude-opus-4.8       Anthropic: Claude Opus 4.8  │
+  │   openrouter/anthropic/claude-opus-5         Anthropic: Claude Opus 5    │
+  │   openrouter/anthropic/claude-opus-5.5       Anthropic: Claude Opus 5.5  │
+  │   openrouter/anthropic/claude-sonnet-4.5     Anthropic: Claude Sonnet 4… │
+  │   openrouter/anthropic/claude-sonnet-4.6     Anthropic: Claude Sonnet 4… │
+  │   openrouter/anthropic/claude-sonnet-5       Anthropic: Claude Sonnet 5  │
+─ │   openrouter/anthropic/claude-sonnet-5.5     Anthropic: Claude Sonnet 5… │ ─
+  │   openrouter/~anthropic/claude-fable-latest  Anthropic: Claude Fable La… │
+─ ├──────────────────────────────────────────────────────────────────────────┤ ─
+  │ ←→ tab · ↑↓ select · Enter pick · Ctrl+S set default · Esc cancel        │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+

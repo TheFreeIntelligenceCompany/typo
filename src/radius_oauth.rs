@@ -191,20 +191,40 @@ mod interactive {
         Ok((authorize, verifier, state))
     }
 
+    /// The browser returns to one fixed port, so a busy one needs the other way in.
+    fn listener_failed(kind: std::io::ErrorKind) -> Error {
+        if kind == std::io::ErrorKind::AddrInUse {
+            "Radius sign-in needs port 1456, which another program is using. Run /login and choose the code option.".into()
+        } else {
+            "Could not start the Radius callback listener. Run /login to try again.".into()
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_busy_callback_port_is_said_in_words() {
+        let message = listener_failed(std::io::ErrorKind::AddrInUse).to_string();
+        assert!(message.contains("port 1456") && message.contains("/login") && !message.contains("os error"));
+    }
+
     fn browser(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
         let discovery = checked(request(gateway, "", &[], || cancelled(term))?)?;
         let (authorize, verifier, state) =
             authorization_url(required(&discovery, "authorizationEndpoint")?)?;
-        let listener = TcpListener::bind(("127.0.0.1", 1456))?;
+        let listener = TcpListener::bind(("127.0.0.1", 1456)).map_err(|error| {
+            listener_failed(error.kind())
+        })?;
         listener.set_nonblocking(true)?;
-        writeln!(
-            term.output,
-            "\r\nListening for OAuth callback on {REDIRECT}\r\n{authorize}\r\nContinue in your browser.\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::link(
+            "Radius",
+            authorize.as_str(),
+            "",
+            "Approve access in your browser to finish.",
+        );
+        prompt.tick(term)?;
         crate::mcp::open_browser(&authorize);
         loop {
-            if cancelled(term) {
+            if prompt.cancelled(term) {
                 return Err("Login cancelled".into());
             }
             match listener.accept() {
@@ -313,6 +333,24 @@ mod interactive {
         );
     }
 
+    /// The address the system opens for a device sign-in. A gateway must not
+    /// be able to launch a local file or another application's handler.
+    fn verification_url(raw: &str) -> Result<Url, Error> {
+        Url::parse(raw)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "https" | "http"))
+            .ok_or_else(|| "Untrusted verification URI in Radius OAuth response".into())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn radius_device_sign_in_only_opens_web_addresses() {
+        assert!(verification_url("https://accounts.invalid/device").is_ok());
+        for raw in ["file:///tmp/x", "vscode://command/run", "javascript:alert(1)"] {
+            assert!(verification_url(raw).is_err(), "{raw}");
+        }
+    }
+
     fn device(gateway: &str, term: &mut Terminal) -> Result<Value, Error> {
         let device = checked(request(
             gateway,
@@ -325,7 +363,7 @@ mod interactive {
             .chars()
             .filter(|c| !c.is_control())
             .collect::<String>();
-        let url = Url::parse(required(&device, "verification_uri")?)?;
+        let url = verification_url(required(&device, "verification_uri")?)?;
         let expires = device["expires_in"]
             .as_u64()
             .filter(|n| *n > 0)
@@ -334,11 +372,7 @@ mod interactive {
         let lifetime = Duration::from_secs(expires);
         let mut interval = Duration::from_secs(device["interval"].as_u64().unwrap_or(5).max(1));
         let mut slowed = false;
-        writeln!(
-            term.output,
-            "\r\nOpen {url} and enter code {code}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(term, "Radius", &url, &code)?;
         while start.elapsed() < lifetime {
             let (status, reply) = request(
                 gateway,
@@ -348,7 +382,7 @@ mod interactive {
                     ("client_id", CLIENT),
                     ("device_code", id),
                 ],
-                || cancelled(term),
+                || prompt.cancelled(term),
             )?;
             if (200..300).contains(&status) {
                 return credential((status, reply));
@@ -359,26 +393,26 @@ mod interactive {
                     interval = interval.saturating_add(Duration::from_secs(5));
                     slowed = true;
                 }
-                Some("expired_token") => return Err("Device authorization expired.".into()),
+                Some("expired_token") => return Err(crate::oauth_http::device_timeout("Radius", slowed)),
                 Some("access_denied") => return Err("Device authorization was denied.".into()),
                 _ => return credential((status, reply)),
             }
             crate::oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(term),
+                || prompt.cancelled(term),
             )?;
         }
-        Err(crate::oauth_http::device_timeout(slowed))
+        Err(crate::oauth_http::device_timeout("Radius", slowed))
     }
 
     pub(crate) fn login(name: &str, gateway: &str) -> Result<Option<Value>, Error> {
         let labels = [
-            "Sign in with browser (recommended)",
-            "Sign in with device code (when signing in from another device)",
+            "In this computer's browser",
+            "On another device, with a code",
         ]
         .map(str::to_owned);
         let Some(method) =
-            crate::session_picker::select_provider(&format!("Sign in to {name}:"), &labels, "")?
+            crate::session_picker::select_provider(&format!("Sign in to {name}"), &labels, "")?
         else {
             return Ok(None);
         };

@@ -1,0 +1,30 @@
+[1m[38;2;92;225;230m[48;2;0;0;0mAllow bash to run this command?[0m[48;2;0;0;0m
+[38;2;139;149;165m  bash -c 'echo 1[39m
+[38;2;139;149;165m  echo 2[39m
+[38;2;139;149;165m  echo 3[39m
+[38;2;139;149;165m  echo 4[39m
+[38;2;139;149;165m  echo 5[39m
+[38;2;139;149;165m  echo 6[39m
+[38;2;139;149;165m  echo 7[39m
+[38;2;139;149;165m  echo 8[39m
+[38;2;139;149;165m  echo 9[39m
+[38;2;139;149;165m  echo 10[39m
+[38;2;139;149;165m  echo 11[39m
+[38;2;139;149;165m  echo 12'[39m
+
+[38;2;139;149;165mbash requires approval in ask permission mode.[39m
+
+[38;2;236;234;228m  Allow once[39m
+[38;2;236;234;228m  Allow bash for this session[39m
+[38;2;92;225;230m→ Deny[39m
+[38;2;96;106;122m↑↓ select   Enter choose   Esc deny[39m
+
+
+
+
+
+
+
+
+
+

@@ -15,6 +15,7 @@ under the global user settings file (`$PI_CODING_AGENT_DIR/settings.json`).
 "Next render" means the already-running UI picks the value up on its next
 editor/transcript refresh; "next startup" means the value is read when the
 process starts.
+The Typo menu shows `true` and `false` as `on` and `off`; the file still holds the booleans.
 
 | Label | JSON path | Values (default) | Effect |
 | --- | --- | --- | --- |
@@ -36,14 +37,14 @@ process starts.
 | HTTP idle timeout | `httpIdleTimeoutMs` | `30000`, `60000`, `120000`, `300000`, `0` (`300000`) shown as `30 sec`, `1 min`, `2 min`, `5 min`, `disabled` | Immediately updates the live connection timeouts and future requests. |
 | Cache warming | `cacheWarming` | `off`, `streaming`, `idle` (`streaming`) | Immediately reconciles the cache warmer. |
 | Hide thinking | `hideThinkingBlock` | `true`, `false` (`false`) | Immediately updates transcript rendering for new/redrawn messages. |
-| Quiet startup | `quietStartup` | `true`, `header`, `false` (`false`) | Updates startup flags immediately; the visible effect is on the **next startup** (`true`: no header/details, `header`: header only, `false`: full startup details). |
+| Quiet startup | `quietStartup` | `true`, `header`, `false` (`header`; Pi defaults to `false`) | Updates startup flags immediately; the visible effect is on the **next startup** (`true`: no header/details, `header`: header only, `false`: full startup details). |
 | Default project trust | `defaultProjectTrust` | `ask`, `always`, `never` (`ask`) shown as `Ask`, `Always trust`, `Never trust` | Updates trust fallback immediately for undecided projects; read on the next startup. Loaded from **global** settings only, matching Pi. |
 | Double-escape action | `doubleEscapeAction` | `tree`, `fork`, `none` (`tree`) | Next double Escape on an empty editor. |
 | Tree filter mode | `treeFilterMode` | `default`, `no-tools`, `user-only`, `labeled-only`, `all` (`default`) | Next `/tree` invocation. |
 | Default thinking level per model | `modelThinkingLevels` | `none`, `N configured` (default `none`); a two-step submenu sets or clears one exact `provider/modelId` key | Persists immediately and applies to the current session when the edited model is active. See [settings-thinking-parity.md](settings-thinking-parity.md). |
 | TUI mode | `tuiMode` | `regular`, `fullscreen` (`fullscreen`) | Immediately switches the editor/alternate-screen mode after `/settings` returns, prints ` TUI mode: <mode>`, recreates the editor, and redraws the transcript. Also the startup default when `--tui-mode` is absent. |
-| Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`transcript`) | Next fullscreen exit. |
-| Fullscreen scrollbar | `fullscreenScrollbar` | `auto`, `always`, `hidden` (`auto`) | Next render; the editor scrollbar is reconfigured before the next prompt. |
+| Fullscreen exit output | `fullscreenExitOutput` | `transcript`, `resume-hint` (`resume-hint`; Pi defaults to `transcript`) | Next fullscreen exit. |
+| Fullscreen scrollbar | `fullscreenScrollbar` | `auto`, `always`, `hidden` (`auto`) | Next render; the editor scrollbar is reconfigured before the next prompt. Click or drag the drawn bar to scroll. |
 | Fullscreen copy on select | `fullscreenCopyOnSelect` | `true`, `false` (`true`) | Immediately changes whether releasing a fullscreen drag selection copies it: `pbcopy`/`clip`/`xclip`/`termux-clipboard-set` when available, otherwise OSC 52. |
 | Fullscreen wheel scrolling | `fullscreenWheelScrollLines` | `auto`, `1`, `2`, `3`, `5`, `10`, `<current>` (`auto`, clamped `1..=100` on load) | Immediately changes lines per mouse-wheel report in fullscreen; `auto` accelerates fast spins, matching upstream `WheelScrollAccelerator`. |
 | Theme | `theme` | persisted setting: `system`, `dark`, `light`, a custom theme name, or an automatic `light/dark` pair | Opens the theme submenu. Single-theme Enter and automatic Apply save immediately, clear an extension-selected active theme, and repaint on the next render. Highlighting previews the theme without writing settings; Esc restores the previous one. |
@@ -81,7 +82,7 @@ These Pi controls still require implementation and verification.
 | Cache-miss notices | No cache-miss notice UI. |
 | Collapse changelog | No changelog auto-display/collapse state to control. |
 | Install telemetry | Native build has no install telemetry or update-install prompt. |
-| Warnings toggles | No corresponding startup warning subsystem/toggles. |
+| Warnings toggles | Pi's only warning is for Anthropic subscription auth, which Typo does not offer. A saved `warnings.anthropicExtraUsage` key is ignored. |
 
 ## Fullscreen mouse controls
 

@@ -219,6 +219,9 @@ fn replay_input(
     let compat = &model["compat"];
     let vision = model["input"].members().any(|v| v == "image");
     let mut input = Vec::new();
+    // Calls to a grammar tool replayed as plain function calls, so that their
+    // results are paired the same way.
+    let mut plain_calls = std::collections::HashSet::new();
     let leading_system = usize::from(messages[0]["role"] == "system");
     for (source_index, msg) in messages.members().enumerate() {
         let index = source_index.saturating_sub(leading_system);
@@ -288,7 +291,9 @@ fn replay_input(
                             Value::from(text)
                         }
                     };
-                    let kind = if grammars.property(&msg["name"]).is_some() {
+                    let kind = if grammars.property(&msg["name"]).is_some()
+                        && !plain_calls.contains(id)
+                    {
                         "custom_tool_call_output"
                     } else {
                         "function_call_output"
@@ -346,10 +351,17 @@ fn replay_input(
                             let id = block["id"].as_str().unwrap_or("");
                             let (call, item) = id.split_once('|').unwrap_or((id, ""));
                             let mut value = object! {"type":"function_call",call_id:call,name:block["name"].clone(),arguments:block["arguments"].dump()};
-                            let prefix = if let Some(prop) = grammars.property(&block["name"]) {
-                                let raw = block["arguments"][prop].as_str().ok_or_else(|| {
-                                    format!("Grammar tool call requires string argument {prop}")
-                                })?;
+                            // A call made without the grammar (another model, or one
+                            // that failed validation) has no raw input to replay.
+                            let raw = grammars
+                                .property(&block["name"])
+                                .and_then(|prop| block["arguments"][prop].as_str());
+                            if raw.is_none() && grammars.property(&block["name"]).is_some() {
+                                plain_calls.insert(call.to_owned());
+                            } else {
+                                plain_calls.remove(call);
+                            }
+                            let prefix = if let Some(raw) = raw {
                                 value.remove("arguments");
                                 value["type"] = "custom_tool_call".into();
                                 value["input"] = raw.into();
@@ -499,6 +511,10 @@ pub struct Response {
     reasoning_by_id: BTreeMap<String, usize>,
     blocks: Vec<Value>,
     buffers: Vec<String>,
+    /// Argument bytes behind each unfinished call's preview.
+    previewed: BTreeMap<usize, usize>,
+    /// See `Stream::cut_off_call`.
+    pub(crate) cut_off_call: bool,
     final_answer: bool,
     saw_terminal: bool,
     status: Option<Value>,
@@ -567,7 +583,12 @@ impl Response {
         self.buffers[i].push_str(text);
         let kind = match self.blocks[i]["type"].as_str() {
             Some("toolCall") => {
-                if !self.custom.contains_key(&i) {
+                if !self.custom.contains_key(&i)
+                    && crate::stream_json::preview_due(
+                        self.previewed.entry(i).or_default(),
+                        self.buffers[i].len(),
+                    )
+                {
                     self.blocks[i]["arguments"] = crate::stream_json::parse(&self.buffers[i]);
                     events.record_tool_arguments_replaced(i);
                 }
@@ -708,6 +729,7 @@ impl Response {
                     .as_str()
                     .filter(|arguments| !arguments.is_empty())
                     .unwrap_or(&self.buffers[i]);
+                self.cut_off_call |= crate::stream_json::cut_off(arguments);
                 self.blocks[i]["arguments"] = crate::stream_json::parse(arguments);
                 events.record_tool_arguments_replaced(i);
                 if item.has_key("namespace") {
@@ -778,9 +800,9 @@ impl Response {
                         self.delta(i, suffix, events)?;
                     } else {
                         self.buffers[i] = arguments.into();
-                        self.blocks[i]["arguments"] = crate::stream_json::parse(arguments);
-                        events.record_tool_arguments_replaced(i);
                     }
+                    self.blocks[i]["arguments"] = crate::stream_json::parse(&self.buffers[i]);
+                    events.record_tool_arguments_replaced(i);
                 }
             }
             Some(
@@ -1015,6 +1037,11 @@ impl Response {
             return Err(Self::unfinished_tool(&self.blocks[slot]));
         }
         let mut blocks = self.blocks.clone();
+        for &i in &self.unfinished_tools {
+            if !self.custom.contains_key(&i) {
+                blocks[i]["arguments"] = crate::stream_json::parse(&self.buffers[i]);
+            }
+        }
         for (block, buffer) in blocks.iter_mut().zip(&self.buffers) {
             if let Some(field @ ("text" | "thinking")) = block["type"].as_str()
                 && block[field] != buffer.as_str()
@@ -1068,7 +1095,19 @@ impl Response {
         self.diagnostics.push(object! {type:"provider_transport_failure",timestamp:crate::session::millis(),error:{name:"Error",message:message},details:details});
     }
 
-    pub(super) fn apply_partial(self, message: &mut Value, model: &Value, failure: Option<&Error>) {
+    /// Parse the whole arguments of calls that never finished; their previews may lag.
+    pub(super) fn complete_arguments(&mut self) {
+        for &i in &self.unfinished_tools {
+            if !self.custom.contains_key(&i) {
+                self.blocks[i]["arguments"] = crate::stream_json::parse(&self.buffers[i]);
+            }
+        }
+    }
+
+    pub(super) fn apply_partial(mut self, message: &mut Value, model: &Value, failure: Option<&Error>) {
+        if failure.is_some() {
+            self.complete_arguments();
+        }
         let result = if let Some(error) = failure {
             Some(Err(error.to_string()))
         } else if self.saw_terminal {
@@ -1129,6 +1168,22 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_without_the_grammar_argument_replays_as_a_function_call() {
+        let model = object! {api:"openai-responses",provider:"openai",id:"fixture",compat:{supportsOpenAIGrammarTools:true}};
+        let definitions = json::array![object! {type:"function",function:{name:"codemode",parameters:{type:"object",required:["code"],properties:{code:{type:"string"}}}},constrainedSampling:{type:"grammar",variants:{openai_lark:"start: /.+/"}}}];
+        let grammars = GrammarTools::resolve(&model, &definitions).unwrap();
+        assert!(grammars.property(&Value::from("codemode")).is_some());
+        let messages = json::array![
+            object! {role:"assistant",content:Value::Null,tool_calls:[{id:"call_1",type:"function",function:{name:"codemode",arguments:r#"{"script":"1"}"#}}]},
+            object! {role:"tool",name:"codemode",tool_call_id:"call_1",content:"Validation failed"}
+        ];
+        let input = replay_input(&model, &messages, false, &grammars).unwrap();
+        assert_eq!(input[0]["type"], "function_call");
+        assert_eq!(input[0]["arguments"], r#"{"script":"1"}"#);
+        assert_eq!(input[1]["type"], "function_call_output");
+    }
 
     #[test]
     fn empty_tool_results_keep_a_provider_compatible_placeholder() {
@@ -1254,6 +1309,52 @@ mod tests {
         assert_eq!(fallback[0]["type"], "function_call");
         assert!(!fallback[0].has_key("id"));
         assert_eq!(fallback[1]["type"], "function_call_output");
+    }
+
+    #[test]
+    fn many_small_argument_deltas_are_not_each_parsed_and_the_end_is_exact() {
+        let model = object! {api:"openai-responses",provider:"local",id:"test"};
+        let events = Events::new(false);
+        let mut response = Response::default();
+        let item = object! {type:"function_call",name:"write",call_id:"call",id:"fc",arguments:""};
+        response
+            .event(
+                &object! {type:"response.output_item.added",output_index:0,item:item},
+                &model,
+                &events,
+            )
+            .unwrap();
+        crate::stream_json::PARSE_CALLS.set(0);
+        let mut send = |delta: &str| {
+            response
+                .event(
+                    &object! {type:"response.function_call_arguments.delta",output_index:0,delta:delta},
+                    &model,
+                    &events,
+                )
+                .unwrap();
+        };
+        send(r#"{"content":""#);
+        for _ in 0..20_000 {
+            send("0123456789");
+        }
+        send(r#"tail"}"#);
+        let parses = crate::stream_json::PARSE_CALLS.get();
+        assert!(parses < 1_000, "{parses} parses");
+        let expected = format!("{}tail", "0123456789".repeat(20_000));
+        // A reply cut off here still carries every byte.
+        let mut cut = response.clone();
+        cut.complete_arguments();
+        assert_eq!(cut.blocks[0]["arguments"]["content"], expected.as_str());
+        let done = object! {type:"function_call",name:"write",call_id:"call",id:"fc",arguments:""};
+        response
+            .event(
+                &object! {type:"response.output_item.done",output_index:0,item:done},
+                &model,
+                &events,
+            )
+            .unwrap();
+        assert_eq!(response.blocks[0]["arguments"]["content"], expected.as_str());
     }
 
     #[test]

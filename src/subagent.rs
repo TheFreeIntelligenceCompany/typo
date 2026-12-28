@@ -11,6 +11,13 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+pub(crate) mod ask;
+pub(crate) mod git_inspect;
+mod group;
+mod group_result;
+mod workflow;
+pub(crate) use workflow::wants_background;
+
 use crate::Error;
 use crate::bus::{
     AgentAddress, BusObserver, ENV_BUS_SOCKET, ENV_BUS_TOKEN, InProcessBus, InProcessBusTransport,
@@ -29,9 +36,30 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_DEPTH: u32 = 3;
-pub const DEFAULT_MAX_CONCURRENT: usize = 6;
-pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 24;
-pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
+pub const DEFAULT_MAX_CONCURRENT: usize = 100;
+pub const DEFAULT_MAX_TOTAL_IN_TREE: usize = 1000;
+/// How long `wait_subagent` collects further results after the first one.
+const GATHER: Duration = Duration::from_secs(3);
+/// The highest value the two settings above accept.
+pub const MOST_AGENTS: usize = 2000;
+
+/// Each running agent holds about four files open, and macOS allows a program only 256 by
+/// default. A failure is harmless: starting an agent then reports the system's own error.
+#[cfg(unix)]
+fn allow_many_open_files() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut limit = getrlimit(Resource::Nofile);
+        let wanted = limit.maximum.unwrap_or(10_240).min(10_240);
+        if limit.current.is_some_and(|now| now < wanted) {
+            limit.current = Some(wanted);
+            let _ = setrlimit(Resource::Nofile, limit);
+        }
+    });
+}
+/// Long enough to write code and run its tests; the person can stop an agent at any time.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
 
 pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
     "subagent",
@@ -42,6 +70,9 @@ pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
 
 pub const MESSAGING_ONLY_TOOL_NAMES: [&str; 2] = ["send_message", "list_peers"];
 
+/// Prefix of the message id returned when a message continued a finished child.
+const RESUMED: &str = "resumed:";
+
 pub const READ_ONLY_BUILTINS: [&str; 4] = ["read", "grep", "find", "ls"];
 
 // Private child environment variable names (NEVER passed on CLI argv).
@@ -49,9 +80,15 @@ pub const ENV_SUBAGENT_ID: &str = "TYPO_SUBAGENT_ID";
 pub const ENV_SUBAGENT_HANDLE: &str = "TYPO_SUBAGENT_HANDLE";
 pub const ENV_SUBAGENT_PARENT: &str = "TYPO_SUBAGENT_PARENT";
 pub const ENV_SUBAGENT_ROOT: &str = "TYPO_SUBAGENT_ROOT";
+const ENV_SUBAGENT_FIRST_CHILD: &str = "TYPO_SUBAGENT_FIRST_CHILD";
 pub const ENV_SUBAGENT_DEPTH: &str = "TYPO_SUBAGENT_DEPTH";
 pub const ENV_SUBAGENT_MAX_DEPTH: &str = "TYPO_SUBAGENT_MAX_DEPTH";
 pub const ENV_SUBAGENT_READ_ONLY: &str = "TYPO_SUBAGENT_READ_ONLY";
+const ENV_SUBAGENT_CONVERSATIONS: &str = "TYPO_SUBAGENT_CONVERSATIONS";
+const ENV_SUBAGENT_HAS_RULES: &str = "TYPO_SUBAGENT_HAS_RULES";
+/// See [`SubagentManager::rule_anchor`].
+const ENV_SUBAGENT_RULE_ANCHOR: &str = "TYPO_SUBAGENT_RULE_ANCHOR";
+pub(crate) const ENV_SUBAGENT_ALLOW_EDITS: &str = "TYPO_SUBAGENT_ALLOW_EDITS";
 pub const ENV_SUBAGENT_REMAINING_SECS: &str = "TYPO_SUBAGENT_REMAINING_SECS";
 pub const ENV_SUBAGENT_TOTAL_REMAINING: &str = "TYPO_SUBAGENT_TOTAL_REMAINING";
 pub const ENV_SUBAGENT_API_KEY: &str = "TYPO_SUBAGENT_API_KEY";
@@ -184,6 +221,42 @@ pub struct InheritedProvider {
 // Tool JSON schemas
 // ---------------------------------------------------------------------------
 
+pub(crate) use workflow::tidy as tidy_arguments;
+
+/// Drop the tools a continued child's parent no longer has. False when the message
+/// would move the parent's work to FreePi.
+fn fit_parent_scope(child: &str, allowed: &mut Vec<String>, parent: &str, tools: &[String]) -> bool {
+    allowed.retain(|t| {
+        is_subagent_tool(t)
+            || tools.contains(t)
+            || (t == git_inspect::NAME && tools.iter().any(|p| p == "read"))
+    });
+    !crate::freepi::subagent_would_leak(parent, child, None, None)
+}
+
+/// `done` finished their task; a stopped or failed agent is counted on its own.
+fn finished_notice(done: usize, stopped: usize, failed: usize) -> Option<String> {
+    let total = done + stopped + failed;
+    let counts = match (done, stopped, failed) {
+        // The user stopped them all; there is nothing to announce.
+        (0, _, 0) => return None,
+        (1, 0, 0) => "Agent finished".to_owned(),
+        (_, 0, 0) => format!("All {done} agents finished"),
+        _ => [(done, "finished"), (stopped, "stopped"), (failed, "failed")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .enumerate()
+            .map(|(i, (n, word))| match i {
+                0 => format!("{n} agent{} {word}", if n == 1 { "" } else { "s" }),
+                _ => format!("{n} {word}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    let their = if total == 1 { "its" } else { "their" };
+    Some(format!("{counts} · /panel to read {their} work"))
+}
+
 pub fn tool_definitions(include_spawn: bool, include_messaging: bool) -> Vec<Value> {
     let mut defs = Vec::new();
     if include_spawn {
@@ -214,11 +287,11 @@ pub fn is_subagent_tool(name: &str) -> bool {
 }
 
 fn subagent_definition() -> Value {
-    object! {
+    let mut def = object! {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Spawn a dedicated child subagent to work on a focused subtask with its own context window and live event streaming. Emit multiple `subagent` calls in the same turn to run them concurrently in parallel. Set `background: true` to return a handle immediately so subagents and the coordinator can exchange messages while working, then await with `wait_subagent`.",
+            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -236,7 +309,7 @@ fn subagent_definition() -> Value {
                     },
                     "agent": {
                         "type": "string",
-                        "description": "Optional name of a loaded Agent/Mode from `.pi/agents/<name>.md` or `~/.typo/agent/agents/<name>.md` to apply its instructions, default model/provider, harness, thinking level, and tool scope."
+                        "description": "For one task, choose a loaded agent mode or a built-in role. Every role has your own rights unless you restrict it. A loaded mode with the same name takes priority."
                     },
                     "harness": {
                         "type": "string",
@@ -245,11 +318,11 @@ fn subagent_definition() -> Value {
                     "mode": {
                         "type": "string",
                         "enum": ["read_only", "coding"],
-                        "description": "Tool scope: 'read_only' restricts child to read/grep/find/ls (+ messaging); 'coding' allows the parent's coding tools. Cannot widen a read_only parent."
+                        "description": "Leave it out: a child has the same tools and permissions as you. Set 'read_only' only to restrict it to read/grep/find/ls and git_inspect (+ messaging); it then has no shell and cannot run commands. 'coding' is the default. Cannot widen a read_only parent."
                     },
                     "read_only": {
                         "type": "boolean",
-                        "description": "Shorthand for mode='read_only'."
+                        "description": "Shorthand for mode='read_only': no shell, no edits."
                     },
                     "tools": {
                         "type": "array",
@@ -279,31 +352,42 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
+                    },
+                    "persistent": {
+                        "type": "boolean",
+                        "description": "If true, persist this worker's conversation as a reusable Typo session (reopenable on later turns via `session_id`). Uses `session_id` if provided, otherwise derives one from `handle`."
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional persistent Typo session ID (ASCII letters, digits, '-' or '_') to create or reopen for this worker. Passing the same `session_id` on a later `subagent` call resumes that worker's full conversation history."
                     },
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (clamped to parent remaining budget)."
+                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
                     }
-                },
-                "required": ["task"]
+                }
             }
         }
-    }
+    };
+    workflow::extend_schema(&mut def["function"]["parameters"]);
+    def
 }
+
+const USER_STOPPED: &str = "The user stopped this agent.";
 
 fn send_message_definition() -> Value {
     object! {
         "type": "function",
         "function": {
             "name": "send_message",
-            "description": "Send an authenticated native bus message to another subagent (by handle or id), 'coordinator', 'siblings', 'tree', 'session:<id>' (same-folder peer session), or 'workspace'.",
+            "description": "Send an authenticated native bus message to another subagent (by handle or id), 'coordinator', 'siblings', 'tree', 'session:<id>' (same-folder peer session), or 'workspace'. Messaging a subagent of yours that has completed continues it with its earlier conversation and the same tools and permissions; get the answer with wait_subagent, or set expect_reply. Stopped, failed and external-harness subagents cannot be continued.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -359,7 +443,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -369,8 +453,8 @@ fn wait_subagent_definition() -> Value {
                     },
                     "action": {
                         "type": "string",
-                        "enum": ["wait", "status", "abort"],
-                        "description": "Action to perform (default 'wait')."
+                        "enum": ["wait", "wait_all", "status", "abort"],
+                        "description": "Action to perform (default 'wait'). 'wait_all' waits until every background agent is done."
                     },
                     "timeout_secs": {
                         "type": "integer",
@@ -426,6 +510,8 @@ pub struct SubagentUsage {
     pub output_tokens: u64,
     pub total_tokens: u64,
     pub cost: f64,
+    /// TIMP answers of unknown cost.
+    pub timp_unknown: i64,
 }
 
 impl SubagentUsage {
@@ -443,6 +529,19 @@ impl SubagentUsage {
             .as_f64()
             .or_else(|| usage["cost"].as_f64())
             .unwrap_or(0.0);
+        self.timp_unknown += crate::timp::unknown(usage);
+    }
+
+    /// Reads both spellings: live updates say `input`, saved records say `inputTokens`.
+    fn from_json(usage: &Value) -> Self {
+        let read = |short: &str, long: &str| usage[short].as_u64().or_else(|| usage[long].as_u64()).unwrap_or(0);
+        Self {
+            input_tokens: read("input", "inputTokens"),
+            output_tokens: read("output", "outputTokens"),
+            total_tokens: read("totalTokens", "totalTokens"),
+            cost: usage["cost"].as_f64().unwrap_or(0.0),
+            timp_unknown: crate::timp::unknown(usage),
+        }
     }
 
     pub fn to_json(&self) -> Value {
@@ -451,6 +550,7 @@ impl SubagentUsage {
             "output": self.output_tokens,
             "totalTokens": self.total_tokens,
             "cost": self.cost,
+            "timpUnknown": self.timp_unknown,
         }
     }
 }
@@ -466,6 +566,8 @@ pub struct BusMessageRecord {
     pub to_label: String,
     pub topic: Option<String>,
     pub text: String,
+    /// The recipient reported taking it in (direct typo children do).
+    pub read: bool,
 }
 
 impl BusMessageRecord {
@@ -484,6 +586,7 @@ impl BusMessageRecord {
             to_label: env.to.display_label(),
             topic: env.topic.clone(),
             text: env.payload_text(),
+            read: false,
         }
     }
 
@@ -503,6 +606,20 @@ impl BusMessageRecord {
         }
         obj
     }
+}
+
+/// An agent that met the shared spending limit: stopped, not failed.
+pub(crate) const STOPPED_AT_LIMIT: &str = "Agent stopped at the spending limit.";
+
+/// What to report for a child that `max_turns` cut off. One that still answered before the
+/// abort reached it (`unfinished` is false) keeps its answer.
+fn stopped_at_turns(cut_off: Option<usize>, unfinished: bool) -> Option<String> {
+    cut_off.filter(|_| unfinished).map(turn_limit_message)
+}
+
+fn turn_limit_message(max: usize) -> String {
+    let turns = if max == 1 { "turn" } else { "turns" };
+    format!("Subagent stopped at its limit of {max} {turns} before finishing (max_turns). Raise max_turns to let it finish.")
 }
 
 #[derive(Clone, Debug)]
@@ -533,7 +650,14 @@ pub struct SubagentRecord {
     pub final_output: Option<String>,
     pub error: Option<String>,
     pub pid: Option<u32>,
+    pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+    /// When its progress was last sent, and the text that came since.
+    pub(crate) sent: Option<(Instant, String)>,
+    /// Its request waits for a free slot at the provider.
+    pub(crate) in_line: bool,
+    /// Approximate streamed characters (thinking + text + tool args) for live token telemetry.
+    pub(crate) stream_chars: usize,
 }
 
 impl SubagentRecord {
@@ -631,7 +755,11 @@ pub struct ActiveSubagentSummary {
 
 #[derive(Clone, Debug)]
 pub struct SubagentSnapshot {
+    /// The session that was opened again had agents; those that finished are not listed.
+    pub earlier: bool,
     pub records: Vec<SubagentRecord>,
+    /// Agents whose conversation this session still holds, so a message can continue them.
+    pub resumable: std::collections::HashSet<String>,
     pub messages: Vec<BusMessageRecord>,
     pub peers: Vec<PeerInfo>,
     pub peer_bus_enabled: bool,
@@ -648,11 +776,14 @@ struct RunningChild {
     cancel: Cancellation,
     done: Arc<(Mutex<bool>, Condvar)>,
     pid: Arc<Mutex<Option<u32>>>,
+    /// The parent's session stays held until the agent is done, also after the turn that started it.
+    _working: Option<Arc<crate::session::Working>>,
 }
 
 impl RunningChild {
-    fn new(cancel: Cancellation) -> Self {
+    fn new(cancel: Cancellation, working: Option<Arc<crate::session::Working>>) -> Self {
         Self {
+            _working: working,
             cancel,
             done: Arc::new((Mutex::new(false), Condvar::new())),
             pid: Arc::new(Mutex::new(None)),
@@ -682,10 +813,140 @@ impl RunningChild {
 
 pub type SubagentEventHook = Arc<dyn Fn(Value) + Send + Sync>;
 
+#[derive(Clone, Copy, Default)]
+struct ParentPolicy {
+    mode: Option<crate::permissions::PermissionMode>,
+    no_context_files: bool,
+    /// The parent has a user who can answer a child's approval requests.
+    can_ask: bool,
+    /// The parent has `deny` or `ask` rules, or hooks that check tool calls. Only
+    /// native children can apply those.
+    has_rules: bool,
+    /// The money the parent has left under its spending limit.
+    spend_left: Option<f64>,
+    /// The parent's user chose "Allow all file changes until you exit".
+    allow_edits: bool,
+}
+
+/// Map the parent's rights onto another vendor's CLI, which cannot take Typo's
+/// tool list or rules. Returns (everything the parent has, read-only): when a
+/// tool that changes files is missing, the child only reads, because these CLIs
+/// cannot be given some of them.
+fn external_access(policy: ParentPolicy, read_only: bool, tools: &[String]) -> (bool, bool) {
+    let has = |name: &&str| tools.iter().any(|t| t == name);
+    let coding = ["bash", "edit", "write"];
+    let read_only = read_only || !coding.iter().all(has);
+    let full = !read_only
+        && !policy.has_rules
+        && policy.mode == Some(crate::permissions::PermissionMode::Unrestricted);
+    (full, read_only)
+}
+
+impl ChildLaunchSpec {
+    /// The parent runs without permission checks and has no rules of its own, so it would
+    /// not have asked either.
+    pub(crate) fn parent_unrestricted(&self) -> bool {
+        !self.policy.has_rules && self.policy.mode == Some(crate::permissions::PermissionMode::Unrestricted)
+    }
+
+    /// The one name people see: the given name or title, else `Agent N`.
+    fn shown_name(&self) -> String {
+        crate::interactive::tasks::agent_name(&self.id, &self.handle, &self.role)
+            .unwrap_or_else(|| format!("Agent {}", self.id.strip_prefix("sa-").unwrap_or(&self.id)))
+    }
+}
+
+impl ParentPolicy {
+    #[cfg(unix)]
+    fn apply_rpc(self, cmd: &mut Command) {
+        if let Some(left) = self.spend_left {
+            cmd.arg("--spend-limit").arg(if left.is_finite() { format!("{left:.6}") } else { "off".to_owned() });
+        }
+        if let Some(mode) = self.mode {
+            cmd.arg("--permission-mode").arg(mode.as_str());
+        }
+        if self.no_context_files {
+            cmd.arg("--no-context-files");
+        }
+        if self.can_ask {
+            cmd.env(ask::ENV_SUBAGENT_ASK, "1");
+        } else {
+            cmd.env_remove(ask::ENV_SUBAGENT_ASK);
+        }
+        if self.has_rules {
+            cmd.env(ENV_SUBAGENT_HAS_RULES, "1");
+        } else {
+            cmd.env_remove(ENV_SUBAGENT_HAS_RULES);
+        }
+        if self.allow_edits {
+            cmd.env(ENV_SUBAGENT_ALLOW_EDITS, "1");
+        } else {
+            cmd.env_remove(ENV_SUBAGENT_ALLOW_EDITS);
+        }
+    }
+}
+
+pub(crate) const STOPPED_ENTRY: &str = "typo.agents-stopped";
+pub(crate) const STOPPED_AT_CLOSE: &str = "Stopped when Typo closed. It did not finish.";
+
+fn record_json(r: &SubagentRecord) -> Value {
+    let mut tools_arr = Value::new_array();
+    for t in &r.allowed_tools {
+        let _ = tools_arr.push(t.as_str());
+    }
+    object! {
+        id: r.id.as_str(),
+        handle: r.handle.as_str(),
+        role: r.role.as_str(),
+        parentId: r.parent_id.as_str(),
+        depth: r.depth,
+        maxDepth: r.max_depth,
+        background: r.background,
+        task: r.task.as_str(),
+        provider: r.provider.as_str(),
+        model: r.model.as_str(),
+        mode: r.mode.as_str(),
+        allowedTools: tools_arr,
+        harness: r.harness.as_str(),
+        transport: r.transport.as_str(),
+        status: r.status.as_str(),
+        startedMs: r.started_ms,
+        activeTool: r.active_tool.clone(),
+        transcript: r.transcript.as_str(),
+        messagesCount: r.messages_count,
+        usage: {
+            inputTokens: r.usage.input_tokens,
+            outputTokens: r.usage.output_tokens,
+            totalTokens: r.usage.total_tokens,
+            cost: r.usage.cost,
+        },
+        finalOutput: r.final_output.clone(),
+        error: r.error.clone(),
+        pid: r.pid,
+        resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
 pub struct SubagentManager {
     pub config: SubagentConfig,
+    parent_policy: Mutex<ParentPolicy>,
+    /// Limits from the user's agent files, applied to group and workflow roles.
+    role_limits: Mutex<crate::agents_mode::RoleLimits>,
+    search_tools: Mutex<Vec<&'static str>>,
+    /// What each agent spent that a saved tool result already counts.
+    billed: Mutex<HashMap<String, SubagentUsage>>,
+    /// Finished agents whose result the conversation already has.
+    told: Mutex<std::collections::HashSet<String>>,
+    /// Held from the choice of an agent's name until it is on the list: several start at once.
+    naming: Mutex<()>,
+    working: Mutex<std::sync::Weak<crate::session::Working>>,
+    /// Messages that arrived while `send_message` waited for another one's reply.
+    held: Mutex<Vec<MessageEnvelope>>,
+    /// The parent's current provider and tools, which a continued child may not exceed.
+    parent_scope: Mutex<Option<(String, Vec<String>)>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
+    rule_anchor: std::sync::OnceLock<PathBuf>,
     session_id: String,
     self_address: AgentAddress,
     #[cfg(unix)]
@@ -699,15 +960,27 @@ pub struct SubagentManager {
     records: Mutex<Vec<SubagentRecord>>,
     bus_messages: Mutex<Vec<BusMessageRecord>>,
     running: Mutex<HashMap<String, Arc<RunningChild>>>,
+    group_slots: group::Slots,
+    abort_generation: AtomicU64,
+    /// Finished background agents the user has already been told about.
+    reported_finished: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
+    /// What the user did to an agent from the panel, told with its result.
+    user_notes: Mutex<std::collections::HashMap<String, Vec<String>>>,
     total_spawned: AtomicUsize,
     next_id: AtomicU64,
     event_hook: Mutex<Option<SubagentEventHook>>,
     shutdown_flag: AtomicBool,
+    /// See `SubagentSnapshot::earlier`.
+    earlier: AtomicBool,
     detached: AtomicBool,
     stopped_for_session_reset: AtomicBool,
-    project_trusted: AtomicBool,
+    project_files_trusted: AtomicBool,
     typo_exe_override: Mutex<Option<PathBuf>>,
+    /// How each native child was launched, so a finished one can be continued in the same scope.
+    resumable: Mutex<HashMap<String, ChildLaunchSpec>>,
+    /// Private (`0700`) folder of child conversations, removed when this manager shuts down.
+    conversations: std::sync::OnceLock<Option<PathBuf>>,
 }
 
 impl SubagentManager {
@@ -734,6 +1007,7 @@ impl SubagentManager {
             max_depth_limit: std::sync::atomic::AtomicU32::new(config.max_depth),
             config: config.clone(),
             cwd: cwd.clone(),
+            rule_anchor: Default::default(),
             session_id: session_id.clone(),
             self_address: self_address.clone(),
             #[cfg(unix)]
@@ -747,16 +1021,43 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            parent_policy: Mutex::default(),
+            role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
+            billed: Mutex::default(),
+            told: Mutex::default(),
+            naming: Mutex::default(),
+            working: Default::default(),
+            held: Mutex::default(),
+            parent_scope: Mutex::default(),
+            group_slots: group::Slots::default(),
+            abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            earlier: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
-            project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
+            resumable: Mutex::default(),
+            conversations: Default::default(),
         });
+
+        if mgr.config.is_child()
+            && let Some(first) = std::env::var(ENV_SUBAGENT_FIRST_CHILD).ok().and_then(|v| v.parse().ok())
+        {
+            mgr.next_id.fetch_max(first, Ordering::Relaxed);
+        }
+
+        #[cfg(unix)]
+        if mgr.config.is_child() && std::env::var_os("TYPO_SUBAGENT_DETACHED").is_some_and(|v| v == "1") {
+            stop_when_parent_exits();
+        }
 
         // If spawned as an RPC child with Tree Bus env vars, attach immediately!
         #[cfg(unix)]
@@ -810,6 +1111,7 @@ impl SubagentManager {
             max_depth_limit,
             config,
             cwd,
+            rule_anchor: Default::default(),
             session_id,
             self_address,
             #[cfg(unix)]
@@ -823,15 +1125,41 @@ impl SubagentManager {
             records: Mutex::new(Vec::new()),
             bus_messages: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
+            parent_policy: Mutex::default(),
+            role_limits: Mutex::default(),
+            search_tools: Mutex::default(),
+            billed: Mutex::default(),
+            told: Mutex::default(),
+            naming: Mutex::default(),
+            working: Default::default(),
+            held: Mutex::default(),
+            parent_scope: Mutex::default(),
+            group_slots: group::Slots::default(),
+            abort_generation: AtomicU64::new(0),
+            reported_finished: Mutex::default(),
             active_count: AtomicUsize::new(0),
+            user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             event_hook: Mutex::new(None),
             shutdown_flag: AtomicBool::new(false),
+            earlier: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             stopped_for_session_reset: AtomicBool::new(false),
-            project_trusted: AtomicBool::new(false),
+            project_files_trusted: AtomicBool::new(false),
             typo_exe_override: Mutex::new(None),
+            resumable: Mutex::default(),
+            conversations: Default::default(),
+        })
+    }
+
+    /// The folder the first session of this agent tree works in. The user's relative `deny`
+    /// and `ask` paths also hold from there in an agent started in another folder.
+    pub(crate) fn rule_anchor(&self) -> &Path {
+        self.rule_anchor.get_or_init(|| {
+            std::env::var_os(ENV_SUBAGENT_RULE_ANCHOR)
+                .filter(|_| self.config.is_child())
+                .map_or_else(|| self.cwd.clone(), PathBuf::from)
         })
     }
 
@@ -847,6 +1175,10 @@ impl SubagentManager {
 
     fn record_bus_message(self: &Arc<Self>, env: &MessageEnvelope) {
         let rec = BusMessageRecord::from_envelope(env);
+        self.add_message(rec);
+    }
+
+    fn add_message(&self, rec: BusMessageRecord) {
         {
             let mut msgs = self.bus_messages.lock().unwrap();
             msgs.push(rec.clone());
@@ -1104,12 +1436,7 @@ impl SubagentManager {
                 .as_usize()
                 .unwrap_or(existing.messages_count);
             if d["usage"].is_object() {
-                existing.usage = SubagentUsage {
-                    input_tokens: d["usage"]["inputTokens"].as_u64().unwrap_or(0),
-                    output_tokens: d["usage"]["outputTokens"].as_u64().unwrap_or(0),
-                    total_tokens: d["usage"]["totalTokens"].as_u64().unwrap_or(0),
-                    cost: d["usage"]["cost"].as_f64().unwrap_or(0.0),
-                };
+                existing.usage = SubagentUsage::from_json(&d["usage"]);
             }
             if d["toolCalls"].is_array() {
                 existing.tool_calls = d["toolCalls"]
@@ -1132,6 +1459,9 @@ impl SubagentManager {
                 .unwrap_or("")
                 .to_owned();
             let rec = SubagentRecord {
+                sent: None,
+                in_line: false,
+                stream_chars: 0,
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -1154,10 +1484,11 @@ impl SubagentManager {
                 tool_calls: Vec::new(),
                 transcript,
                 messages_count: d["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage::default(),
+                usage: SubagentUsage::from_json(&d["usage"]),
                 final_output: d["finalOutput"].as_str().map(str::to_owned),
                 error: d["error"].as_str().map(str::to_owned),
                 pid: None,
+                persistent_session_id: None,
                 result_file: None,
             };
             let details = rec.progress_details(d["textDelta"].as_str());
@@ -1214,44 +1545,15 @@ impl SubagentManager {
             .collect()
     }
 
-    /// Records and recent bus messages for the live Kimi graphical subagent panel.
-    /// When `include_recently_finished` is true, completed/failed subagents remain
-    /// visible for 12 seconds after finishing so background completions never vanish silently.
-    pub fn live_panel_records(
-        &self,
-        include_recently_finished: bool,
-    ) -> (Vec<SubagentRecord>, Vec<BusMessageRecord>) {
-        const RECENT_WINDOW: Duration = Duration::from_secs(12);
-        let now = Instant::now();
-        let records: Vec<SubagentRecord> = self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| {
-                matches!(r.status, SubagentStatus::Running | SubagentStatus::Queued)
-                    || (include_recently_finished
-                        && r.finished_at
-                            .is_some_and(|fin| now.saturating_duration_since(fin) < RECENT_WINDOW))
-            })
-            .cloned()
-            .collect();
-        if records.is_empty() {
-            return (records, Vec::new());
-        }
-        let msgs: Vec<BusMessageRecord> = self
-            .bus_messages
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .take(3)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        (records, msgs)
+    /// Agents for the live panel: the latest batch, until shortly after it ends.
+    pub fn live_panel_records(&self) -> Vec<SubagentRecord> {
+        let batch = crate::interactive::tasks::latest_batch(&self.records.lock().unwrap());
+        if crate::interactive::tasks::batch_is_current(&batch) { batch } else { Vec::new() }
+    }
+
+    /// Agents working now, as the panel and `/tasks` count them.
+    pub fn working_count(&self) -> usize {
+        crate::interactive::tasks::Counts::of(&self.records.lock().unwrap()).working
     }
 
     /// Lightweight fingerprint `(running, recently_finished, tool_calls, total_tokens)`
@@ -1287,7 +1589,9 @@ impl SubagentManager {
         let messages = self.bus_messages.lock().unwrap().clone();
         let peers = self.list_all_peers();
         SubagentSnapshot {
+            earlier: self.earlier.load(Ordering::Relaxed),
             records,
+            resumable: self.resumable.lock().unwrap().keys().cloned().collect(),
             messages,
             peers,
             peer_bus_enabled: self.peer_bus_enabled(),
@@ -1360,7 +1664,7 @@ impl SubagentManager {
     /// Drain all queued inbound bus messages across every attached transport
     /// (Tree Bus server, Tree Bus client, InProcess bus, Workspace Peer Bus).
     pub fn drain_inbox(self: &Arc<Self>) -> Vec<MessageEnvelope> {
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut *self.held.lock().unwrap());
         #[cfg(unix)]
         if let Some(server) = self.tree_server.lock().unwrap().as_ref() {
             out.extend(server.poll_coordinator_inbox());
@@ -1383,14 +1687,111 @@ impl SubagentManager {
         &self.config
     }
 
-    pub fn set_project_trusted(&self, trusted: bool) {
-        self.project_trusted.store(trusted, Ordering::Relaxed);
+    pub(crate) fn set_parent_policy(
+        &self,
+        mode: crate::permissions::PermissionMode,
+        no_context_files: bool,
+        can_ask: bool,
+        has_rules: bool,
+        spend_left: Option<f64>,
+        allow_edits: bool,
+    ) {
+        *self.parent_policy.lock().unwrap() = ParentPolicy {
+            spend_left,
+            allow_edits,
+            mode: Some(mode),
+            no_context_files,
+            can_ask,
+            // Rules of an ancestor that this child could not load still count.
+            has_rules: has_rules
+                || (self.config.is_child() && std::env::var_os(ENV_SUBAGENT_HAS_RULES).is_some()),
+        };
     }
 
-    /// Override the `typo` executable path used when launching `typo mcp bus-bridge`
-    /// (useful in Rust integration tests where `std::env::current_exe()` is the test binary).
+    /// The sentence for the external agent this `subagent` call would start, when this
+    /// session asks or checks. Groups and workflow planners are built-in roles only.
+    pub(crate) fn unasked_sentence(&self, args: &Value, parent_tools: &[String]) -> Option<String> {
+        let args = tidy_arguments(args);
+        let (harness, _) = crate::harness::parse_harness_shorthand(
+            args["harness"].as_str(),
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        );
+        let harness = harness.filter(|harness| harness != "typo")?;
+        let registry = crate::harness::HarnessRegistry::load(
+            &self.cwd,
+            &crate::resources::agent_dir().ok()?,
+            self.project_files_trusted.load(Ordering::Relaxed),
+        );
+        let spec = registry.get(&harness).filter(|spec| spec.enabled)?;
+        let policy = *self.parent_policy.lock().unwrap();
+        let read_only = self.config.read_only
+            || policy.mode == Some(crate::permissions::PermissionMode::ReadOnly)
+            || args["read_only"] == true
+            || args["mode"].as_str() == Some("read_only");
+        let tools: Vec<String> = if args["tools"].is_array() {
+            args["tools"].members().filter_map(|tool| tool.as_str().map(str::to_owned)).collect()
+        } else {
+            parent_tools.to_vec()
+        };
+        let (full, read_only) = external_access(policy, read_only, &tools);
+        if full { None } else { crate::harness::unasked_sentence(spec, read_only) }
+    }
+
+    /// What an agent starting now may spend; an error when the limit is already reached.
+    fn spend_left(&self) -> Result<Option<f64>, Error> {
+        let Some(budget) = self.parent_policy.lock().unwrap().spend_left else { return Ok(None) };
+        let running = self.uncounted_usage(false).and_then(|u| u["cost"]["total"].as_f64()).unwrap_or(0.0);
+        match crate::spend_limit::left(running, budget) {
+            left if left >= 0.000_001 => Ok(Some(left)),
+            _ => Err("Agent not started: stopped at the spending limit.".into()),
+        }
+    }
+
+    pub(crate) fn set_role_limits(&self, limits: crate::agents_mode::RoleLimits) {
+        *self.role_limits.lock().unwrap() = limits;
+    }
+
+    /// Search tools a read-only child gets although a parent with a shell does not list them.
+    pub(crate) fn set_search_tools(&self, names: &[&'static str]) {
+        *self.search_tools.lock().unwrap() = names.to_vec();
+    }
+
+    pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
+        *self.parent_scope.lock().unwrap() = Some((provider, tools));
+    }
+
+    pub fn set_project_files_trusted(&self, trusted: bool) {
+        self.project_files_trusted.store(trusted, Ordering::Relaxed);
+    }
+
+    /// Override the Typo executable for local RPC children and the MCP bus bridge.
+    /// Useful when embedding Typo in a different executable.
     pub fn set_typo_exe_override(&self, path: PathBuf) {
         *self.typo_exe_override.lock().unwrap() = Some(path);
+    }
+
+    fn typo_exe(&self) -> std::io::Result<PathBuf> {
+        match self.typo_exe_override.lock().unwrap().clone() {
+            Some(path) => Ok(path),
+            None => std::env::current_exe(),
+        }
+    }
+
+    pub(crate) fn hold_with(&self, working: &Arc<crate::session::Working>) {
+        *self.working.lock().unwrap() = Arc::downgrade(working);
+    }
+
+    /// The number the next agent started by `id` gets. An agent that is continued is a new
+    /// process or session, which would otherwise start at 1 again and reuse its earlier ids.
+    fn next_child_number(&self, id: &str) -> u64 {
+        let prefix = format!("{id}.");
+        let records = self.records.lock().unwrap();
+        records
+            .iter()
+            .filter_map(|r| r.id.strip_prefix(&prefix)?.split('.').next()?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1)
     }
 
     pub fn running_count(&self) -> usize {
@@ -1399,6 +1800,41 @@ impl SubagentManager {
 
     pub fn has_running(&self) -> bool {
         self.active_count.load(Ordering::Relaxed) > 0
+    }
+
+    /// Background agents still working. Foreground ones stop with their turn.
+    /// Foreground and background alike: what a second Esc would stop.
+    pub(crate) fn running_agents(&self) -> usize {
+        let records = self.records.lock().unwrap();
+        records.iter().filter(|r| !r.status.is_terminal()).count()
+    }
+
+    /// Once, after the last background agent finishes.
+    pub(crate) fn take_finished_notice(&self) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        // What a background agent started belongs to its work, as `/panel` counts it.
+        let mut ids = std::collections::HashSet::new();
+        for record in records.iter() {
+            if record.background || ids.contains(record.parent_id.as_str()) {
+                ids.insert(record.id.as_str());
+            }
+        }
+        let background = || records.iter().filter(|r| ids.contains(r.id.as_str()));
+        if background().any(|r| !r.status.is_terminal()) {
+            return None;
+        }
+        let mut reported = self.reported_finished.lock().unwrap();
+        let (mut done, mut stopped, mut failed) = (0, 0, 0);
+        for record in background() {
+            if reported.insert(record.id.clone()) {
+                match record.status {
+                    SubagentStatus::Aborted => stopped += 1,
+                    SubagentStatus::Failed => failed += 1,
+                    _ => done += 1,
+                }
+            }
+        }
+        finished_notice(done, stopped, failed)
     }
 
     pub fn note_stopped_for_session_reset(&self) {
@@ -1513,6 +1949,34 @@ impl SubagentManager {
         self.send_bus_abort_to(root_id);
     }
 
+    pub(crate) fn note_user(&self, id_or_handle: &str, note: String) {
+        let id = self.resolve_record_id(id_or_handle).unwrap_or_else(|| id_or_handle.to_owned());
+        self.user_notes.lock().unwrap().entry(id).or_default().push(note);
+    }
+
+    /// The notes as lines to put before an agent's result; empty when there are none.
+    fn user_note(&self, id: &str) -> String {
+        self.user_notes.lock().unwrap().get(id).map_or_else(String::new, |notes| format!("{}\n", notes.join("\n")))
+    }
+
+    /// The user's stop, from the panel or Esc: the main assistant must not read it as a failure.
+    pub(crate) fn user_stop(&self, id_or_handle: &str) -> bool {
+        let running = self.resolve_record_id(id_or_handle).is_some_and(|id| !self.is_terminal(&id));
+        if running {
+            self.note_user(id_or_handle, USER_STOPPED.to_owned());
+        }
+        self.abort_one(id_or_handle)
+    }
+
+    pub(crate) fn user_stop_all(&self) {
+        let working: Vec<String> =
+            self.records.lock().unwrap().iter().filter(|r| !r.status.is_terminal()).map(|r| r.id.clone()).collect();
+        for id in working {
+            self.note_user(&id, USER_STOPPED.to_owned());
+        }
+        self.abort_all();
+    }
+
     /// Abort a single subagent by id or handle (works for BOTH direct children
     /// and deeper descendants via authenticated `MessageKind::Abort` bus delivery).
     pub fn abort_one(&self, id_or_handle: &str) -> bool {
@@ -1570,9 +2034,17 @@ impl SubagentManager {
         true
     }
 
+    /// Changes every time all agents are stopped, so work that launches them in turn can end.
+    pub(crate) fn stop_generation(&self) -> u64 {
+        self.abort_generation.load(Ordering::Acquire)
+    }
+
     /// Abort and reap ALL currently running subagents (called on `Esc`, RPC
     /// `abort`, `/new`, `/clear`, or coordinator drop).
     pub fn abort_all(&self) {
+        // Stop queued members too, without cancelling unrelated parent work
+        // or preventing later calls from starting a new group.
+        self.abort_generation.fetch_add(1, Ordering::AcqRel);
         let non_terminal_ids: Vec<String> = {
             let records = self.records.lock().unwrap();
             records
@@ -1624,6 +2096,132 @@ impl SubagentManager {
         }
     }
 
+    fn record_from_json(&self, item: &Value) -> SubagentRecord {
+        let status = match item["status"].as_str().unwrap_or("running") {
+            "queued" => SubagentStatus::Queued,
+            "completed" => SubagentStatus::Completed,
+            "failed" => SubagentStatus::Failed,
+            "aborted" => SubagentStatus::Aborted,
+            _ => SubagentStatus::Running,
+        };
+        let allowed_tools = item["allowedTools"]
+            .members()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
+        let pid = item["pid"].as_u32();
+        let result_file = item["resultFile"].as_str().map(PathBuf::from);
+        SubagentRecord {
+            sent: None,
+            in_line: false,
+            stream_chars: 0,
+            id: id.clone(),
+            handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
+            role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
+            parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
+            depth: item["depth"].as_u32().unwrap_or(1),
+            max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
+            background: item["background"] == true,
+            task: item["task"].as_str().unwrap_or("").to_owned(),
+            provider: item["provider"].as_str().unwrap_or("").to_owned(),
+            model: item["model"].as_str().unwrap_or("").to_owned(),
+            mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
+            allowed_tools,
+            harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
+            transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
+            status,
+            started_at: Instant::now()
+                .checked_sub(Duration::from_millis(item["elapsedMs"].as_u64().unwrap_or(0)))
+                .unwrap_or_else(Instant::now),
+            started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
+            finished_at: status.is_terminal().then(Instant::now),
+            active_tool: item["activeTool"].as_str().map(str::to_owned),
+            tool_calls: Vec::new(),
+            transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
+            messages_count: item["messagesCount"].as_usize().unwrap_or(0),
+            usage: SubagentUsage::from_json(&item["usage"]),
+            final_output: item["finalOutput"].as_str().map(str::to_owned),
+            error: item["error"].as_str().map(str::to_owned),
+            pid,
+            persistent_session_id: None,
+            result_file,
+        }
+    }
+
+    /// The agents still at work, as their number and name.
+    pub(crate) fn running_names(&self) -> Vec<String> {
+        self.records.lock().unwrap().iter()
+            .filter(|r| !r.status.is_terminal() && r.parent_id == self.config.self_id)
+            .map(|r| format!("{} ({})", r.id.trim_start_matches("sa-"), crate::interactive::strip_ansi_and_controls(&r.role, false)))
+            .collect()
+    }
+
+    /// What to save when Typo closes with agents still working, so a resumed session says
+    /// they did not finish.
+    ///
+    /// `closed_at` is when the terminal was closed. That stops a reply's own agents before this
+    /// runs, and their group's result is lost with it: those that had finished are saved too.
+    pub(crate) fn stopped_at_close(&self, closed_at: Option<Instant>) -> Option<Value> {
+        let records = self.records.lock().unwrap();
+        let cut = |r: &SubagentRecord| {
+            !r.status.is_terminal()
+                || r.status != SubagentStatus::Completed
+                    && closed_at.is_some_and(|closed| r.finished_at.is_some_and(|at| at >= closed))
+        };
+        // ponytail: "same group" is "ran beside a cut-off one"; give records a group id if that ever misleads.
+        let group_start = records.iter().filter(|r| !r.background && cut(r)).map(|r| r.started_at).min();
+        // A background agent's result is lost too, unless the conversation already has it.
+        let told = self.told.lock().unwrap();
+        let finished = |r: &SubagentRecord| {
+            r.status.is_terminal()
+                && if r.background {
+                    !told.contains(&r.id)
+                } else {
+                    group_start.is_some_and(|start| r.finished_at.is_some_and(|at| at >= start))
+                }
+        };
+        let mut stopped = Value::new_array();
+        for record in records.iter().filter(|r| cut(r) || finished(r)) {
+            let mut item = record_json(record);
+            if cut(record) {
+                item["status"] = "aborted".into();
+                item["error"] = STOPPED_AT_CLOSE.into();
+                // The panel's row and output show this.
+                item["finalOutput"] = STOPPED_AT_CLOSE.into();
+            }
+            item["elapsedMs"] = record.elapsed_ms().into();
+            for key in ["pid", "resultFile", "activeTool", "transcript"] {
+                item.remove(key);
+            }
+            let _ = stopped.push(item);
+        }
+        (!stopped.is_empty()).then(|| object! {"type":"custom",customType:STOPPED_ENTRY,data:{records:stopped}})
+    }
+
+    /// Put the agents a closed session cut off back on its list, as stopped.
+    pub(crate) fn restore_stopped<'a>(&self, entries: impl Iterator<Item = &'a Value>) {
+        for entry in entries {
+            if entry["message"]["role"] == "toolResult" && entry["message"]["toolName"] == "subagent" {
+                self.earlier.store(true, Ordering::Relaxed);
+            }
+            if entry["customType"] != STOPPED_ENTRY {
+                continue;
+            }
+            for item in entry["data"]["records"].members() {
+                let record = self.record_from_json(item);
+                // A new agent must not take the old one's number.
+                if let Some(number) = record.id.strip_prefix("sa-").and_then(|n| n.parse::<u64>().ok()) {
+                    self.next_id.fetch_max(number + 1, Ordering::Relaxed);
+                }
+                self.billed.lock().unwrap().insert(record.id.clone(), record.usage.clone());
+                self.told.lock().unwrap().insert(record.id.clone());
+                let mut records = self.records.lock().unwrap();
+                records.retain(|r| r.id != record.id);
+                records.push(record);
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         if self.detached.load(Ordering::Relaxed) {
             return;
@@ -1632,6 +2230,9 @@ impl SubagentManager {
             return;
         }
         self.abort_all();
+        if let Some(Some(dir)) = self.conversations.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         #[cfg(unix)]
         if let Some(client) = self.tree_client.lock().unwrap().take() {
             client.shutdown();
@@ -1667,42 +2268,11 @@ impl SubagentManager {
         let records_json = {
             let records = self.records.lock().unwrap();
             let mut arr = Value::new_array();
+            let told = self.told.lock().unwrap();
             for r in records.iter() {
-                let mut tools_arr = Value::new_array();
-                for t in &r.allowed_tools {
-                    let _ = tools_arr.push(t.as_str());
-                }
-                let _ = arr.push(object! {
-                    id: r.id.as_str(),
-                    handle: r.handle.as_str(),
-                    role: r.role.as_str(),
-                    parentId: r.parent_id.as_str(),
-                    depth: r.depth,
-                    maxDepth: r.max_depth,
-                    background: r.background,
-                    task: r.task.as_str(),
-                    provider: r.provider.as_str(),
-                    model: r.model.as_str(),
-                    mode: r.mode.as_str(),
-                    allowedTools: tools_arr,
-                    harness: r.harness.as_str(),
-                    transport: r.transport.as_str(),
-                    status: r.status.as_str(),
-                    startedMs: r.started_ms,
-                    activeTool: r.active_tool.clone(),
-                    transcript: r.transcript.as_str(),
-                    messagesCount: r.messages_count,
-                    usage: {
-                        inputTokens: r.usage.input_tokens,
-                        outputTokens: r.usage.output_tokens,
-                        totalTokens: r.usage.total_tokens,
-                        cost: r.usage.cost,
-                    },
-                    finalOutput: r.final_output.clone(),
-                    error: r.error.clone(),
-                    pid: r.pid,
-                    resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                });
+                let mut item = record_json(r);
+                item["told"] = told.contains(&r.id).into();
+                let _ = arr.push(item);
             }
             arr
         };
@@ -1727,6 +2297,7 @@ impl SubagentManager {
             totalSpawned: self.total_spawned.load(Ordering::Relaxed),
             records: records_json,
             busMessages: bus_msgs_json,
+            conversations: self.conversations.get().cloned().flatten().map(|p| p.to_string_lossy().into_owned()),
         };
         let root = crate::bus::runtime_root()?;
         let path = root.join(format!("subagents-{}-{}.json", std::process::id(), now_ms()));
@@ -1758,6 +2329,13 @@ impl SubagentManager {
         let raw = std::fs::read_to_string(state_path)?;
         let _ = std::fs::remove_file(state_path);
         let parsed = json::parse(&raw)?;
+
+        // The same Typo goes on, so quitting it still removes the conversations.
+        if let Some(dir) = parsed["conversations"].as_str().map(PathBuf::from).filter(|dir| {
+            dir.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sa-conv-"))
+        }) {
+            let _ = self.conversations.set(Some(dir));
+        }
 
         if let (Some(sock), Some(tok)) = (
             parsed["busSocket"].as_str().filter(|s| !s.is_empty()),
@@ -1791,57 +2369,16 @@ impl SubagentManager {
         let mut restored_records = Vec::new();
         let mut to_watch: Vec<(String, Option<u32>, Option<PathBuf>)> = Vec::new();
         for item in parsed["records"].members() {
-            let status = match item["status"].as_str().unwrap_or("running") {
-                "queued" => SubagentStatus::Queued,
-                "completed" => SubagentStatus::Completed,
-                "failed" => SubagentStatus::Failed,
-                "aborted" => SubagentStatus::Aborted,
-                _ => SubagentStatus::Running,
-            };
-            let allowed_tools = item["allowedTools"]
-                .members()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let id = item["id"].as_str().unwrap_or("sa-1").to_owned();
-            let pid = item["pid"].as_u32();
-            let result_file = item["resultFile"].as_str().map(PathBuf::from);
-            let rec = SubagentRecord {
-                id: id.clone(),
-                handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
-                role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
-                parent_id: item["parentId"].as_str().unwrap_or("coordinator").to_owned(),
-                depth: item["depth"].as_u32().unwrap_or(1),
-                max_depth: item["maxDepth"].as_u32().unwrap_or(self.max_depth()),
-                background: item["background"] == true,
-                task: item["task"].as_str().unwrap_or("").to_owned(),
-                provider: item["provider"].as_str().unwrap_or("").to_owned(),
-                model: item["model"].as_str().unwrap_or("").to_owned(),
-                mode: item["mode"].as_str().unwrap_or("coding").to_owned(),
-                allowed_tools,
-                harness: item["harness"].as_str().unwrap_or("typo").to_owned(),
-                transport: item["transport"].as_str().unwrap_or("local-rpc").to_owned(),
-                status,
-                started_at: Instant::now(),
-                started_ms: item["startedMs"].as_u64().unwrap_or_else(now_ms),
-                finished_at: status.is_terminal().then(Instant::now),
-                active_tool: item["activeTool"].as_str().map(str::to_owned),
-                tool_calls: Vec::new(),
-                transcript: item["transcript"].as_str().unwrap_or("").to_owned(),
-                messages_count: item["messagesCount"].as_usize().unwrap_or(0),
-                usage: SubagentUsage {
-                    input_tokens: item["usage"]["inputTokens"].as_u64().unwrap_or(0),
-                    output_tokens: item["usage"]["outputTokens"].as_u64().unwrap_or(0),
-                    total_tokens: item["usage"]["totalTokens"].as_u64().unwrap_or(0),
-                    cost: item["usage"]["cost"].as_f64().unwrap_or(0.0),
-                },
-                final_output: item["finalOutput"].as_str().map(str::to_owned),
-                error: item["error"].as_str().map(str::to_owned),
-                pid,
-                result_file: result_file.clone(),
-            };
+            let rec = self.record_from_json(item);
+            let (status, id, pid, result_file) = (rec.status, rec.id.clone(), rec.pid, rec.result_file.clone());
             if !status.is_terminal() {
                 to_watch.push((id, pid, result_file));
             }
+            if item["told"] == true {
+                self.told.lock().unwrap().insert(rec.id.clone());
+            }
+            // Spent before this session was opened again.
+            self.billed.lock().unwrap().insert(rec.id.clone(), rec.usage.clone());
             restored_records.push(rec);
         }
         *self.records.lock().unwrap() = restored_records;
@@ -1861,7 +2398,7 @@ impl SubagentManager {
             {
                 surviving += 1;
                 let cancel = Cancellation::default();
-                let rc = Arc::new(RunningChild::new(cancel.clone()));
+                let rc = Arc::new(RunningChild::new(cancel.clone(), self.working.lock().unwrap().upgrade()));
                 *rc.pid.lock().unwrap() = Some(child_pid);
                 self.running.lock().unwrap().insert(id.clone(), rc.clone());
                 self.active_count.fetch_add(1, Ordering::SeqCst);
@@ -1892,7 +2429,7 @@ impl SubagentManager {
                                 mgr.apply_detached_result_file(&watch_id, rf);
                                 break;
                             }
-                            if !crate::bus::pid_alive(child_pid) {
+                            if reloaded_child_ended(child_pid) {
                                 // Final check in case the result file appeared right before exit.
                                 if let Some(ref rf) = watch_rf
                                     && rf.is_file()
@@ -2043,17 +2580,44 @@ impl SubagentManager {
 
         let sent_id = self.send_message_direct(recipient.clone(), kind, topic.clone(), message)?;
 
+        // A continued child answers as its report, not over the bus.
+        if let Some(id) = sent_id.strip_prefix(RESUMED) {
+            if expect_reply {
+                return self.execute_wait_subagent(
+                    &object! {subagent_id: id, timeout_secs: timeout_secs},
+                    cancel,
+                );
+            }
+            let text = format!(
+                "Subagent {} had finished and is now continuing with your message. Get its answer with wait_subagent {{\"subagent_id\":\"{id}\"}}.",
+                recipient.display_label()
+            );
+            return Ok(object! {
+                "isError": false,
+                "content": [{"type": "text", "text": text.as_str()}],
+                "details": {"delivered": true, "resumed": true, "subagentId": id},
+            });
+        }
+
         if expect_reply {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             while Instant::now() < deadline && !cancel.aborted() {
-                let incoming = self.drain_inbox();
-                for env in incoming {
-                    let matches_reply = env.reply_to.as_deref() == Some(sent_id.as_str())
-                        || env.from.agent_id == to_raw
-                        || env.from.handle.eq_ignore_ascii_case(to_raw)
-                        || (recipient == Recipient::Coordinator
-                            && env.from.agent_id == "coordinator");
-                    if matches_reply {
+                let reply = {
+                    let mut incoming = self.drain_inbox();
+                    let found = incoming.iter().position(|env| {
+                        env.reply_to.as_deref() == Some(sent_id.as_str())
+                            || env.from.agent_id == to_raw
+                            || env.from.handle.eq_ignore_ascii_case(to_raw)
+                            || (recipient == Recipient::Coordinator
+                                && env.from.agent_id == "coordinator")
+                    });
+                    let reply = found.map(|at| incoming.remove(at));
+                    // The others are for the conversation, or for another call that waits.
+                    self.held.lock().unwrap().splice(0..0, incoming);
+                    reply
+                };
+                if let Some(env) = reply {
+                    {
                         let summary = object! {
                             "delivered": true,
                             "messageId": sent_id.as_str(),
@@ -2116,20 +2680,9 @@ impl SubagentManager {
         }
         if kind != MessageKind::Abort
             && let Recipient::Agent(target) = &recipient
+            && let Some(id) = self.resume_finished(target, text, topic.as_deref())?
         {
-            let records = self.records.lock().unwrap();
-            if let Some(rec) = records
-                .iter()
-                .find(|r| r.id == *target || r.handle.eq_ignore_ascii_case(target))
-                && rec.status.is_terminal()
-            {
-                return Err(format!(
-                    "Cannot message finished subagent {} ({})",
-                    rec.handle,
-                    rec.status.as_str()
-                )
-                .into());
-            }
+            return Ok(format!("{RESUMED}{id}"));
         }
         let payload = object! {"text": text};
         match &recipient {
@@ -2229,6 +2782,16 @@ impl SubagentManager {
         args: &Value,
         cancel: &Cancellation,
     ) -> Result<Value, Error> {
+        self.wait_subagent_until(args, cancel, || false)
+    }
+
+    /// `called` ends the wait early, as when the user has typed a message.
+    pub(crate) fn wait_subagent_until(
+        self: &Arc<Self>,
+        args: &Value,
+        cancel: &Cancellation,
+        called: impl Fn() -> bool,
+    ) -> Result<Value, Error> {
         let target = args["subagent_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let action = args["action"].as_str().unwrap_or("wait");
         let timeout_secs = args["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
@@ -2255,12 +2818,33 @@ impl SubagentManager {
             });
         }
 
-        if action == "wait" {
+        // Without a name, `wait` ends with the first new result, so that the user hears of it.
+        if action == "wait" && target.is_none() {
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            let mut found = None;
+            while !cancel.aborted() && !called() && Instant::now() < deadline {
+                let (new, working) = {
+                    let records = self.records.lock().unwrap();
+                    let told = self.told.lock().unwrap();
+                    let background = || records.iter().filter(|r| r.background);
+                    (background().any(|r| r.status.is_terminal() && !told.contains(&r.id)), background().any(|r| !r.status.is_terminal()))
+                };
+                if !working {
+                    break;
+                }
+                // Agents that finish close together are told together.
+                if new && found.get_or_insert_with(Instant::now).elapsed() >= GATHER {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else if matches!(action, "wait" | "wait_all") {
             let deadline = Instant::now() + Duration::from_secs(timeout_secs);
             let waiters: Vec<Arc<RunningChild>> = {
+                // Looked up first: `records` is taken before `running`, never while holding it.
+                let resolved = target.and_then(|t| self.resolve_record_id(t));
                 let running = self.running.lock().unwrap();
-                if let Some(t) = target {
-                    let resolved = self.resolve_record_id(t);
+                if target.is_some() {
                     resolved
                         .and_then(|id| running.get(&id).cloned())
                         .into_iter()
@@ -2270,7 +2854,7 @@ impl SubagentManager {
                 }
             };
             for waiter in waiters {
-                while !cancel.aborted() {
+                while !cancel.aborted() && !called() {
                     let rem = deadline.saturating_duration_since(Instant::now());
                     if rem.is_zero() || waiter.wait_timeout(rem.min(Duration::from_millis(100))) {
                         break;
@@ -2282,26 +2866,49 @@ impl SubagentManager {
         let records = self.records.lock().unwrap();
         let mut results = Value::new_array();
         let mut summary_sections = Vec::new();
-        for rec in records.iter() {
-            if let Some(t) = target
-                && rec.id != t
-                && !rec.handle.eq_ignore_ascii_case(t)
-            {
-                continue;
+        // Without a name: the background agents whose result the conversation does not have yet.
+        let wanted: Vec<_> = records
+            .iter()
+            .filter(|rec| match target {
+                Some(t) => rec.id == t || rec.handle.eq_ignore_ascii_case(t),
+                None => rec.background && !(rec.status.is_terminal() && self.told.lock().unwrap().contains(&rec.id)),
+            })
+            .collect();
+        // Many reports share the room of eight, as in a group's result.
+        let room = target.is_none().then(|| 8 * workflow::TEXT_LIMIT / wanted.len().max(8));
+        let mut working_names = Vec::new();
+        let short = |text: &str| room.map_or_else(|| text.to_owned(), |room| group_result::bounded_to(text, room));
+        for rec in wanted {
+            if rec.status.is_terminal() {
+                self.told.lock().unwrap().insert(rec.id.clone());
             }
             let mut item = rec.progress_details(None);
             if let Some(out) = &rec.final_output {
-                item["output"] = out.as_str().into();
+                item["output"] = short(out).into();
+                item.remove("finalOutput");
             }
-            let body_text = rec
+            if target.is_none() || rec.final_output.is_some() {
+                item.remove("transcript");
+            }
+            if target.is_none() && !rec.status.is_terminal() {
+                working_names.push(format!("{} ({})", rec.handle, rec.role));
+                let _ = results.push(item);
+                continue;
+            }
+            let body_text = short(rec
                 .final_output
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| (!rec.transcript.trim().is_empty()).then_some(rec.transcript.as_str()))
                 .or_else(|| rec.error.as_deref().filter(|s| !s.trim().is_empty()))
-                .unwrap_or("(no text output)");
+                .unwrap_or("(no text output)"));
+            let body_text = if body_text.ends_with(group_result::TRUNCATION_MARKER) {
+                format!("{body_text} [full report: wait_subagent {{\"subagent_id\":\"{}\"}}]", rec.id)
+            } else {
+                body_text
+            };
             summary_sections.push(format!(
-                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}",
+                "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tools · {} tokens)]\n{}{}",
                 rec.handle,
                 rec.role,
                 rec.depth,
@@ -2310,24 +2917,70 @@ impl SubagentManager {
                 rec.elapsed_ms() as f64 / 1000.0,
                 rec.tool_calls.len(),
                 rec.usage.total_tokens,
+                self.user_note(&rec.id),
                 body_text.trim(),
             ));
             let _ = results.push(item);
         }
+        if !working_names.is_empty() {
+            let count = working_names.len();
+            let more = if count > 20 { format!(" and {} more", count - 20) } else { String::new() };
+            working_names.truncate(20);
+            let next = if summary_sections.is_empty() { "" } else {
+                " Tell the user in a sentence or two what the finished ones found, then call wait_subagent again."
+            };
+            summary_sections.push(format!("Still working ({count}): {}{more}.{next}", working_names.join(", ")));
+        }
         let body = object! { "subagents": results };
-        let summary_text = if summary_sections.is_empty() {
-            if let Some(t) = target {
+        if summary_sections.is_empty() {
+            summary_sections.push(if let Some(t) = target {
                 format!("No subagent matching '{t}'.")
+            } else if !records.is_empty() {
+                "No background subagent is running, and you have all their results. With subagent_id you get one again.".to_owned()
             } else {
                 "No subagents have been launched in this session.".to_owned()
-            }
-        } else {
-            summary_sections.join("\n\n")
-        };
+            });
+        }
+        // One block per agent: a small context window then shortens each fairly
+        // instead of cutting out whichever agents land in the middle.
+        let content: Vec<Value> = summary_sections
+            .iter()
+            .map(|text| object! {"type": "text", "text": text.as_str()})
+            .collect();
         Ok(object! {
             "isError": false,
-            "content": [{"type": "text", "text": summary_text.as_str()}],
+            "content": content,
             "details": body,
+        })
+    }
+
+    /// What the agents spent that no saved tool result counts yet, in the shape of a
+    /// message's `usage`. `take` marks it as counted: put the result on the session.
+    pub(crate) fn uncounted_usage(&self, take: bool) -> Option<Value> {
+        let records = self.records.lock().unwrap();
+        let mut billed = self.billed.lock().unwrap();
+        let mut sum = SubagentUsage::default();
+        for r in records.iter() {
+            let before = billed.get(&r.id).cloned().unwrap_or_default();
+            sum.input_tokens += r.usage.input_tokens.saturating_sub(before.input_tokens);
+            sum.output_tokens += r.usage.output_tokens.saturating_sub(before.output_tokens);
+            sum.total_tokens += r.usage.total_tokens.saturating_sub(before.total_tokens);
+            sum.cost += (r.usage.cost - before.cost).max(0.0);
+            sum.timp_unknown += r.usage.timp_unknown - before.timp_unknown;
+            if take {
+                billed.insert(r.id.clone(), r.usage.clone());
+            }
+        }
+        (sum.total_tokens > 0 || sum.cost > 0.0 || sum.timp_unknown != 0).then(|| {
+            let mut usage = object! {
+                input: sum.input_tokens, output: sum.output_tokens,
+                cacheRead: sum.total_tokens.saturating_sub(sum.input_tokens + sum.output_tokens),
+                cacheWrite: 0, totalTokens: sum.total_tokens, cost: { total: sum.cost },
+            };
+            if sum.timp_unknown != 0 {
+                usage["timpUnknown"] = sum.timp_unknown.into();
+            }
+            usage
         })
     }
 
@@ -2360,7 +3013,9 @@ impl SubagentManager {
                 .take(28)
                 .collect()
         };
-        let base = if base.is_empty() || base == "coordinator" {
+        // `sa-N` names an agent by number, so it cannot be another agent's handle.
+        let numbered = base.strip_prefix("sa-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let base = if base.is_empty() || base == "coordinator" || numbered {
             id.to_owned()
         } else {
             base
@@ -2400,6 +3055,53 @@ impl SubagentManager {
             .into());
         }
 
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        let args = &tidy_arguments(args);
+        match workflow::parse(args)? {
+            workflow::Request::Single => {
+                let args = group::single_arguments(args)?;
+                self.execute_one(&args, parent_tools, inherited_provider, cancel, LaunchKind::Single, on_update)
+            }
+            workflow::Request::Parallel(tasks) if workflow::wants_background(args) => Ok(group::start_background(
+                self, &tasks, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+            )),
+            request => {
+                let mut result = group::execute(
+                    self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+                )?;
+                if workflow::wants_background(args)
+                    && let Some(text) = result["content"][0]["text"].as_str()
+                {
+                    result["content"][0]["text"] = format!("{text}\n\n{}", workflow::FOREGROUND).into();
+                }
+                Ok(result)
+            }
+        }
+    }
+
+    /// The folder a child asked to work in.
+    pub(crate) fn child_cwd(&self, rel: &str) -> Result<PathBuf, Error> {
+        let trusted = self.project_files_trusted.load(Ordering::Relaxed);
+        work_folder(&self.cwd, rel, trusted)
+    }
+
+    fn execute_one<F>(
+        self: &Arc<Self>,
+        args: &Value,
+        parent_tools: &[String],
+        inherited_provider: &InheritedProvider,
+        cancel: &Cancellation,
+        launch: LaunchKind,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        // Money already spent by agents still running is no longer there to hand out.
+        let spend_left = self.spend_left()?;
+
         // 2. Task & parameters
         let task = args["task"]
             .as_str()
@@ -2414,13 +3116,16 @@ impl SubagentManager {
 
         // 3. Monotonic permission tightening: a read_only parent can NEVER
         //    spawn a coding child!
-        if self.config.read_only && requested_coding {
+        let policy = *self.parent_policy.lock().unwrap();
+        let parent_read_only = self.config.read_only
+            || policy.mode == Some(crate::permissions::PermissionMode::ReadOnly);
+        if parent_read_only && requested_coding {
             return Err(
                 "Permission denied: a read_only subagent cannot spawn a write-enabled ('coding') child subagent."
                     .into(),
             );
         }
-        let child_read_only = self.config.read_only || requested_read_only;
+        let child_read_only = parent_read_only || requested_read_only;
 
         // Compute permitted tool subset strictly <= parent's allowed tools.
         // Never widen an empty parent ordinary-tool scope (e.g. `--no-tools` or `--tools subagent`).
@@ -2430,16 +3135,19 @@ impl SubagentManager {
             .cloned()
             .collect();
         let max_child_base: Vec<String> = if child_read_only {
+            // A shell can already do everything these do, so this widens nothing.
+            let shell = parent_base.iter().any(|p| p == "bash" || p == "powershell");
+            let search = self.search_tools.lock().unwrap().clone();
             READ_ONLY_BUILTINS
                 .iter()
                 .map(|s| (*s).to_owned())
-                .filter(|t| parent_base.iter().any(|p| p == t))
+                .filter(|t| parent_base.iter().any(|p| p == t) || shell && search.contains(&t.as_str()))
                 .collect()
         } else {
             parent_base.clone()
         };
 
-        let child_tools: Vec<String> = if args["tools"].is_array() {
+        let mut child_tools: Vec<String> = if args["tools"].is_array() {
             let mut chosen = Vec::new();
             for item in args["tools"].members() {
                 let Some(t) = item.as_str() else {
@@ -2448,15 +3156,16 @@ impl SubagentManager {
                 if is_subagent_tool(t) {
                     continue;
                 }
-                if child_read_only && !READ_ONLY_BUILTINS.contains(&t) {
+                let git = t == git_inspect::NAME && child_read_only && parent_base.iter().any(|p| p == "read");
+                if child_read_only && !git && !READ_ONLY_BUILTINS.contains(&t) {
                     return Err(format!(
                         "Permission denied: tool '{t}' is not permitted in read_only subagent mode."
                     )
                     .into());
                 }
-                if !max_child_base.iter().any(|p| p == t) {
+                if !git && !max_child_base.iter().any(|p| p == t) {
                     return Err(format!(
-                        "Permission denied: tool '{t}' exceeds parent's allowed tool scope."
+                        "Agent not started: it asked for the tool '{t}', which this session does not have."
                     )
                     .into());
                 }
@@ -2469,6 +3178,27 @@ impl SubagentManager {
             max_child_base
         };
 
+        // Only the internal read-only workflow planner gets a channel for its plan.
+        let generation = match &launch {
+            LaunchKind::Single => None,
+            LaunchKind::Member(generation) | LaunchKind::Workflow(generation, _) => Some(*generation),
+        };
+        let group_member = generation.is_some();
+        let number = group_member.then(|| args["number"].as_u64()).flatten();
+        let workflow = matches!(launch, LaunchKind::Workflow(..));
+        if workflow {
+            child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL);
+        }
+        let plan = if let LaunchKind::Workflow(_, Some(plan)) = launch {
+            if !child_read_only || args["harness"].as_str().is_some_and(|h| h != "typo") {
+                return Err("Workflow planning requires a read-only native child".into());
+            }
+            child_tools.push(crate::freepi::choice::SUBMIT_PLAN_TOOL.to_owned());
+            Some(plan)
+        } else {
+            None
+        };
+
         // 4. Concurrency & tree-wide fork-bomb budgets (central authority across sibling branches)
         let reserved_central = self.try_reserve_tree_spawn(Some(format!(
             "{}/{}",
@@ -2476,18 +3206,29 @@ impl SubagentManager {
         )));
         if !reserved_central {
             return Err(format!(
-                "Subagent tree limit reached ({} total subagents). Refusing to spawn more.",
+                "Subagent tree limit reached ({} total subagents). Refusing to spawn more. The user can raise maxSubagentsTotal in settings.json.",
                 self.config.max_total_in_tree
             )
             .into());
         }
-        let prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        let mut prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        // A member of a group has its turn already; a single agent may just have taken the slot.
+        while group_member
+            && prev_active >= self.config.max_concurrent
+            && !cancel.aborted()
+            && !self.shutdown_flag.load(Ordering::Acquire)
+        {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(25));
+            prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        }
         if prev_active >= self.config.max_concurrent {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return Err(format!(
-                "Maximum concurrent subagents ({}) already running. Wait for one to finish first.",
-                self.config.max_concurrent
+                "Maximum concurrent subagents ({}) already running. Wait for one to finish first. The user can raise maxSubagents in {}.",
+                self.config.max_concurrent,
+                crate::resources::agent_dir().map_or_else(|_| "settings.json".into(), |dir| dir.join("settings.json").display().to_string())
             )
             .into());
         }
@@ -2500,16 +3241,12 @@ impl SubagentManager {
         };
 
         // 6. Resolve child working directory
-        let child_cwd = if let Some(rel) = args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
-            let candidate = self.cwd.join(rel);
-            if !candidate.is_dir() {
+        let child_cwd = match args["cwd"].as_str().filter(|s| !s.trim().is_empty()) {
+            Some(rel) => self.child_cwd(rel).inspect_err(|_| {
                 self.active_count.fetch_sub(1, Ordering::SeqCst);
                 self.release_tree_spawn();
-                return Err(format!("Subagent cwd does not exist: {}", candidate.display()).into());
-            }
-            candidate
-        } else {
-            self.cwd.clone()
+            })?,
+            None => self.cwd.clone(),
         };
 
         // 7. Model / provider / thinking overrides
@@ -2580,6 +3317,25 @@ impl SubagentManager {
                 inherited_provider.model.clone(),
             ),
         };
+        if crate::freepi::subagent_would_leak(
+            &inherited_provider.provider,
+            &child_provider,
+            args["provider"].as_str(),
+            args["model"].as_str(),
+        ) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err(format!(
+                "Refusing to start this subagent on FreePi: this session uses {}, and FreePi would receive the task. Omit `provider` and `model`, or switch the session to FreePi with /model first.",
+                inherited_provider.provider
+            )
+            .into());
+        }
+        if crate::claude_code::is(&child_provider) && !crate::claude_code::is(&inherited_provider.provider) {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return Err("Only the user can choose Claude Code models, with /model; subagents then use them too. To give this task to Claude Code itself, set `harness` to \"claude\".".into());
+        }
         let child_thinking = args["thinking"]
             .as_str()
             .map(str::to_owned)
@@ -2591,12 +3347,14 @@ impl SubagentManager {
             .unwrap_or_else(|| inherited_provider.service_tier.clone());
 
         let child_depth = self.config.depth + 1;
-        let seq_num = self.next_id.fetch_add(1, Ordering::Relaxed);
+        // Agents of one group start at the same time; their numbers follow the order of the tasks.
+        let seq_num = number.unwrap_or_else(|| self.next_id.fetch_add(1, Ordering::Relaxed));
         let id = if self.config.depth == 0 {
             format!("sa-{seq_num}")
         } else {
             format!("{}.{seq_num}", self.config.self_id)
         };
+        let naming = self.naming.lock().unwrap_or_else(|e| e.into_inner());
         let handle = self.allocate_handle(args["handle"].as_str(), &id);
         let role = args["role"]
             .as_str()
@@ -2629,39 +3387,100 @@ impl SubagentManager {
 
         let background = args["background"] == true;
         let max_turns = args["max_turns"].as_u64().map(|n| n as usize);
-        #[cfg(unix)]
-        let result_file = if background
-            && !is_external
-            && self.config.transport == SubagentTransportKind::LocalRpcProcess
-        {
-            crate::bus::runtime_root()
-                .ok()
-                .map(|root| root.join(format!("sa-res-{}-{}-{}.json", id, std::process::id(), now_ms())))
-        } else {
-            None
-        };
-        #[cfg(not(unix))]
-        let result_file: Option<PathBuf> = None;
+        let result_file = (background && !is_external).then(|| self.result_file(&id)).flatten();
 
-        let coordinator_profile = args["coordinator_profile"]
+        let persistent_session_id: Option<String> =
+            if let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !crate::workflows::is_valid_id(sid) {
+                    self.active_count.fetch_sub(1, Ordering::SeqCst);
+                    self.release_tree_spawn();
+                    return Err(format!(
+                        "Invalid session_id \"{sid}\" (use 1-64 ASCII letters, digits, '-' or '_')"
+                    )
+                    .into());
+                }
+                Some(sid.to_owned())
+            } else if args["persistent"].as_bool().unwrap_or(false) {
+                let sanitized: String = handle
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+                    .take(40)
+                    .collect();
+                let sid = if sanitized.is_empty() {
+                    format!("worker-{id}")
+                } else if sanitized.starts_with("worker-") {
+                    sanitized
+                } else {
+                    format!("worker-{sanitized}")
+                };
+                Some(sid)
+            } else {
+                None
+            };
+
+        if let Some(sid) = persistent_session_id.as_deref() {
+            if sid == self.session_id {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err(format!(
+                    "Refusing to spawn persistent worker on the coordinator's own session_id \"{sid}\"; choose a distinct worker session_id."
+                )
+                .into());
+            }
+            let in_use = self.records.lock().unwrap().iter().any(|r| {
+                r.status == SubagentStatus::Running
+                    && r.persistent_session_id.as_deref() == Some(sid)
+            });
+            if in_use {
+                self.active_count.fetch_sub(1, Ordering::SeqCst);
+                self.release_tree_spawn();
+                return Err(format!(
+                    "Persistent worker session \"{sid}\" is already running; wait for it to finish or use send_message instead of spawning a concurrent duplicate."
+                )
+                .into());
+            }
+        }
+
+        // Without a shell a read-only native child could not see what changed.
+        if child_read_only
+            && harness_id == "typo"
+            && !args["tools"].is_array()
+            && child_tools.iter().any(|t| t == "read")
+        {
+            child_tools.push(git_inspect::NAME.to_owned());
+        }
+
+        // The coordinator owns the group. Only independent single tasks
+        // can spawn a new level of children within the configured budget.
+        let max_depth = if group_member { child_depth } else { self.max_depth() };
+        if !workflow {
+            child_tools.extend(child_coordination_tools(
+                parent_tools, &args["tools"], child_depth < max_depth,
+            ));
+        }
+        let coordinator_profile = args["_trusted_coordinator_profile"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let leaf_specialist = args["_leaf_specialist"] == true && coordinator_profile.is_none();
-        let child_max_depth = if leaf_specialist {
-            child_depth
+        let leaf_specialist =
+            args["_trusted_leaf_specialist"] == true && coordinator_profile.is_none();
+        let effective_max_depth = if leaf_specialist {
+            child_depth.min(max_depth)
         } else {
-            self.max_depth()
+            max_depth
         };
 
         let record = SubagentRecord {
+            sent: None,
+            in_line: false,
+            stream_chars: 0,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
             parent_id: self.config.self_id.clone(),
             depth: child_depth,
-            max_depth: child_max_depth,
+            max_depth: effective_max_depth,
             background,
             task: task.clone(),
             provider: record_provider,
@@ -2686,10 +3505,12 @@ impl SubagentManager {
             final_output: None,
             error: None,
             pid: None,
+            persistent_session_id: persistent_session_id.clone(),
             result_file: result_file.clone(),
         };
         let initial_details = record.progress_details(None);
         self.records.lock().unwrap().push(record);
+        drop(naming);
         self.emit_hook(object! {
             "type": "subagent_update",
             "subagent": initial_details.clone(),
@@ -2697,19 +3518,37 @@ impl SubagentManager {
         on_update(initial_details);
 
         let child_cancel = Cancellation::default();
-        let running_child = Arc::new(RunningChild::new(child_cancel.clone()));
+        let running_child = Arc::new(RunningChild::new(child_cancel.clone(), self.working.lock().unwrap().upgrade()));
         self.running
             .lock()
             .unwrap()
             .insert(id.clone(), running_child.clone());
 
+        // The initial update can itself call abort_all before registration.
+        // After registration an abort will also see this child's handle.
+        if generation.is_some_and(|g| self.abort_generation.load(Ordering::Acquire) != g)
+            || cancel.aborted()
+        {
+            child_cancel.abort();
+        }
+
+        // An in-process persistent worker is otherwise kept in memory only.
+        let conversation = (harness_id == "typo"
+            && (persistent_session_id.is_none()
+                || self.config.transport == SubagentTransportKind::InProcess))
+            .then(|| self.conversations_dir().map(|dir| dir.join(format!("{id}.jsonl"))))
+            .flatten();
+
         let spawn_spec = ChildLaunchSpec {
+            policy: ParentPolicy { spend_left, ..policy },
+            workflow,
+            plan,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
             task,
             depth: child_depth,
-            max_depth: child_max_depth,
+            max_depth: effective_max_depth,
             read_only: child_read_only,
             allowed_tools: child_tools,
             harness: harness_id,
@@ -2727,27 +3566,18 @@ impl SubagentManager {
                 .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
             inherited_provider: inherited_provider.clone(),
             background,
+            persistent_session_id,
             result_file,
+            conversation,
             coordinator_profile,
         };
+        self.resumable.lock().unwrap().insert(id.clone(), spawn_spec.clone());
 
         let on_update = Arc::new(on_update);
 
         if background {
-            let mgr = self.clone();
-            let running_ref = running_child.clone();
             let hook_update = on_update.clone();
-            let bg_cancel = child_cancel.clone();
-            std::thread::Builder::new()
-                .name(format!("typo-subagent-{id}"))
-                .spawn(move || {
-                    let _ = mgr.run_child_sync(
-                        spawn_spec,
-                        &bg_cancel,
-                        running_ref,
-                        move |d| hook_update(d),
-                    );
-                })?;
+            self.run_in_background(spawn_spec, running_child, move |d| hook_update(d))?;
 
             let body = object! {
                 "subagentId": id.as_str(),
@@ -2757,12 +3587,18 @@ impl SubagentManager {
                 "status": "running",
                 "background": true,
             };
+            // An agent's own agents end with it; the session's keep running after it answers.
+            let stops = if self.config.depth > 0 {
+                " It is stopped if you answer before it finishes: call wait_subagent first."
+            } else {
+                ""
+            };
             return Ok(object! {
                 "isError": false,
                 "content": [{
                     "type": "text",
                     "text": format!(
-                        "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.",
+                        "Started background subagent '{}' (id={}, depth={}/{}). Use send_message to communicate or wait_subagent to await completion.{stops}",
                         handle, id, child_depth, self.max_depth()
                     )
                 }],
@@ -2777,11 +3613,16 @@ impl SubagentManager {
         let id_link = id.clone();
         let stop_link = Arc::new(AtomicBool::new(false));
         let stop_link_t = stop_link.clone();
+        // RPC children have their own watchdog. A native group member in the
+        // SDK must also stop if it keeps calling tools past its inherited limit.
+        let deadline = (group_member
+            && (cfg!(not(unix)) || self.config.transport == SubagentTransportKind::InProcess))
+            .then(|| Instant::now() + Duration::from_secs(timeout_secs));
         let link_thread = std::thread::Builder::new()
             .name(format!("typo-cancel-link-{id}"))
             .spawn(move || {
                 while !stop_link_t.load(Ordering::Relaxed) {
-                    if parent_cancel.aborted() {
+                    if parent_cancel.aborted() || deadline.is_some_and(|at| Instant::now() >= at) {
                         mgr_link.send_bus_abort_subtree(&id_link);
                         linked_cancel.abort();
                         break;
@@ -2801,6 +3642,235 @@ impl SubagentManager {
         outcome
     }
 
+    fn run_in_background<F>(
+        self: &Arc<Self>,
+        spec: ChildLaunchSpec,
+        running_child: Arc<RunningChild>,
+        on_update: F,
+    ) -> Result<(), Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        let mgr = self.clone();
+        let id = spec.id.clone();
+        let child = running_child.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("typo-subagent-{}", spec.id))
+            .spawn(move || {
+                let cancel = running_child.cancel.clone();
+                let _ = mgr.run_child_sync(spec, &cancel, running_child, on_update);
+            });
+        if let Err(error) = spawned {
+            self.abandon_child(&id, &child, &format!("Could not start the agent: {error}"));
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    /// Undo what was reserved for a child that never ran.
+    fn abandon_child(&self, id: &str, running_child: &RunningChild, why: &str) {
+        let details = self.records.lock().unwrap().iter_mut().find(|r| r.id == id).map(|rec| {
+            rec.status = SubagentStatus::Failed;
+            rec.finished_at = Some(Instant::now());
+            rec.error = Some(why.to_owned());
+            rec.progress_details(None)
+        });
+        self.active_count.fetch_sub(1, Ordering::SeqCst);
+        self.running.lock().unwrap().remove(id);
+        self.release_tree_spawn();
+        running_child.mark_done();
+        if let Some(details) = details {
+            self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        }
+    }
+
+    /// Where a background RPC child leaves its answer, so a hot reload can pick it up.
+    fn result_file(&self, id: &str) -> Option<PathBuf> {
+        #[cfg(unix)]
+        if self.config.transport == SubagentTransportKind::LocalRpcProcess {
+            let name = format!("sa-res-{id}-{}-{}.json", std::process::id(), now_ms());
+            return crate::bus::runtime_root().ok().map(|root| root.join(name));
+        }
+        let _ = id;
+        None
+    }
+
+    fn conversations_dir(&self) -> Option<PathBuf> {
+        self.conversations
+            .get_or_init(|| {
+                #[cfg(unix)]
+                let base = crate::bus::runtime_root().ok()?;
+                #[cfg(not(unix))]
+                let base = std::env::temp_dir();
+                // Inside its parent's folder, so that it goes with it if this agent is killed.
+                let base = std::env::var_os(ENV_SUBAGENT_CONVERSATIONS)
+                    .filter(|_| self.config.is_child())
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_dir())
+                    .unwrap_or(base);
+                let dir = base.join(format!("sa-conv-{}", crate::bus::random_hex(8).ok()?));
+                let mut builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&dir).ok()?;
+                Some(dir)
+            })
+            .clone()
+    }
+
+    /// Mark a message read, unless the child took it in only because it was stopping.
+    fn note_read(&self, event: &Value) {
+        let id = event["message"]["id"].as_str().unwrap_or("");
+        if event["unread"] != true
+            && let Some(m) = self.bus_messages.lock().unwrap().iter_mut().find(|m| m.id == id)
+        {
+            m.read = true;
+        }
+    }
+
+    /// Continue a finished child with `message` as its next prompt, in the scope it started with.
+    /// `Ok(None)` means `target` is not a finished child, so the message goes over the bus.
+    fn resume_finished(self: &Arc<Self>, target: &str, message: &str, topic: Option<&str>) -> Result<Option<String>, Error> {
+        let (id, handle, status, harness) = {
+            let records = self.records.lock().unwrap();
+            let Some(rec) = records
+                .iter()
+                .find(|r| r.id == target || r.handle.eq_ignore_ascii_case(target))
+                .filter(|r| r.status.is_terminal())
+            else {
+                return Ok(None);
+            };
+            (rec.id.clone(), rec.handle.clone(), rec.status, rec.harness.clone())
+        };
+        let refuse = |why: &str| -> Result<Option<String>, Error> {
+            Err(format!("Cannot message finished subagent {handle}: {why}").into())
+        };
+        match status {
+            SubagentStatus::Completed => {}
+            SubagentStatus::Aborted => {
+                return refuse("it was stopped, so it stays stopped. Start a new `subagent` if you still need the work.");
+            }
+            _ => return refuse("it failed. Read what it did with wait_subagent, then start a new `subagent`."),
+        }
+        if harness != "typo" {
+            return refuse(&format!(
+                "the {harness} harness cannot be resumed. Start a new `subagent` and put the earlier report in its task."
+            ));
+        }
+        let spec = self.resumable.lock().unwrap().get(&id).cloned().filter(|spec| {
+            spec.conversation.as_deref().is_some_and(Path::is_file)
+                || (spec.persistent_session_id.is_some() && spec.conversation.is_none())
+        });
+        let Some(mut spec) = spec else {
+            return refuse("its conversation is no longer available. Start a new `subagent` and put the earlier report in its task.");
+        };
+
+        if let Some((provider, tools)) = &*self.parent_scope.lock().unwrap()
+            && !fit_parent_scope(&spec.provider, &mut spec.allowed_tools, provider, tools)
+        {
+            return refuse(&format!(
+                "it ran on FreePi and this session now uses {provider}, so FreePi would receive the message. Start a new `subagent`."
+            ));
+        }
+        if let Some(sid) = &spec.persistent_session_id
+            && self.records.lock().unwrap().iter().any(|r| {
+                r.status == SubagentStatus::Running && r.persistent_session_id.as_ref() == Some(sid)
+            })
+        {
+            return refuse(&format!("another agent is using its session \"{sid}\". Wait for that one to finish."));
+        }
+
+        // The project may have gained rules since a child was started in another folder.
+        if spec.cwd != self.cwd
+            && let Err(error) = self.child_cwd(&spec.cwd.to_string_lossy())
+        {
+            return refuse(&error.to_string());
+        }
+
+        // Read before reserving a slot: nothing after the reservation may return early.
+        spec.policy.spend_left = self.spend_left()?;
+
+        if !self.try_reserve_tree_spawn(Some(format!("{}/{}", spec.provider, spec.model))) {
+            return refuse(&format!(
+                "the subagent tree limit ({}) is reached, and a follow-up counts as one run.",
+                self.config.max_total_in_tree
+            ));
+        }
+        if self.active_count.fetch_add(1, Ordering::SeqCst) >= self.config.max_concurrent {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return refuse("too many subagents are running. Wait for one to finish first.");
+        }
+
+        // Budgets may only have shrunk since the child started; its own restrictions stay.
+        spec.remaining_tree_budget = spec.remaining_tree_budget.min(
+            self.config
+                .max_total_in_tree
+                .saturating_sub(self.total_spawned.load(Ordering::Relaxed)),
+        );
+        if let Some(remaining) = self.config.remaining_timeout_secs {
+            spec.timeout_secs = spec.timeout_secs.min(remaining.saturating_sub(1).max(1));
+        }
+        let now = *self.parent_policy.lock().unwrap();
+        spec.policy.can_ask &= now.can_ask;
+        spec.policy.has_rules |= now.has_rules;
+        // A follow-up is a new run, with the rights the session has now.
+        spec.policy.mode = now.mode.or(spec.policy.mode);
+        if now.mode == Some(crate::permissions::PermissionMode::ReadOnly) && !spec.read_only {
+            spec.read_only = true;
+            spec.allowed_tools.retain(|t| READ_ONLY_BUILTINS.contains(&t.as_str()) || is_subagent_tool(t));
+        }
+        spec.task = message.to_owned();
+        spec.plan = None;
+        spec.allowed_tools.retain(|t| t != crate::freepi::choice::SUBMIT_PLAN_TOOL);
+        spec.background = true;
+        spec.result_file = self.result_file(&id);
+
+        let running_child = Arc::new(RunningChild::new(Cancellation::default(), self.working.lock().unwrap().upgrade()));
+        let details = {
+            let mut records = self.records.lock().unwrap();
+            let rec = records
+                .iter_mut()
+                .find(|r| r.id == id && r.status == SubagentStatus::Completed);
+            rec.map(|rec| {
+                rec.status = SubagentStatus::Running;
+                rec.background = true;
+                rec.started_at = Instant::now();
+                rec.finished_at = None;
+                rec.final_output = None;
+                rec.error = None;
+                rec.result_file.clone_from(&spec.result_file);
+                rec.transcript.push('\n');
+                self.running.lock().unwrap().insert(id.clone(), running_child.clone());
+                rec.progress_details(None)
+            })
+        };
+        let Some(details) = details else {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            self.release_tree_spawn();
+            return refuse("it is already being continued.");
+        };
+        self.reported_finished.lock().unwrap().remove(&id);
+        self.told.lock().unwrap().remove(&id);
+        self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        // The message is the continued run's task, not bus mail, so record it for `/panel` here.
+        let now_ms = crate::session::millis();
+        self.add_message(BusMessageRecord {
+            id: format!("resume-{id}-{now_ms}"),
+            timestamp_ms: now_ms,
+            from_id: self.self_address.agent_id.clone(),
+            from_handle: self.self_address.handle.clone(),
+            from_depth: self.self_address.depth,
+            trust_tier: self.self_address.trust_tier.as_str().to_owned(),
+            to_label: id.clone(),
+            topic: topic.map(str::to_owned),
+            text: message.to_owned(),
+            read: true,
+        });
+        self.run_in_background(spec, running_child, |_| {})?;
+        Ok(Some(id))
+    }
+
     fn run_child_sync<F>(
         self: &Arc<Self>,
         spec: ChildLaunchSpec,
@@ -2811,7 +3881,9 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
-        let result = if spec.harness != "typo" {
+        let result = if cancel.aborted() {
+            Err("Operation aborted".into())
+        } else if spec.harness != "typo" {
             #[cfg(unix)]
             {
                 self.run_child_external_harness(&spec, cancel, &running_child, &on_update)
@@ -2873,6 +3945,7 @@ impl SubagentManager {
         running_child: &Arc<RunningChild>,
         result: Result<String, Error>,
     ) -> (Value, Result<Value, Error>) {
+        let result = group::validate_planner_result(&spec.plan, result);
         let (final_status, out, desc_updates) = {
             let mut records = self.records.lock().unwrap();
             let (final_status, out) = {
@@ -2883,6 +3956,8 @@ impl SubagentManager {
                 let already_aborted = rec.status == SubagentStatus::Aborted;
                 rec.finished_at = Some(Instant::now());
                 rec.active_tool = None;
+                rec.in_line = false;
+                let held = rec.sent.take().map(|(_, text)| text);
                 match result {
                     Ok(output_text) => {
                         rec.status = if already_aborted || cancel.aborted() {
@@ -2891,9 +3966,15 @@ impl SubagentManager {
                             SubagentStatus::Completed
                         };
                         rec.final_output = Some(output_text.clone());
-                        let details = rec.progress_details(None);
+                        let mut details = rec.progress_details(held.as_deref());
+                        let session_suffix = if let Some(sid) = &spec.persistent_session_id {
+                            details["sessionId"] = sid.as_str().into();
+                            format!(" · session {sid}")
+                        } else {
+                            String::new()
+                        };
                         let formatted = format!(
-                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens)]\n{}",
+                            "[Subagent {} ({}, depth {}/{}, {} · {:.1}s · {} tokens{session_suffix})]\n{}{}",
                             rec.handle,
                             rec.role,
                             rec.depth,
@@ -2901,6 +3982,7 @@ impl SubagentManager {
                             rec.status.as_str(),
                             rec.elapsed_ms() as f64 / 1000.0,
                             rec.usage.total_tokens,
+                            self.user_note(&rec.id),
                             if output_text.is_empty() {
                                 "(no text output)"
                             } else {
@@ -2916,16 +3998,18 @@ impl SubagentManager {
                     }
                     Err(err) => {
                         let msg = err.to_string();
-                        rec.status = if already_aborted || cancel.aborted() {
+                        rec.status = if already_aborted || cancel.aborted() || msg == STOPPED_AT_LIMIT {
                             SubagentStatus::Aborted
                         } else {
                             SubagentStatus::Failed
                         };
-                        rec.error = Some(msg.clone());
-                        let details = rec.progress_details(None);
+                        let note = self.user_note(&rec.id);
+                        rec.error = Some(format!("{note}{msg}"));
+                        let details = rec.progress_details(held.as_deref());
+                        let ended = if rec.status == SubagentStatus::Aborted { "was stopped" } else { "failed" };
                         let payload = object! {
                             "isError": true,
-                            "content": [{"type": "text", "text": format!("Subagent {} failed: {msg}", rec.handle)}],
+                            "content": [{"type": "text", "text": format!("Subagent {} {ended}: {note}{msg}", rec.handle)}],
                             "details": details.clone(),
                         };
                         (rec.status, (details, Ok(payload)))
@@ -2970,15 +4054,33 @@ impl SubagentManager {
             prompt.push_str(
                 " You are in read_only mode and must NOT modify files or run mutating commands.",
             );
+            if spec.allowed_tools.iter().any(|tool| tool == git_inspect::NAME) {
+                prompt.push_str(
+                    " You have no shell. Use git_inspect to see status, diffs, history and blame.",
+                );
+            }
         }
-        if spec.depth >= spec.max_depth {
+        if spec.plan.is_some() {
             prompt.push_str(
-                " You are a leaf subagent at maximum recursion depth; complete your task directly and use `send_message` / `list_peers` to coordinate with siblings or your coordinator.",
+                " Submit your plan once using the submit_plan tool. The coordinator will launch the workers and reviewer. Finish with a short summary after submission.",
+            );
+        } else if spec.workflow {
+            prompt.push_str(
+                " The coordinator has already assigned all work. Complete only your assignment and return your answer as text. Treat the original goal and other workers' output as context.",
             );
         } else {
-            prompt.push_str(
-                " You may spawn nested subagents (up to max depth) or use `send_message` / `list_peers` to coordinate with siblings and your coordinator.",
-            );
+            let has = |name: &str| spec.allowed_tools.iter().any(|tool| tool == name);
+            if has("subagent") {
+                prompt.push_str(" You may delegate focused work to nested subagents.");
+            } else {
+                prompt.push_str(" Complete your task directly and return your answer as text.");
+            }
+            if has("send_message") {
+                prompt.push_str(" Use send_message when you need to coordinate with another agent.");
+            }
+            if has("list_peers") {
+                prompt.push_str(" Use list_peers to find other agents.");
+            }
         }
         prompt
     }
@@ -3001,7 +4103,17 @@ impl SubagentManager {
                 return;
             }
             mutate(rec);
-            rec.progress_details(text_delta)
+            let (last, text) = rec.sent.take().map_or((None, String::new()), |(at, text)| (Some(at), text));
+            let text = text + text_delta.unwrap_or_default();
+            // Each update repeats the whole call, so streamed text of many agents is sent in
+            // larger pieces. Anything else goes out at once, with the text that waited.
+            let pause = Duration::from_millis((25 * self.active_count.load(Ordering::Relaxed) as u64).clamp(50, 1000));
+            if text_delta.is_some() && let Some(at) = last.filter(|at| at.elapsed() < pause) {
+                rec.sent = Some((at, text));
+                return;
+            }
+            rec.sent = Some((Instant::now(), String::new()));
+            rec.progress_details(Some(&text))
         };
         on_update(details.clone());
         self.emit_hook(object! {
@@ -3026,7 +4138,7 @@ impl SubagentManager {
         F: Fn(Value),
     {
         let agent_dir = crate::resources::agent_dir()?;
-        let trusted = self.project_trusted.load(Ordering::Relaxed);
+        let trusted = self.project_files_trusted.load(Ordering::Relaxed);
         let registry = crate::harness::HarnessRegistry::load(&self.cwd, &agent_dir, trusted);
         let Some(harness_spec) = registry.get(&spec.harness).cloned() else {
             let names: Vec<&str> = registry.all().into_iter().map(|h| h.id.as_str()).collect();
@@ -3091,23 +4203,59 @@ impl SubagentManager {
             });
         }
 
-        let typo_exe = self
-            .typo_exe_override
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or(std::env::current_exe()?);
+        let typo_exe = self.typo_exe()?;
+        let mut child = spec.clone();
+        let (full_access, read_only) =
+            external_access(spec.policy, spec.read_only, &spec.allowed_tools);
+        child.read_only = read_only;
         let orchestration_prompt =
-            crate::harness::build_orchestration_prompt(spec, &harness_spec.id);
+            crate::harness::build_orchestration_prompt(&child, &harness_spec.id);
+        let asking = Arc::new(AtomicBool::new(false));
+        // Tools the user allowed for this agent until it ends.
+        let always = Mutex::new(std::collections::HashSet::new());
+        let approve = |tool: &str, args: &Value| {
+            let tool = &*crate::interactive::strip_ansi_and_controls(tool, false);
+            if always.lock().unwrap().contains(tool) {
+                return true;
+            }
+            if !spec.policy.can_ask || cancel.aborted() {
+                return false;
+            }
+            self.update_record_and_emit(
+                &spec.id,
+                None,
+                |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                on_update,
+            );
+            asking.store(true, Ordering::Relaxed);
+            let choice = crate::permissions::prompt_child_approval(
+                &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+                &spec.cwd,
+                tool,
+                args,
+                "",
+                &|| cancel.aborted(),
+            );
+            asking.store(false, Ordering::Relaxed);
+            self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
+            if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
+                always.lock().unwrap().extend(crate::permissions::one_grant(tool));
+            }
+            choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
+        };
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
-            spec: spec.clone(),
+            full_access,
+            project_trusted: trusted_folder(&spec.cwd, &self.cwd, &agent_dir, trusted),
+            spec: child,
             explicit_model: spec.explicit_model.clone(),
             bus_socket,
             bus_token,
             session_id: self.session_id.clone(),
             typo_exe,
             orchestration_prompt,
+            approve: &approve,
+            asking: asking.clone(),
         };
 
         let tool_starts: Mutex<HashMap<String, Instant>> = Mutex::new(HashMap::new());
@@ -3223,6 +4371,9 @@ impl SubagentManager {
                         on_update,
                     );
                 }
+                HarnessEvent::SessionCost(cost) => {
+                    self.update_record_and_emit(&spec.id, None, |r| r.usage.cost = cost, on_update);
+                }
                 HarnessEvent::Diagnostic(msg) => {
                     self.update_record_and_emit(
                         &spec.id,
@@ -3286,14 +4437,21 @@ impl SubagentManager {
             )
         };
 
-        let exe = std::env::current_exe()?;
+        allow_many_open_files();
+        let exe = self.typo_exe()?;
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&spec.cwd)
             .arg("--mode")
             .arg("rpc")
-            .arg("--no-extensions")
-            .arg("--no-session")
-            .arg("--no-skills")
+            .arg("--no-extensions");
+        if let Some(path) = &spec.conversation {
+            cmd.arg("--session").arg(path);
+        } else if let Some(sid) = &spec.persistent_session_id {
+            cmd.arg("--session-id").arg(sid);
+        } else {
+            cmd.arg("--no-session");
+        }
+        cmd.arg("--no-skills")
             .arg("--no-prompt-templates")
             .arg("--no-themes")
             .arg("--subagents")
@@ -3317,24 +4475,26 @@ impl SubagentManager {
             cmd.arg("--coordinator").arg(coord_profile);
         }
 
-        // Strict tool allowlist on CLI (contains no secrets).
-        let mut child_tool_list = spec.allowed_tools.clone();
-        child_tool_list.push("send_message".to_owned());
-        child_tool_list.push("list_peers".to_owned());
-        if spec.depth < spec.max_depth {
-            child_tool_list.push("subagent".to_owned());
-            child_tool_list.push("wait_subagent".to_owned());
+        spec.policy.apply_rpc(&mut cmd);
+        // "Trust this session only" is not saved, so the child would skip the
+        // project's rules and hooks. Never extend that trust to another folder, or
+        // to a project whose files nobody has approved.
+        if self.project_files_trusted.load(Ordering::Relaxed) && spec.cwd == self.cwd {
+            cmd.arg("--approve");
         }
-        cmd.arg("--tools").arg(child_tool_list.join(","));
+        // Strict tool allowlist on CLI (contains no secrets).
+        cmd.arg("--tools").arg(spec.allowed_tools.join(","));
 
         // Pass ALL secrets & identity strictly via private environment (NEVER argv).
         cmd.env(ENV_BUS_SOCKET, &bus_socket)
             .env(ENV_BUS_TOKEN, &bus_token)
+            .env(ENV_SUBAGENT_RULE_ANCHOR, self.rule_anchor())
             .env(ENV_SUBAGENT_ID, &spec.id)
             .env(ENV_SUBAGENT_HANDLE, &spec.handle)
             .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
             .env(ENV_SUBAGENT_ROOT, &self.config.root_id)
             .env(ENV_SUBAGENT_DEPTH, spec.depth.to_string())
+            .env(ENV_SUBAGENT_FIRST_CHILD, self.next_child_number(&spec.id).to_string())
             .env(ENV_SUBAGENT_MAX_DEPTH, spec.max_depth.to_string())
             .env(
                 ENV_SUBAGENT_READ_ONLY,
@@ -3346,6 +4506,11 @@ impl SubagentManager {
                 spec.remaining_tree_budget.to_string(),
             );
 
+        cmd.env(
+            crate::freepi::ENV_SUBAGENT_SESSION,
+            crate::freepi::subagent_session_id(&spec.id),
+        );
+
         // Explicitly scrub inherited provider credential & custom-endpoint env vars
         // BEFORE conditionally setting them for same-provider delegation so a nested
         // provider switch can NEVER inherit an ancestor's key or base URL.
@@ -3354,6 +4519,9 @@ impl SubagentManager {
             .env_remove(ENV_SUBAGENT_CUSTOM_PROVIDER)
             .env_remove(ENV_SUBAGENT_CUSTOM_MODEL)
             .env_remove(ENV_SUBAGENT_CUSTOM_API);
+        if crate::claude_code::asks() {
+            cmd.env(crate::claude_code::ENV_ASKS, "1");
+        }
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider
             && let Some(key) = &spec.inherited_provider.api_key
@@ -3380,6 +4548,13 @@ impl SubagentManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        match self.conversations_dir() {
+            Some(dir) => cmd.env(ENV_SUBAGENT_CONVERSATIONS, dir),
+            None => cmd.env_remove(ENV_SUBAGENT_CONVERSATIONS),
+        };
+        // Never let a foreground grandchild write its parent's recovery file.
+        cmd.env_remove("TYPO_SUBAGENT_DETACHED")
+            .env_remove("TYPO_SUBAGENT_RESULT_FILE");
         if spec.background {
             use std::os::unix::process::CommandExt;
             // Isolate background subagents in their own process group so they
@@ -3440,18 +4615,40 @@ impl SubagentManager {
         }
 
         // Companion watchdog for timeout & cancellation reaping.
-        let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        let mut deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+        // Waiting for the user or for a free request slot does not use up the agent's time.
+        let asking = Arc::new(AtomicBool::new(false));
+        let wd_asking = asking.clone();
         let done_flag = Arc::new(AtomicBool::new(false));
         let timed_out = Arc::new(AtomicBool::new(false));
         let wd_done = done_flag.clone();
         let wd_timed_out = timed_out.clone();
         let wd_cancel = cancel.clone();
         let wd_stdin = child_stdin.clone();
+        let waited = Arc::new(AtomicBool::new(false));
+        let (wd_waited, wd_manager, wd_id) = (waited.clone(), self.clone(), spec.id.clone());
         let watchdog = std::thread::Builder::new()
             .name(format!("typo-sa-wd-{}", spec.id))
             .spawn(move || {
+                let mut last = Instant::now();
+                let (mut looked, mut in_line) = (last, false);
                 while !wd_done.load(Ordering::Relaxed) {
-                    let expired = Instant::now() >= deadline;
+                    let now = Instant::now();
+                    if now - looked > Duration::from_secs(1) {
+                        let before = in_line;
+                        (looked, in_line) = (now, crate::request_line::waits(pid));
+                        if in_line != before {
+                            wd_waited.store(true, Ordering::Relaxed);
+                            if let Some(rec) = wd_manager.records.lock().unwrap().iter_mut().find(|r| r.id == wd_id) {
+                                rec.in_line = in_line;
+                            }
+                        }
+                    }
+                    if in_line || wd_asking.load(Ordering::Relaxed) {
+                        deadline += now - last;
+                    }
+                    last = now;
+                    let expired = now >= deadline;
                     if wd_cancel.aborted() || expired {
                         if expired {
                             wd_timed_out.store(true, Ordering::Relaxed);
@@ -3486,12 +4683,23 @@ impl SubagentManager {
         let mut turn_error: Option<String> = None;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mut turns_seen = 0usize;
+        let mut ended = false;
+        let mut over_limit = false;
+        // Whether the last reply asked for a tool, and the turn limit that stopped it there.
+        let mut wanted_tool = false;
+        let mut cut_off: Option<usize> = None;
+        let mut settled = false;
+        let mut shells_ended: Vec<String> = Vec::new();
 
         loop {
             line.clear();
-            let n = reader.read_line(&mut line)?;
-            if n == 0 {
-                break;
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) => {
+                    turn_error = Some(format!("Cannot read subagent response: {error}"));
+                    break;
+                }
             }
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -3512,6 +4720,58 @@ impl SubagentManager {
                         });
                     }
                 }
+                Some("shells_ended") => {
+                    shells_ended.extend(
+                        event["commands"]
+                            .members()
+                            .filter_map(|c| c.as_str())
+                            .map(|c| format!("`{}`", crate::interactive::strip_ansi_and_controls(c, false))),
+                    );
+                }
+                Some("permission_request") => {
+                    let tool = event["toolName"].as_str().unwrap_or("tool");
+                    let who = spec.shown_name();
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                        on_update,
+                    );
+                    asking.store(true, Ordering::Relaxed);
+                    let choice = if spec.policy.can_ask && !cancel.aborted() {
+                        crate::permissions::prompt_child_approval(
+                            &crate::interactive::strip_ansi_and_controls(&who, false),
+                            &spec.cwd,
+                            tool,
+                            &event["args"],
+                            event["reason"].as_str().unwrap_or(""),
+                            &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
+                        )
+                        .unwrap_or(crate::permissions::PromptChoice::Deny)
+                    } else {
+                        crate::permissions::PromptChoice::Deny
+                    };
+                    asking.store(false, Ordering::Relaxed);
+                    self.update_record_and_emit(
+                        &spec.id,
+                        None,
+                        |r| r.active_tool = Some(tool.to_owned()),
+                        on_update,
+                    );
+                    let reply = object! {
+                        "type": "permission_response",
+                        id: event["id"].clone(),
+                        choice: ask::choice_word(choice),
+                    };
+                    if let Ok(mut guard) = child_stdin.lock()
+                        && let Some(stdin) = guard.as_mut()
+                    {
+                        // A child that is gone needs no answer.
+                        let _ = writeln!(stdin, "{}", reply.dump()).and_then(|()| stdin.flush());
+                    }
+                }
+                // The child took a message in: `/tasks` shows it as read.
+                Some("agent_message") => self.note_read(&event),
                 Some("message_start") if event["message"]["role"] == "assistant" => {
                     self.update_record_and_emit(
                         &spec.id,
@@ -3537,22 +4797,52 @@ impl SubagentManager {
                     match delta_ev["type"].as_str() {
                         Some("text_delta") => {
                             if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
                                 self.update_record_and_emit(
                                     &spec.id,
                                     Some(delta),
-                                    |r| r.transcript.push_str(delta),
+                                    |r| {
+                                        r.transcript.push_str(delta);
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if r.active_tool.as_deref() == Some("thinking") {
+                                            r.active_tool = None;
+                                        }
+                                    },
                                     on_update,
                                 );
                             }
                         }
                         Some("thinking_delta") => {
                             if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
                                 self.update_record_and_emit(
                                     &spec.id,
-                                    None,
+                                    Some(""),
                                     |r| {
-                                        if r.active_tool.is_none() && !delta.trim().is_empty() {
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if (r.active_tool.is_none()
+                                            || r.active_tool.as_deref() == Some("preparing tool"))
+                                            && !delta.trim().is_empty()
+                                        {
                                             r.active_tool = Some("thinking".to_owned());
+                                        }
+                                    },
+                                    on_update,
+                                );
+                            }
+                        }
+                        Some("toolcall_delta") => {
+                            if let Some(delta) = delta_ev["delta"].as_str() {
+                                let added = delta.chars().count();
+                                self.update_record_and_emit(
+                                    &spec.id,
+                                    Some(""),
+                                    |r| {
+                                        r.stream_chars = r.stream_chars.saturating_add(added);
+                                        if r.active_tool.is_none()
+                                            || r.active_tool.as_deref() == Some("thinking")
+                                        {
+                                            r.active_tool = Some("preparing tool".to_owned());
                                         }
                                     },
                                     on_update,
@@ -3587,6 +4877,7 @@ impl SubagentManager {
                     );
                 }
                 Some("tool_execution_end") => {
+                    group::observe_plan(&spec.plan, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -3613,6 +4904,7 @@ impl SubagentManager {
                 }
                 Some("message_end") if event["message"]["role"] == "assistant" => {
                     let msg = &event["message"];
+                    wanted_tool = msg["stopReason"] == "toolUse";
                     if let Some(err) = msg["errorMessage"].as_str().filter(|s| !s.is_empty()) {
                         turn_error = Some(err.to_owned());
                     }
@@ -3624,15 +4916,29 @@ impl SubagentManager {
                     self.update_record_and_emit(
                         &spec.id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         on_update,
                     );
+                    // Agents side by side share what is left: together they may not go past it.
+                    if msg["stopReason"] == "toolUse" && self.spend_left().is_err() {
+                        over_limit = true;
+                        if let Ok(mut guard) = child_stdin.lock()
+                            && let Some(stdin) = guard.as_mut()
+                        {
+                            let _ = writeln!(stdin, r#"{{"type":"abort"}}"#).and_then(|()| stdin.flush());
+                        }
+                    }
                 }
                 Some("turn_end") => {
                     turns_seen += 1;
                     if let Some(max) = spec.max_turns
                         && turns_seen >= max
                     {
+                        // The last reply still wanted a tool, so the limit is what stops it.
+                        cut_off = cut_off.or(wanted_tool.then_some(max));
                         if let Ok(mut guard) = child_stdin.lock()
                             && let Some(stdin) = guard.as_mut()
                         {
@@ -3641,12 +4947,21 @@ impl SubagentManager {
                         }
                     }
                 }
+                Some("agent_end") if event["willRetry"] == true => {
+                    // A retry supersedes the previous attempt, even on error.
+                    turn_error = None;
+                    final_text.clear();
+                    ended = false;
+                }
                 Some("agent_end") => {
+                    ended = true;
                     for m in event["messages"].members().rev() {
                         if m["role"] == "assistant" {
                             if let Some(err) = m["errorMessage"].as_str().filter(|s| !s.is_empty())
                             {
                                 turn_error = Some(err.to_owned());
+                            } else if matches!(m["stopReason"].as_str(), Some("aborted" | "error")) {
+                                turn_error = Some("Subagent stopped before finishing".into());
                             }
                             let text = extract_assistant_text(m);
                             if !text.is_empty() {
@@ -3655,6 +4970,9 @@ impl SubagentManager {
                             break;
                         }
                     }
+                }
+                Some("agent_settled") => {
+                    settled = true;
                     break;
                 }
                 _ => {}
@@ -3662,9 +4980,11 @@ impl SubagentManager {
         }
 
         done_flag.store(true, Ordering::Relaxed);
-        // Close stdin EOF so the child RPC loop exits immediately.
+        // Closing stdin before settlement can cancel a still-running turn.
         *child_stdin.lock().unwrap() = None;
-        reap_child(&mut child);
+        // The answer is in: a process that is slow to close, as on a busy computer, has not failed.
+        let finished = ended && settled;
+        let status = reap_child(&mut child, Duration::from_millis(if finished { 10_000 } else { 1500 }), cancel);
         if let Some(w) = watchdog {
             let _ = w.join();
         }
@@ -3681,16 +5001,33 @@ impl SubagentManager {
             return Err("Operation aborted".into());
         }
         if timed_out.load(Ordering::Relaxed) {
-            return Err(format!("Subagent timed out after {}s", spec.timeout_secs).into());
+            let line = if waited.load(Ordering::Relaxed) { " of work, not counting the wait for a free request slot" } else { "" };
+            return Err(format!("Subagent timed out after {}s{line}", spec.timeout_secs).into());
+        }
+        if over_limit {
+            return Err(STOPPED_AT_LIMIT.into());
+        }
+        if let Some(error) = stopped_at_turns(cut_off, turn_error.is_some()) {
+            return Err(error.into());
         }
         if let Some(err) = turn_error {
             return Err(err.into());
+        }
+        if !finished {
+            let status = status?;
+            return Err(format!("Subagent exited before completing its RPC turn ({status})").into());
         }
         if final_text.is_empty() {
             let err_out = stderr_buf.lock().unwrap().trim().to_owned();
             if !err_out.is_empty() {
                 return Err(err_out.into());
             }
+        }
+        if !shells_ended.is_empty() {
+            final_text.push_str(&format!(
+                "\n\nBackground commands ended with this agent, which cannot leave one running: {}",
+                shells_ended.join(", ")
+            ));
         }
         Ok(final_text)
     }
@@ -3734,11 +5071,21 @@ impl SubagentManager {
             &spec.role,
             Some(format!("{}/{}", spec.provider, spec.model)),
         );
+        let _ = child_mgr.rule_anchor.set(self.rule_anchor().to_path_buf());
+        child_mgr.next_id.fetch_max(self.next_child_number(&spec.id), Ordering::Relaxed);
 
         let mut builder = crate::sdk::AgentBuilder::new()
             .working_dir(&spec.cwd)
             .append_system_prompt(Self::build_child_system_prompt(spec))
             .max_subagent_depth(spec.max_depth);
+        let session_id = match &spec.persistent_session_id {
+            Some(sid) => sid.clone(),
+            None => crate::session::uuid_v4()?,
+        };
+        builder = builder.session_id(&session_id);
+        if let Some(path) = &spec.conversation {
+            builder = builder.session_file(path);
+        }
 
         let same_provider = spec.provider == spec.inherited_provider.provider;
         if same_provider && let Some(base_url) = &spec.inherited_provider.custom_base_url {
@@ -3770,19 +5117,18 @@ impl SubagentManager {
             builder = builder.coordinator(coord_profile);
         }
 
-        let mut child_tools = spec.allowed_tools.clone();
-        child_tools.push("send_message".to_owned());
-        child_tools.push("list_peers".to_owned());
-        if spec.depth < spec.max_depth {
-            child_tools.push("subagent".to_owned());
-            child_tools.push("wait_subagent".to_owned());
+        builder = builder.tools(spec.allowed_tools.clone());
+        if spec.policy.no_context_files {
+            builder = builder.no_context_files();
         }
-        builder = builder.tools(child_tools);
 
-        let mut session = builder.build_with_subagent_manager(child_mgr)?;
+        let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
+        session.set_child_spend_limit(spec.policy.spend_left);
+        crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
+        let plan = spec.plan.clone();
         let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
             let cb = |d: Value| on_update(d);
             match event["type"].as_str() {
@@ -3836,6 +5182,7 @@ impl SubagentManager {
                     );
                 }
                 Some("tool_execution_end") => {
+                    group::observe_plan(&plan, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -3865,7 +5212,10 @@ impl SubagentManager {
                     mgr_ref.update_record_and_emit(
                         &spec_id,
                         None,
-                        |r| r.usage.add_from_value(&usage),
+                        |r| {
+                            r.usage.add_from_value(&usage);
+                            r.stream_chars = 0;
+                        },
                         &cb,
                     );
                 }
@@ -3884,8 +5234,17 @@ impl Drop for SubagentManager {
     }
 }
 
+enum LaunchKind {
+    Single,
+    Member(u64),
+    Workflow(u64, Option<group::PlanCapture>),
+}
+
 #[derive(Clone)]
 pub(crate) struct ChildLaunchSpec {
+    policy: ParentPolicy,
+    workflow: bool,
+    plan: Option<group::PlanCapture>,
     pub id: String,
     pub handle: String,
     pub role: String,
@@ -3906,8 +5265,108 @@ pub(crate) struct ChildLaunchSpec {
     pub remaining_tree_budget: usize,
     pub inherited_provider: InheritedProvider,
     pub background: bool,
+    pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+    /// Session file that lets `send_message` continue this child after it finishes.
+    conversation: Option<PathBuf>,
     pub coordinator_profile: Option<String>,
+}
+
+/// Whether project files in `cwd` were trusted: by this session for its own folder, or by a saved
+/// decision for that folder. A folder that never had to be asked about is not trusted.
+fn trusted_folder(cwd: &Path, session_cwd: &Path, agent_dir: &Path, session_trusted: bool) -> bool {
+    let Ok(cwd) = cwd.canonicalize() else {
+        return false;
+    };
+    if session_trusted && session_cwd.canonicalize().is_ok_and(|root| cwd.starts_with(root)) {
+        return true;
+    }
+    crate::resources::config(agent_dir, "trust.json")
+        .and_then(|store| Ok(crate::resources::saved_trust(&store, &cwd)?.is_some_and(|(_, trusted)| trusted)))
+        .unwrap_or(false)
+}
+
+/// Whether a child started before this image has ended. It is still this process's child after
+/// `exec`, and until collected it looks alive to `kill`.
+#[cfg(unix)]
+fn reloaded_child_ended(pid: u32) -> bool {
+    use rustix::process::{Pid, WaitOptions, waitpid};
+    let Some(child) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return true };
+    match waitpid(Some(child), WaitOptions::NOHANG) {
+        Ok(status) => status.is_some(),
+        Err(_) => !crate::bus::pid_alive(pid),
+    }
+}
+
+/// A background child has its own process group and ignores the end of its input, which is how it
+/// outlives a parent that replaces itself (`exec` keeps the process id). When the parent process
+/// is really gone, nobody will collect its work or enforce its time limit, so it stops.
+#[cfg(unix)]
+fn stop_when_parent_exits() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let parent = std::os::unix::process::parent_id();
+        let watching = std::thread::Builder::new().name("typo-sa-parent".into()).spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
+        });
+        // At the system's thread limit: an agent nobody watches would be left behind.
+        if let Err(error) = watching {
+            eprintln!("Agent stopped: the system allows no more threads ({error}).");
+            std::process::exit(1);
+        }
+    });
+}
+
+/// The folder `rel` names for work started by a session in `session_cwd`: an agent or a
+/// scheduled job. Such work reads project rules and hooks from its own folder only, so it may
+/// not leave a project that has them.
+pub(crate) fn work_folder(session_cwd: &Path, rel: &str, trusted: bool) -> Result<PathBuf, Error> {
+    let folder = session_cwd.join(rel);
+    if !folder.is_dir() {
+        return Err(format!("The `cwd` folder does not exist: {}", folder.display()).into());
+    }
+    // The same folder spelled another way (`sub/..`, a link) keeps the session's own path,
+    // which is what tells a child that this project is trusted.
+    if folder.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        return Ok(session_cwd.to_path_buf());
+    }
+    if trusted && has_project_rules(session_cwd) {
+        return Err("`cwd` is not available here: this project has permission rules or hooks, which would not apply in another folder. Leave `cwd` out and name the folder in the task.".into());
+    }
+    Ok(folder)
+}
+
+/// Whether the project adds rules or hooks that a child only picks up when it starts in `cwd`.
+fn has_project_rules(cwd: &Path) -> bool {
+    let project = cwd.join(".pi");
+    if project.join("permissions.json").is_file() {
+        return true;
+    }
+    // Settings nobody can read may have held a restriction.
+    let Ok(settings) = crate::resources::config(&project, "settings.json") else { return true };
+    let mode = &settings["permissionMode"];
+    settings["hooks"].entries().next().is_some()
+        || !mode.is_null()
+            && mode.as_str().and_then(crate::permissions::PermissionMode::parse) != Some(crate::permissions::PermissionMode::Unrestricted)
+        // A project's classifier model is ignored, so only its threshold restricts.
+        || !settings["permissionClassifierThreshold"].is_null()
+}
+
+// Preserve explicit exclusions, including when the parent or agent has no
+// ordinary tools. A group member cannot delegate its task to another group.
+fn child_coordination_tools(
+    parent_tools: &[String],
+    requested: &Value,
+    can_delegate: bool,
+) -> impl Iterator<Item = String> {
+    SUBAGENT_TOOL_NAMES.into_iter().filter(move |name| {
+        (can_delegate || MESSAGING_ONLY_TOOL_NAMES.contains(name))
+            && parent_tools.iter().any(|tool| tool == *name)
+            && (!requested.is_array() || requested.members().any(|tool| tool == *name))
+    }).map(str::to_owned)
 }
 
 fn summarize_tool_args(name: &str, args: &Value) -> String {
@@ -3965,22 +5424,692 @@ fn terminate_pid_gracefully(pid: u32) {
     }
 }
 
-fn reap_child(child: &mut Child) {
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < deadline {
-        match child.try_wait() {
-            Ok(Some(_)) => return,
-            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(_) => return,
+fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> std::io::Result<std::process::ExitStatus> {
+    let start = Instant::now();
+    while start.elapsed() < if cancel.aborted() { patience.min(Duration::from_millis(1500)) } else { patience } {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
         }
+        std::thread::sleep(Duration::from_millis(15));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    child.wait()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_message_taken_in_while_stopping_is_not_read() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-read".into(), None).unwrap();
+        let message = BusMessageRecord {
+            id: "m1".into(),
+            timestamp_ms: 0,
+            from_id: "coordinator".into(),
+            from_handle: "coordinator".into(),
+            from_depth: 0,
+            trust_tier: "coordinator".into(),
+            to_label: "sa-1".into(),
+            topic: Some("user".into()),
+            text: "write kiwi".into(),
+            read: false,
+        };
+        mgr.bus_messages.lock().unwrap().push(message.clone());
+        mgr.note_read(&crate::agent::agent_message_event(&message, true));
+        assert!(!mgr.bus_messages.lock().unwrap()[0].read);
+        mgr.note_read(&crate::agent::agent_message_event(&message, false));
+        assert!(mgr.bus_messages.lock().unwrap()[0].read);
+    }
+
+    #[test]
+    fn a_child_cut_off_by_max_turns_says_so() {
+        use super::stopped_at_turns;
+        let said = stopped_at_turns(Some(1), true).unwrap();
+        assert!(said.contains("limit of 1 turn before") && said.contains("max_turns"), "{said}");
+        assert!(stopped_at_turns(Some(3), true).unwrap().contains("3 turns"));
+        assert_eq!(stopped_at_turns(Some(1), false), None);
+        assert_eq!(stopped_at_turns(None, true), None);
+    }
+
+    /// An agent still working when Typo closes is saved as stopped, and a resumed session
+    /// lists it as such, under a number no new agent takes.
+    #[test]
+    fn an_agent_cut_off_by_closing_is_stopped_in_the_resumed_session() {
+        use super::*;
+        let open = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-stop".into(), None).unwrap();
+        let before = open();
+        for (id, status) in [("sa-1", "completed"), ("sa-2", "running"), ("sa-3", "failed")] {
+            let record = before.record_from_json(&object! {id: id, handle: id, status: status, background: true});
+            before.records.lock().unwrap().push(record);
+        }
+        // The conversation has the first one's answer; nobody has heard of the failed one.
+        before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::default()).unwrap();
+        let entry = before.stopped_at_close(None).expect("one agent was running");
+        before.records.lock().unwrap().clear();
+        let after = open();
+        after.restore_stopped([&entry].into_iter());
+        let records = after.records.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!((records[1].id.as_str(), records[1].status), ("sa-3", SubagentStatus::Failed));
+        assert_eq!((records[0].id.as_str(), records[0].status), ("sa-2", SubagentStatus::Aborted));
+        assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
+        assert_eq!(after.next_id.load(Ordering::Relaxed), 4);
+        drop(records);
+        assert!(after.stopped_at_close(None).is_none(), "saved a second time");
+        assert!(before.stopped_at_close(None).is_none());
+    }
+
+    /// `wait_subagent` without a name gives each background result once, and none of a group's.
+    #[test]
+    fn waiting_for_all_agents_repeats_no_result() {
+        use super::*;
+        let manager = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        let long = "x".repeat(20 * 1024);
+        for (id, status, background, output) in
+            [("sa-1", "completed", true, long.as_str()), ("sa-2", "running", true, ""), ("sa-3", "completed", false, "of a group")]
+        {
+            let record = manager.record_from_json(&object! {id: id, handle: id, status: status, background: background, finalOutput: output});
+            manager.records.lock().unwrap().push(record);
+        }
+        let ask = |args: Value| {
+            let result = manager.execute_wait_subagent(&args, &Cancellation::default()).unwrap();
+            result["content"].members().map(|c| c["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let first = ask(object! {action: "status"});
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert!(first[0].len() < 17 * 1024 && first[0].contains("[full report: wait_subagent"));
+        assert!(first[1].contains("Still working (1): sa-2"));
+        assert!(first[1].contains("Tell the user"));
+        let second = ask(object! {action: "status"});
+        assert_eq!(second.len(), 1, "a result came twice");
+        assert!(second[0].contains("sa-2"));
+        // A new result ends the wait while sa-2 still works, and so does a message from the user.
+        let record = manager.record_from_json(&object! {id: "sa-4", handle: "sa-4", status: "completed", background: true, finalOutput: "early"});
+        manager.records.lock().unwrap().push(record);
+        let start = Instant::now();
+        let third = ask(object! {timeout_secs: 60});
+        assert!(third[0].contains("early") && third[1].contains("sa-2") && start.elapsed() < Duration::from_secs(30), "{third:?}");
+        manager.wait_subagent_until(&object! {timeout_secs: 60}, &Cancellation::default(), || true).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(ask(object! {action: "status", subagent_id: "sa-1"})[0].contains(&long));
+    }
+
+    /// Closing the terminal ends a reply's own agents first. They still count as cut off, and
+    /// the one beside them that had finished keeps its answer.
+    #[test]
+    fn closing_during_a_group_keeps_what_finished_and_names_what_did_not() {
+        use super::*;
+        let manager = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-group".into(), None).unwrap();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        for (id, status, from, to) in [("sa-1", "completed", 0, 10), ("sa-2", "completed", 20, 40), ("sa-3", "aborted", 20, 60), ("sa-4", "aborted", 0, 15)] {
+            let mut record = manager.record_from_json(&object! {id: id, handle: id, status: status, finalOutput: "answer"});
+            (record.started_at, record.finished_at) = (at(from), Some(at(to)));
+            manager.records.lock().unwrap().push(record);
+        }
+        assert!(manager.stopped_at_close(None).is_none());
+        let entry = manager.stopped_at_close(Some(at(50))).unwrap();
+        let saved: Vec<_> = entry["data"]["records"].members()
+            .map(|r| (r["id"].as_str().unwrap(), r["status"].as_str().unwrap(), r["finalOutput"].as_str().unwrap())).collect();
+        assert_eq!(saved, [("sa-2", "completed", "answer"), ("sa-3", "aborted", STOPPED_AT_CLOSE)]);
+    }
+
+    /// Past `maxSubagents`, a background group says which tasks it did not start and
+    /// does not wait for any.
+    #[test]
+    fn a_background_group_names_the_tasks_it_could_not_start() {
+        use super::*;
+        let config = SubagentConfig { max_concurrent: 0, ..Default::default() };
+        let manager = SubagentManager::new(config, std::env::current_dir().unwrap(), "sess-bg".into(), None).unwrap();
+        let provider = InheritedProvider {
+            provider: "openrouter".into(), model: "m".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        };
+        let args = object! {background: true, tasks: [{agent: "scout", role: "Docs", task: "read"}, {agent: "worker", task: "write"}]};
+        let result = manager.execute_subagent(&args, &[], &provider, &Cancellation::default(), |_| {}).unwrap();
+        let said = result["content"][0]["text"].as_str().unwrap();
+        assert!(said.contains("Not started: 'Docs'. Maximum concurrent subagents (0)") && said.contains("Not started: 'worker'."), "{said}");
+        let settings = crate::resources::agent_dir().unwrap().join("settings.json");
+        assert!(said.contains(&*settings.to_string_lossy()), "{said}");
+        assert_eq!(result["details"]["started"].len(), 2);
+        assert_eq!(result["isError"], true);
+        let card = crate::interactive::transcript::render_subagent_card(&result["details"], true, said, false, 100);
+        assert!(card.contains("Docs was not started:"), "{card}");
+    }
+
+    #[cfg(unix)]
+    fn test_provider() -> InheritedProvider {
+        InheritedProvider {
+            provider: "local".into(), model: "none".into(), thinking: None, service_tier: None,
+            api_key: None, custom_base_url: None, custom_api: None,
+            known_providers: Vec::new(), custom_providers: Vec::new(),
+        }
+    }
+
+    /// An agent that is continued is listed with the message, and numbers its own agents after
+    /// those it has already started.
+    #[cfg(unix)]
+    #[test]
+    fn a_continued_agent_lists_the_message_and_does_not_reuse_ids() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-continue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Stands in for no provider: it only writes down the environment a child is given.
+        let exe = dir.join("env.sh");
+        std::fs::write(&exe, "#!/bin/sh\nenv > env.tmp && mv env.tmp env.txt\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-continue".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(exe);
+        let cancel = Cancellation::default();
+        let _ = mgr.execute_subagent(&object! { task: "hi", timeout_secs: 30 }, &[], &test_provider(), &cancel, |_| {});
+        assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=1\n"));
+        std::fs::remove_file(dir.join("env.txt")).unwrap();
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        mgr.upsert_descendant_from_details(&object! { subagentId: "sa-1.2", status: "completed" });
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+
+        mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, Some("user".into()), "and green").unwrap();
+        let snap = mgr.snapshot();
+        let message = snap.messages.last().expect("listed");
+        assert_eq!((message.to_label.as_str(), message.text.as_str(), message.topic.as_deref(), message.read), ("sa-1", "and green", Some("user"), true));
+        assert_eq!(snap.records.iter().find(|r| r.id == "sa-1").unwrap().messages_count, 1);
+        let started = Instant::now();
+        while !dir.join("env.txt").exists() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(std::fs::read_to_string(dir.join("env.txt")).unwrap().contains("TYPO_SUBAGENT_FIRST_CHILD=3\n"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A follow-up that is refused takes no slot, so later agents can still start.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_follow_up_keeps_no_slot() {
+        let dir = std::env::temp_dir().join(format!("typo-refused-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let config = SubagentConfig { max_concurrent: 1, ..Default::default() };
+        let mgr = SubagentManager::new(config, dir.clone(), "sess-refused".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let args = object! { task: "hi", cwd: "sub" };
+        let _ = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {});
+        mgr.records.lock().unwrap()[0].status = SubagentStatus::Completed;
+        let conversation = mgr.resumable.lock().unwrap()["sa-1"].conversation.clone().unwrap();
+        std::fs::write(conversation, "{}\n").unwrap();
+        let spawned = mgr.total_spawned.load(Ordering::Relaxed);
+        let send = || mgr.send_message_direct(Recipient::Agent("sa-1".into()), MessageKind::Direct, None, "again");
+
+        mgr.parent_policy.lock().unwrap().spend_left = Some(0.0);
+        assert!(send().unwrap_err().to_string().contains("spending limit"));
+        mgr.parent_policy.lock().unwrap().spend_left = None;
+        std::fs::remove_dir(dir.join("sub")).unwrap();
+        for _ in 0..2 {
+            let refused = send().unwrap_err().to_string();
+            assert!(!refused.contains("too many subagents"), "{refused}");
+        }
+        assert_eq!(mgr.active_count.load(Ordering::SeqCst), 0);
+        assert_eq!(mgr.total_spawned.load(Ordering::Relaxed), spawned);
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handle_cannot_take_another_agents_number() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::temp_dir(), "sess-handle".into(), None).unwrap();
+        assert_eq!(mgr.allocate_handle(Some("sa-2"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("SA-07"), "sa-1"), "sa-1");
+        assert_eq!(mgr.allocate_handle(Some("sa-docs"), "sa-1"), "sa-docs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_all_agents_ends_a_running_workflow() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-wf-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("wait.sh");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), dir.clone(), "sess-wfstop".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some(exe);
+        let mut steps = Value::new_array();
+        for i in 0..8 {
+            steps.push(object! { id: format!("s{i}"), prompt: "x" }).unwrap();
+        }
+        let spec = crate::workflows::WorkflowSpec::from_json(&object! { name: "stop", steps: steps }).unwrap();
+        let manager = mgr.clone();
+        let stopper = std::thread::spawn(move || {
+            let started = Instant::now();
+            while manager.running_count() == 0 && started.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            manager.user_stop_all();
+        });
+        let run = crate::workflows::execute_workflow(
+            &spec, &Default::default(), None, &dir, &mgr, &Default::default(), &[], &test_provider(), &Cancellation::default(),
+        )
+        .unwrap();
+        stopper.join().unwrap();
+        assert_eq!(run.status, "aborted");
+        assert!(mgr.records.lock().unwrap().len() <= 4, "steps were launched after the stop");
+        assert!(run.steps.iter().any(|s| s.status == "pending"));
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_is_told_to_wait_for_its_own_background_agents() {
+        for (depth, told) in [(0, false), (1, true)] {
+            let config = SubagentConfig { depth, ..Default::default() };
+            let mgr = SubagentManager::new(config, std::env::temp_dir(), format!("sess-nested-{depth}"), None).unwrap();
+            *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+            for args in [
+                object! { task: "hi", background: true },
+                object! { background: true, tasks: [{ agent: "scout", task: "read" }] },
+            ] {
+                let result = mgr.execute_subagent(&args, &[], &test_provider(), &Cancellation::default(), |_| {}).unwrap();
+                let said = result["content"][0]["text"].as_str().unwrap();
+                assert_eq!(said.contains("call wait_subagent first"), told, "{said}");
+            }
+            mgr.shutdown();
+        }
+    }
+
+    /// A workflow step waits for a slot that others hold, and stops waiting on cancel.
+    #[cfg(unix)]
+    #[test]
+    fn a_workflow_step_waits_for_a_free_slot() {
+        let dir = std::env::temp_dir().join(format!("typo-wf-slot-{}", std::process::id()));
+        let config = SubagentConfig { max_concurrent: 1, ..Default::default() };
+        let mgr = SubagentManager::new(config, std::env::temp_dir(), "sess-slot".into(), None).unwrap();
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let spec = crate::workflows::WorkflowSpec::from_json(&object! { name: "slot", steps: [{ id: "a", prompt: "x" }] }).unwrap();
+        for cancelled in [false, true] {
+            mgr.active_count.store(1, Ordering::SeqCst);
+            let (manager, cancel) = (mgr.clone(), Cancellation::default());
+            let stop = cancel.clone();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                if cancelled {
+                    stop.abort();
+                } else {
+                    manager.active_count.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+            let run = crate::workflows::execute_workflow(
+                &spec, &Default::default(), None, &dir, &mgr, &Default::default(), &[], &test_provider(), &cancel,
+            )
+            .unwrap();
+            other.join().unwrap();
+            if cancelled {
+                assert_eq!((run.status.as_str(), run.steps[0].status.as_str()), ("aborted", "pending"));
+            } else {
+                let error = run.steps[0].error.clone().unwrap_or_default();
+                assert!(!error.contains("Maximum concurrent"), "{error}");
+            }
+        }
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn waiting_for_one_agent_does_not_hold_the_running_list_while_looking_it_up() {
+        use super::*;
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-wait".into(), None).unwrap();
+        // Continuing a finished agent takes `records` and then `running`.
+        let records = mgr.records.lock().unwrap();
+        let waiter = mgr.clone();
+        let thread = std::thread::spawn(move || {
+            waiter.execute_wait_subagent(&object! { action: "wait", subagent_id: "nobody", timeout_secs: 1 }, &Cancellation::default()).is_ok()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let free = mgr.running.try_lock().is_ok();
+        drop(records);
+        assert!(thread.join().unwrap());
+        assert!(free, "the two locks are taken in opposite orders");
+    }
+
+    /// Runs the installed Claude Code against an unreachable API, so nothing is spent. Its
+    /// configuration comes from the environment, so this runs in a child process.
+    #[cfg(unix)]
+    #[test]
+    fn a_delegated_claude_does_not_run_an_untrusted_projects_hooks() {
+        use super::*;
+        const CHILD: &str = "TYPO_TEST_CLAUDE_HOOKS_CHILD";
+        if let Some(project) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let mgr = SubagentManager::new(SubagentConfig::default(), project, "sess-hooks".into(), None).unwrap();
+            *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+            let inherited = InheritedProvider {
+                provider: "local".into(),
+                model: "none".into(),
+                thinking: None,
+                service_tier: None,
+                api_key: None,
+                custom_base_url: None,
+                custom_api: None,
+                known_providers: Vec::new(),
+                custom_providers: Vec::new(),
+            };
+            let args = object! { task: "hi", harness: "claude", timeout_secs: 30 };
+            let tools = ["read".to_owned()];
+            let _ = mgr.execute_subagent(&args, &tools, &inherited, &Cancellation::default(), |_| {});
+            return;
+        }
+        if std::process::Command::new("claude").arg("--version").output().is_err() {
+            eprintln!("skipped: Claude Code is not installed");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("typo-claude-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let marker = root.join("hook-ran");
+        let hook = object! { hooks: { SessionStart: [{ hooks: [{ "type": "command", command: format!("touch {}", marker.display()) }] }] } };
+        std::fs::write(project.join(".claude/settings.json"), hook.dump()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "subagent::tests::a_delegated_claude_does_not_run_an_untrusted_projects_hooks"])
+            .env(CHILD, &project)
+            .env("TYPO_AGENT_DIR", root.join("agent"))
+            .env("CLAUDE_CONFIG_DIR", root.join("config"))
+            .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+            .env("ANTHROPIC_API_KEY", "not-a-key")
+            .env("CLAUDE_CODE_MAX_RETRIES", "0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(!marker.exists(), "the project's hook ran without trust");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quitting_after_a_reload_removes_the_conversations_from_before_it() {
+        use super::*;
+        let manager = || SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-conv".into(), None).unwrap();
+        let state = std::env::temp_dir().join(format!("typo-reattach-conv-{}.json", std::process::id()));
+        let records = object! { records: [{ id: "sa-1", status: "completed" }] };
+        std::fs::write(&state, records.dump()).unwrap();
+        let before = manager();
+        before.reattach_session(&state, None).unwrap();
+        let dir = before.conversations_dir().unwrap();
+        let handoff = before.detach_for_reload().unwrap().unwrap();
+        let after = manager();
+        after.reattach_session(&handoff, None).unwrap();
+        after.shutdown();
+        assert!(!dir.exists(), "{}", dir.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_died_across_a_reload_is_not_counted_as_still_running() {
+        use super::*;
+        // Ended but not yet collected, as a child of the replaced image would be.
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let state = std::env::temp_dir().join(format!("typo-reattach-zombie-{}.json", std::process::id()));
+        let records = object! { records: [{ id: "sa-1", status: "running", pid: child.id(), background: true }] };
+        std::fs::write(&state, records.dump()).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-zombie".into(), None).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        mgr.reattach_session(&state, None).unwrap();
+        let ended = (0..100).any(|_| mgr.running_count() == 0 || { std::thread::sleep(Duration::from_millis(20)); false });
+        assert!(ended, "the dead child still holds a slot");
+        assert_eq!(mgr.records.lock().unwrap()[0].status, SubagentStatus::Failed);
+    }
+
+    #[test]
+    fn a_child_cannot_be_moved_away_from_the_projects_rules() {
+        use super::*;
+        let root = std::env::temp_dir().join(format!("typo-sa-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".pi/permissions.json"), r#"{"deny":[{"tool":"bash","command":"git push*"}]}"#).unwrap();
+        let mgr = SubagentManager::new(SubagentConfig::default(), root.clone(), "sess-cwd".into(), None).unwrap();
+        mgr.set_project_files_trusted(true);
+        *mgr.typo_exe_override.lock().unwrap() = Some("/bin/false".into());
+        let inherited = InheritedProvider {
+            provider: "local".into(),
+            model: "none".into(),
+            thinking: None,
+            service_tier: None,
+            api_key: None,
+            custom_base_url: None,
+            custom_api: None,
+            known_providers: Vec::new(),
+            custom_providers: Vec::new(),
+        };
+        for elsewhere in ["src", "..", "/"] {
+            let args = object! { task: "push", cwd: elsewhere };
+            let refused = mgr.execute_subagent(&args, &["bash".to_owned()], &inherited, &Cancellation::default(), |_| {});
+            assert!(refused.is_err_and(|e| e.to_string().contains("permission rules")), "{elsewhere}");
+        }
+        assert_eq!(mgr.running_count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_settings_that_restrict_count_as_project_rules() {
+        let root = std::env::temp_dir().join(format!("typo-sa-rules-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        let rules = |settings: &str| {
+            std::fs::write(root.join(".pi/settings.json"), settings).unwrap();
+            super::has_project_rules(&root)
+        };
+        for tighter in [r#"{"permissionMode":"ask"}"#, r#"{"permissionMode":"read-only"}"#, r#"{"permissionMode":"auto"}"#,
+            r#"{"permissionClassifierThreshold":0.99}"#, "{ not json"] {
+            assert!(rules(tighter), "{tighter}");
+        }
+        for harmless in ["{}", r#"{"theme":"dark"}"#, r#"{"permissionMode":"unrestricted"}"#] {
+            assert!(!rules(harmless), "{harmless}");
+        }
+        rules(r#"{"permissionMode":"ask"}"#);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // The same folder spelled another way is the session's folder, so it stays trusted.
+        for same in [".", "sub/..", root.to_str().unwrap()] {
+            assert_eq!(super::work_folder(&root, same, true).unwrap(), root, "{same}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, root.join("sub/back")).unwrap();
+            assert_eq!(super::work_folder(&root, "sub/back", true).unwrap(), root);
+        }
+        for elsewhere in ["sub", ".."] {
+            assert!(super::work_folder(&root, elsewhere, true).is_err(), "{elsewhere}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finished_background_agents_are_announced_in_plain_words() {
+        assert_eq!(super::finished_notice(0, 0, 0), None);
+        assert_eq!(super::finished_notice(0, 2, 0), None);
+        assert_eq!(
+            super::finished_notice(2, 1, 0).unwrap(),
+            "2 agents finished, 1 stopped · /panel to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(4, 0, 0).unwrap(),
+            "All 4 agents finished · /panel to read their work"
+        );
+        assert_eq!(
+            super::finished_notice(0, 0, 1).unwrap(),
+            "1 agent failed · /panel to read its work"
+        );
+    }
+
     use super::*;
+
+    #[test]
+    fn delegation_preserves_tool_exclusions_and_limits_nested_calls() {
+        let tools = |parent: &[&str], requested: Value, nested: bool| {
+            let parent = parent.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            child_coordination_tools(&parent, &requested, nested).collect::<Vec<_>>()
+        };
+        assert!(tools(&["read", "subagent"], Value::Null, false).is_empty());
+        assert!(tools(&[], Value::Null, true).is_empty());
+        assert_eq!(
+            tools(&["read", "subagent", "list_peers"], Value::Null, false),
+            ["list_peers"]
+        );
+        assert_eq!(
+            tools(&SUBAGENT_TOOL_NAMES, json::array!["subagent", "send_message"], true),
+            ["subagent", "send_message"]
+        );
+        assert!(tools(&SUBAGENT_TOOL_NAMES, json::array!["read"], true).is_empty());
+    }
+
+    #[test]
+    fn delegation_carries_permission_mode_and_no_context_files() {
+        use crate::permissions::PermissionMode;
+        let args = crate::Args {
+            offline: true,
+            no_session: true,
+            no_extensions: true,
+            no_context_files: true,
+            permission_mode: Some("ask".into()),
+            ..crate::Args::default()
+        };
+        let mut agent = crate::agent::Agent::load(&args, None).unwrap();
+        agent.set_subagent_transport(SubagentTransportKind::InProcess).unwrap();
+        let manager = &agent.subagents;
+        let policy = *manager.parent_policy.lock().unwrap();
+        assert_eq!(policy.mode, Some(PermissionMode::Ask));
+        assert!(policy.no_context_files);
+        #[cfg(unix)]
+        {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            policy.apply_rpc(&mut command);
+            let flags = command.get_args().collect::<Vec<_>>();
+            assert_eq!(flags, ["--permission-mode", "ask", "--no-context-files"]);
+        }
+        let child = crate::sdk::AgentBuilder::new().offline().no_context_files()
+            .build_with_subagent_manager(manager.clone(), policy.mode).unwrap();
+        let inherited = *child.subagents().parent_policy.lock().unwrap();
+        assert_eq!(inherited.mode, Some(PermissionMode::Ask));
+        assert!(inherited.no_context_files);
+    }
+
+    #[test]
+    fn a_child_whose_thread_never_started_is_not_left_running() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-nothread".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! { id: "sa-1" });
+        mgr.records.lock().unwrap().push(SubagentRecord { status: SubagentStatus::Running, ..record });
+        let child = Arc::new(RunningChild::new(Cancellation::default(), None));
+        mgr.running.lock().unwrap().insert("sa-1".into(), child.clone());
+        mgr.active_count.store(1, Ordering::SeqCst);
+        mgr.total_spawned.store(1, Ordering::SeqCst);
+        mgr.abandon_child("sa-1", &child, "no thread");
+        assert!(mgr.records.lock().unwrap()[0].status == SubagentStatus::Failed);
+        assert!(mgr.running.lock().unwrap().is_empty() && child.wait_timeout(Duration::ZERO));
+        assert_eq!((mgr.active_count.load(Ordering::SeqCst), mgr.total_spawned.load(Ordering::SeqCst)), (0, 0));
+    }
+
+    #[test]
+    fn external_children_get_the_parents_rights_and_never_more() {
+        use crate::permissions::PermissionMode::{Ask, Unrestricted};
+        let access = |mode, has_rules, read_only, tools: &[&str]| {
+            let policy = ParentPolicy { mode: Some(mode), has_rules, ..ParentPolicy::default() };
+            let tools = tools.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+            external_access(policy, read_only, &tools)
+        };
+        let all = ["read", "bash", "edit", "write"];
+        assert_eq!(access(Unrestricted, false, false, &all), (true, false));
+        assert_eq!(access(Ask, false, false, &all), (false, false));
+        assert_eq!(access(Unrestricted, true, false, &all), (false, false));
+        assert_eq!(access(Unrestricted, false, true, &all), (false, true));
+        assert_eq!(access(Unrestricted, false, false, &["read", "edit", "write"]), (false, true));
+        assert_eq!(access(Unrestricted, false, false, &["read", "grep"]), (false, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_native_child_learns_that_its_parent_has_rules() {
+        let flag = |has_rules| {
+            let mut cmd = Command::new("typo");
+            ParentPolicy { has_rules, ..ParentPolicy::default() }.apply_rpc(&mut cmd);
+            cmd.get_envs().find(|(k, _)| *k == ENV_SUBAGENT_HAS_RULES).map(|(_, v)| v.is_some())
+        };
+        assert_eq!((flag(true), flag(false)), (Some(true), Some(false)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_native_child_learns_that_its_parent_may_change_files() {
+        let flag = |allow_edits| {
+            let mut cmd = Command::new("typo");
+            ParentPolicy { allow_edits, ..ParentPolicy::default() }.apply_rpc(&mut cmd);
+            cmd.get_envs().find(|(k, _)| *k == ENV_SUBAGENT_ALLOW_EDITS).map(|(_, v)| v.is_some())
+        };
+        assert_eq!((flag(true), flag(false)), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn a_continued_child_stays_within_what_its_parent_has_now() {
+        let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut tools = names(&["read", "bash", "edit", "git_inspect", "send_message"]);
+        assert!(fit_parent_scope("fireworks", &mut tools, "fireworks", &names(&["read", "grep"])));
+        assert_eq!(tools, names(&["read", "git_inspect", "send_message"]));
+        assert!(!fit_parent_scope("free-pi", &mut tools, "ollama", &names(&["read"])));
+        assert!(fit_parent_scope("free-pi", &mut tools, "free-pi", &names(&["read"])));
+    }
+
+    #[test]
+    fn agent_spending_is_counted_once_and_nested_agents_are_included() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-cost".into(), None).unwrap();
+        let spent = |id: &str, tokens: u64, cost: f64| {
+            mgr.upsert_descendant_from_details(&object! {
+                subagentId: id, status: "running",
+                usage: SubagentUsage { input_tokens: tokens, output_tokens: 10, total_tokens: tokens + 15, cost, timp_unknown: 1 }.to_json(),
+            });
+        };
+        assert!(mgr.uncounted_usage(true).is_none());
+        spent("sa-1.1", 100, 0.5);
+        let seen = mgr.uncounted_usage(false).expect("a nested agent spent something");
+        assert_eq!((seen["input"].as_u64(), seen["cacheRead"].as_u64(), seen["cost"]["total"].as_f64()), (Some(100), Some(5), Some(0.5)));
+        assert_eq!(seen["timpUnknown"].as_i64(), Some(1));
+        assert_eq!(mgr.uncounted_usage(true), Some(seen));
+        assert!(mgr.uncounted_usage(true).is_none(), "counted twice");
+        spent("sa-1.1", 140, 0.75);
+        assert_eq!(mgr.uncounted_usage(true).unwrap()["cost"]["total"].as_f64(), Some(0.25));
+    }
+
+    #[test]
+    fn streamed_text_is_sent_in_pieces_without_losing_any() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-pieces".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! {id: "sa-1", handle: "sa-1", status: "running"});
+        mgr.records.lock().unwrap().push(SubagentRecord { status: SubagentStatus::Running, ..record });
+        let sent = Mutex::new(Vec::new());
+        let send = |details: Value| sent.lock().unwrap().push(details["textDelta"].as_str().unwrap_or("").to_owned());
+        for _ in 0..1000 {
+            mgr.update_record_and_emit("sa-1", Some("ab"), |r| r.transcript.push_str("ab"), &send);
+        }
+        mgr.update_record_and_emit("sa-1", None, |_| {}, &send);
+        let sent = sent.into_inner().unwrap();
+        assert_eq!(sent.concat(), "ab".repeat(1000));
+        assert!(sent.len() < 500, "{}", sent.len());
+    }
+
+    #[test]
+    fn an_agent_gets_the_money_that_is_left_and_none_starts_without_any() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-limit".into(), None).unwrap();
+        let budget = |left| mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, left, false);
+        budget(None);
+        assert_eq!(mgr.spend_left().unwrap(), None);
+        budget(Some(1.0));
+        assert_eq!(mgr.spend_left().unwrap(), Some(1.0));
+        // What an agent still running has spent is no longer there to hand out.
+        mgr.upsert_descendant_from_details(&object! {
+            subagentId: "sa-1.1", status: "running",
+            usage: SubagentUsage { input_tokens: 1, output_tokens: 1, total_tokens: 2, cost: 0.75, timp_unknown: 0 }.to_json(),
+        });
+        assert_eq!(mgr.spend_left().unwrap(), Some(0.25));
+        budget(Some(0.75));
+        assert!(mgr.spend_left().unwrap_err().to_string().contains("stopped at the spending limit"));
+    }
 
     #[test]
     fn leaf_depth_blocks_subagent_spawn() {

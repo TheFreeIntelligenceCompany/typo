@@ -8,10 +8,14 @@ import {
     closeSync as sessionCloseSync,
     createReadStream as sessionCreateReadStream,
     existsSync as sessionExistsSync,
+    fsyncSync as sessionFsyncSync,
     mkdirSync as sessionMkdirSync,
     openSync as sessionOpenSync,
     readSync as sessionReadSync,
     readdirSync as sessionReaddirSync,
+    realpathSync as sessionRealpathSync,
+    renameSync as sessionRenameSync,
+    rmSync as sessionRmSync,
     statSync as sessionStatSync,
     writeFileSync as sessionWriteFileSync,
 } from "node:fs";
@@ -55,10 +59,10 @@ function sessionResolvePath(input) {
 }
 
 function sessionAgentDir() {
-    const envDir = process.env.PI_CODING_AGENT_DIR;
-    if (envDir) return sessionNormalizePath(envDir);
     const hostDir = globalThis[Symbol.for("typo.agent-dir")];
     if (hostDir) return sessionNormalizePath(hostDir);
+    const envDir = process.env.PI_CODING_AGENT_DIR;
+    if (envDir) return sessionNormalizePath(envDir);
     return sessionPath.join(sessionHomedir(), ".pi", "agent");
 }
 
@@ -249,7 +253,14 @@ function sessionFindMostRecentSession(sessionDir, cwd) {
         const files = sessionReaddirSync(resolvedSessionDir)
             .filter((file) => file.endsWith(".jsonl"))
             .map((file) => sessionPath.join(resolvedSessionDir, file))
-            .map((filePath) => ({path: filePath, mtime: sessionStatSync(filePath).mtimeMs}))
+            // A dangling link must not hide the other sessions.
+            .flatMap((filePath) => {
+                try {
+                    return [{path: filePath, mtime: sessionStatSync(filePath).mtimeMs}];
+                } catch {
+                    return [];
+                }
+            })
             .sort((left, right) => right.mtime - left.mtime);
 
         for (const {path} of files) {
@@ -591,13 +602,29 @@ export class SessionManager {
 
     _rewriteFile() {
         if (!this.persist || !this.sessionFile) return;
-        const fd = sessionOpenSync(this.sessionFile, "w");
+        // Written beside the target and renamed over it, so a crash or a full
+        // disk leaves the previous history.
+        let target = this.sessionFile;
+        let mode = 0o600;
+        if (sessionExistsSync(target)) {
+            target = sessionRealpathSync(target);
+            mode = sessionStatSync(target).mode & 0o777;
+        }
+        const temporary = `${target}.${process.pid}.tmp`;
         try {
-            for (const entry of this.fileEntries) {
-                sessionWriteFileSync(fd, `${JSON.stringify(entry)}\n`);
+            const fd = sessionOpenSync(temporary, "wx", mode);
+            try {
+                for (const entry of this.fileEntries) {
+                    sessionWriteFileSync(fd, `${JSON.stringify(entry)}\n`);
+                }
+                sessionFsyncSync(fd);
+            } finally {
+                sessionCloseSync(fd);
             }
-        } finally {
-            sessionCloseSync(fd);
+            sessionRenameSync(temporary, target);
+        } catch (error) {
+            sessionRmSync(temporary, {force: true});
+            throw error;
         }
     }
 
@@ -637,7 +664,7 @@ export class SessionManager {
         if (!this.persist || !this.sessionFile) return;
         if (!this.flushed) {
             if (!this._hasConversation()) return;
-            const fd = sessionOpenSync(this.sessionFile, "wx");
+            const fd = sessionOpenSync(this.sessionFile, "wx", 0o600);
             try {
                 for (const existing of this.fileEntries) {
                     sessionWriteFileSync(fd, `${JSON.stringify(existing)}\n`);
@@ -870,7 +897,9 @@ export class SessionManager {
         const path = [];
         const startId = fromId ?? this.leafId;
         let current = startId ? this.byId.get(startId) : undefined;
-        while (current) {
+        const seen = new Set();
+        while (current && !seen.has(current)) {
+            seen.add(current);
             path.push(current);
             current = current.parentId ? this.byId.get(current.parentId) : undefined;
         }
@@ -1140,7 +1169,9 @@ export class SessionManager {
             cwd: resolvedTargetCwd,
             parentSession: resolvedSourcePath,
         };
-        sessionWriteFileSync(newSessionFile, `${JSON.stringify(newHeader)}\n`, {flag: "wx"});
+        sessionWriteFileSync(newSessionFile, `${JSON.stringify(newHeader)}\n`, {flag: "wx", mode: 0o600});
+        // The new header claims the current version, so the entries must too.
+        sessionMigrateToCurrentVersion(sourceEntries);
         for (const entry of sourceEntries) {
             if (entry.type !== "session") sessionAppendFileSync(newSessionFile, `${JSON.stringify(entry)}\n`);
         }

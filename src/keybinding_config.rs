@@ -116,6 +116,7 @@ const ORDER: &[&str] = &[
     "tui.altScreen.searchClose",
     "tui.altScreen.top",
     "tui.altScreen.bottom",
+    "app.panel",
     "app.interrupt",
     "app.clear",
     "app.exit",

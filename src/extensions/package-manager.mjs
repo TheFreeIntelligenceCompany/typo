@@ -141,7 +141,18 @@ function parseGitSource(source) {
     const normalized = normalizeGitUrl(url);
     if (!normalized) return undefined;
     const repo = /^(https?|ssh|git):\/\//.test(url) || url.startsWith("git@") ? url : `https://${url}`;
-    return {type: "git", repo, host: normalized.host, path: normalized.path, ref};
+    return {type: "git", repo, host: normalized.host, path: normalized.path, ref, pinned: Boolean(ref)};
+}
+
+// A git hook or alias exports these, and they would point package commands at
+// the user's repository instead of the package checkout.
+const GIT_REPOSITORY_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+
+function commandEnv(command, extra) {
+    const env = {...process.env, ...extra};
+    if (command === "git") for (const name of GIT_REPOSITORY_ENV) delete env[name];
+    return env;
 }
 
 function parseNpmSpec(spec) {
@@ -361,7 +372,12 @@ function parseIgnoreRule(line, base) {
     if (!pattern) return null;
     const body = ignoreGlobToSource(pattern);
     const source = anchored ? `^${body}$` : `(?:^|/)${body}$`;
-    return {base, negated, directoryOnly, regex: new RegExp(source)};
+    try {
+        return {base, negated, directoryOnly, regex: new RegExp(source)};
+    } catch {
+        // A range such as [z-a] matches nothing, so the rule is dropped.
+        return null;
+    }
 }
 
 function ignoreGlobToSource(pattern) {
@@ -887,7 +903,7 @@ export class DefaultPackageManager {
             try {
                 child = spawn(command, args, {
                     cwd: options.cwd ?? this.cwd,
-                    env: {...process.env, ...options.env},
+                    env: commandEnv(command, options.env),
                     stdio: ["ignore", "pipe", "pipe"],
                 });
             } catch (error) {
@@ -918,7 +934,7 @@ export class DefaultPackageManager {
             try {
                 child = spawn(command, args, {
                     cwd: options.cwd ?? this.cwd,
-                    env: {...process.env, ...options.env},
+                    env: commandEnv(command, options.env),
                     stdio: ["ignore", "pipe", "pipe"],
                 });
             } catch (error) {
@@ -963,7 +979,7 @@ export class DefaultPackageManager {
     runCommandSync(command, args, options = {}) {
         const result = spawnSync(command, args, {
             cwd: options.cwd ?? this.cwd,
-            env: {...process.env, ...options.env},
+            env: commandEnv(command, options.env),
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
         });
@@ -1227,6 +1243,14 @@ export class DefaultPackageManager {
         rmSync(markerPath, {force: true});
     }
 
+    // Without its own `.git`, git would act on whatever repository contains the
+    // directory and reset the user's work.
+    assertGitCheckout(targetDir) {
+        if (!existsSync(join(targetDir, ".git"))) {
+            throw new Error(`Expected a managed Git checkout: ${targetDir}`);
+        }
+    }
+
     async ensureGitRef(targetDir, fetchArgs, ref) {
         await this.runCommand("git", fetchArgs, {cwd: targetDir});
         const localHead = await this.runCommandCapture("git", ["rev-parse", "HEAD"],
@@ -1248,6 +1272,7 @@ export class DefaultPackageManager {
     async installGit(source, scope) {
         const targetDir = this.getGitInstallPath(source, scope);
         if (existsSync(targetDir)) {
+            this.assertGitCheckout(targetDir);
             if (source.ref) {
                 await this.ensureGitRef(targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
                 return;
@@ -1279,6 +1304,7 @@ export class DefaultPackageManager {
             await this.installGit(source, scope);
             return;
         }
+        this.assertGitCheckout(targetDir);
         if (source.ref) {
             await this.ensureGitRef(targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
             return;
@@ -1898,7 +1924,11 @@ export class DefaultPackageManager {
                 if (!existsSync(installedPath)) {
                     if (!(await installMissing())) continue;
                 } else if (resolvedScope === "temporary" && !parsed.pinned && !isOfflineModeEnabled()) {
-                    await this.updateGit(parsed, resolvedScope);
+                    try {
+                        await this.updateGit(parsed, resolvedScope);
+                    } catch {
+                        // Keep the cached checkout when a refresh fails.
+                    }
                 }
                 metadata.baseDir = installedPath;
                 metadata.packageRoot = installedPath;

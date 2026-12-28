@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as temporary:
 
             os.write(master, b"x")
             output.clear()
-            while b"\x1b[7m \x1b[0m" not in output and b"0.0%/0 (auto)" not in output:
+            while b"\x1b[7m \x1b[0m" not in output and b"0.0%/0 (auto-compact)" not in output:
                 assert select.select([master], [], [], 10)[0], bytes(output)
                 output.extend(os.read(master, 4096))
             os.write(master, b"/quit\r")

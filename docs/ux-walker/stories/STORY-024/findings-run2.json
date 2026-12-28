@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-024-01",
+    "story_id": "STORY-024",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-024-01",
+    "description": "After /fork next prompt shows only kept turn + new turn",
+    "expected": "",
+    "actual": "After /fork next prompt shows only kept turn + new turn",
+    "evidence": "screens-run2/after-fork-submit.txt",
+    "suggested_fix": ""
+  },
+  {
+    "id": "F2-024-02",
+    "story_id": "STORY-024",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-024-02",
+    "description": "Layout bottom-pinned after fork, [Skills] intact",
+    "expected": "",
+    "actual": "Layout bottom-pinned after fork, [Skills] intact",
+    "evidence": "screens-run2/after-fork.txt",
+    "suggested_fix": ""
+  }
+]

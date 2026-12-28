@@ -1,0 +1,22 @@
+--- hidden
+E       AssertionError: search() modified its input for 'merge(a, b)'
+E       assert {'nums': [3, ...'k3': 3}, ...} == {'nums': [3, ...'k2': 2}, ...}
+E         
+E         Omitting 4 identical items, use -vv to show
+E         Differing items:
+E         {'a': {'k1': 1, 'k2': 2, 'k3': 3}} != {'a': {'k1': 1, 'k2': 2}}
+E         Use -v to get more diff
+
+../../hidden/t1/hidden_test.py:23: AssertionError
+=========================== short test summary info ============================
+FAILED ../../hidden/t1/hidden_test.py::test_merge_does_not_mutate - Assertion...
+1 failed, 6 passed in 0.03s
+--- repo tests
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+995 passed, 1 skipped, 24 warnings in 0.45s
+--- tests/ files touched (non-new)
+--- diffstat
+ jmespath/functions.py    |  9 +++-----
+ tests/test_regression.py | 58 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+), 6 deletions(-)

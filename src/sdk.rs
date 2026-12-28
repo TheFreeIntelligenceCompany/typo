@@ -240,6 +240,14 @@ impl AgentBuilder {
         self
     }
 
+    /// Create or reopen a persistent session by ID.
+    pub fn session_id(mut self, id: impl Into<String>) -> Self {
+        self.args.session_id = Some(id.into());
+        self.in_memory = false;
+        self.args.no_session = false;
+        self
+    }
+
     /// Keep the session purely in memory (default).
     pub fn in_memory(mut self) -> Self {
         self.session_file = None;
@@ -258,6 +266,14 @@ impl AgentBuilder {
     /// Disable all tools (built-in and extension tools).
     pub fn no_tools(mut self) -> Self {
         self.args.no_tools = true;
+        self
+    }
+
+    /// Skip discovery of AGENTS.md and CLAUDE.md in the agent directory and
+    /// working directory ancestry, just like `--no-context-files`. Project
+    /// approval controls other resources independently of this setting.
+    pub fn no_context_files(mut self) -> Self {
+        self.args.no_context_files = true;
         self
     }
 
@@ -350,13 +366,17 @@ impl AgentBuilder {
     pub(crate) fn build_with_subagent_manager(
         self,
         mgr: Arc<crate::subagent::SubagentManager>,
+        parent_mode: Option<crate::permissions::PermissionMode>,
     ) -> Result<AgentSession, Error> {
-        self.build_inner(Some(mgr))
+        self.build_inner(Some((mgr, parent_mode)))
     }
 
     fn build_inner(
         mut self,
-        injected_subagents: Option<Arc<crate::subagent::SubagentManager>>,
+        injected_subagents: Option<(
+            Arc<crate::subagent::SubagentManager>,
+            Option<crate::permissions::PermissionMode>,
+        )>,
     ) -> Result<AgentSession, Error> {
         let cwd = match self.working_dir.take() {
             Some(dir) => dir,
@@ -401,12 +421,16 @@ impl AgentBuilder {
                 }
             }
             agent.set_inherited_custom_provider(
+                custom.id,
                 custom.base_url,
                 custom.api,
                 custom.api_key,
             );
         }
-        if let Some(mgr) = injected_subagents {
+        if let Some((mgr, parent_mode)) = injected_subagents {
+            if let Some(mode) = parent_mode {
+                agent.permissions.inherit_mode(mode);
+            }
             agent.replace_subagent_manager(mgr)?;
         } else if self.args.subagents {
             agent.set_subagent_transport(self.subagent_transport)?;
@@ -429,6 +453,10 @@ pub struct AgentSession {
 }
 
 impl AgentSession {
+    pub(crate) fn cache_session_id(&self) -> Option<&str> {
+        self.agent.cache_session_id()
+    }
+
     /// Register an additional native Rust tool on a live session.
     pub fn register_tool(&mut self, tool: CustomTool) -> Result<(), Error> {
         self.agent.register_native_tool(tool)
@@ -466,6 +494,11 @@ impl AgentSession {
         let mut sink = Events::with_callback(move |raw| on_event(raw));
         sink.cancel = cancel;
         self.run_prompt(text.into(), &mut sink)
+    }
+
+    /// An in-process agent spends no more than its parent has left.
+    pub(crate) fn set_child_spend_limit(&mut self, left: Option<f64>) {
+        self.agent.set_child_spend_limit(left);
     }
 
     /// Access the live [`crate::subagent::SubagentManager`] (tree state, bus
@@ -564,5 +597,17 @@ impl Drop for AgentSession {
             json::object! {"type": "session_shutdown", "reason": "quit"},
             &sink,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_discovery_can_be_disabled_independently_of_project_approval() {
+        let builder = AgentBuilder::new().approve_project(false);
+        assert!(!builder.args.no_context_files);
+        assert!(builder.no_context_files().args.no_context_files);
     }
 }

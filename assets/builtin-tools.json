@@ -200,9 +200,13 @@
             "type": "string",
             "description": "Shell command to execute"
           },
+          "description": {
+            "type": "string",
+            "description": "Short plain-English summary of why you are running this command (e.g. 'Run unit tests', 'Check git status')"
+          },
           "timeout": {
             "type": "number",
-            "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
+            "description": "Timeout in seconds (optional; defaults to shellToolTimeoutSeconds, which is 600 unless set. Pass a longer one for a slow install or build, or use background for work that may outlast it: on a timeout the output so far comes back and the command is gone)"
           },
           "background": {
             "type": "boolean",
@@ -231,9 +235,13 @@
             "type": "string",
             "description": "Shell command to execute"
           },
+          "description": {
+            "type": "string",
+            "description": "Short plain-English summary of why you are running this command (e.g. 'Run unit tests', 'Check git status')"
+          },
           "timeout": {
             "type": "number",
-            "description": "Timeout in seconds (optional; overrides shellToolTimeoutSeconds when configured)"
+            "description": "Timeout in seconds (optional; defaults to shellToolTimeoutSeconds, which is 600 unless set. Pass a longer one for a slow install or build, or use background for work that may outlast it: on a timeout the output so far comes back and the command is gone)"
           },
           "background": {
             "type": "boolean",

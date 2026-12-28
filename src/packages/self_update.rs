@@ -9,11 +9,95 @@ pub(super) fn run(force: bool) -> Result<(), Error> {
     if let Some(managed) = super::managed_update::detect(&executable)? {
         return super::managed_update::run(managed, force);
     }
+    // A `cargo build` output is the developer's own checkout: replacing it would lose their build.
+    if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Development {
+        return Err(format!(
+            "Updates are skipped for a development build ({}). Rebuild it from your checkout instead.",
+            executable.display()
+        )
+        .into());
+    }
     #[cfg(unix)]
     if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Standalone {
         return run_standalone(&executable, force);
     }
+    if crate::auto_update::classify(&executable, false) == crate::auto_update::Kind::Npm {
+        return run_npm(&executable, force);
+    }
     run_cargo(executable, force)
+}
+
+fn run_npm(executable: &Path, force: bool) -> Result<(), Error> {
+    let name = env!("CARGO_CRATE_NAME");
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = super::managed_update::latest_version()?;
+    if !force && !super::managed_update::is_newer(&latest, current)? {
+        println!("{name} is already up to date (v{current})");
+        return Ok(());
+    }
+    update_npm(executable, &latest)?;
+    println!("Updated {name} from {current} to {latest}. Run /reload in an open session to switch.");
+    Ok(())
+}
+
+/// The folder npm installed into with `-g`: `<prefix>/lib/node_modules/free-typo-code/native/bin/typo`.
+/// Nothing for a project's own `node_modules`, npx, pnpm, yarn and bun, which lay it out differently.
+fn npm_prefix(executable: &Path) -> Option<&Path> {
+    let modules = executable.ancestors().nth(4)?;
+    (executable.ends_with("node_modules/free-typo-code/native/bin/typo") && modules.ends_with("lib/node_modules"))
+        .then(|| modules.parent()?.parent())
+        .flatten()
+}
+
+/// Install the release with the npm that installed this copy.
+pub(crate) fn update_npm(executable: &Path, latest: &str) -> Result<(), Error> {
+    let Some(prefix) = npm_prefix(executable) else {
+        return Err("Typo cannot replace this copy itself. Update it the way you installed it, for example with: npm i -g free-typo-code@latest".into());
+    };
+    // `npm` starts the `node` beside it, also where neither is on the PATH.
+    let bin = prefix.join("bin");
+    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?;
+    // With the folder: another Node version's npm would update another copy.
+    let by_hand = format!("npm i -g --prefix '{}' free-typo-code@latest", prefix.display());
+    let output = Command::new("npm")
+        .args(["install", "--global", "--no-audit", "--no-fund", "--loglevel=error", "--prefix"])
+        .arg(prefix)
+        // npm 12 skips install scripts that are not allowed by name; older ones ignore this.
+        .arg("--allow-scripts=free-typo-code")
+        .arg(format!("free-typo-code@{latest}"))
+        .env("PATH", path)
+        // The package's install script then fails when its download does, and npm restores this version.
+        .env("TYPO_SELF_UPDATE", "1")
+        // Not the project's folder: its .npmrc is not ours to follow.
+        .current_dir(prefix)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("npm was not found ({error}). It comes with Node.js; then run: {by_hand}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let hint = if said.contains("EACCES") {
+            format!("npm may not write to {}. Run: sudo {by_hand}", prefix.display())
+        } else {
+            let lines: Vec<&str> = said.lines().filter(|line| !line.trim().is_empty()).take(4).collect();
+            format!("npm could not install it. Run: {by_hand}\n{}", lines.join("\n"))
+        };
+        return Err(hint.into());
+    }
+    if !executable.exists() {
+        return Err(format!("npm finished, but Typo could not be downloaded. Run: {by_hand}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_global_npm_install_has_a_prefix() {
+    let prefix = |path: &str| npm_prefix(Path::new(path)).map(|p| p.display().to_string());
+    let tail = "node_modules/free-typo-code/native/bin/typo";
+    assert_eq!(prefix(&format!("/home/me/.nvm/v24/lib/{tail}")).as_deref(), Some("/home/me/.nvm/v24"));
+    assert_eq!(prefix(&format!("/work/app/{tail}")), None);
+    assert_eq!(prefix(&format!("/home/me/.npm/_npx/1a2b/{tail}")), None);
+    assert_eq!(prefix(&format!("/home/me/.bun/install/global/{tail}")), None);
 }
 
 /// A plain copy of the program: download the verified release and replace the file.

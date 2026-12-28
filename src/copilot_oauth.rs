@@ -49,10 +49,24 @@ struct Reply {
 impl Reply {
     fn json(self) -> Result<Value, Error> {
         if !(200..300).contains(&self.status) {
-            return Err(format!("{} {}: {}", self.status, self.reason, self.body).into());
+            // A web page says nothing here, and can run to thousands of lines.
+            let parsed = json::parse(&self.body).unwrap_or(Value::Null);
+            let said = ["error_description", "message", "error"]
+                .iter()
+                .find_map(|key| parsed[*key].as_str())
+                .unwrap_or_else(|| if self.body.trim_start().starts_with('<') { "" } else { self.body.trim() });
+            return Err(format!("{} {}: {}", self.status, self.reason, brief(said)).into());
         }
-        Ok(json::parse(&self.body)?)
+        json::parse(&self.body).map_err(|_| {
+            "The server did not answer like GitHub. Check the company address, then run /login again.".into()
+        })
     }
+}
+
+/// The start of a server's words, on one line.
+fn brief(text: &str) -> String {
+    let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+    if text.chars().count() > 200 { format!("{line}…") } else { line }
 }
 
 fn request(
@@ -268,7 +282,6 @@ pub(crate) fn refresh(record: &Value, cancel: &Cancellation) -> Result<Value, Er
 #[cfg(any(unix, windows))]
 pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
     use crate::terminal::{Key, Mode, Terminal};
-    use std::io::Write;
     let enterprise = domain(input);
     if !input.trim().is_empty() && enterprise.is_none() {
         return Err("Invalid GitHub Enterprise URL/domain".into());
@@ -328,20 +341,16 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
         } else {
             Duration::from_secs(5)
         };
-        writeln!(
-            term.output,
-            "\r\nOpen {verification} and enter code {user}\r\nEsc to cancel\r"
-        )?;
-        term.output.flush()?;
+        let mut prompt = crate::interactive::sign_in::Prompt::device(&mut term, "GitHub Copilot", &verification, &user)?;
         let start = Instant::now();
         let mut slowed = false;
         let github = loop {
             oauth_http::wait(
                 interval.min(lifetime.saturating_sub(start.elapsed())),
-                || cancelled(&mut term),
+                || prompt.cancelled(&mut term),
             )?;
             if start.elapsed() >= lifetime {
-                return Err(oauth_http::device_timeout(slowed));
+                return Err(oauth_http::device_timeout("GitHub Copilot", slowed));
             }
             let body = form(
                 "oauth/access_token",
@@ -356,6 +365,7 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
             }
             match body["error"].as_str() {
                 Some("authorization_pending") => {}
+                Some("expired_token") => return Err(oauth_http::device_timeout("GitHub Copilot", slowed)),
                 Some("slow_down") => {
                     slowed = true;
                     interval = body["interval"]
@@ -366,10 +376,11 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
                 }
                 Some(error) => {
                     return Err(format!(
-                        "Device flow failed: {error}{}",
+                        "Device flow failed: {}{}",
+                        brief(error),
                         body["error_description"]
                             .as_str()
-                            .map(|d| format!(": {d}"))
+                            .map(|d| format!(": {}", brief(d)))
                             .unwrap_or_default()
                     )
                     .into());
@@ -377,20 +388,19 @@ pub(crate) fn login(input: &str) -> Result<Option<Value>, Error> {
                 None => return Err("Invalid device token response".into()),
             }
         };
-        let mut next = exchange(&github, enterprise.as_deref(), &mut || cancelled(&mut term))?;
-        #[cfg(unix)]
-        let mut output = term.output.try_clone()?;
-        #[cfg(windows)]
-        let mut output = term.output.clone();
+        let mut next = exchange(&github, enterprise.as_deref(), &mut || prompt.cancelled(&mut term))?;
+        let screen = std::cell::RefCell::new((&mut prompt, &mut term));
         next["availableModelIds"] = discover(
             &next,
             true,
             || {
-                writeln!(output, "Enabling models...\r")?;
-                output.flush()?;
-                Ok(())
+                let (prompt, term) = &mut *screen.borrow_mut();
+                prompt.finish(term, "Enabling models...")
             },
-            &mut || cancelled(&mut term),
+            &mut || {
+                let (prompt, term) = &mut *screen.borrow_mut();
+                prompt.cancelled(term)
+            },
         )?
         .into();
         Ok(next)
@@ -435,5 +445,22 @@ mod tests {
             assert_eq!(ids, ["picked"]);
             assert!(policy.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::Reply;
+
+    #[test]
+    fn a_web_page_in_reply_is_not_dumped_on_the_screen() {
+        let page = "<html>\n<p>not here</p>\n".repeat(20_000);
+        for status in [200, 404] {
+            let reply = Reply { status, reason: "Not Found".into(), body: page.clone(), retry: None };
+            let said = reply.json().unwrap_err().to_string();
+            assert!(said.len() < 300 && !said.contains('<'), "{said}");
+        }
+        let denied = Reply { status: 401, reason: "Unauthorized".into(), body: r#"{"message":"Bad credentials"}"#.into(), retry: None };
+        assert_eq!(denied.json().unwrap_err().to_string(), "401 Unauthorized: Bad credentials");
     }
 }

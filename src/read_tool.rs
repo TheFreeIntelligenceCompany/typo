@@ -20,6 +20,18 @@ pub fn read(
     resize: bool,
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
+    let agent_dir = crate::resources::agent_dir().ok();
+    read_in(cwd, args, model, resize, cancel, agent_dir.as_deref())
+}
+
+fn read_in(
+    cwd: &std::path::Path,
+    args: &Value,
+    model: &Value,
+    resize: bool,
+    cancel: &Cancellation,
+    agent_dir: Option<&std::path::Path>,
+) -> Result<Value, Error> {
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -34,11 +46,22 @@ pub fn read(
             None,
         ));
     }
-    let mut file =
-        fs::File::open(&path).map_err(|error| tools::fs_error(error, "open", Some(&path)))?;
+    let file = crate::file_mutation::open_readable(fs::OpenOptions::new().read(true), &path)
+        .map_err(|error| tools::fs_error(error, "open", Some(&path)))?
+        .ok_or_else(|| format!("Cannot read {name}: not a regular file (a pipe or device)."))?;
+    // The permission check approved a path; it may have been swapped for a link to a credential
+    // file since. Check what was actually opened.
+    if crate::permissions::is_credential_handle(&file, agent_dir) {
+        return Err("Blocked by hard safety floor: direct access to a credential file".into());
+    }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    // Bounded by what is read, not by the reported size: /proc files report zero.
+    file.take(crate::edit::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| tools::fs_error(error, "read", None))?;
+    if bytes.len() as u64 > crate::edit::MAX_BYTES {
+        return Err(format!("Cannot read {name}: it is larger than 100 MiB. Use bash (head, sed or rg) to read part of it.").into());
+    }
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
@@ -235,5 +258,60 @@ mod tests {
             text("a\n", "doc.txt", 1.0, None).unwrap()["content"][0]["text"],
             "a\n"
         );
+    }
+
+    /// `read` is called after the permission check approved `link`. If `link` now points at a
+    /// credential file (swapped in between), the opened file must still be refused.
+    #[cfg(unix)]
+    #[test]
+    fn read_refuses_a_path_swapped_to_a_credential_file_after_approval() {
+        let root = std::env::temp_dir().join(format!("typo-read-swap-{}-{}", std::process::id(), crate::session::millis()));
+        let agent = root.join("agent");
+        fs::create_dir_all(&agent).unwrap();
+        fs::write(agent.join("auth.json"), "SYNTH_TOKEN_123\n").unwrap();
+        fs::write(root.join("notes.txt"), "plain\n").unwrap();
+        std::os::unix::fs::symlink(root.join("notes.txt"), root.join("link")).unwrap();
+        let cancel = Cancellation::default();
+        let args = object! {path:"link"};
+        assert!(read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).is_ok());
+        fs::remove_file(root.join("link")).unwrap();
+        std::os::unix::fs::symlink(agent.join("auth.json"), root.join("link")).unwrap();
+        let error = read_in(&root, &args, &Value::Null, false, &cancel, Some(&agent)).unwrap_err().to_string();
+        assert!(error.contains("credential"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_too_large_to_read_is_refused() {
+        let path = std::env::temp_dir().join(format!("typo-read-large-{}-{}", std::process::id(), crate::session::millis()));
+        // Sparse: takes no room on disk.
+        fs::File::create(&path).unwrap().set_len(crate::edit::MAX_BYTES + 1).unwrap();
+        let args = object! {path:path.to_str().unwrap(), limit:1};
+        let result = read_in(&std::env::temp_dir(), &args, &Value::Null, false, &Cancellation::default(), None);
+        fs::remove_file(path).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("larger than 100 MiB") && error.contains("bash"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_refuses_pipes_and_endless_devices_instead_of_hanging() {
+        let root = std::env::temp_dir().join(format!("typo-read-fifo-{}-{}", std::process::id(), crate::session::millis()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        for name in ["pipe", "/dev/zero"] {
+            let (send, receive) = std::sync::mpsc::channel();
+            let cwd = root.clone();
+            std::thread::spawn(move || {
+                let args = object! {path:name};
+                let result = read_in(&cwd, &args, &Value::Null, false, &Cancellation::default(), None);
+                let _ = send.send(result.map(|_| ()).map_err(|error| error.to_string()));
+            });
+            let result = receive.recv_timeout(std::time::Duration::from_secs(5)).expect(name);
+            assert!(result.unwrap_err().contains("not a regular file"), "{name}");
+        }
+        let empty = read_in(&root, &object! {path:"/dev/null"}, &Value::Null, false, &Cancellation::default(), None).unwrap();
+        assert_eq!(empty["content"][0]["text"], "");
+        let _ = fs::remove_dir_all(&root);
     }
 }

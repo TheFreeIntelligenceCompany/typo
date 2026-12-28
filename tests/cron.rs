@@ -94,11 +94,11 @@ fn jobs_are_added_listed_paused_resumed_and_removed_by_name_or_id() {
     let json = json::parse(&env.out(&["list", "--json"])).unwrap();
     assert_eq!(json[0]["permissionMode"], "read-only");
     assert!(env.out(&["show", "build"]).contains("check the build"));
-    assert!(env.out(&["pause", "build"]).contains("Paused"));
+    assert!(env.out(&["pause", "build"]).contains("Paused build."));
     assert!(env.out(&["list"]).contains("paused"));
-    assert!(env.out(&["resume", "build"]).contains("Resumed"));
+    assert!(env.out(&["resume", "build"]).contains("Resumed build."));
     assert!(env.out(&["next", "2"]).lines().count() == 2);
-    assert!(env.out(&["rm", "build"]).contains("Removed 1 job"));
+    assert!(env.out(&["rm", "build"]).contains("Removed 1 job: build."));
     assert!(env.out(&["list"]).contains("No scheduled jobs"));
     assert!(!env.typo(&["show", "build"]).status.success());
     for bad in [&["add", "not a schedule", "x"][..], &["add", "5m", "x", "--permission-mode", "bogus"], &["add", "5m"], &["add", "5m", "x", "--timeout", "soon"]] {
@@ -165,4 +165,141 @@ fn a_run_that_overstays_its_timeout_is_stopped_and_an_overlapping_one_is_skipped
     let job = jobs["jobs"].members().find(|j| j["id"] == id.as_str()).unwrap();
     assert!(!job["last"]["status"].as_str().is_some_and(|s| s.starts_with("skipped")), "{jobs:#}");
     let _ = first.join();
+}
+
+#[test]
+fn a_duplicate_or_empty_name_is_refused() {
+    let env = Env::new("dupname");
+    let first = env.out(&["add", "1h", "first job", "--name", "j1"]);
+    let id = first.split_whitespace().nth(1).unwrap();
+    let second = env.typo(&["add", "2h", "second job", "--name", "j1"]);
+    assert!(!second.status.success());
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(stderr.contains("j1") && stderr.contains(id), "{stderr}");
+    assert!(env.out(&["show", "j1"]).contains("first job"), "the name still picks out one job");
+    // The default name is the prompt's first words, so the same prompt twice collides too.
+    env.out(&["add", "1h", "check the build"]);
+    assert!(!env.typo(&["add", "5m", "check the build"]).status.success());
+    let empty = env.typo(&["add", "1h", "x", "--name", ""]);
+    assert!(!empty.status.success() && String::from_utf8_lossy(&empty.stderr).contains("--name is empty"));
+}
+
+/// Hold the lock a run of `id` takes, as a run that is still going would.
+fn hold_run_lock(env: &Env, id: &str) -> std::fs::File {
+    let runs = env.dir.join("agent/automation/runs").join(id);
+    std::fs::create_dir_all(&runs).unwrap();
+    let file = std::fs::File::create(runs.join(".running")).unwrap();
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    file
+}
+
+#[test]
+fn a_skipped_run_does_not_pause_a_job_at_its_run_limit() {
+    let env = Env::new("skip-limit");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--max-runs", "1"]);
+    let id = env.jobs()["jobs"][0]["id"].as_str().unwrap().to_owned();
+    let held = hold_run_lock(&env, &id);
+    env.make_due();
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the claim to be handed back", |j| j["jobs"][0]["runs"] == 0 && j["jobs"][0]["enabled"] == true);
+    assert!(jobs["jobs"][0]["last"].is_null());
+    drop(held);
+}
+
+#[test]
+fn a_manual_run_that_is_skipped_is_neither_counted_nor_recorded() {
+    let env = Env::new("skip-manual");
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--max-runs", "1"]);
+    let id = env.jobs()["jobs"][0]["id"].as_str().unwrap().to_owned();
+    let _held = hold_run_lock(&env, &id);
+    let output = env.typo(&["run", "hi"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("skipped"));
+    let job = &env.jobs()["jobs"][0];
+    assert_eq!((job["runs"].as_u64(), job["enabled"].as_bool()), (Some(0), Some(true)));
+    assert!(job["last"].is_null(), "{job:#}");
+}
+
+#[test]
+fn manual_runs_stop_at_the_run_limit_and_a_limit_of_zero_means_none() {
+    let env = Env::new("limit");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "once", "--max-runs", "1"]);
+    env.out(&["add", "1h", "say hi", "--name", "always", "--max-runs", "0"]);
+    env.out(&["run", "once"]);
+    assert_eq!(env.jobs()["jobs"][0]["enabled"], false);
+    env.make_due_from(1);
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the run", |j| j["jobs"][1]["last"]["status"].is_string());
+    assert_eq!(jobs["jobs"][1]["enabled"], true);
+    assert!(jobs["jobs"][1]["maxRuns"].is_null());
+}
+
+#[test]
+fn a_run_that_cannot_start_is_recorded_as_failed() {
+    let env = Env::new("no-cwd");
+    let gone = env.dir.join("gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    env.out(&["add", "1h", "say hi", "--name", "hi", "--cwd", gone.to_str().unwrap()]);
+    std::fs::remove_dir(&gone).unwrap();
+    env.make_due();
+    env.out(&["tick"]);
+    let jobs = env.wait_for("the failure", |j| j["jobs"][0]["last"]["status"].is_string());
+    let status = jobs["jobs"][0]["last"]["status"].as_str().unwrap();
+    assert!(status.starts_with("failed: Could not start typo"), "{status}");
+}
+
+#[test]
+fn runs_in_the_same_second_keep_separate_logs() {
+    let env = Env::new("logs");
+    env.block_prompts(0);
+    env.out(&["add", "1h", "say hi", "--name", "hi"]);
+    for _ in 0..3 {
+        env.out(&["run", "hi"]);
+    }
+    assert_eq!(env.out(&["logs", "hi", "--list"]).lines().count(), 3);
+}
+
+#[test]
+fn a_timeout_under_a_second_is_refused() {
+    let env = Env::new("short");
+    assert!(!env.typo(&["add", "1h", "x", "--timeout", "500ms"]).status.success());
+}
+
+#[test]
+fn interrupting_a_run_stops_the_headless_typo_it_started() {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new("interrupt");
+    // The hook runs under a shell of the headless typo, whose id it writes down before waiting.
+    let pid_file = env.dir.join("headless.pid");
+    let script = env.dir.join("block.sh");
+    std::fs::write(&script, format!("#!/bin/sh\nps -o ppid= -p $PPID > {}\ncat >/dev/null\nsleep 60\nexit 2\n", pid_file.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(env.dir.join("agent/settings.json"), format!(r#"{{"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"command":"{}"}}]}}]}}}}"#, script.display())).unwrap();
+    env.out(&["add", "1h", "slow", "--name", "slow"]);
+    let mut run = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["cron", "run", "slow"])
+        .current_dir(env.dir.join("work"))
+        .env("TYPO_AGENT_DIR", env.dir.join("agent"))
+        .env("HOME", &env.dir)
+        .env("TYPO_OFFLINE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = |done: &mut dyn FnMut() -> bool| {
+        (0..300).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(100)); false })
+    };
+    let mut headless = None;
+    assert!(wait(&mut || {
+        headless = std::fs::read_to_string(&pid_file).ok().and_then(|t| t.trim().parse().ok()).and_then(Pid::from_raw);
+        headless.is_some()
+    }));
+    let headless = headless.unwrap();
+    kill_process(Pid::from_child(&run), Signal::INT).unwrap();
+    assert!(wait(&mut || run.try_wait().unwrap().is_some()), "the run ends");
+    let stopped = wait(&mut || test_kill_process(headless).is_err());
+    let _ = kill_process(headless, Signal::KILL);
+    assert!(stopped, "the headless run was left behind");
 }

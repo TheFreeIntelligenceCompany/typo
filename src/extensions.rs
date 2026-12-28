@@ -134,7 +134,7 @@ type HandleSessionAction<'a> = dyn FnMut(SessionAction) -> Result<Value, Error> 
 pub(crate) fn package(dir: &Path) -> Vec<PathBuf> {
     let manifest = fs::read_to_string(dir.join("package.json"))
         .ok()
-        .and_then(|s| json::parse(&s).ok());
+        .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok());
     if let Some(manifest) = manifest {
         let paths: Vec<_> = manifest["pi"]["extensions"]
             .members()
@@ -187,7 +187,6 @@ pub(crate) fn missing_extension_paths(resources: &Resources) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(test)]
 pub(crate) fn discover(resources: &Resources, args: &Args) -> Vec<Value> {
     discover_reporting(resources, args, &mut Vec::new())
 }
@@ -207,7 +206,11 @@ fn discover_reporting(resources: &Resources, args: &Args, errors: &mut Vec<Strin
             }
             if candidates.is_empty()
                 && root.source != "cli"
-                && let Ok(dir) = root.path.read_dir()
+                && let Ok(dir) = root.path.read_dir().inspect_err(|error| {
+                    // Once: the folders are read several times, later with the screen open.
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| eprintln!("Warning: extensions in {} were not loaded: {error}", root.path.display()));
+                })
             {
                 let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
                 entries.sort();
@@ -293,12 +296,39 @@ impl OrderedHookCompletion {
 
 #[derive(Clone)]
 struct RequestRoute {
-    replies: SyncSender<Value>,
+    // Unbounded: a request waiting on a nested host call must not block the one
+    // reader, which also delivers that call's answer.
+    replies: Sender<Value>,
     ordered_hook: Option<OrderedHookCompletion>,
     preflight: Option<PreflightWatch>,
 }
 
 type Routes = Arc<Mutex<Option<HashMap<u64, RequestRoute>>>>;
+
+/// Fail whatever waits for a frame that could not be parsed, such as one nested
+/// beyond the parser's depth limit.
+fn reject_frame(
+    line: &str,
+    routes: &Routes,
+    hook_replies: &Mutex<HashMap<u64, SyncSender<Value>>>,
+    hook_streams: &Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+) {
+    let number = |key: &str| -> Option<u64> {
+        let rest = &line[line.find(key)? + key.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit())?;
+        rest[..end].parse().ok()
+    };
+    // Ids lead the frame, so they are read without parsing the rest.
+    if line.starts_with("{\"requestId\":")
+        && let Some(id) = number("\"requestId\":")
+        && let Some(route) = routes.lock().unwrap().as_ref().and_then(|m| m.get(&id))
+    {
+        let _ = route.replies.send(object! {requestId:id,error:"Extension data could not be read: it is nested too deeply or is not valid JSON"});
+    } else if let Some(id) = number("\"hookId\":") {
+        hook_replies.lock().unwrap().remove(&id);
+        hook_streams.lock().unwrap().remove(&id);
+    }
+}
 
 #[derive(PartialEq)]
 struct RegistryVersion {
@@ -451,7 +481,7 @@ impl Read for FetchBody {
                     self.host.hook_streams.lock().unwrap().remove(&self.hook_id);
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Other,
-                        "Extension host exited",
+                        EXITED,
                     ));
                 }
             }
@@ -590,7 +620,7 @@ impl ModelHooks {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     self.host.hook_replies.lock().unwrap().remove(&hook_id);
-                    return Err(HookError::Host("Extension host exited".into()));
+                    return Err(HookError::Host(EXITED.into()));
                 }
             }
         }
@@ -669,7 +699,7 @@ impl ModelHooks {
                 Err(RecvTimeoutError::Disconnected) => {
                     self.host.hook_replies.lock().unwrap().remove(&hook_id);
                     self.host.hook_streams.lock().unwrap().remove(&hook_id);
-                    return Err(HookError::Host("Extension host exited".into()));
+                    return Err(HookError::Host(EXITED.into()));
                 }
             }
         }
@@ -797,11 +827,21 @@ impl ModelHooks {
 
 fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Result<(), Error> {
     let mut writer = writer.lock().unwrap();
-    message.write(&mut *writer)?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    Ok(())
+    message
+        .write(&mut *writer)
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush())
+        .map_err(|error| -> Error {
+            // Say what happened rather than "Broken pipe".
+            match error.kind() {
+                std::io::ErrorKind::BrokenPipe => EXITED.into(),
+                _ => error.into(),
+            }
+        })
 }
+
+/// The program that runs the extensions has ended, as after Esc stopped one that hung.
+const EXITED: &str = "Extension host exited. To start the extensions again, run /reload in the terminal; over RPC or ACP, restart Typo.";
 
 pub(crate) struct Host {
     child: Mutex<Child>,
@@ -820,10 +860,27 @@ pub(crate) struct Host {
     hook_sequence: AtomicU64,
     hook_replies: Arc<Mutex<HashMap<u64, SyncSender<Value>>>>,
     hook_streams: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
+    /// Events whose first handler was added after load.
+    late_events: Arc<Mutex<HashSet<String>>>,
+    /// The extension whose file is being loaded, and since when.
+    loading: Loading,
 }
+type Loading = Arc<Mutex<Option<(String, std::time::Instant)>>>;
+const LOAD_LIMIT: Duration = Duration::from_secs(30);
 impl Drop for Host {
     fn drop(&mut self) {
         let child = self.child.get_mut().unwrap();
+        // Ask first, so that the host can end the programs `pi.exec` started.
+        #[cfg(unix)]
+        if matches!(child.try_wait(), Ok(None))
+            && let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -907,12 +964,21 @@ impl Host {
     fn new(cwd: &Path) -> Result<Self, Error> {
         let host = include_str!("extensions/host.cjs");
         let tool_html = include_str!("extensions/tool-html.cjs");
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|error| error.to_string())?;
+        let secret: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         // Read the embedded modules before handing stdin to the request loop.
         // The source itself can exceed the platform's command line limits.
         let mut child = crate::process_env::command("node")
             .args([
+                // Node blames the user's package.json for every extension it loads.
+                "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
                 "-e",
-                r#"const source = Buffer.alloc(Number(process.argv.splice(1, 1)[0]));
+                // An extension stuck in a loop never sees its input close, so a second
+                // thread ends the process once Typo is gone.
+                r#"new (require('node:worker_threads').Worker)(`const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.kill(process.pid, 'SIGKILL'); }, 500);`, {eval:true}).unref();
+const source = Buffer.alloc(Number(process.argv.splice(1, 1)[0]));
 const {readSync} = require('node:fs');
 for (let offset = 0; offset < source.length;) {
     const count = readSync(0, source, offset, source.length - offset, null);
@@ -922,10 +988,15 @@ for (let offset = 0; offset < source.length;) {
 eval(source.toString('utf8'));"#,
                 &(tool_html.len() + host.len()).to_string(),
             ])
+            .env("TYPO_FRAME_MARK", &secret)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => "Extensions need Node.js, and `node` was not found on PATH. Install Node.js 24 or newer, or start without extensions using \"typo -ne\".".into(),
+                _ => Error::from(error),
+            })?;
         let mut input = BufWriter::new(child.stdin.take().unwrap());
         if let Err(error) = input
             .write_all(tool_html.as_bytes())
@@ -954,6 +1025,8 @@ eval(source.toString('utf8'));"#,
         let server_updates = Arc::clone(&mcp_servers);
         let widget_layout = Arc::new(Mutex::new((0u64, Value::Null)));
         let widget_updates = Arc::clone(&widget_layout);
+        let late_events = Arc::new(Mutex::new(HashSet::new()));
+        let late_event_updates = Arc::clone(&late_events);
         let active_theme = Arc::new(Mutex::new(None));
         let theme_updates = Arc::clone(&active_theme);
         let transcript_display = crate::interactive::transcript::SharedDisplay::default();
@@ -963,15 +1036,49 @@ eval(source.toString('utf8'));"#,
         let faux = Arc::new(crate::faux::HostBridge::default());
         let faux_reader = Arc::clone(&faux);
         let faux_writer = Arc::clone(&input);
+        let loading = Loading::default();
+        let loading_updates = Arc::clone(&loading);
         std::thread::spawn(move || {
             let mut faux_workers: HashMap<u64, Sender<Value>> = HashMap::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(mut frame) = json::parse(&line) else {
+            let mut output = BufReader::new(stdout);
+            let mut bytes = Vec::new();
+            let mark = format!("\x1e{secret}").into_bytes();
+            loop {
+                bytes.clear();
+                if !matches!(output.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
                     break;
+                }
+                // Anything before the frame marker is stray output.
+                let marker = bytes.windows(mark.len()).rposition(|part| part == mark);
+                let noise = &bytes[..marker.unwrap_or(bytes.len())];
+                if !noise.is_empty() {
+                    let _ = std::io::stderr().write_all(noise);
+                }
+                let Some(marker) = marker else { continue };
+                let Ok(line) = std::str::from_utf8(&bytes[marker + mark.len()..]) else {
+                    continue;
+                };
+                let Ok(mut frame) = json::parse(line.trim_end()) else {
+                    reject_frame(line, &reader, &hook_reader, &hook_stream_reader);
+                    continue;
                 };
                 if frame["workingStatus"].is_object() {
                     #[cfg(any(unix, windows))]
                     let _ = crate::working_indicator::configure(&frame["workingStatus"]);
+                    continue;
+                }
+                if frame.has_key("loading") {
+                    *loading_updates.lock().unwrap() = frame["loading"]
+                        .as_str()
+                        .map(|path| (path.to_owned(), std::time::Instant::now()));
+                    continue;
+                }
+                if frame["subscribedEvents"].is_array() {
+                    let names = frame["subscribedEvents"].members().filter_map(Value::as_str);
+                    late_event_updates
+                        .lock()
+                        .unwrap()
+                        .extend(names.map(str::to_owned));
                     continue;
                 }
                 if let Some(n) = frame["terminalInputListeners"].as_u64() {
@@ -1000,6 +1107,13 @@ eval(source.toString('utf8'));"#,
                     {
                         eprintln!("Could not save theme: {error}");
                     }
+                    continue;
+                }
+                if let Some(text) = frame["lateNotice"].as_str() {
+                    #[cfg(any(unix, windows))]
+                    crate::editor::pin_notice(&crate::interactive::strip_ansi_and_controls(text, true));
+                    // A new widget revision makes the editor draw again.
+                    widget_updates.lock().unwrap().0 += 1;
                     continue;
                 }
                 if frame["widgetLayout"].is_object() {
@@ -1133,8 +1247,9 @@ eval(source.toString('utf8'));"#,
                     }
                     continue;
                 }
+                // A frame nothing here reads must not end the host for every extension.
                 let Some(id) = frame["requestId"].as_u64() else {
-                    break;
+                    continue;
                 };
                 let target = reader
                     .lock()
@@ -1179,6 +1294,8 @@ eval(source.toString('utf8'));"#,
                 }
             }
             reader.lock().unwrap().take();
+            hook_reader.lock().unwrap().clear();
+            hook_stream_reader.lock().unwrap().clear();
         });
         Ok(Self {
             child: Mutex::new(child),
@@ -1197,7 +1314,31 @@ eval(source.toString('utf8'));"#,
             hook_sequence: AtomicU64::new(1),
             hook_replies,
             hook_streams,
+            late_events,
+            loading,
         })
+    }
+    /// Whether the host's event loop still handles requests.
+    fn responds(&self) -> bool {
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (replies, output) = mpsc::channel();
+        match self.routes.lock().unwrap().as_mut() {
+            Some(routes) => routes.insert(
+                id,
+                RequestRoute {
+                    replies,
+                    ordered_hook: None,
+                    preflight: None,
+                },
+            ),
+            None => return false,
+        };
+        let answered = self.send(&object! {op:"ping",requestId:id}).is_ok()
+            && output.recv_timeout(Duration::from_secs(1)).is_ok();
+        if let Some(routes) = self.routes.lock().unwrap().as_mut() {
+            routes.remove(&id);
+        }
+        answered
     }
     pub fn stream_provider(
         &self,
@@ -1266,7 +1407,7 @@ eval(source.toString('utf8'));"#,
             .unwrap()
             .clone()
             .ok_or("Missing model registry")?;
-        let host = providers.host.upgrade().ok_or("Extension host exited")?;
+        let host = providers.host.upgrade().ok_or(EXITED)?;
         let id = operation["id"]
             .as_u64()
             .ok_or("Missing model operation ID")?;
@@ -1544,7 +1685,7 @@ eval(source.toString('utf8'));"#,
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => {
-                        return Err("Extension host exited".into());
+                        return Err(EXITED.into());
                     }
                 }
             }
@@ -1731,7 +1872,7 @@ eval(source.toString('utf8'));"#,
             self.sync_registry_snapshot(false, None, None)?;
         }
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let (tx, output) = mpsc::sync_channel(16);
+        let (tx, output) = mpsc::channel();
         let (preflight_turns, watch) = match preflight {
             Some((turns, watch)) => (Some(turns), Some(watch)),
             None => (None, None),
@@ -1741,7 +1882,7 @@ eval(source.toString('utf8'));"#,
             .lock()
             .unwrap()
             .as_mut()
-            .ok_or("Extension host exited")?
+            .ok_or(EXITED)?
             .insert(
                 id,
                 RequestRoute {
@@ -1827,7 +1968,11 @@ eval(source.toString('utf8'));"#,
                     }
                     if let Some(deadline) = abort_at {
                         if Instant::now() >= deadline {
-                            let _ = self.child.lock().unwrap().kill();
+                            // A handler that ignores the signal is abandoned. Only a
+                            // blocked event loop costs the session its extensions.
+                            if !self.responds() {
+                                let _ = self.child.lock().unwrap().kill();
+                            }
                             return Err("Extension operation aborted".into());
                         }
                     } else {
@@ -1847,6 +1992,14 @@ eval(source.toString('utf8'));"#,
                     && let Some(event) = custom.poll()?
                 {
                     self.send(&event)?;
+                }
+                if message["op"] == "initialize"
+                    && let Some((path, since)) = self.loading.lock().unwrap().as_ref()
+                    && since.elapsed() > LOAD_LIMIT
+                {
+                    let _ = self.child.lock().unwrap().kill();
+                    let path = crate::interactive::strip_ansi_and_controls(&path, false);
+                    return Err(format!("Error: Failed to load extension \"{path}\": it did not finish loading in {} seconds.\nHint: Start without extensions using \"typo -ne\".", LOAD_LIMIT.as_secs()).into());
                 }
                 let poll_ms = 50;
                 #[cfg(any(unix, windows))]
@@ -1958,7 +2111,10 @@ eval(source.toString('utf8'));"#,
                             );
                             if let Some(selection) = selection {
                                 let message_error_event = selection.message_error_event();
-                                let result = if cancel.aborted() {
+                                // Pi's appendEntry is a plain session write, also after an abort.
+                                let appends =
+                                    matches!(selection, SessionAction::AppendEntry(_));
+                                let result = if cancel.aborted() && !appends {
                                     Err("Extension operation aborted".into())
                                 } else if let Some(select) = &mut select_session {
                                     select(selection)
@@ -2053,7 +2209,10 @@ eval(source.toString('utf8'));"#,
                     }
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => {
-                        return Err("Extension host exited".into());
+                        return Err(match self.loading.lock().unwrap().as_ref() {
+                            Some((path, _)) => format!("Error: Extension host exited while loading extension \"{}\".\nHint: Start without extensions using \"typo -ne\".", crate::interactive::strip_ansi_and_controls(path, false)).into(),
+                            None => EXITED.into(),
+                        });
                     }
                 }
             }
@@ -2162,6 +2321,21 @@ impl Commands {
         };
         report["warnings"] = self.warnings.clone().into();
         Ok(report)
+    }
+
+    /// The files this session loaded, with their sources, and what each registered.
+    pub(crate) fn loaded_extensions(&self) -> Result<(Vec<Value>, Value), Error> {
+        let Some(host) = &self.host else {
+            return Ok((Vec::new(), object! {extensions:[],errors:[]}));
+        };
+        let ask = |registrations: bool| {
+            host.request(
+                object! {op:"report_extensions", registrations:registrations},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )
+        };
+        Ok((ask(false)?["extensions"].members().cloned().collect(), ask(true)?))
     }
 
     #[cfg(any(unix, windows))]
@@ -2340,6 +2514,16 @@ impl Commands {
             .any(|c| c["name"] == name)
             .then_some((name, args))
     }
+    /// Ends a host whose event loop is blocked: a command stuck there never
+    /// reads the abort. A host that answers keeps running its commands.
+    pub(crate) fn end_if_blocked(&self) {
+        let Some(host) = self.host.clone() else { return };
+        std::thread::spawn(move || {
+            if !host.responds() {
+                let _ = host.child.lock().unwrap().kill();
+            }
+        });
+    }
     pub fn invoke(
         &self,
         name: &str,
@@ -2366,6 +2550,7 @@ impl Commands {
         &self,
         index: usize,
         context: Value,
+        cancel: &Cancellation,
         sink: &crate::events::Events,
         select_session: &mut HandleSessionAction<'_>,
     ) -> Result<(), Error> {
@@ -2379,7 +2564,7 @@ impl Commands {
             .ok_or("Missing extension host")?
             .request_with_session_actions(
                 object! {op:"shortcut", key:key, context:context},
-                &sink.cancel,
+                cancel,
                 |event| sink.emit(event),
                 Some(select_session),
                 None,
@@ -2419,6 +2604,27 @@ impl Commands {
         )
     }
 
+    /// Writes `appendEntry` calls made after a handler returned that still wait in
+    /// the host. Paths that end the process without `session_shutdown` (an
+    /// in-place restart) call this first. Not cancellable.
+    pub(crate) fn flush_entries(
+        &self,
+        context: Value,
+        update: impl FnMut(Value) -> Result<(), Error>,
+        select_session: &mut HandleSessionAction<'_>,
+    ) -> Result<(), Error> {
+        let Some(host) = self.host.as_ref() else {
+            return Ok(());
+        };
+        host.request_with_session_actions(
+            object! {op:"flush_entries",context:context},
+            &Cancellation::default(),
+            update,
+            Some(select_session),
+            None,
+        )?;
+        Ok(())
+    }
     pub(crate) fn lifecycle_with_session_actions(
         &self,
         event: Value,
@@ -2568,6 +2774,10 @@ impl<'a> ProviderObserver<'a> {
     }
     pub fn listens(&self, kind: &str) -> bool {
         self.events.contains(kind)
+            || self
+                .context
+                .as_ref()
+                .is_some_and(|context| context.host.late_events.lock().unwrap().contains(kind))
     }
     pub fn dispatch(&self, event: &Value, sink: &crate::events::Events) -> Result<Value, Error> {
         #[cfg(test)]
@@ -2669,6 +2879,10 @@ fn take_sequential_mode(function: &mut Value) -> bool {
 }
 
 impl Extensions {
+    pub(crate) fn has_host(&self) -> bool {
+        self.host.is_some()
+    }
+
     fn unknown_builtin_errors(resources: &Resources) -> Vec<String> {
         const BUILTINS: [&str; 4] = [
             "builtin:codemode",
@@ -2857,6 +3071,22 @@ impl Extensions {
         Ok(trusted)
     }
 
+    /// What a session here would load, for `typo extension`: the host's report of each
+    /// file's registrations and errors, and every load error.
+    pub(crate) fn inspect(resources: &Resources, args: &Args) -> Result<(Value, Vec<String>), Error> {
+        let (host, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
+        let report = match host {
+            Some(host) => host.request(
+                object! {op:"report_extensions", registrations:true},
+                &Cancellation::default(),
+                |_| Ok(()),
+            )?,
+            None => object! {extensions:[],errors:[]},
+        };
+        let errors = all["errors"].members().filter_map(Value::as_str).map(str::to_owned).collect();
+        Ok((report, errors))
+    }
+
     pub fn help(resources: &Resources, args: &Args) -> Result<String, Error> {
         use std::fmt::Write;
         let (_, all) = Self::initialize(resources, args, std::iter::empty(), &[])?;
@@ -2903,7 +3133,15 @@ impl Extensions {
         for name in &args.flag_order {
             let value = match types.get(name.as_str()) {
                 None => {
-                    unknown.push(format!("--{name}"));
+                    // `--model=x` reads as an extension's flag, as in Pi.
+                    let flag = format!("--{name}");
+                    if crate::takes_a_value(&flag)
+                        && args.raw_args.iter().any(|a| a.starts_with(&format!("{flag}=")))
+                    {
+                        errors.push(format!("Error: write {flag} followed by a space and the value, not {flag}=value"));
+                    } else {
+                        unknown.push(flag);
+                    }
                     continue;
                 }
                 Some(&"boolean") => true.into(),
@@ -3169,6 +3407,13 @@ impl Extensions {
 
     pub fn listens(&self, event: &str) -> bool {
         self.events.contains(event)
+            || self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.late_events.lock().unwrap().contains(event))
+            // The host writes `appendEntry` calls made after a handler returned that are
+            // still waiting while it handles `session_shutdown`, so it always gets one.
+            || (event == "session_shutdown" && self.host.is_some())
     }
     pub fn emit(
         &self,

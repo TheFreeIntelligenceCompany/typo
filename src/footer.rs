@@ -15,6 +15,8 @@ struct Totals {
     cache_read: u64,
     cache_write: u64,
     cost: f64,
+    /// TIMP answers of unknown cost.
+    timp_unknown: i64,
 }
 
 impl Totals {
@@ -25,7 +27,57 @@ impl Totals {
         self.cache_read = self.cache_read.saturating_add(token("cacheRead"));
         self.cache_write = self.cache_write.saturating_add(token("cacheWrite"));
         self.cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
+        self.timp_unknown += crate::timp::unknown(usage);
     }
+
+    fn merge(&mut self, other: &Self) {
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.cost += other.cost;
+        self.timp_unknown += other.timp_unknown;
+    }
+}
+
+/// What this turn added since the footer was built; the session is not readable while it runs.
+#[derive(Default, Clone)]
+struct Live {
+    totals: Totals,
+    /// Cost accrued by the currently active model during this live turn.
+    model_cost: f64,
+    /// The newest reply's context size and cache hit rate.
+    context: Option<u64>,
+    cache_hit: Option<f64>,
+    timp_charge: Option<u64>,
+}
+static LIVE: std::sync::LazyLock<std::sync::Mutex<Live>> = std::sync::LazyLock::new(std::sync::Mutex::default);
+
+/// Keep the footer's cost and context current while a turn runs.
+pub(crate) fn observe(event: &Value) {
+    if event["type"] == "entry_appended" && event["entry"]["type"] == "usage" {
+        LIVE.lock().unwrap_or_else(|e| e.into_inner()).totals.add(&event["entry"]["usage"]);
+    }
+    let message = &event["message"];
+    if event["type"] != "message_end" || !message["usage"].is_object() {
+        return;
+    }
+    let usage = &message["usage"];
+    let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.totals.add(usage);
+    if message["role"] == "assistant" {
+        live.model_cost += usage["cost"]["total"].as_f64().unwrap_or(0.);
+        live.cache_hit = cache_hit(usage);
+        live.timp_charge = usage["timpCharge"].as_u64().or(live.timp_charge);
+        live.context = usage["totalTokens"].as_u64().filter(|n| *n > 0).or(live.context);
+    }
+}
+
+fn cache_hit(usage: &Value) -> Option<f64> {
+    let token = |name: &str| usage[name].as_u64().unwrap_or(0);
+    let read = token("cacheRead");
+    let prompt = token("input").saturating_add(read).saturating_add(token("cacheWrite"));
+    (prompt > 0).then_some(read as f64 / prompt as f64 * 100.)
 }
 
 #[derive(Clone)]
@@ -48,12 +100,100 @@ struct GitPaths {
     head: PathBuf,
 }
 
+/// What the footer can say about the selected model's cost before anything is spent.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Price {
+    #[default]
+    Free,
+    Paid,
+    /// The provider charges, but nothing says how much this model costs.
+    Unknown,
+}
+
+impl Price {
+    fn of(descriptor: &json::JsonValue, provider: &str, id: &str) -> Self {
+        let paid = |model: &json::JsonValue| {
+            ["input", "output"].iter().any(|key| model["cost"][*key].as_f64().unwrap_or(0.) > 0.)
+        };
+        if crate::freepi::is_freepi_provider(provider) {
+            // FreePi counts credits, which have their own place in the footer.
+            Self::Free
+        } else if paid(descriptor) {
+            Self::Paid
+        } else if crate::catalog::provider(provider)
+            .is_some_and(|models| !models.contains_key(id) && models.values().any(paid))
+            && !id.ends_with(":free")
+        {
+            Self::Unknown
+        } else {
+            Self::Free
+        }
+    }
+}
+
+/// Whether nothing says what `model` (`provider/id`) costs, though its provider charges.
+pub(crate) fn price_unknown(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, id)| Price::of(&json::JsonValue::Null, provider, id) == Price::Unknown)
+}
+
+/// `Answer $0.000412 · Total $0.001 + 1 unknown · Balance $4.98 + $0.02 deposited USDC`
+fn timp_stats(answer: Option<u64>, total: f64, unknown: i64, balance: Option<crate::timp_proxy::Balance>, problem: bool) -> String {
+    use crate::timp::format_usdc;
+    let mut parts = Vec::new();
+    if let Some(answer) = answer {
+        parts.push(format!("Answer ${}", format_usdc(answer)));
+    }
+    let unknown = if unknown > 0 { format!(" + {unknown} unknown") } else { String::new() };
+    parts.push(format!("Total ${}{unknown}", format_usdc((total * 1e6).round() as u64)));
+    if let Some(balance) = balance {
+        let locked = if balance.locked > 0 { format!(" + ${} deposited", format_usdc(balance.locked)) } else { String::new() };
+        parts.push(format!("Balance ${}{locked}", format_usdc(balance.free)));
+    }
+    let mut text = format!("{} USDC", parts.join(" · "));
+    if problem {
+        text.push_str(" · not ready, see /timp");
+    }
+    text
+}
+
+/// Why a spending limit cannot apply to this model, and whether a charge could still be
+/// reported for it (a router with no listed price). `None` when it is billed per token.
+pub(crate) fn not_billed(
+    connection: &crate::connection::Connection,
+    registry: &crate::catalog::ProviderRegistrations,
+) -> Option<(String, bool)> {
+    let (provider, id) = (connection.provider.as_str(), clean(&connection.model));
+    if crate::freepi::is_freepi_provider(provider) {
+        return Some(("FreePi models are not billed per token".into(), false));
+    }
+    if crate::claude_code::is(provider) && crate::claude_code::billed() {
+        return None;
+    }
+    if using_subscription(provider, registry) {
+        return Some((format!("{id} is used through a subscription"), false));
+    }
+    match Price::of(&connection.descriptor, provider, &connection.model) {
+        Price::Paid => None,
+        Price::Unknown => Some((format!("Typo does not know the price of {id}"), true)),
+        Price::Free => Some((format!("{id} costs nothing per token"), true)),
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
     git: Git,
     session_name: Option<String>,
     totals: Totals,
+    /// Session cost attributed to the currently selected model.
+    model_cost: f64,
+    /// Session cost attributed to earlier/other models (or subagents/compaction).
+    other_model_cost: f64,
+    /// What TIMP charged for the newest answer, in micro-USDC.
+    timp_charge: Option<u64>,
     latest_cache_hit: Option<f64>,
     context_available: bool,
     context_percent: Option<f64>,
@@ -63,10 +203,34 @@ pub(crate) struct Footer {
     routed: Option<Model>,
     provider_count: usize,
     subscription: bool,
+    price: Price,
     service_tier: Option<String>,
     coordinator_profile: Option<String>,
+    /// Shown only when it is not the default (`unrestricted`), so a user sees
+    /// at a glance that tools will ask, be classified, or be refused.
+    permission_mode: Option<&'static str>,
+    /// Everything runs without a question: said in words, and only when it fits.
+    unprompted: bool,
+    /// `/plan` is waiting for a go-ahead.
+    pub(crate) planning: bool,
+    freehand: bool,
+    active_agent: Option<String>,
+    subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
+    /// Built from a session: also count what the running turn adds.
+    live: bool,
+    /// What the drawn rows count, to tell when they are out of date.
+    shown: Shown,
+}
+
+/// Tokens, cost, and for TIMP the unknown costs and the balance or the lack of a proxy.
+type Shown = (u64, u64, i64, Option<crate::timp_proxy::Balance>, bool, Option<String>);
+
+/// One footer field as plain text. Directory, branch, session, model and task
+/// names come from outside, so none may carry terminal commands.
+fn clean(text: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(text, false)
 }
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -226,14 +390,14 @@ fn model(descriptor: &Value, provider: &str, id: &str, thinking: Option<&str>) -
     }
 }
 
-fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
-    if provider == "kimi-coding" {
+pub(crate) fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistrations) -> bool {
+    if provider == "kimi-coding" || provider == crate::claude_code::PROVIDER {
         return true;
     }
     let Ok(dir) = crate::resources::agent_dir() else {
         return false;
     };
-    let Ok(auth) = crate::resources::auth_config(&dir) else {
+    let Ok(auth) = crate::resources::usable_auth_config(&dir) else {
         return false;
     };
     crate::connection::stored_kind(&auth[provider]) == crate::connection::StoredKind::OAuth
@@ -242,33 +406,52 @@ fn using_subscription(provider: &str, registry: &crate::catalog::ProviderRegistr
 
 impl Footer {
     pub(crate) fn from_agent(agent: &crate::agent::Agent) -> Self {
+        *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Live::default();
         let cwd = agent.settings.shell.cwd.clone();
         let session = agent.session.as_ref();
+        let connection = agent.connection.as_ref();
+        let selected_key = connection.map(|c| (c.provider.as_str(), c.model.as_str()));
         let mut totals = Totals::default();
+        let mut model_cost = 0.0_f64;
+        let mut other_model_cost = 0.0_f64;
+        let mut attribute = |usage: &Value, provider: Option<&str>, model_id: Option<&str>| {
+            let c = usage["cost"]["total"].as_f64().unwrap_or(0.);
+            if c == 0. {
+                return;
+            }
+            if selected_key.is_some_and(|(p, m)| provider == Some(p) && model_id == Some(m)) {
+                model_cost += c;
+            } else {
+                other_model_cost += c;
+            }
+        };
         let mut latest_cache_hit = None;
+        let mut timp_charge = None;
         if let Some(session) = session {
             for entry in &session.transcript {
                 let message = &entry["message"];
                 match entry["type"].as_str() {
-                    Some("usage") => totals.add(&entry["usage"]),
+                    Some("usage") => {
+                        totals.add(&entry["usage"]);
+                        attribute(&entry["usage"], entry["provider"].as_str(), entry["model"].as_str());
+                    }
                     Some("message") if message["role"] == "assistant" => {
                         let usage = &message["usage"];
                         totals.add(usage);
-                        let input = usage["input"].as_u64().unwrap_or(0);
-                        let read = usage["cacheRead"].as_u64().unwrap_or(0);
-                        let write = usage["cacheWrite"].as_u64().unwrap_or(0);
-                        let prompt = input.saturating_add(read).saturating_add(write);
-                        latest_cache_hit =
-                            (prompt > 0).then_some(read as f64 / prompt as f64 * 100.);
+                        attribute(usage, message["provider"].as_str(), message["model"].as_str());
+                        latest_cache_hit = cache_hit(usage);
+                        timp_charge = usage["timpCharge"].as_u64().or(timp_charge);
                     }
                     Some("message") if message["role"] == "toolResult" => {
                         if message["usage"].is_object() {
                             totals.add(&message["usage"]);
+                            attribute(&message["usage"], message["provider"].as_str(), message["model"].as_str());
                         }
                     }
                     Some("branch_summary" | "compaction") => {
                         if entry["usage"].is_object() {
                             totals.add(&entry["usage"]);
+                            attribute(&entry["usage"], entry["provider"].as_str(), entry["model"].as_str());
                         }
                     }
                     _ => {}
@@ -276,7 +459,11 @@ impl Footer {
             }
         }
 
-        let connection = agent.connection.as_ref();
+        if let Some(connection) = connection.filter(|c| c.provider == crate::timp::ID)
+            && !crate::resources::offline(agent.args.offline)
+        {
+            crate::timp_proxy::warm(connection);
+        }
         let selected = connection.map(|connection| {
             model(
                 &connection.descriptor,
@@ -329,7 +516,7 @@ impl Footer {
             .or_else(|| connection.map(|connection| connection.descriptor.clone()));
         let context_window = limits
             .as_ref()
-            .map_or(0, |model| model["contextWindow"].as_u64().unwrap_or(0));
+            .map_or(0, |model| model["loadedContext"].as_u64().or_else(|| model["contextWindow"].as_u64()).unwrap_or(0));
         let usage = (context_window > 0)
             .then(|| {
                 session.map(|session| {
@@ -364,22 +551,43 @@ impl Footer {
             git: Git::load(&cwd),
             session_name: session.and_then(|session| session.name().map(str::to_owned)),
             totals,
+            model_cost,
+            other_model_cost,
+            timp_charge,
             latest_cache_hit,
             context_available,
             context_percent,
             context_window,
-            auto_compact: agent.settings.auto_compaction.get(),
+            auto_compact: !agent.freehand.enabled && agent.settings.auto_compaction.get(),
             subscription: selected.as_ref().is_some_and(|model| {
                 using_subscription(&model.provider, &agent.prompt_resources.providers)
             }),
+            price: connection.map_or(Price::Free, |c| Price::of(&c.descriptor, &c.provider, &c.model)),
             model: selected,
             routed,
             provider_count: agent.footer_provider_count,
             service_tier: active_service_tier,
             coordinator_profile: agent.active_coordinator.as_ref().map(|c| c.name.clone()),
+            // Broken rules refuse every tool, whatever the mode says.
+            permission_mode: if agent.permissions.broken.is_some() {
+                Some("tools blocked")
+            } else {
+                Some(agent.permissions.mode)
+                    .filter(|m| *m != crate::permissions::PermissionMode::Unrestricted)
+                    .map(crate::permissions::PermissionMode::name)
+            },
+            unprompted: agent.permissions.broken.is_none()
+                && agent.permissions.mode == crate::permissions::PermissionMode::Unrestricted,
+            planning: session.is_some_and(|session| crate::builtin_files::planning(session.branch_entries())),
+            freehand: agent.freehand.enabled,
+            active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
+            subagents: Some(agent.subagents.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
+            live: true,
+            shown: Shown::default(),
         };
+        footer.shown = footer.spent_key();
         footer.update_status_line(agent);
         footer
     }
@@ -417,13 +625,17 @@ impl Footer {
     }
 
     pub(crate) fn watches_branch(&self) -> bool {
-        self.git.paths.is_some() || self.status_line.is_some()
+        self.live || self.git.paths.is_some() || self.status_line.is_some()
     }
 
     /// Re-read the git HEAD file and pick up fresh status line output. Custom footer watchers
     /// live in the extension host; this keeps the built-in footer live when no host is loaded.
     pub(crate) fn refresh_branch(&mut self) -> bool {
         let mut changed = self.git.refresh();
+        // The rows are kept between frames, so say when the running turn has spent more.
+        let spent = self.spent_key();
+        changed |= self.shown != spent;
+        self.shown = spent;
         if let Some(status) = &self.status_line {
             let lines = status.lines();
             if lines != self.custom {
@@ -434,66 +646,162 @@ impl Footer {
         changed
     }
 
+    fn is_timp(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.provider == crate::timp::ID)
+    }
+
+    /// How much of the subscription in use is used up.
+    fn plan(&self, resets: bool) -> Option<String> {
+        let model = self.model.as_ref().filter(|_| self.subscription)?;
+        crate::plan_usage::footer(&model.provider, resets)
+    }
+
+    fn spent_key(&self) -> Shown {
+        let spent = self.spent().1;
+        let (balance, problem) = if self.is_timp() {
+            (crate::timp_proxy::balance(), crate::timp_proxy::problem().is_some())
+        } else {
+            (None, false)
+        };
+        (spent.input + spent.output + spent.cache_read, spent.cost.to_bits(), spent.timp_unknown, balance, problem, self.plan(true))
+    }
+
+    pub(crate) fn set_thinking(&mut self, level: &str) {
+        if let Some(model) = &mut self.model {
+            model.thinking = Some(level.to_owned());
+        }
+    }
+
+    /// The total the footer shows.
+    pub(crate) fn cost(&self) -> f64 {
+        self.spent().1.cost
+    }
+
+    /// This turn so far, and the session's totals with it and with running agents.
+    fn spent(&self) -> (Live, Totals) {
+        let live = if self.live { LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Live::default() };
+        let mut totals = self.totals.clone();
+        totals.merge(&live.totals);
+        if let Some(usage) = self.subagents.as_ref().and_then(|s| s.uncounted_usage(false)) {
+            totals.add(&usage);
+        }
+        (live, totals)
+    }
+
     pub(crate) fn render(
         &self,
         width: usize,
         theme: &Markdown,
         status: Option<&str>,
     ) -> Vec<String> {
-        let pwd_path = format_cwd(&self.cwd, self.home.as_deref());
+        let mut pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
+        // A long path loses its start, so the folder, branch and name stay readable.
+        let after = self.git.branch.as_ref().map_or(0, |b| crate::width::visible_width(&clean(b)) + 3)
+            + self.session_name.as_ref().map_or(0, |n| crate::width::visible_width(&clean(n)) + 3);
+        if width.saturating_sub(after) >= 12 {
+            pwd_path = crate::session_picker::tail_ellipsis(&pwd_path, width - after);
+        }
         let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
-            pwd_styled.push_str(&theme.paint("accent", &format!(" ({branch})")));
+            pwd_styled.push_str(&theme.paint("accent", &format!(" ({})", clean(branch))));
         }
         if let Some(name) = &self.session_name {
-            pwd_styled.push_str(&theme.paint("dim", &format!(" • {name}")));
+            pwd_styled.push_str(&theme.paint("dim", &format!(" • {}", clean(name))));
         }
 
+        let (live, totals) = self.spent();
+        let context_percent = match live.context {
+            Some(used) if self.context_window > 0 => Some(used as f64 / self.context_window as f64 * 100.),
+            _ => self.context_percent,
+        };
         let mut stats = Vec::new();
-        if self.totals.input > 0 {
+        if totals.input > 0 {
             stats.push(format!(
                 "↑{}",
-                crate::usage::format_tokens(self.totals.input)
+                crate::usage::format_tokens(totals.input)
             ));
         }
-        if self.totals.output > 0 {
+        if totals.output > 0 {
             stats.push(format!(
                 "↓{}",
-                crate::usage::format_tokens(self.totals.output)
+                crate::usage::format_tokens(totals.output)
             ));
         }
-        if self.totals.cache_read > 0 {
+        if totals.cache_read > 0 {
             stats.push(format!(
                 "R{}",
-                crate::usage::format_tokens(self.totals.cache_read)
+                crate::usage::format_tokens(totals.cache_read)
             ));
         }
-        if self.totals.cache_write > 0 {
+        if totals.cache_write > 0 {
             stats.push(format!(
                 "W{}",
-                crate::usage::format_tokens(self.totals.cache_write)
+                crate::usage::format_tokens(totals.cache_write)
             ));
         }
-        if (self.totals.cache_read > 0 || self.totals.cache_write > 0)
-            && let Some(rate) = self.latest_cache_hit
+        if (totals.cache_read > 0 || totals.cache_write > 0)
+            && let Some(rate) = live.cache_hit.or(self.latest_cache_hit)
         {
             stats.push(format!("CH{rate:.1}%"));
         }
-        if self.totals.cost != 0. || self.subscription {
+        let current_cost = self.model_cost + live.model_cost;
+        let has_other_cost = self.other_model_cost > 1e-9;
+        if self.is_timp() {
+            stats.push(timp_stats(
+                live.timp_charge.or(self.timp_charge),
+                totals.cost,
+                totals.timp_unknown,
+                crate::timp_proxy::balance(),
+                crate::timp_proxy::problem().is_some(),
+            ));
+        } else if self.model.as_ref().is_some_and(|m| m.provider == crate::claude_code::PROVIDER) {
+            let paid_by = crate::claude_code::paid_by().0;
+            if has_other_cost {
+                stats.push(format!("{paid_by} ({} session)", crate::usage::money(totals.cost)));
+            } else {
+                if totals.cost != 0. {
+                    stats.push(crate::usage::money(totals.cost));
+                }
+                stats.push(paid_by.to_owned());
+            }
+        } else if has_other_cost {
+            let session_label = format!("({} session)", crate::usage::money(totals.cost));
+            if self.price == Price::Free && current_cost == 0. {
+                stats.push(format!("free {session_label}"));
+            } else if self.price == Price::Unknown && current_cost == 0. && !self.subscription {
+                stats.push(format!("cost unknown {session_label}"));
+            } else if self.subscription {
+                if current_cost == 0. {
+                    stats.push(format!("sub {session_label}"));
+                } else {
+                    stats.push(format!(
+                        "{} (sub) {session_label}",
+                        crate::usage::money(current_cost)
+                    ));
+                }
+            } else {
+                stats.push(format!(
+                    "{} {session_label}",
+                    crate::usage::money(current_cost)
+                ));
+            }
+        } else if self.price == Price::Unknown && totals.cost == 0. && !self.subscription {
+            stats.push("cost unknown".to_owned());
+        } else if totals.cost != 0. || self.subscription || self.price == Price::Paid {
             stats.push(format!(
-                "${:.3}{}",
-                self.totals.cost,
+                "{}{}",
+                crate::usage::money(totals.cost),
                 if self.subscription { " (sub)" } else { "" }
             ));
         }
 
-        let percent_value = self.context_percent.unwrap_or(0.);
-        let percent = if self.context_available && self.context_percent.is_none() {
+        let percent_value = context_percent.unwrap_or(0.);
+        let percent = if self.context_available && context_percent.is_none() {
             "?".to_owned()
         } else {
             format!("{percent_value:.1}")
         };
-        let auto = if self.auto_compact { " (auto)" } else { "" };
+        let auto = if self.auto_compact { " (auto-compact)" } else { "" };
         let context = if percent == "?" {
             format!(
                 "?/{}{auto}",
@@ -512,8 +820,15 @@ impl Footer {
         } else {
             String::new()
         };
+        let (all, cost) = (stats.join(" "), stats.last().filter(|_| totals.cost != 0.).cloned());
+        if let Some(plan) = self.plan(true) {
+            stats.push(format!("· {plan}{}", if self.context_window > 0 { " ·" } else { "" }));
+        }
         let mut left = if context_styled.is_empty() {
-            stats.push(context);
+            // With no model there is no context to fill.
+            if self.context_window > 0 {
+                stats.push(context.clone());
+            }
             theme.paint("dim", &stats.join(" "))
         } else if stats.is_empty() {
             context_styled
@@ -527,40 +842,93 @@ impl Footer {
         {
             left.push_str(&theme.paint("dim", &format!(" · {meter}")));
         }
-        let running_shells = crate::background_shells::manager().running_count();
-        if running_shells > 0 {
-            let noun = if running_shells == 1 { "shell" } else { "shells" };
-            left.push_str(&theme.paint(
-                "dim",
-                &format!(" · {running_shells} {noun} running (/shells)"),
-            ));
+        // What changes how Typo acts: "ask me first", "planning", or both.
+        let mode = self.permission_mode.map(str::to_lowercase);
+        let modes = [mode, self.planning.then(|| "planning".to_owned())].into_iter().flatten().collect::<Vec<_>>();
+        let modes = (!modes.is_empty()).then(|| modes.join(" "));
+        if let Some(modes) = &modes {
+            // First on the line: truncation cuts from the end.
+            left = format!("{} {left}", theme.paint("warning", modes));
         }
         let mut left_width = crate::width::visible_width(&left);
+        // When both do not fit, which model answers matters more than token counts.
+        // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
+        let model_id = self.model.as_ref().map(|m| clean(&m.id));
+        let label = model_id.as_deref().map_or("no model", |id| match id.rsplit_once('/') {
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
+            _ => id,
+        });
+        // The thinking level goes where the model goes: token counts make room for both,
+        // at every width alike.
+        let mut thinking = self.model.as_ref().filter(|model| model.reasoning).map_or_else(String::new, |model| {
+            match clean(model.thinking.as_deref().unwrap_or("off")).as_str() {
+                "off" => " • thinking off".to_owned(),
+                level => format!(" • {level}"),
+            }
+        });
+        // What Typo may do without asking is said at every width, before token counts.
+        const UNPROMPTED: &str = "run freely";
+        let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
+        let label_width = crate::width::visible_width(label);
+        let mut model_width = label_width + crate::width::visible_width(&thinking);
+        let planning = if self.planning { "planning ".len() } else { 0 };
+        if self.unprompted
+            && unprompted + planning + 2 + model_width > width
+        {
+            // What Typo may do outranks the level.
+            thinking.clear();
+            model_width = label_width;
+        }
+        if unprompted + left_width + 2 + model_width > width {
+            let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
+            let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
+            // Without room for both, that Typo runs without asking matters more than the plan.
+            let mode = mode.filter(|_| !self.unprompted || unprompted + planning + 2 + model_width <= width).unwrap_or_default();
+            let dim = |text: &str| if text.is_empty() { String::new() } else { theme.paint("dim", &format!("{text} ")) };
+            let plan = self.plan(false).map(|plan| dim(&format!("{all} · {plan}"))).unwrap_or_default();
+            let (all, cost) = (dim(&all), dim(&cost.unwrap_or_default()));
+            // Claude Code keeps its own context, so there is none to show.
+            let context = if self.context_window > 0 { context.clone() } else { String::new() };
+            let bare = context.trim_end_matches(auto);
+            let mut shorter = Vec::new();
+            if !plan.is_empty() {
+                shorter.push((plan.as_str(), bare));
+            }
+            shorter.extend([(all.as_str(), bare), (&cost, context.as_str()), (&cost, bare), ("", context.as_str()), ("", bare)]);
+            if self.planning || self.unprompted {
+                // The words for what Typo may do come before any count.
+                shorter.push(("", ""));
+            }
+            'fit: for room in [unprompted, 0] {
+                if room == 0 && left_width + 2 + model_width <= width {
+                    break;
+                }
+                for &(stats, context) in &shorter {
+                    let short = format!("{mode}{stats}{}", theme.paint(tone, context));
+                    let short_width = crate::width::visible_width(&short);
+                    if room + short_width + 2 + model_width <= width {
+                        (left, left_width) = (short, short_width);
+                        break 'fit;
+                    }
+                }
+            }
+        }
+        if self.unprompted && unprompted + left_width + 2 + model_width <= width {
+            left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
+            left_width += unprompted;
+        }
         if left_width > width {
             left = crate::footer::truncate(&left, width, &theme.paint("dim", "..."));
             left_width = crate::width::visible_width(&left);
         }
 
-        let mut right = self
-            .model
-            .as_ref()
-            .map_or_else(|| "no-model".into(), |model| model.id.clone());
-        if let Some(model) = &self.model
-            && model.reasoning
-        {
-            let level = model.thinking.as_deref().unwrap_or("off");
-            right = if level == "off" {
-                format!("{right} • thinking off")
-            } else {
-                format!("{right} • {level}")
-            };
-        }
+        let mut right = format!("{label}{thinking}");
         if let Some(routed) = &self.routed {
-            right.push_str(&format!(" → {}", routed.id));
+            right.push_str(&format!(" → {}", clean(&routed.id)));
             if routed.reasoning
                 && let Some(level) = routed.thinking.as_deref()
             {
-                right.push_str(&format!(" • {level}"));
+                right.push_str(&format!(" • {}", clean(level)));
             }
         }
         if let Some(tier) = self.service_tier.as_deref() {
@@ -572,16 +940,30 @@ impl Footer {
                 _ => {}
             }
         }
+        if self.freehand {
+            right.push_str(" • freehand");
+        }
         if let Some(coord) = self.coordinator_profile.as_deref() {
             right.push_str(&format!(" • coord:{coord}"));
+        }
+        if let Some(agent_name) = &self.active_agent {
+            right.push_str(&format!(" • agent:{}", clean(agent_name)));
         }
         let right_without_provider = right.clone();
         if self.provider_count > 1
             && let Some(model) = &self.model
         {
-            let candidate = format!("({}) {right_without_provider}", model.provider);
-            if left_width + 2 + crate::width::visible_width(&candidate) <= width {
+            let candidate = format!("({}) {right_without_provider}", clean(&model.provider));
+            let wanted = crate::width::visible_width(&candidate);
+            if left_width + 2 + wanted <= width {
                 right = candidate;
+            } else if !auto.is_empty() && crate::catalog::provider(&model.provider).is_none() {
+                // Servers people add often share a model name: which one answers outranks the note.
+                let short = left.replacen(auto, "", 1);
+                let short_width = crate::width::visible_width(&short);
+                if short_width < left_width && short_width + 2 + wanted <= width {
+                    (left, left_width, right) = (short, short_width, candidate);
+                }
             }
         }
 
@@ -591,8 +973,14 @@ impl Footer {
             format!("{left}{}{right}", " ".repeat(padding))
         } else {
             let available = width.saturating_sub(left_width + 2);
-            if available > 0 {
-                let truncated = truncate(&right, available, "");
+            // Whole parts go first; a few letters of a model name say nothing.
+            if available >= 8 {
+                let thinking_w = crate::width::visible_width(&thinking);
+                let truncated = if available >= thinking_w + 8 {
+                    format!("{}{thinking}", truncate(label, available - thinking_w, "…"))
+                } else {
+                    truncate(label, available, "…")
+                };
                 let truncated_width = crate::width::visible_width(&truncated);
                 format!(
                     "{left}{}{truncated}",
@@ -619,6 +1007,13 @@ impl Footer {
             let styled = theme.paint("dim", &meter);
             lines.push(truncate(&styled, width, &theme.paint("dim", "...")));
         }
+        if let Some(bg_line) = self.background_tasks_line(theme) {
+            lines.push(truncate(&bg_line, width, &theme.paint("dim", "...")));
+        }
+        if self.is_freepi() && crate::freepi::shield::enabled() {
+            let badge = theme.paint("accent", "◆ Secret Shield on");
+            lines.push(truncate(&badge, width, &theme.paint("dim", "...")));
+        }
         if let Some(status) = status {
             let status = crate::interactive::transcript::renderer_text(status);
             lines.push(truncate(&status, width, &theme.paint("dim", "...")));
@@ -627,6 +1022,60 @@ impl Footer {
             lines.push(truncate(line, width, &theme.paint("dim", "...")));
         }
         lines
+    }
+
+    /// Render a dedicated Claude-Code-style status row under the input bar
+    /// whenever background shells or background subagents are actively running.
+    fn background_tasks_line(&self, theme: &Markdown) -> Option<String> {
+        let running_shells: Vec<crate::background_shells::ShellSnapshot> =
+            crate::background_shells::manager()
+                .list()
+                .into_iter()
+                .filter(|s| s.status.is_running())
+                .collect();
+        let running_subagents = self
+            .subagents
+            .as_ref()
+            .map_or(0, |mgr| mgr.working_count());
+
+        if running_shells.is_empty() && running_subagents == 0 {
+            return None;
+        }
+
+        let mut parts = Vec::new();
+        if !running_shells.is_empty() {
+            let latest = &running_shells[0];
+            let label = clean(if !latest.label.trim().is_empty() {
+                &latest.label
+            } else {
+                &latest.command
+            });
+            let label = label.trim();
+            let short_cmd: String = label.chars().take(36).collect();
+            let short_cmd = if label.chars().count() > 36 {
+                format!("{short_cmd}…")
+            } else {
+                short_cmd
+            };
+            // No age: the footer is not redrawn while Typo waits, so it would freeze.
+            // The key comes before the command, which a narrow terminal cuts.
+            if running_shells.len() == 1 {
+                parts.push(format!("1 background command · /shells · {short_cmd}"));
+            } else {
+                parts.push(format!(
+                    "{} background commands · /shells · latest: {short_cmd}",
+                    running_shells.len()
+                ));
+            }
+        }
+        if running_subagents > 0 {
+            let noun = if running_subagents == 1 { "agent" } else { "agents" };
+            parts.push(format!("{running_subagents} {noun} working · /panel"));
+        }
+
+        let dot = theme.paint("accent", "●");
+        let body = theme.paint("accent", &parts.join("  │  "));
+        Some(format!("{dot} {body}"))
     }
 
     /// Render the footer inset by `padding_x` columns on both the left and right
@@ -896,7 +1345,11 @@ mod tests {
                 cache_read: 50,
                 cache_write: 50,
                 cost: 0.12,
+                timp_unknown: 0,
             },
+            model_cost: 0.12,
+            other_model_cost: 0.,
+            timp_charge: None,
             latest_cache_hit: Some(25.),
             context_available: true,
             context_percent: Some(11.),
@@ -911,15 +1364,116 @@ mod tests {
             routed: None,
             provider_count: 1,
             subscription: false,
+            price: Price::Free,
             service_tier: None,
             coordinator_profile: None,
+            permission_mode: None,
+            unprompted: false,
+            planning: false,
+            freehand: false,
+            active_agent: None,
+            subagents: None,
             status_line: None,
             custom: Vec::new(),
+            live: false,
+            shown: Shown::default(),
         }
+    }
+
+    #[test]
+    fn timp_shows_the_answer_the_total_and_the_balance() {
+        let balance = crate::timp_proxy::Balance { free: 4_980_000, locked: 20_000 };
+        assert_eq!(
+            timp_stats(Some(412), 0.001, 0, Some(balance), false),
+            "Answer $0.000412 · Total $0.001 · Balance $4.98 + $0.02 deposited USDC"
+        );
+        assert_eq!(timp_stats(None, 0., 0, None, true), "Total $0.00 USDC · not ready, see /timp");
+        assert_eq!(timp_stats(Some(412), 0.001, 1, None, false), "Answer $0.000412 · Total $0.001 + 1 unknown USDC");
+        let mut totals = Totals::default();
+        for usage in [json::object! {timpUnknown: 1}, json::object! {timpUnknown: 1}, json::object! {timpUnknown: -1, timpCharge: 412}, json::object! {timpCharge: 5}] {
+            totals.add(&usage);
+        }
+        assert_eq!(totals.timp_unknown, 1, "an answer settles the unknown cost of its earlier attempt");
+        let mut footer = sample();
+        footer.model.as_mut().unwrap().provider = crate::timp::ID.into();
+        footer.timp_charge = Some(412);
+        footer.totals.cost = 0.000412;
+        let line = &plain(&footer, 160)[1];
+        assert!(line.contains("Answer $0.000412 · Total $0.000412"), "{line}");
     }
 
     fn plain(footer: &Footer, width: usize) -> Vec<String> {
         footer.render(width, &Markdown::with_styles(false), None)
+    }
+
+    /// A real background command of one test adds a row to every footer drawn meanwhile.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn secret_shield_badge_is_limited_to_enabled_freepi_and_fits_narrow_footers() {
+        struct RestoreShield(bool);
+        impl Drop for RestoreShield {
+            fn drop(&mut self) {
+                crate::freepi::shield::set_enabled(self.0);
+            }
+        }
+
+        let restore = RestoreShield(crate::freepi::shield::enabled());
+        let mut footer = sample();
+
+        crate::freepi::shield::set_enabled(true);
+        assert!(plain(&footer, 100).iter().all(|line| !line.contains("Shield")));
+
+        footer.model.as_mut().unwrap().provider = crate::freepi::PROVIDER_ID.into();
+        crate::freepi::shield::set_enabled(false);
+        assert!(plain(&footer, 100).iter().all(|line| !line.contains("Shield")));
+
+        crate::freepi::shield::set_enabled(true);
+        assert!(plain(&footer, 100).iter().any(|line| line.contains("Shield")));
+        assert!(plain(&footer, 16)
+            .iter()
+            .all(|line| crate::width::visible_width(line) <= 16));
+
+        drop(restore);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn text_from_outside_cannot_send_terminal_commands_through_the_footer() {
+        let _turn = one_at_a_time();
+        let hostile = |name: &str| format!("{name}\x1b]0;pwned\x07\u{9d}0;c1\u{9c}\r\n\u{9b}2J");
+        let mut footer = sample();
+        footer.cwd = hostile("/tmp/dir").into();
+        footer.git.branch = Some(hostile("branch"));
+        footer.session_name = Some(hostile("session"));
+        footer.model = Some(Model {
+            provider: hostile("prov"),
+            id: hostile("model"),
+            reasoning: true,
+            thinking: Some(hostile("think")),
+        });
+        footer.routed = Some(Model {
+            provider: "p".into(),
+            id: hostile("routed"),
+            reasoning: true,
+            thinking: Some(hostile("deep")),
+        });
+        footer.provider_count = 2;
+        footer.active_agent = Some(hostile("helper"));
+        let shell = crate::shell::test_settings(std::env::current_dir().unwrap(), None, None, Vec::new());
+        let job = crate::background_shells::manager()
+            .spawn(false, &shell, "sleep 30", Some(&hostile("job")))
+            .unwrap();
+        let lines = plain(&footer, 400);
+        crate::background_shells::manager().stop(&job.id).unwrap();
+        let shown = lines.join("\n");
+        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
+            assert!(shown.contains(name), "{name}: {shown:?}");
+        }
+        assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");
     }
 
     #[test]
@@ -1009,7 +1563,7 @@ mod tests {
             lines[0],
             format!("~{}project (main) • Demo", std::path::MAIN_SEPARATOR)
         );
-        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto)";
+        let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto-compact)";
         assert_eq!(
             lines[1],
             format!(
@@ -1025,6 +1579,32 @@ mod tests {
         footer.provider_count = 2;
         let line = &plain(&footer, 100)[1];
         assert!(line.contains("(mock) echo-a • medium"), "{line}");
+    }
+
+    #[test]
+    fn switched_models_separate_current_model_cost_from_session_total() {
+        // Switching from a $9.865 paid model to a free model shows `free ($9.865 session)`.
+        let mut footer = sample();
+        footer.totals.cost = 9.865;
+        footer.model_cost = 0.;
+        footer.other_model_cost = 9.865;
+        footer.price = Price::Free;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("free ($9.865 session)"), "{line}");
+
+        // Switching to a paid model that has spent $0.042 shows `$0.042 ($9.907 session)`.
+        footer.totals.cost = 9.907;
+        footer.model_cost = 0.042;
+        footer.price = Price::Paid;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("$0.042 ($9.907 session)"), "{line}");
+
+        // Switching to a subscription model shows `sub ($9.865 session)` when $0 spent on it.
+        footer.totals.cost = 9.865;
+        footer.model_cost = 0.;
+        footer.subscription = true;
+        let line = &plain(&footer, 140)[1];
+        assert!(line.contains("sub ($9.865 session)"), "{line}");
     }
 
     #[test]
@@ -1047,17 +1627,84 @@ mod tests {
     }
 
     #[test]
+    fn paid_models_show_their_cost_from_the_start() {
+        let mut footer = sample();
+        footer.totals.cost = 0.;
+        assert!(!plain(&footer, 120)[1].contains('$'));
+        footer.price = Price::Paid;
+        assert!(plain(&footer, 120)[1].contains("$0.000"));
+        footer.price = Price::Unknown;
+        assert!(plain(&footer, 120)[1].contains("cost unknown"));
+        // A long path-like id gives way before the cost does.
+        footer.model.as_mut().unwrap().id = "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast".into();
+        let line = &plain(&footer, 100)[1];
+        assert!(line.contains("cost unknown") && line.contains(" deepseek-v4p1-flash-1214-ultrafast"), "{line}");
+        let none = json::object! {cost:{input:0,output:0}};
+        let of = |cost: &json::JsonValue, provider, id| Price::of(cost, provider, id);
+        assert!(of(&json::object! {cost:{input:1,output:2}}, "fireworks", "x") == Price::Paid);
+        assert!(of(&none, "fireworks", "accounts/fireworks/routers/new") == Price::Unknown);
+        assert!(of(&none, "openrouter", "some/model:free") == Price::Free);
+        assert!(of(&none, "my-local-server", "qwen") == Price::Free);
+    }
+
+    #[test]
+    fn non_default_permission_mode_leads_the_stats_line() {
+        let mut footer = sample();
+        assert!(!plain(&footer, 120)[1].contains("ask me first"));
+        footer.permission_mode = Some("Ask me first");
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("ask me first "), "{line}");
+        // Narrow terminals cut from the end, so the badge stays.
+        assert!(plain(&footer, 20)[1].starts_with("ask me first"));
+        footer.planning = true;
+        for width in [120, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.starts_with("ask me first planning "), "{line}");
+        }
+        (footer.permission_mode, footer.unprompted) = (None, true);
+        footer.model.as_mut().unwrap().id = "devstral-medium-latest".into();
+        let line = &plain(&footer, 60)[1];
+        assert!(line.starts_with("run freely planning") && line.contains("devstral-medium-latest"), "{line}");
+        // The same words at every width.
+        let line = &plain(&footer, 140)[1];
+        assert!(line.starts_with("run freely planning") && line.contains("devstral-medium-latest"), "{line}");
+        let line = &plain(&footer, 120)[1];
+        assert!(line.starts_with("run freely planning") && line.contains("devstral-medium-latest"), "{line}");
+    }
+
+    #[test]
+    fn a_narrow_footer_drops_counts_before_the_unprompted_warning() {
+        let mut footer = sample();
+        footer.unprompted = true;
+        footer.model.as_mut().unwrap().id = "anthropic/claude-sonnet-4.5".into();
+        let line = &plain(&footer, 58)[1];
+        assert!(line.contains("run freely") && line.contains("claude-sonnet-4.5"), "{line}");
+        // The thinking level goes before the warning does.
+        footer.model.as_mut().unwrap().id = "kimi-k2.6".into();
+        let model = footer.model.as_mut().unwrap();
+        (model.reasoning, model.thinking) = (true, Some("medium".into()));
+        let line = &plain(&footer, 40)[1];
+        assert!(line.contains("run freely") && line.contains("kimi-k2.6"), "{line}");
+        footer.planning = true;
+        for width in [40, 44, 60] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.contains("run freely") && line.contains("kimi-k2.6"), "{width}: {line}");
+        }
+    }
+
+    #[test]
     fn null_context_percent_is_question_mark_without_auto_suffix() {
         let mut footer = sample();
         footer.context_percent = None;
         footer.auto_compact = false;
         let line = &plain(&footer, 120)[1];
         assert!(line.contains("?/1.0k"), "{line}");
-        assert!(!line.contains("(auto)"), "{line}");
+        assert!(!line.contains("(auto-compact)"), "{line}");
     }
 
     #[test]
     fn statuses_are_truncated_with_an_ellipsis() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         footer.session_name = None;
         let width = 20;
@@ -1110,6 +1757,7 @@ mod tests {
 
     #[test]
     fn render_padded_insets_both_edges_and_preserves_width() {
+        let _turn = one_at_a_time();
         let footer = sample();
         let theme = Markdown::with_styles(false);
         let unpadded = footer.render_padded(80, 0, &theme, None);
@@ -1127,7 +1775,30 @@ mod tests {
     }
 
     #[test]
+    fn the_thinking_level_shows_at_every_width_that_shows_it_narrower() {
+        let mut footer = sample();
+        (footer.cwd, footer.session_name, footer.totals) = (".".into(), None, Totals::default());
+        footer.context_window = 1_000_000;
+        footer.auto_compact = true;
+        footer.price = Price::Paid;
+        footer.unprompted = true;
+        (footer.context_percent, footer.latest_cache_hit) = (Some(0.), None);
+        footer.model = Some(Model {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            reasoning: true,
+            thinking: Some("medium".into()),
+        });
+        let theme = Markdown::default();
+        for width in 60..=120 {
+            let line = footer.render(width, &theme, None).join("\n");
+            assert!(line.contains("• medium"), "{width}: {line}");
+        }
+    }
+
+    #[test]
     fn custom_status_lines_are_shown_after_the_built_in_footer_and_clipped_to_the_width() {
+        let _turn = one_at_a_time();
         let mut footer = sample();
         let theme = Markdown::default();
         let base = footer.render(60, &theme, None).len();

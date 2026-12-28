@@ -91,6 +91,66 @@ fn session_selection_on_a_pseudoterminal() {
     assert!(status.success());
 }
 
+#[test]
+fn resume_does_not_delete_a_session_another_typo_is_working_in() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/session_delete_busy.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn names_from_settings_and_files_cannot_drive_the_terminal() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/terminal_escapes.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn a_broken_keybindings_file_is_named() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/broken_keybindings.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn reopened_calls_keep_their_order_and_their_results() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/history_order.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn renaming_a_searched_session_keeps_it_selected() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/session_picker_rename.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn clipboard_image_paste_through_the_terminal() {
@@ -252,10 +312,61 @@ fn extension_oauth_login_cancellation_and_concurrent_refresh() {
 }
 
 #[test]
+fn an_address_is_tried_before_a_key_is_asked_for_and_a_provider_can_be_renamed() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_address.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn connecting_a_provider_keeps_the_default_and_leaving_or_removing_does_as_asked() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_default.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn provider_login_rotates_credentials_and_logout_removes_them_live() {
     let status = Command::new("python3")
         .args([
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_auth.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn chatgpt_sign_in_keeps_the_full_callback_url_and_retries_invalid_input() {
+    let status = Command::new("python3")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/provider_setup.py"
+            ),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn approval_dialog_names_esc_as_deny_and_the_model_is_told_to_stop() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/approval_dialog.py"),
             env!("CARGO_BIN_EXE_typo"),
         ])
         .status()
@@ -406,6 +517,30 @@ fn native_path_attachments_and_command_arguments_complete_without_extensions() {
 }
 
 #[test]
+fn timp_is_hidden_without_its_flag() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/timp_hidden.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn timp_proxy_is_started_shared_repaired_and_stopped() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/timp_proxy.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn completes_discovered_slash_commands_without_losing_the_draft() {
     let status = Command::new("python3")
         .args([
@@ -491,21 +626,6 @@ fn chatgpt_sign_in_uses_the_issued_client_and_direct_responses_token() {
             "/tests/fixtures/chatgpt_oauth.py"
         ))
         .arg(env!("CARGO_BIN_EXE_typo"))
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
-#[test]
-fn anthropic_subscription_grants_and_tool_round_trip() {
-    let status = Command::new("python3")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/anthropic_oauth.py"
-            ),
-            env!("CARGO_BIN_EXE_typo"),
-        ])
         .status()
         .unwrap();
     assert!(status.success());
@@ -728,6 +848,102 @@ fn dev_reload_switches_to_a_rebuilt_binary_but_never_over_a_draft() {
     let status = Command::new("python3")
         .args([
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dev_reload.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn first_start_remembers_free_mode_or_own_account() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/startup_mode.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn ctrl_c_on_a_first_start_question_leaves_and_saves_nothing() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/first_start_interrupt.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn lists_and_forms_keep_what_they_promise() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/picker_screens.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn pasted_line_breaks_never_confirm_in_a_selector() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/selector_paste.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn escape_and_ctrl_c_cancel_a_running_compaction_and_keep_typed_keys() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/command_cancel.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn slash_commands_and_print_mode_answer_in_words_that_stay() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/command_answers.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn a_shell_command_runs_with_no_provider_connected() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/shell_without_provider.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn custom_headers_are_not_sent_to_a_new_address_without_asking() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/provider_headers.py"),
             env!("CARGO_BIN_EXE_typo"),
         ])
         .status()

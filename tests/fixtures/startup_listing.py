@@ -22,8 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (workspace / "plugin.mjs").write_text("export default () => {}")
     env = dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(agent), NO_COLOR="1",
                OPENROUTER_API_KEY="fixture", TERM="xterm-256color")
-    for quiet, verbose in [(False, False), ("header", False), (True, True)]:
-        (agent / "settings.json").write_text(json.dumps({"quietStartup": quiet}))
+    for quiet, verbose in [(None, False), (False, False), ("header", False), (True, True)]:
+        (agent / "settings.json").write_text(json.dumps({} if quiet is None else {"quietStartup": quiet}))
         master, slave = pty.openpty()
         command = [sys.argv[1], "--offline", "--no-session", "--approve", "--tui-mode",
                    "regular", "--models", "openrouter/openai/gpt-4o-mini", "-e", "plugin.mjs"]
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], output
                 output.extend(os.read(master, 32768))
             assert b"typo " in output, output
-            if quiet == "header":
+            if quiet in (None, "header"):
                 for label in (b"Model scope:", b"[Context]", b"[Prompts]", b"[Extensions]"):
                     assert label not in output, output
             else:

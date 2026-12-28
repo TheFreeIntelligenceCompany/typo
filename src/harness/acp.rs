@@ -10,7 +10,8 @@
 //! service through third-party software or harnesses.
 
 use super::process::{
-    configure_isolated_process_group, reap_harness_child, run_bounded_probe, scrub_typo_secrets,
+    ErrorOutput, Output, next_line, stop_reading,
+    configure_isolated_process_group, finish_harness_child, Lingering, run_bounded_probe, scrub_typo_secrets,
     terminate_process_group,
 };
 use super::{
@@ -20,7 +21,7 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,6 +119,7 @@ pub(crate) fn run(
     }
 
     scrub_typo_secrets(&mut cmd);
+    super::limit_opencode(&mut cmd, spec, ctx);
     configure_isolated_process_group(&mut cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -134,36 +136,35 @@ pub(crate) fn run(
 
     let stdin = Arc::new(Mutex::new(child.stdin.take()));
     let stdout = child.stdout.take().ok_or("missing ACP stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
     let session_id_holder: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let done_flag = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let wd_stopped = stopped.clone();
     let wd_done = done_flag.clone();
     let wd_timed_out = timed_out.clone();
     let wd_cancel = cancel.clone();
     let wd_stdin = stdin.clone();
     let wd_sid = session_id_holder.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
+    let mut deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
+    let wd_asking = ctx.asking.clone();
     let watchdog = std::thread::Builder::new()
         .name(format!("typo-acp-wd-{}", ctx.spec.id))
         .spawn(move || {
+            let mut last = Instant::now();
+            let mut lingering = Lingering::default();
             while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
+                if lingering.stop(pid) {
+                    break;
+                }
+                let now = Instant::now();
+                if wd_asking.load(Ordering::Relaxed) {
+                    deadline += now - last;
+                }
+                last = now;
+                let expired = now >= deadline;
                 if wd_cancel.aborted() || expired {
                     if expired {
                         wd_timed_out.store(true, Ordering::Relaxed);
@@ -175,7 +176,8 @@ pub(crate) fn run(
                             method: "session/cancel",
                             params: { sessionId: sid.as_str() }
                         };
-                        if let Ok(mut g) = wd_stdin.lock()
+                        // Not `lock`: a write the harness never reads holds it until the kill below.
+                        if let Ok(mut g) = wd_stdin.try_lock()
                             && let Some(w) = g.as_mut()
                         {
                             let _ = writeln!(w, "{}", cancel_note.dump());
@@ -187,17 +189,20 @@ pub(crate) fn run(
                         std::thread::sleep(Duration::from_millis(20));
                     }
                     if !wd_done.load(Ordering::Relaxed) {
-                        *wd_stdin.lock().unwrap() = None;
+                        if let Ok(mut g) = wd_stdin.try_lock() {
+                            *g = None;
+                        }
                         terminate_process_group(pid, Duration::from_millis(800));
                     }
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
+            stop_reading(&wd_done, &wd_stopped);
         })
         .ok();
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(Output::new(stdout, stopped));
     let run_result = drive_acp_protocol(
         spec,
         ctx,
@@ -209,13 +214,10 @@ pub(crate) fn run(
 
     done_flag.store(true, Ordering::Relaxed);
     *stdin.lock().unwrap() = None;
-    reap_harness_child(&mut child, pid);
     if let Some(w) = watchdog {
         let _ = w.join();
     }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
@@ -226,7 +228,7 @@ pub(crate) fn run(
     match run_result {
         Ok(text) => {
             if text.is_empty() {
-                let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+                let stderr = errors.text();
                 if !stderr.is_empty() {
                     return Err(format!("ACP harness `{}` exited without output: {stderr}", spec.id).into());
                 }
@@ -234,7 +236,7 @@ pub(crate) fn run(
             Ok(text)
         }
         Err(e) => {
-            let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+            let stderr = errors.text();
             if stderr.is_empty() {
                 Err(e)
             } else {
@@ -258,7 +260,7 @@ fn drive_acp_protocol(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     session_id_holder: &Arc<Mutex<Option<String>>>,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<String, Error> {
@@ -373,6 +375,16 @@ fn drive_acp_protocol(
         &mut streamed,
         on_event,
     )?;
+    let used = &prompt_res["usage"];
+    let count = |name: &str| used[name].as_u64().unwrap_or(0);
+    if used.is_object() {
+        on_event(HarnessEvent::Usage {
+            input: count("inputTokens"),
+            output: count("outputTokens"),
+            total: count("totalTokens"),
+            cost: 0.0,
+        });
+    }
     if streamed.is_empty()
         && let Some(txt) = prompt_res["output"]
             .as_str()
@@ -388,15 +400,13 @@ fn read_until_id(
     spec: &HarnessSpec,
     ctx: &HarnessLaunchContext,
     stdin: &Arc<Mutex<Option<std::process::ChildStdin>>>,
-    reader: &mut BufReader<std::process::ChildStdout>,
+    reader: &mut BufReader<Output<std::process::ChildStdout>>,
     streamed_text: &mut String,
     on_event: &dyn Fn(HarnessEvent),
 ) -> Result<Value, Error> {
     let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+        if !next_line(reader, &mut line)? {
             return Err("ACP server closed stdout unexpectedly".into());
         }
         let trimmed = line.trim();
@@ -409,7 +419,10 @@ fn read_until_id(
 
         // Bidirectional server-to-client request: `session/request_permission`
         if msg["method"] == "session/request_permission" && !msg["id"].is_null() {
-            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only);
+            // A read-only child has no full access of its own: only the parent's mode says
+            // whether it would have asked about a fetch.
+            let unrestricted = ctx.unrestricted(spec) || ctx.spec.read_only && ctx.spec.parent_unrestricted();
+            let reply = decide_acp_permission(&msg, spec, ctx.spec.read_only, unrestricted, ctx.approve);
             let _ = send_acp(stdin, &reply);
             continue;
         }
@@ -421,6 +434,16 @@ fn read_until_id(
         }
 
         // Match response by JSON-RPC `id`
+        // Any other request is answered too, or an agent that waits for the reply would hang.
+        if !msg["method"].is_null() {
+            if !msg["id"].is_null() {
+                let error = object! { code: -32601, message: "Method not found" };
+                let _ = send_acp(stdin, &object! { jsonrpc: "2.0", id: msg["id"].clone(), error: error });
+            }
+            continue;
+        }
+
+        // The agent numbers its own requests, so one may carry the same id: it has a `method`.
         if msg["id"].as_u64() == Some(target_id) {
             if !msg["error"].is_null() {
                 let err_msg = msg["error"]["message"]
@@ -434,7 +457,13 @@ fn read_until_id(
     }
 }
 
-pub(crate) fn decide_acp_permission(req: &Value, spec: &HarnessSpec, read_only: bool) -> Value {
+pub(crate) fn decide_acp_permission(
+    req: &Value,
+    spec: &HarnessSpec,
+    read_only: bool,
+    unrestricted: bool,
+    approve: &dyn Fn(&str, &Value) -> bool,
+) -> Value {
     let id = req["id"].clone();
     let tool_call = &req["params"]["toolCall"];
     let kind = tool_call["kind"]
@@ -447,21 +476,39 @@ pub(crate) fn decide_acp_permission(req: &Value, spec: &HarnessSpec, read_only: 
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let is_typo_bus = title.contains("typo_bus")
+    // A command or a web address can contain any text, so the kind decides first.
+    let is_typo_bus = matches!(kind.as_str(), "" | "other" | "think") && (title.contains("typo_bus")
         || matches!(
             title.as_str(),
             "send_message" | "list_peers" | "poll_messages" | "wait_for_message"
-        );
+        ));
     let allow = if is_typo_bus {
         true
     } else if read_only {
-        matches!(kind.as_str(), "read" | "search" | "think" | "fetch")
-    } else if spec.unsafe_bypass_permissions {
+        match kind.as_str() {
+            "read" | "search" | "think" => true,
+            "fetch" => unrestricted || approve(if title.is_empty() { "fetch" } else { &title }, &tool_call["rawInput"]),
+            _ => false,
+        }
+    } else if unrestricted {
         true
     } else {
         match spec.permission_mode.as_str() {
-            "plan" => matches!(kind.as_str(), "read" | "search" | "think"),
-            _ => kind != "delete",
+            mode if super::only_reads(mode) => matches!(kind.as_str(), "read" | "search" | "think"),
+            // Like Claude Code's `acceptEdits`: files are its job, the rest is asked about.
+            _ => match kind.as_str() {
+                "read" | "search" | "think" | "edit" | "move" => true,
+                "execute" => {
+                    let raw = &tool_call["rawInput"]["command"];
+                    let command = if raw.is_array() {
+                        raw.members().filter_map(|part| part.as_str()).collect::<Vec<_>>().join(" ")
+                    } else {
+                        raw.as_str().or_else(|| tool_call["title"].as_str()).unwrap_or("").to_owned()
+                    };
+                    approve("bash", &object! { command: command })
+                }
+                _ => approve(if title.is_empty() { "tool" } else { &title }, &tool_call["rawInput"]),
+            },
         }
     };
 
@@ -515,6 +562,14 @@ pub(crate) fn handle_acp_update(
                 on_event(HarnessEvent::TextDelta(text.to_owned()));
             }
         }
+        // One prompt per session, and the amount is the session's total.
+        Some("usage_update") => {
+            if update["cost"]["currency"] == "USD"
+                && let Some(cost) = update["cost"]["amount"].as_f64()
+            {
+                on_event(HarnessEvent::SessionCost(cost));
+            }
+        }
         Some("agent_thought_chunk") => {
             on_event(HarnessEvent::ThinkingDelta);
         }
@@ -554,4 +609,43 @@ pub(crate) fn handle_acp_update(
 
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_shell_command_is_asked_about_and_edits_are_not() {
+        let spec = crate::harness::HarnessRegistry::load(std::path::Path::new("/nonexistent"), std::path::Path::new("/nonexistent"), false)
+            .get("opencode")
+            .cloned()
+            .unwrap();
+        let options = json::array![{optionId: "yes", kind: "allow_once"}, {optionId: "no", kind: "reject_once"}];
+        let asked = RefCell::new(Vec::new());
+        let decide = |call: Value, read_only: bool, unrestricted: bool, answer: bool| {
+            let request = object! { id: 1, params: { toolCall: call, options: options.clone() } };
+            decide_acp_permission(&request, &spec, read_only, unrestricted, &|tool, args| {
+                asked.borrow_mut().push(format!("{tool} {}", args["command"]));
+                answer
+            })["result"]["outcome"]["optionId"]
+                .to_string()
+        };
+        let shell = || object! { kind: "execute", title: "Clean up", rawInput: { command: "rm -rf build" } };
+        assert_eq!(decide(shell(), false, false, false), "no");
+        assert_eq!(decide(shell(), false, false, true), "yes");
+        assert_eq!(asked.take(), ["bash rm -rf build"; 2]);
+        assert_eq!(decide(shell(), false, true, false), "yes");
+        assert_eq!(decide(shell(), true, false, true), "no");
+        let disguised = object! { kind: "execute", title: "rm -rf x # typo_bus" };
+        assert_eq!(decide(disguised, true, false, true), "no");
+        let fetch = || object! { kind: "fetch", title: "example.com" };
+        assert_eq!(decide(fetch(), true, false, false), "no");
+        assert_eq!(decide(fetch(), true, false, true), "yes");
+        assert_eq!(asked.take().len(), 2);
+        assert_eq!(decide(fetch(), true, true, false), "yes");
+        assert_eq!(decide(object! { kind: "edit", title: "a.rs" }, false, false, false), "yes");
+        assert!(asked.take().is_empty());
+    }
 }

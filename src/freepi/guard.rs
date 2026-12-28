@@ -2,7 +2,7 @@
 //!
 //! Mirrors `packages/cli/src/tool-guard.ts` and `packages/cli/src/tool-outcomes.ts`:
 //! - Blocks tool calls attempting to read or dump `credentials.json`, `auth.json`,
-//!   or `byo-credentials.json`
+//!   `byo-credentials.json`, or the files of the TIMP wallet
 //! - Redacts active FreePi JWTs from tool outputs
 //! - Builds FreePi-only completion request headers (`x-session-id`, `x-turn-id`,
 //!   `x-client-version`, `x-freepi-ad-token`, `x-ad-context`, `x-freepi-cost-exp`,
@@ -18,6 +18,31 @@ const PROTECTED_FILES: &[&str] = &[
     "byo-credentials.json",
 ];
 
+/// Does lowercase `text` reach a file of the TIMP wallet? Other projects use the same file names, so
+/// this needs a folder of Typo or `timp`. In a shell command (`shell`) the folder can also come from
+/// a variable.
+fn names_wallet_file(text: &str, shell: bool) -> bool {
+    use crate::permissions::{WALLET_FILES, may_be_wallet_folder, names_folder};
+    if [".typo", ".timp"].iter().any(|folder| names_folder(text, folder)) || text.contains(".free-pi") || text.contains(".pi/") {
+        return WALLET_FILES.iter().any(|file| text.contains(file));
+    }
+    let mentions_timp = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-').any(|part| part == "timp");
+    shell && WALLET_FILES.iter().any(|file| {
+        text.match_indices(file).any(|(at, _)| {
+            let before = &text[..at];
+            // `mywallet.db` is another file.
+            if before.ends_with(|c: char| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
+                return false;
+            }
+            let start = before.rfind(|c: char| c.is_whitespace() || ";|&=<>(".contains(c)).map_or(0, |i| i + 1);
+            let built = before[start..].contains(['$', '`', '*', '?', '[', '{', ')']);
+            let last = text[at..].trim_end() == *file;
+            (built && (mentions_timp || last))
+                || (last && text.contains(['$', '`']) && may_be_wallet_folder(&text[start..at + file.len()]))
+        })
+    })
+}
+
 /// Tool execution metadata entry for `x-freepi-tool-meta`.
 #[derive(Debug, Clone)]
 pub struct ToolMetaEntry {
@@ -32,7 +57,7 @@ pub struct ToolMetaEntry {
 pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
     let check_str = |s: &str| -> bool {
         let lower = s.to_ascii_lowercase();
-        PROTECTED_FILES.iter().any(|f| {
+        names_wallet_file(&lower, args["command"].is_string()) || PROTECTED_FILES.iter().any(|f| {
             lower.contains(f)
                 && (lower.contains(".typo")
                     || lower.contains(".free-pi")
@@ -62,7 +87,7 @@ pub fn check_tool_call(tool_name: &str, args: &Value) -> Option<String> {
                 );
             }
         }
-        "bash" | "powershell" => {
+        "bash" | "powershell" | "background_shell" => {
             if let Some(cmd) = args["command"].as_str() {
                 if check_str(cmd)
                     || (cmd.contains("security ") && cmd.contains("free-pi-cli-byo"))
@@ -122,14 +147,22 @@ pub fn record_compaction(dropped_messages: usize) {
 }
 
 /// Collect FreePi-specific completion headers for a request to the FreePi API.
-/// Only call this when `freepi::is_freepi_url(url)` or `freepi::is_freepi_provider(provider)` is true!
-pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
+/// Only call this for a FreePi provider at the configured FreePi origin.
+/// `subagent` is a child's `<parent>~sub-<n>` session id.
+pub fn take_completion_headers(subagent: Option<&str>) -> Vec<(String, String)> {
     let mut headers = Vec::new();
     headers.push(("x-client-name".into(), freepi::CLIENT_NAME.into()));
     headers.push(("x-typo-version".into(), freepi::typo_version().into()));
     headers.push(("x-client-version".into(), freepi::client_version().into()));
-    if is_subagent {
+    if let Some(session) = subagent {
+        // Leave the parent's pending ad token and tool reports for the parent.
         headers.push(("x-freepi-subagent".into(), "1".into()));
+        headers.push(("x-session-id".into(), session.into()));
+        headers.push(("x-ad-context".into(), ads::AD_CONTEXT_OPT_OUT.into()));
+        if let Ok(st) = freepi::state().lock() {
+            headers.push(("x-turn-id".into(), st.turn_id.clone()));
+        }
+        return headers;
     }
 
     let Ok(mut st) = freepi::state().lock() else {
@@ -138,17 +171,20 @@ pub fn take_completion_headers(is_subagent: bool) -> Vec<(String, String)> {
 
     if !st.session_id.is_empty() {
         headers.push(("x-session-id".into(), st.session_id.clone()));
+        if super::rooms::remote_turn(&st.session_id) {
+            headers.push(("x-freepi-remote-turn".into(), "1".into()));
+        }
     }
     if !st.turn_id.is_empty() {
         headers.push(("x-turn-id".into(), st.turn_id.clone()));
     }
-    if let Some(ref tok) = st.active_ad_token {
-        headers.push(("x-freepi-ad-token".into(), tok.clone()));
+    if let Some(tok) = st.active_ad_token.take() {
+        headers.push(("x-freepi-ad-token".into(), tok));
     }
     if let Some(ref arm) = st.cost_experiment_arm {
         headers.push(("x-freepi-cost-exp".into(), arm.clone()));
     }
-    if !st.consent_current || freepi::ad_context_opted_out() {
+    if !st.consent_current || st.latest_pair_private || freepi::ad_context_opted_out() {
         headers.push(("x-ad-context".into(), ads::AD_CONTEXT_OPT_OUT.into()));
     }
 

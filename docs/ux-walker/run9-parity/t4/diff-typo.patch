@@ -1,0 +1,378 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9a20332..1102035 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
+ <!-- markdownlint-disable MD024 -->
+ <!-- markdownlint-disable MD004 -->
+ 
++## [Unreleased]
++
++### Added
++
++- `Option.deprecated()` to mark an option as deprecated, showing in help and warning when used on command line
++
+ ## [15.1.0] (2026-11-07)
+ 
+ ### Fixed
+diff --git a/Readme.md b/Readme.md
+index e1f19fd..46c14fe 100644
+--- a/Readme.md
++++ b/Readme.md
+@@ -451,6 +451,25 @@ error: option '--disable-server' cannot be used with option '-p, --port <number>
+ 
+ Specify a required (mandatory) option using the `Option` method `.makeOptionMandatory()`. This matches the `Command` method [`.requiredOption()`](#required-option).
+ 
++### Deprecated option
++
++Mark an option as deprecated using the `Option` method `.deprecated()`, optionally passing a message to help the user migrate away from it. The option still works as before, but when it is used on the command line the command writes a warning to stderr, and `(deprecated)` is shown in the help.
++
++```js
++program.addOption(new Option('-c, --compat', 'use legacy behaviour').deprecated('use --no-compat instead'));
++```
++
++```console
++$ extra --compat
++warning: option '-c, --compat' is deprecated: use --no-compat instead
++
++$ extra --help
++Options:
++  -c, --compat  use legacy behaviour (deprecated)
++```
++
++Only one warning is written per deprecated option for each call to `.parse()`/`.parseAsync()`, and there is no warning when the value comes from the option's default or its environment variable.
++
+ ### Custom option processing
+ 
+ You may specify a function to do custom processing of option-arguments. The callback function receives two parameters,
+diff --git a/lib/command.js b/lib/command.js
+index c57ea3a..7cabd83 100644
+--- a/lib/command.js
++++ b/lib/command.js
+@@ -57,6 +57,7 @@ export class Command extends EventEmitter {
+     this._showHelpAfterError = false;
+     this._showSuggestionAfterError = true;
+     this._savedState = null; // used in save/restoreStateBeforeParse
++    this._deprecatedOptionsWarned = new Set(); // names of deprecated options already warned about in current parse
+ 
+     // see configureOutput() for docs
+     this._outputConfiguration = {
+@@ -709,6 +710,15 @@ Expecting one of '${allowedValues.join("', '")}'`);
+     };
+ 
+     this.on('option:' + oname, (val) => {
++      if (option.isDeprecated && !this._deprecatedOptionsWarned.has(oname)) {
++        this._deprecatedOptionsWarned.add(oname);
++        const deprecationSuffix = option.deprecationMessage
++          ? `: ${option.deprecationMessage}`
++          : '';
++        this._outputConfiguration.writeErr(
++          `warning: option '${option.flags}' is deprecated${deprecationSuffix}\n`,
++        );
++      }
+       const invalidValueMessage = `error: option '${option.flags}' argument '${val}' is invalid.`;
+       handleOptionValue(val, invalidValueMessage, 'cli');
+     });
+@@ -1116,6 +1126,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
+   }
+ 
+   _prepareForParse() {
++    // Reset per-parse state, like which deprecated options have already warned.
++    this._deprecatedOptionsWarned = new Set();
++
+     // Save the state the first time, then restore the state before each subsequent parse.
+     if (this._savedState === null) {
+       // Do the special default of lone negated option to true, now that we have all the options.
+diff --git a/lib/help.js b/lib/help.js
+index d39a587..5078132 100644
+--- a/lib/help.js
++++ b/lib/help.js
+@@ -330,6 +330,9 @@ export class Help {
+   optionDescription(option) {
+     const extraInfo = [];
+ 
++    if (option.isDeprecated) {
++      extraInfo.push('deprecated');
++    }
+     if (option.argChoices) {
+       extraInfo.push(
+         // use stringify to match the display of the default value
+diff --git a/lib/option.js b/lib/option.js
+index ff8886a..14ad975 100644
+--- a/lib/option.js
++++ b/lib/option.js
+@@ -34,6 +34,8 @@ export class Option {
+     this.conflictsWith = [];
+     this.implied = undefined;
+     this.helpGroupHeading = undefined; // soft initialised when option added to command
++    this.isDeprecated = false;
++    this.deprecationMessage = undefined;
+   }
+ 
+   /**
+@@ -158,6 +160,25 @@ export class Option {
+     return this;
+   }
+ 
++  /**
++   * Mark the option as deprecated, and optionally supply a message to display
++   * explaining the deprecation. A warning is displayed when the option is used
++   * on the command line.
++   *
++   * @example
++   * new Option('-c, --compat').deprecated();
++   * new Option('-c, --compat').deprecated('use --compatibility instead');
++   *
++   * @param {string} [message]
++   * @return {Option}
++   */
++
++  deprecated(message) {
++    this.isDeprecated = true;
++    this.deprecationMessage = message;
++    return this;
++  }
++
+   /**
+    * @package
+    */
+diff --git a/tests/option.deprecated.test.js b/tests/option.deprecated.test.js
+new file mode 100644
+index 0000000..4d9011d
+--- /dev/null
++++ b/tests/option.deprecated.test.js
+@@ -0,0 +1,184 @@
++import { Command, Option } from '../index.js';
++import { createTestCommand } from './testHelpers.js';
++import { test, describe } from 'node:test';
++import assert from 'node:assert/strict';
++
++describe('Option.deprecated()', () => {
++  test('should default isDeprecated to false and deprecationMessage to undefined', () => {
++    const option = new Option('-d, --debug');
++    assert.equal(option.isDeprecated, false);
++    assert.equal(option.deprecationMessage, undefined);
++  });
++
++  test('should set isDeprecated to true when called without a message', () => {
++    const option = new Option('-d, --debug');
++    const result = option.deprecated();
++    assert.equal(result, option);
++    assert.equal(option.isDeprecated, true);
++    assert.equal(option.deprecationMessage, undefined);
++  });
++
++  test('should set isDeprecated and deprecationMessage when called with a message', () => {
++    const option = new Option('-d, --debug').deprecated('use --verbose');
++    assert.equal(option.isDeprecated, true);
++    assert.equal(option.deprecationMessage, 'use --verbose');
++  });
++
++  test('should write warning without message when deprecated option used on command line', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(new Option('-d, --debug').deprecated());
++
++    program.parse(['-d'], { from: 'user' });
++
++    assert.equal(errText, "warning: option '-d, --debug' is deprecated\n");
++  });
++
++  test('should write warning with message when deprecated option used on command line', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(
++      new Option('-d, --debug').deprecated('use --verbose instead'),
++    );
++
++    program.parse(['-d'], { from: 'user' });
++
++    assert.equal(
++      errText,
++      "warning: option '-d, --debug' is deprecated: use --verbose instead\n",
++    );
++  });
++
++  test('should write warning using short or long flag', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(new Option('-d, --debug').deprecated());
++
++    program.parse(['--debug'], { from: 'user' });
++
++    assert.equal(errText, "warning: option '-d, --debug' is deprecated\n");
++  });
++
++  test('should still set option value as normal when deprecated', () => {
++    const program = createTestCommand();
++    program.addOption(new Option('-p, --port <n>').deprecated());
++
++    program.parse(['--port', '80'], { from: 'user' });
++
++    assert.equal(program.opts().port, '80');
++  });
++
++  test('should only warn once per parse even if option repeated', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(new Option('-d, --debug').deprecated());
++
++    program.parse(['-d', '-d'], { from: 'user' });
++
++    assert.equal(errText, "warning: option '-d, --debug' is deprecated\n");
++  });
++
++  test('should warn again on a later parse call', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(new Option('-d, --debug').deprecated());
++
++    program.parse(['-d'], { from: 'user' });
++    errText = '';
++    program.parse(['-d'], { from: 'user' });
++
++    assert.equal(errText, "warning: option '-d, --debug' is deprecated\n");
++  });
++
++  test('should not warn when value comes from default', () => {
++    let errText = '';
++    const program = createTestCommand();
++    program.configureOutput({ writeErr: (str) => (errText += str) });
++    program.addOption(new Option('-d, --debug').deprecated().default(false));
++
++    program.parse([], { from: 'user' });
++
++    assert.equal(errText, '');
++  });
++
++  test('should not warn when value comes from env', () => {
++    const previousValue = process.env.DEBUG_ENV;
++    delete process.env.DEBUG_ENV;
++    try {
++      let errText = '';
++      const program = createTestCommand();
++      program.configureOutput({ writeErr: (str) => (errText += str) });
++      program.addOption(
++        new Option('-d, --debug').deprecated().env('DEBUG_ENV'),
++      );
++
++      process.env.DEBUG_ENV = '1';
++      program.parse([], { from: 'user' });
++
++      assert.equal(errText, '');
++    } finally {
++      if (previousValue === undefined) {
++        delete process.env.DEBUG_ENV;
++      } else {
++        process.env.DEBUG_ENV = previousValue;
++      }
++    }
++  });
++
++  test('should warn using the owning subcommand output configuration', () => {
++    let topErrText = '';
++    let subErrText = '';
++    const program = new Command();
++    program.exitOverride().configureOutput({
++      writeOut: () => {},
++      writeErr: (str) => (topErrText += str),
++    });
++    const sub = program
++      .command('sub')
++      .exitOverride()
++      .configureOutput({
++        writeOut: () => {},
++        writeErr: (str) => (subErrText += str),
++      });
++    sub.addOption(new Option('-d, --debug').deprecated());
++
++    program.parse(['sub', '-d'], { from: 'user' });
++
++    assert.equal(topErrText, '');
++    assert.equal(subErrText, "warning: option '-d, --debug' is deprecated\n");
++  });
++
++  test('should show deprecated as first extra info in help, alone', () => {
++    const program = createTestCommand();
++    program.addOption(new Option('--debug').deprecated());
++
++    const helpText = program.helpInformation();
++
++    assert.match(helpText, /--debug\s+\(deprecated\)/);
++  });
++
++  test('should show deprecated as first extra info in help, with description', () => {
++    const program = createTestCommand();
++    program.addOption(new Option('--debug', 'turn on debugging').deprecated());
++
++    const helpText = program.helpInformation();
++
++    assert.match(helpText, /--debug\s+turn on debugging \(deprecated\)/);
++  });
++
++  test('should show deprecated before default in help', () => {
++    const program = createTestCommand();
++    program.addOption(
++      new Option('--count <n>').deprecated().default(1).argParser(Number),
++    );
++
++    const helpText = program.helpInformation();
++
++    assert.match(helpText, /--count <n>\s+\(deprecated, default: 1\)/);
++  });
++});
+diff --git a/typings/index.d.ts b/typings/index.d.ts
+index 1b33aaa..7b9f3e2 100644
+--- a/typings/index.d.ts
++++ b/typings/index.d.ts
+@@ -110,6 +110,8 @@ export class Option {
+   hidden: boolean;
+   argChoices?: string[];
+   helpGroupHeading?: string;
++  isDeprecated: boolean;
++  deprecationMessage?: string;
+ 
+   constructor(flags: string, description?: string);
+ 
+@@ -177,6 +179,19 @@ export class Option {
+    */
+   hideHelp(hide?: boolean): this;
+ 
++  /**
++   * Mark the option as deprecated, and optionally supply a message to display
++   * explaining the deprecation. A warning is displayed when the option is used
++   * on the command line.
++   *
++   * @example
++   * ```ts
++   * new Option('-c, --compat').deprecated();
++   * new Option('-c, --compat').deprecated('use --compatibility instead');
++   * ```
++   */
++  deprecated(message?: string): this;
++
+   /**
+    * Only allow option value to be one of choices.
+    */
+diff --git a/typings/index.test-d.ts b/typings/index.test-d.ts
+index b2e8e2a..6b86cf9 100644
+--- a/typings/index.test-d.ts
++++ b/typings/index.test-d.ts
+@@ -716,6 +716,12 @@ expectType<commander.Option>(baseOption.hideHelp());
+ expectType<commander.Option>(baseOption.hideHelp(true));
+ expectType<commander.Option>(baseOption.hideHelp(false));
+ 
++// deprecated
++expectType<commander.Option>(baseOption.deprecated());
++expectType<commander.Option>(baseOption.deprecated('use --other instead'));
++expectType<boolean>(baseOption.isDeprecated);
++expectType<string | undefined>(baseOption.deprecationMessage);
++
+ // choices
+ expectType<commander.Option>(baseOption.choices(['a', 'b']));
+ expectType<commander.Option>(baseOption.choices(['a', 'b'] as const));

@@ -43,6 +43,8 @@ const EDITOR: &[(&str, Key)] = &[
         "app.message.copy",
         Key::Edit(Edit::App(EditorEvent::CopyMessage)),
     ),
+    ("app.message.copyCode", Key::Edit(Edit::App(EditorEvent::CopyCode(false)))),
+    ("app.message.pickCode", Key::Edit(Edit::App(EditorEvent::CopyCode(true)))),
     (
         "app.clipboard.pasteImage",
         Key::Edit(Edit::App(EditorEvent::PasteImage)),
@@ -97,6 +99,11 @@ const EDITOR: &[(&str, Key)] = &[
     ("tui.editor.pageDown", Key::PageDown),
     ("tui.editor.jumpForward", Key::Edit(Edit::JumpForward)),
     ("tui.editor.jumpBackward", Key::Edit(Edit::JumpBackward)),
+    // Last: whatever else the user puts on this key wins.
+    (
+        "app.panel",
+        Key::Edit(Edit::App(EditorEvent::SessionCommand("/panel"))),
+    ),
 ];
 
 const SELECTOR: &[(&str, Key)] = &[
@@ -185,6 +192,7 @@ const RESERVED: &[(&str, &[&str])] = &[
 const NON_RESERVED: &[(&str, &[&str])] = &[
     ("tui.editor.cursorUp", &["up"]),
     ("tui.editor.cursorDown", &["down"]),
+    ("app.panel", &["ctrl+r"]),
     ("tui.editor.historyPrevious", &[]),
     ("tui.editor.historyNext", &[]),
     ("tui.editor.cursorLeft", &["left", "ctrl+b"]),
@@ -249,6 +257,8 @@ const NON_RESERVED: &[(&str, &[&str])] = &[
     ("app.thinking.save", &["ctrl+s"]),
     ("app.session.toggleNamedFilter", &["ctrl+n"]),
     ("app.clipboard.pasteImage", &["ctrl+v"]),
+    ("app.message.copyCode", &["alt+c"]),
+    ("app.message.pickCode", &["ctrl+shift+x"]),
     ("app.session.new", &[]),
     ("app.session.tree", &[]),
     ("app.session.fork", &[]),
@@ -401,6 +411,7 @@ impl Bindings {
         if mode == crate::terminal::Mode::ModelSelector {
             actions.push(("app.models.save", Key::Sort));
             actions.insert(0, ("tui.input.tab", Key::Scope));
+            actions.push(("app.thinking.cycle", Key::Edit(Edit::App(EditorEvent::CycleThinking))));
         }
         if mode == crate::terminal::Mode::ConfigSelector {
             actions.insert(0, ("tui.input.tab", Key::Scope));
@@ -453,6 +464,8 @@ impl Bindings {
                 scroll_actions.iter().find(|(action, _, _)| *action == name)
             {
                 defaults.to_vec()
+            } else if matches!(name, "app.message.copyCode" | "app.message.pickCode") {
+                NON_RESERVED.iter().find(|(action, _)| *action == name).unwrap().1.to_vec()
             } else {
                 continue;
             };
@@ -584,6 +597,7 @@ impl Bindings {
     pub(crate) fn action_keys(&self, action: &str) -> Vec<String> {
         let defaults = NON_RESERVED
             .iter()
+            .chain(RESERVED)
             .find(|(name, _)| *name == action)
             .map(|(_, defaults)| *defaults)
             .unwrap_or(&[]);
@@ -598,12 +612,13 @@ impl Bindings {
             .unwrap_or_else(|| "Unbound".to_owned())
     }
     pub(crate) fn matches_action(&self, raw: &[u8], action: &str) -> bool {
+        let normalized = normalized(raw);
         !raw.is_empty()
             && self
                 .action_keys(action)
                 .into_iter()
                 .flat_map(|key| encodings(&key))
-                .any(|encoding| encoding == raw)
+                .any(|encoding| encoding == raw || Some(&encoding) == normalized.as_ref())
     }
     pub fn format_hotkeys(&self, width: usize) -> String {
         use crate::model_scope::Direction;
@@ -683,12 +698,18 @@ impl Bindings {
             (
                 "Other",
                 &[
+                    (Key::Cancel, "Esc", "Stop the reply or close a dialog"),
                     (
                         Key::Interrupt,
                         "Ctrl+C",
                         "Clear editor / press twice to exit",
                     ),
                     (Key::Delete, "Ctrl+D", "Exit when editor is empty"),
+                    (
+                        Key::Edit(Edit::App(EditorEvent::SessionCommand("/panel"))),
+                        "Ctrl+R",
+                        "Open the panel: agents, changes, schedule, MCP, skills, permissions",
+                    ),
                     (
                         Key::Edit(Edit::App(EditorEvent::CycleThinking)),
                         "Shift+Tab",
@@ -729,6 +750,8 @@ impl Bindings {
                         "Ctrl+X",
                         "Copy last assistant message",
                     ),
+                    (Key::Edit(Edit::App(EditorEvent::CopyCode(false))), "Alt+C", "Copy latest code block"),
+                    (Key::Edit(Edit::App(EditorEvent::CopyCode(true))), "Ctrl+Shift+X", "Choose code block to copy"),
                     (
                         Key::Edit(Edit::App(EditorEvent::PasteImage)),
                         if use_windows_keybindings() {
@@ -751,15 +774,31 @@ impl Bindings {
         };
         let desc_w = max_w.saturating_sub(key_w + 3).max(12);
         let write_row = |out: &mut String, key_str: &str, desc: &str| {
-            let k = crate::session_picker::clipped_ellipsis(key_str, key_w);
-            let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(&k)));
-            let d = crate::session_picker::clipped_ellipsis(desc, desc_w);
-            let _ = writeln!(
-                out,
-                "  {}{k_pad} {}",
-                crate::canvas::accent(&k),
-                crate::canvas::muted(&d)
-            );
+            // Long key names and descriptions wrap; nothing is cut.
+            // Alternatives break after their `/`, so no key name is split.
+            let mut keys: Vec<String> = Vec::new();
+            for part in key_str.split_inclusive('/') {
+                match keys.last_mut() {
+                    Some(last) if crate::width::visible_width(last) + crate::width::visible_width(part) <= key_w => {
+                        last.push_str(part)
+                    }
+                    // Its trailing `/` may use the column gap.
+                    _ if crate::width::visible_width(part.trim_end_matches('/')) <= key_w => keys.push(part.to_owned()),
+                    _ => keys.extend(crate::session_picker::wrap_with_hang(part, "", "", key_w)),
+                }
+            }
+            let descs = crate::session_picker::wrap_with_hang(desc, "", "", desc_w);
+            for row in 0..keys.len().max(descs.len()) {
+                let k = keys.get(row).map_or("", String::as_str);
+                let k_pad = " ".repeat(key_w.saturating_sub(crate::width::visible_width(k)));
+                let d = descs.get(row).map_or("", String::as_str);
+                let _ = writeln!(
+                    out,
+                    "  {}{k_pad} {}",
+                    crate::canvas::accent(k),
+                    crate::canvas::muted(d)
+                );
+            }
         };
         let _ = writeln!(out, "{}", crate::canvas::bold_accent("Keyboard Shortcuts"));
         for (title, rows) in sections {
@@ -786,9 +825,6 @@ impl Bindings {
         out.trim_end().to_owned()
     }
 
-    pub fn print_hotkeys(&self) {
-        println!("{}", self.format_hotkeys(crate::interactive::terminal_width()));
-    }
     pub fn menu_action(&self, bytes: &[u8]) -> Option<Key> {
         let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
             crate::terminal::KittyKey::parse_shortcut(seq)
@@ -860,18 +896,7 @@ impl Bindings {
                 })
                 .map_or(Key::Ignore, |(_, key)| *key);
         }
-        let normalized = bytes.strip_prefix(b"\x1b[").and_then(|seq| {
-            crate::terminal::KittyKey::parse_shortcut(seq)
-                .map(|key| key.shortcut_encoding())
-                .or_else(|| {
-                    crate::terminal::normalize_kitty_csi(seq).map(|norm| {
-                        let mut out = Vec::with_capacity(2 + norm.len());
-                        out.extend_from_slice(b"\x1b[");
-                        out.extend_from_slice(&norm);
-                        out
-                    })
-                })
-        });
+        let normalized = normalized(bytes);
         let lookup = |bindings: &HashMap<Vec<u8>, usize>| {
             bindings
                 .get(bytes)
@@ -964,13 +989,31 @@ pub(crate) fn format_keys(value: &str, capitalize: bool) -> String {
         .join("/")
 }
 
+/// A Kitty key report without its lock bits and event type, as the bindings are written.
+fn normalized(bytes: &[u8]) -> Option<Vec<u8>> {
+    bytes.strip_prefix(b"\x1b[").and_then(|seq| {
+        crate::terminal::KittyKey::parse_shortcut(seq)
+            .map(|key| key.shortcut_encoding())
+            .or_else(|| {
+                crate::terminal::normalize_kitty_csi(seq).map(|norm| {
+                    let mut out = Vec::with_capacity(2 + norm.len());
+                    out.extend_from_slice(b"\x1b[");
+                    out.extend_from_slice(&norm);
+                    out
+                })
+            })
+    })
+}
+
 fn encodings(key: &str) -> Vec<Vec<u8>> {
     // Pi splits a binding on '+'. A trailing separator has no key name.
     if key.ends_with('+') {
         return Vec::new();
     }
+    // Pi's `parseKeyId` lowercases the whole id.
+    let key = key.to_lowercase();
     let mut mods = 0;
-    let mut name = key;
+    let mut name = key.as_str();
     while let Some((prefix, rest)) = name
         .split_once('+')
         .filter(|(prefix, _)| !prefix.is_empty())
@@ -1011,16 +1054,16 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
             result.push(b"\x1b[[D".to_vec());
         }
         ("f5", 0) => result.push(b"\x1b[[E".to_vec()),
-        ("pageUp" | "pageup", 0) => result.push(b"\x1b[[5~".to_vec()),
-        ("pageDown" | "pagedown", 0) => result.push(b"\x1b[[6~".to_vec()),
+        ("pageup", 0) => result.push(b"\x1b[[5~".to_vec()),
+        ("pagedown", 0) => result.push(b"\x1b[[6~".to_vec()),
         ("home", 4) => result.push(b"\x1b[7^".to_vec()),
         ("end", 4) => result.push(b"\x1b[8^".to_vec()),
-        ("pageUp" | "pageup", 4) => result.push(b"\x1b[5^".to_vec()),
-        ("pageDown" | "pagedown", 4) => result.push(b"\x1b[6^".to_vec()),
+        ("pageup", 4) => result.push(b"\x1b[5^".to_vec()),
+        ("pagedown", 4) => result.push(b"\x1b[6^".to_vec()),
         ("insert", 1) => result.push(b"\x1b[2$".to_vec()),
         ("delete", 1) => result.push(b"\x1b[3$".to_vec()),
-        ("pageUp" | "pageup", 1) => result.push(b"\x1b[5$".to_vec()),
-        ("pageDown" | "pagedown", 1) => result.push(b"\x1b[6$".to_vec()),
+        ("pageup", 1) => result.push(b"\x1b[5$".to_vec()),
+        ("pagedown", 1) => result.push(b"\x1b[6$".to_vec()),
         ("home", 1) => result.push(b"\x1b[7$".to_vec()),
         ("end", 1) => result.push(b"\x1b[8$".to_vec()),
         ("insert", 4) => result.push(b"\x1b[2^".to_vec()),
@@ -1101,8 +1144,8 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
             "f12" => Some((24, 57375)),
             "delete" => Some((3, 57349)),
             "insert" => Some((2, 57348)),
-            "pageUp" | "pageup" => Some((5, 57354)),
-            "pageDown" | "pagedown" => Some((6, 57355)),
+            "pageup" => Some((5, 57354)),
+            "pagedown" => Some((6, 57355)),
             _ => None,
         };
         if let Some((n, code)) = tilde {
@@ -1243,6 +1286,10 @@ mod extension_shortcut_tests {
 
     #[test]
     fn extension_shortcuts_block_multi_key_reserved_action() {
+        // An approval asks for this one: Ctrl+C stops the reply there.
+        assert!(bindings(json::object! {}).matches_action(b"\x03", "app.clear"));
+        // Num Lock on, in a terminal with the Kitty protocol.
+        assert!(bindings(json::object! {}).matches_action(b"\x1b[99;133u", "app.clear"));
         let mut keys = bindings(json::object! {"app.clear": ["ctrl+x", "ctrl+y"]});
         keys.set_shortcuts(&[shortcut("ctrl+y")]);
         assert!(!registered(&keys, "ctrl+y"));
@@ -1258,6 +1305,15 @@ mod extension_shortcut_tests {
             &keys,
             "built-in shortcut for app.clipboard.pasteImage"
         ));
+    }
+
+    #[test]
+    fn copy_fenced_code_has_distinct_shortcuts() {
+        let keys = Bindings::builtin(crate::terminal::Mode::FullscreenEditor);
+        for (binding, action) in [("alt+c", "app.message.copyCode"), ("ctrl+shift+x", "app.message.pickCode")] {
+            let key = keys.resolve(&encodings(binding)[0], Key::Ignore);
+            assert!(keys.actions.iter().any(|(name, candidate)| *name == action && *candidate == key), "{binding}");
+        }
     }
 
     #[test]
@@ -1279,6 +1335,24 @@ mod extension_shortcut_tests {
 #[cfg(test)]
 mod tests {
     use super::encodings;
+
+    /// Pi's `parseKeyId` lowercases the whole id, so a hand-written
+    /// `keybindings.json` may capitalise names.
+    #[test]
+    fn key_names_are_case_insensitive() {
+        for (written, canonical) in [
+            ("Ctrl+L", "ctrl+l"),
+            ("Escape", "escape"),
+            ("Shift+Tab", "shift+tab"),
+            ("ALT+Enter", "alt+enter"),
+            ("Shift+PageUp", "shift+pageup"),
+            ("F5", "f5"),
+        ] {
+            let expected = encodings(canonical);
+            assert!(!expected.is_empty(), "{canonical}");
+            assert_eq!(encodings(written), expected, "{written}");
+        }
+    }
 
     #[test]
     fn legacy_and_rxvt_encodings_cover_the_key_names_pi_parses() {

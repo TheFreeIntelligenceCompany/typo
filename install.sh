@@ -3,7 +3,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh -s -- --version 0.1.0
+#   curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh -s -- --version freepi-v0.1.17
 #
 # Installs an immutable `releases-v1` layout compatible with `typo update --self`:
 #   $TYPO_INSTALL_ROOT/
@@ -13,7 +13,7 @@
 #   $TYPO_BIN_DIR/typo   (launcher shim)
 #
 # Environment overrides:
-#   TYPO_VERSION            Pin a specific semver (e.g. 0.1.0)
+#   TYPO_VERSION            Pin a semver or release tag (e.g. 0.1.17 or freepi-v0.1.17)
 #   TYPO_INSTALL_ROOT       Managed root (default: $HOME/.local/share/typo)
 #   TYPO_BIN_DIR            Directory for `typo` shim (default: $HOME/.local/bin)
 #   TYPO_LIBC               Force Linux libc: gnu or musl
@@ -38,7 +38,7 @@ Usage:
   install.sh [--version <semver>] [--root <dir>] [--bin-dir <dir>] [--libc gnu|musl]
 
 Options:
-  --version <semver>  Install a specific release version (default: latest)
+  --version <ref>     Install a specific version or release tag (default: latest)
   --root <dir>        Managed install root (default: ~/.local/share/typo)
   --bin-dir <dir>     Directory for the `typo` launcher shim (default: ~/.local/bin)
   --libc <gnu|musl>   Force Linux binary libc variant (default: auto-detect)
@@ -148,7 +148,10 @@ detect_target() {
             elif command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
                 libc="musl"
             else
-                libc="gnu"
+                # The gnu builds need the glibc of the machine they are built on; the musl builds need none.
+                case "$arch_rust" in x86_64) needs=35 ;; *) needs=39 ;; esac
+                glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')"
+                if [ "${glibc:-0}" -ge "$needs" ]; then libc="gnu"; else libc="musl"; fi
             fi
             case "$libc" in
                 gnu|musl) echo "${arch_rust}-unknown-linux-${libc}" ;;
@@ -168,22 +171,42 @@ parse_latest_version() {
         python3 - "$json_file" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
-v = data.get("version") or (data.get("tag_name") or "").lstrip("v")
-v = str(v).strip()
+v = data.get("tag_name") or data.get("version")
+v = str(v or "").strip()
 if not v:
     sys.exit("latest release response missing version/tag_name")
 print(v)
 PY
     elif command -v jq >/dev/null 2>&1; then
-        jq -r '(.version // (.tag_name | ltrimstr("v")))' "$json_file"
+        jq -er '(.tag_name // .version) | strings | select(length > 0)' "$json_file"
     else
         # Pure POSIX fallback for simple GitHub/custom JSON payloads
-        ver="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | head -n 1)"
+        ver="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | head -n 1)"
         if [ -z "$ver" ]; then
-            ver="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' "$json_file" | head -n 1)"
+            ver="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | head -n 1)"
         fi
         printf '%s\n' "$ver"
     fi
+}
+
+# Convert either supported release tag form to its validated semantic version.
+# Bare semvers retain the legacy v<version> URL convention.
+parse_release_ref() {
+    release_ref="$1"
+    case "$release_ref" in
+        freepi-v*) RELEASE_PREFIX="freepi-v"; VERSION="${release_ref#freepi-v}"; FALLBACK_RELEASE_TAG="" ;;
+        v*) RELEASE_PREFIX="v"; VERSION="${release_ref#v}"; FALLBACK_RELEASE_TAG="" ;;
+        *) RELEASE_PREFIX="v"; VERSION="$release_ref"; FALLBACK_RELEASE_TAG="freepi-v${release_ref}" ;;
+    esac
+    case "$VERSION" in
+        ''|*[!0-9A-Za-z.+-]*) echo "Error: invalid release version '$release_ref'" >&2; exit 1 ;;
+    esac
+    semver_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+    if ! printf '%s' "$VERSION" | LC_ALL=C grep -Eq "$semver_pattern"; then
+        echo "Error: invalid semantic version in release reference '$release_ref'" >&2
+        exit 1
+    fi
+    RELEASE_TAG="${RELEASE_PREFIX}${VERSION}"
 }
 
 # Print "<archive>\t<sha256>\t<strip_components>" for target from manifest file.
@@ -217,7 +240,13 @@ PY
             | "\(.archive)\t\(.sha256 | ascii_downcase)\t\(.stripComponents // 1)"
         ' "$manifest_file"
     else
-        # Pure POSIX fallback: works on per-target typo-<ver>-<target>.manifest.json
+        # Pure POSIX fallback. manifest.json lists every target, so take only this one's part.
+        if grep -q '"artifacts"' "$manifest_file"; then
+            tr -d '\r\n' < "$manifest_file" \
+                | sed -n "s/.*\"${target}\"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p" \
+                | tr ',' '\n' > "${manifest_file}.entry"
+            manifest_file="${manifest_file}.entry"
+        fi
         archive="$(sed -n 's/.*"archive"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest_file" | head -n 1)"
         sha="$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "$manifest_file" | head -n 1 | tr 'A-F' 'a-f')"
         [ -n "$archive" ] && [ -n "$sha" ] || return 2
@@ -233,22 +262,28 @@ trap cleanup EXIT INT TERM
 
 TARGET="$(detect_target)"
 
-if [ -z "$VERSION" ]; then
+RELEASE_REF="$VERSION"
+if [ -z "$RELEASE_REF" ]; then
     LATEST_URL="${PI_LATEST_VERSION_URL:-$DEFAULT_LATEST_URL}"
     fetch_text "$LATEST_URL" > "$TMP_DIR/latest.json"
-    VERSION="$(parse_latest_version "$TMP_DIR/latest.json")"
-    if [ -z "$VERSION" ]; then
+    RELEASE_REF="$(parse_latest_version "$TMP_DIR/latest.json")"
+    if [ -z "$RELEASE_REF" ]; then
         echo "Error: could not determine latest Typo version from $LATEST_URL" >&2
         exit 1
     fi
 fi
-VERSION="${VERSION#v}"
+parse_release_ref "$RELEASE_REF"
 
 if [ -n "${PI_INSTALLER_API_BASE:-}" ]; then
     API_BASE="${PI_INSTALLER_API_BASE%/}"
     RELEASE_BASE="${API_BASE}/${VERSION}"
+    FALLBACK_RELEASE_BASE=""
 else
-    RELEASE_BASE="${DEFAULT_DOWNLOAD_BASE}/v${VERSION}"
+    RELEASE_BASE="${DEFAULT_DOWNLOAD_BASE}/${RELEASE_TAG}"
+    FALLBACK_RELEASE_BASE=""
+    if [ -n "$FALLBACK_RELEASE_TAG" ]; then
+        FALLBACK_RELEASE_BASE="${DEFAULT_DOWNLOAD_BASE}/${FALLBACK_RELEASE_TAG}"
+    fi
 fi
 
 echo "Installing typo v${VERSION} (${TARGET})..."
@@ -257,27 +292,55 @@ MANIFEST_FILE="$TMP_DIR/manifest.json"
 RESOLVED_ENTRY=""
 SELECTED_TARGET="$TARGET"
 
-# Try aggregate manifest.json first (supports automatic Linux gnu -> musl fallback)
-if fetch_text "${RELEASE_BASE}/manifest.json" > "$MANIFEST_FILE" 2>/dev/null; then
-    if RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$TARGET" 2>/dev/null)"; then
-        SELECTED_TARGET="$TARGET"
-    elif [ -z "$FORCE_LIBC" ] && printf '%s' "$TARGET" | grep -q -- '-unknown-linux-gnu$'; then
-        ALT_TARGET="$(printf '%s' "$TARGET" | sed 's/-gnu$/-musl/')"
-        if RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$ALT_TARGET" 2>/dev/null)"; then
-            SELECTED_TARGET="$ALT_TARGET"
+try_release_base() {
+    candidate_base="$1"
+    RESOLVED_ENTRY=""
+    SELECTED_TARGET="$TARGET"
+    CANDIDATE_MANIFEST_FOUND=0
+
+    # Try aggregate manifest.json first (supports automatic Linux gnu -> musl fallback).
+    if fetch_text "${candidate_base}/manifest.json" > "$MANIFEST_FILE" 2>/dev/null; then
+        CANDIDATE_MANIFEST_FOUND=1
+        if RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$TARGET" 2>/dev/null)"; then
+            SELECTED_TARGET="$TARGET"
+        elif [ -z "$FORCE_LIBC" ] && printf '%s' "$TARGET" | grep -q -- '-unknown-linux-gnu$'; then
+            ALT_TARGET="$(printf '%s' "$TARGET" | sed 's/-gnu$/-musl/')"
+            if RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$ALT_TARGET" 2>/dev/null)"; then
+                SELECTED_TARGET="$ALT_TARGET"
+            fi
         fi
     fi
-fi
 
-# Fallback to per-target manifest
-if [ -z "$RESOLVED_ENTRY" ]; then
-    if fetch_text "${RELEASE_BASE}/typo-${VERSION}-${TARGET}.manifest.json" > "$MANIFEST_FILE" 2>/dev/null; then
-        RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$TARGET")"
-        SELECTED_TARGET="$TARGET"
+    # Fall back to the per-target manifest at the same release URL.
+    if [ -z "$RESOLVED_ENTRY" ]; then
+        if fetch_text "${candidate_base}/typo-${VERSION}-${TARGET}.manifest.json" > "$MANIFEST_FILE" 2>/dev/null; then
+            CANDIDATE_MANIFEST_FOUND=1
+            if RESOLVED_ENTRY="$(parse_manifest_entry "$MANIFEST_FILE" "$TARGET")"; then
+                SELECTED_TARGET="$TARGET"
+            else
+                return 1
+            fi
+        else
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# An explicit tag stays exact. Bare versions try the legacy family before FreePi tags.
+if try_release_base "$RELEASE_BASE"; then
+    :
+elif [ "$CANDIDATE_MANIFEST_FOUND" -eq 0 ] \
+    && [ -n "$FALLBACK_RELEASE_BASE" ] \
+    && try_release_base "$FALLBACK_RELEASE_BASE"; then
+    RELEASE_BASE="$FALLBACK_RELEASE_BASE"
+else
+    if [ -n "$FALLBACK_RELEASE_BASE" ]; then
+        echo "Error: no release manifest found for typo v${VERSION} (${TARGET}) at ${RELEASE_BASE} or ${FALLBACK_RELEASE_BASE}" >&2
     else
         echo "Error: no release manifest found for typo v${VERSION} (${TARGET}) at ${RELEASE_BASE}" >&2
-        exit 1
     fi
+    exit 1
 fi
 
 ARCHIVE_NAME="$(printf '%s' "$RESOLVED_ENTRY" | awk -F'\t' '{print $1}')"

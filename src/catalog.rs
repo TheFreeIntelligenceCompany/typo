@@ -1,7 +1,10 @@
 //! Bundled chat-completion model metadata, overlaid with agent-directory configuration.
 mod account_models;
+#[cfg(any(unix, windows))]
+pub(crate) use account_models::{DiscoveredModel, DiscoveryError, discover_endpoint, fetch_endpoint};
 mod auth_result;
 mod availability;
+mod prices;
 mod remote_cache;
 mod remote_http;
 #[cfg(test)]
@@ -65,6 +68,26 @@ impl ProviderRegistrations {
         names
     }
 
+    /// Models in models.json that can never be listed because their `api` is not one Typo speaks.
+    /// An extension may bring a provider with an api of its own; those are left out.
+    pub(crate) fn unknown_apis(&self, config: &Value) -> Vec<String> {
+        let mut notes = Vec::new();
+        let registered = self.entries.read().unwrap();
+        for (id, provider) in config["providers"].entries().filter(|(id, _)| !registered.has_key(id)) {
+            let unknown = provider["models"]
+                .members()
+                .filter(|model| model["type"].as_str().unwrap_or("chat") == "chat")
+                .filter_map(|model| model["api"].as_str().or_else(|| provider["api"].as_str()))
+                .find(|api| !supported_api(api) && *api != "pi-virtual");
+            if let Some(api) = unknown {
+                notes.push(format!(
+                    "models.json: Typo does not know the api \"{api}\" of provider \"{id}\", so the models that use it are hidden. Most servers use \"openai-completions\"; others are \"openai-responses\", \"anthropic-messages\" and \"google-generative-ai\"."
+                ));
+            }
+        }
+        notes
+    }
+
     pub(crate) fn api_key(&self, provider: &str) -> Option<&str> {
         self.runtime_key
             .as_deref()
@@ -100,7 +123,7 @@ impl ProviderRegistrations {
         } else {
             matches!(
                 provider,
-                "openai" | "openai-codex" | "anthropic" | "xai" | "github-copilot" | "meta" | "kimi-coding"
+                "openai" | "openai-codex" | "xai" | "github-copilot" | "meta" | "kimi-coding"
             )
         }
     }
@@ -149,6 +172,8 @@ impl ProviderRegistrations {
         remote_cache::restore(&cache, &mut config);
         crate::radius_catalog::restore(dir, &cache, &mut config)?;
         crate::freepi::catalog::restore(dir, &cache, &mut config)?;
+        crate::timp::restore(dir, &cache, &mut config)?;
+        crate::claude_code::restore(dir, &mut config);
         let registrations = self.entries.read().unwrap().clone();
         if self.llama && !registrations.has_key(crate::llama::ID) {
             crate::llama::restore(dir, &cache, &mut config)?;
@@ -263,6 +288,15 @@ pub(crate) fn login_help() -> String {
 }
 
 pub(crate) fn missing_api_key(provider: &str) -> String {
+    if provider == "anthropic"
+        && (["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].iter().any(|name| {
+            env::var(name).is_ok_and(|value| crate::connection::is_claude_subscription_token(&value))
+        }) || resources::agent_dir()
+            .and_then(|dir| resources::auth_config(&dir))
+            .is_ok_and(|auth| crate::connection::is_retired_claude_login(&auth["anthropic"])))
+    {
+        return format!("No API key found for anthropic. {}", crate::connection::CLAUDE_SUBSCRIPTION_HELP);
+    }
     let provider = if provider == "unknown" {
         "the selected model"
     } else {
@@ -275,13 +309,13 @@ pub fn env_name(provider_id: &str) -> Option<String> {
     if chat_group(provider_id).is_none()
         && !matches!(
             provider_id,
-            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense"
+            "github-copilot" | "radius" | "typesafe" | "free-pi" | "free-pi-defense" | "free-pi-private" | "timp"
         )
     {
         return None;
     }
     Some(match provider_id {
-        "free-pi" | "free-pi-defense" => "FREEPI_API_KEY".into(),
+        "free-pi" | "free-pi-defense" | "free-pi-private" => "FREEPI_API_KEY".into(),
         "github-copilot" => "COPILOT_GITHUB_TOKEN".into(),
         "amazon-bedrock" => "AWS_BEARER_TOKEN_BEDROCK".into(),
         "azure-openai-responses" => "AZURE_OPENAI_API_KEY".into(),
@@ -376,6 +410,7 @@ pub(crate) const DEFAULT_MODELS: &[(&str, &str)] = &[
     ("xiaomi-token-plan-cn", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-ams", "mimo-v2.5-pro"),
     ("xiaomi-token-plan-sgp", "mimo-v2.5-pro"),
+    ("timp", crate::timp::DEFAULT_MODEL),
 ];
 
 pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
@@ -385,30 +420,127 @@ pub(crate) fn default_model(provider: &str) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
+/// A saved personal account wins even with Free Mode enabled. A positive
+/// choice without a saved account means FreePi only, never a paid fallback.
+/// Before onboarding, preserve the usual configured-provider discovery.
+pub(crate) fn startup_mode(provider: Option<&str>, preference: Option<bool>) -> Option<bool> {
+    match (provider, preference) {
+        (_, Some(false)) => Some(false),
+        (Some(provider), _) => Some(crate::freepi::is_freepi_provider(provider)),
+        (None, choice) => choice,
+    }
+}
+
+pub(crate) fn automatic_model(
+    mut models: Vec<Value>,
+    provider: Option<&str>,
+    id: Option<&str>,
+    preference: Option<bool>,
+) -> Option<(String, String)> {
+    if let Some(free) = startup_mode(provider, preference) {
+        models.retain(|m| m["provider"].as_str().is_some_and(crate::freepi::is_freepi_provider) == free);
+    }
+    startup_default(&models, provider, id)
+}
+
+pub(crate) fn restored_model(
+    mut models: Vec<Value>,
+    provider: &str,
+    id: &str,
+) -> Option<(String, String)> {
+    let is_free = crate::freepi::is_freepi_provider(provider);
+    models.retain(|m| {
+        m["provider"]
+            .as_str()
+            .is_some_and(crate::freepi::is_freepi_provider)
+            == is_free
+    });
+    startup_default(&models, Some(provider), Some(id))
+}
+
 pub fn startup_default(
     models: &[Value],
     provider: Option<&str>,
     id: Option<&str>,
 ) -> Option<(String, String)> {
+    // A missing private model must never turn a saved conversation into
+    // plaintext on a default provider, even with a cold or stale catalog.
+    if provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
+        return models.iter().find(|m| m["provider"] == crate::freepi::PRIVATE_PROVIDER_ID
+            && id.is_none_or(|id| m["id"] == id))
+            .map(|m| (crate::freepi::PRIVATE_PROVIDER_ID.into(), m["id"].to_string()));
+    }
     let find = |(provider, id): (&str, &str)| {
         models
             .iter()
             .find(|m| m["provider"] == provider && m["id"] == id)
     };
-    let selected = provider
-        .zip(id)
-        .and_then(find)
-        .or_else(|| DEFAULT_MODELS.iter().copied().find_map(find))
-        .or_else(|| models.first())?;
+    // The user's Claude Code starts only when they chose it by name, never in place of another.
+    let automatic = || models.iter().find(|m| m["provider"] != crate::claude_code::PROVIDER);
+    let selected = provider.zip(id)
+        .and_then(|(p, id)| find((p, id)).or_else(|| {
+            if p != crate::freepi::PROVIDER_ID { return None; }
+            find((p, crate::freepi::catalog::alias_target(id)?))
+        }))
+        .or_else(|| {
+            DEFAULT_MODELS.iter().copied().find_map(|(provider, id)| {
+                // A FreePi user whose cached catalog lacks the built-in
+                // default still starts on FreePi, not on an env-key provider.
+                find((provider, id)).or_else(|| {
+                    (provider == crate::freepi::PROVIDER_ID)
+                        .then(|| models.iter().find(|m| m["provider"] == provider))
+                        .flatten()
+                })
+            })
+        })
+        .or_else(automatic)?;
     Some((selected["provider"].to_string(), selected["id"].to_string()))
 }
+/// Append a request path to a provider address. Addresses are often saved with the version
+/// or the whole route already on them, which must not be repeated.
+pub(crate) fn join_endpoint(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let route = path.split('?').next().unwrap_or(path);
+    let base = base.strip_suffix(route).unwrap_or(base);
+    let base = if route.starts_with("/v1/") { base.strip_suffix("/v1").unwrap_or(base) } else { base };
+    format!("{base}{path}")
+}
+
+/// A single model list can serve more than one protocol. A discovery
+/// endpoint ending in /v1 must not duplicate the version in /v1/messages.
+fn set_provider_base(model: &mut Value, config: &Value) {
+    if let Some(url) = config["baseUrl"].as_str() {
+        // A native Messages URL omits /v1. Keep a bundled chat route's
+        // version only when its origin and entire path otherwise agree.
+        if config["typoSetup"] == true
+            && config["api"] == "anthropic-messages"
+            && model["api"] == "openai-completions"
+            && model["baseUrl"].as_str().and_then(|s| s.strip_suffix("/v1"))
+                == Some(url.trim_end_matches('/'))
+        {
+            return;
+        }
+        let base = if config["typoSetup"] == true && model["api"] == "anthropic-messages" {
+            url.trim_end_matches('/').strip_suffix("/v1").unwrap_or(url)
+        } else {
+            url
+        };
+        model["baseUrl"] = base.into();
+    }
+}
+
 pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
     let base = baseline(provider_id, config);
-    if !base.is_some_and(|models| models.contains_key(id))
-        && !config["models"]
-            .members()
-            .any(|m| m["id"] == id && m["type"].as_str().unwrap_or("chat") == "chat")
-    {
+    let registered = |id: &str| base.is_some_and(|models| models.contains_key(id))
+        || config["models"].members().any(|model| {
+            model["id"] == id && model["type"].as_str().unwrap_or("chat") == "chat"
+        });
+    let id = if provider_id == crate::freepi::PROVIDER_ID && !registered(id) {
+        crate::freepi::catalog::alias_target(id).filter(|target| registered(target)).unwrap_or(id)
+    } else {
+        id
+    };
+    if !registered(id) {
         let template = default_model(provider_id)
             .filter(|preferred| {
                 base.is_some_and(|models| models.contains_key(*preferred))
@@ -465,9 +597,7 @@ pub fn resolve(provider_id: &str, id: &str, config: &Value) -> Value {
         }
         model
     };
-    if let Some(url) = config["baseUrl"].as_str() {
-        m["baseUrl"] = url.into();
-    }
+    set_provider_base(&mut m, config);
     if config["compat"].is_object() {
         overlay(&mut m["compat"], &config["compat"]);
     }
@@ -497,6 +627,13 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
     {
         return true;
     }
+    if p == crate::timp::ID && crate::timp::is_configured() {
+        return true;
+    }
+    // It is only configured while the program is installed; Claude Code signs itself in.
+    if p == crate::claude_code::PROVIDER {
+        return cfg["api"] == crate::claude_code::PROVIDER;
+    }
     if p == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
         return crate::llama::Client::configured(auth)
             .ok()
@@ -517,7 +654,9 @@ pub(crate) fn has_credentials(p: &str, cfg: &Value, auth: &Value, execute_comman
         return false;
     }
     let has_key = if kind == crate::connection::StoredKind::ApiKey {
-        if auth.has_key("key") && !auth["key"].is_string() {
+        // A key of only spaces is what would be sent, whatever the environment holds.
+        let blank = auth["key"].as_str().is_some_and(|s| !s.is_empty() && s.trim().is_empty());
+        if blank || auth.has_key("key") && !auth["key"].is_string() {
             false
         } else {
             auth["key"]
@@ -622,7 +761,7 @@ fn script_catalog(
             .entries()
             .any(|(_, r)| r["oauth"]["modifyModels"] == true)
     {
-        resources::auth_config(&dir)?
+        resources::usable_auth_config(&dir)?
     } else {
         Value::Null
     };
@@ -767,9 +906,7 @@ impl RegistryModels<'_> {
                     model
                 } else {
                     let mut model = additional.unwrap().models()[key].clone();
-                    if let Some(url) = cfg["baseUrl"].as_str() {
-                        model["baseUrl"] = url.into();
-                    }
+                    set_provider_base(&mut model, cfg);
                     if kind == "chat" {
                         apply_model_override(&mut model, &cfg["modelOverrides"][key]);
                     }
@@ -845,7 +982,7 @@ pub(crate) fn extension_registry_snapshot(
 ) -> Result<Value, Error> {
     let dir = resources::agent_dir()?;
     let (configs, registrations) = registry.config(&dir)?;
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let source = RegistryModels {
         configs: &configs,
         registrations: &registrations,
@@ -1020,7 +1157,14 @@ fn supported_api(api: &str) -> bool {
             | "mistral-conversations"
             | "google-generative-ai"
             | "google-vertex"
+            | crate::claude_code::PROVIDER
     )
+}
+
+/// Environment variables a provider's key in models.json names that are not set. A command or
+/// a key with a `$` inside is left out: part of it must not be shown.
+pub(crate) fn unset_key_names(provider: &Value) -> Vec<String> {
+    provider["apiKey"].as_str().filter(|key| key.starts_with('$')).map_or_else(Vec::new, |key| crate::connection::missing_env_names(key, &Value::Null))
 }
 
 pub fn enumerate(
@@ -1039,7 +1183,7 @@ fn enumerate_models(
     let dir = resources::agent_dir()?;
     let (config, registrations) = extensions.config(&dir)?;
     let cache = cached_catalogs(&dir);
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     if authenticated_only && auth.entries().any(|(_, record)| record.is_null()) {
         return Err("Invalid auth.json credential: expected an object".into());
     }
@@ -1164,6 +1308,28 @@ pub(crate) fn resolve_refreshed_models(
     crate::radius_catalog::restore(&dir, &cache, &mut configs)?;
     crate::freepi::catalog::restore(&dir, &cache, &mut configs)?;
     resolve_provider_models(provider, models, &registration, &configs, registry)
+}
+
+/// Header values in a fetched catalog are data from a server, not user
+/// configuration. Escape them so that loading one never runs `!command` or
+/// expands `$VARIABLE`; they are sent exactly as received.
+pub(crate) fn literal_remote_headers(model: &mut Value) {
+    let headers: Vec<(String, String)> = model["headers"]
+        .entries()
+        .filter_map(|(name, value)| Some((name.to_owned(), value.as_str()?.to_owned())))
+        .collect();
+    for (name, value) in headers {
+        model["headers"][name.as_str()] = literal_config_value(&value).into();
+    }
+}
+
+/// Write `value` as a config value that resolves to exactly itself.
+pub(crate) fn literal_config_value(value: &str) -> String {
+    let spec = value.replace('$', "$$");
+    match spec.strip_prefix('!') {
+        Some(rest) => format!("$!{rest}"),
+        None => spec,
+    }
 }
 
 fn resolve_provider_models(
@@ -1308,7 +1474,8 @@ fn refresh_network_credential(
     raw: &Value,
     cancel: &crate::provider::Cancellation,
 ) -> Result<Option<Value>, Error> {
-    if registry.api_key(provider).is_none() && raw["type"] == "oauth" {
+    if registry.api_key(provider).is_none()
+        && crate::connection::stored_kind(raw) == crate::connection::StoredKind::OAuth {
         let (cfg, _) = registry.describe_provider(dir, provider)?;
         if !crate::extensions::oauth::supported(provider, &cfg) {
             return Ok(None);
@@ -1321,6 +1488,11 @@ fn refresh_network_credential(
             crate::extensions::oauth::Validity::new(0),
         )
         .map(Some);
+    }
+    // A key saved by `/connect` is taken literally, and the mark travels with it
+    // so discovery sends it only to the provider.
+    if registry.api_key(provider).is_none() && raw["freepiByo"] == true {
+        return Ok(Some(raw.clone()));
     }
     let Some(result) = provider_auth_result(provider, registry, cancel, &Value::Null)? else {
         return Ok(None);
@@ -1374,7 +1546,7 @@ pub(crate) fn refresh_providers(
     registry: &ProviderRegistrations,
     cancel: &crate::provider::Cancellation,
 ) -> Result<BTreeMap<String, String>, Error> {
-    let (_, errors) = refresh_providers_with_counts(providers, force, registry, cancel)?;
+    let (_, errors) = refresh_providers_with_counts(providers, force, registry, cancel, false)?;
     Ok(errors)
 }
 
@@ -1383,6 +1555,7 @@ pub(crate) fn refresh_providers_with_counts(
     force: bool,
     registry: &ProviderRegistrations,
     cancel: &crate::provider::Cancellation,
+    active_freepi: bool,
 ) -> Result<(BTreeMap<String, usize>, BTreeMap<String, String>), Error> {
     let mut refreshed_counts = BTreeMap::new();
     let mut errors = BTreeMap::new();
@@ -1391,7 +1564,10 @@ pub(crate) fn refresh_providers_with_counts(
     }
     let dir = resources::agent_dir()?;
     let mut cfg = registry.disk_config(&dir);
+    let mut extension_ids = HashSet::new();
+    let registration_revision = registry.revision.load(std::sync::atomic::Ordering::Acquire);
     for (id, registration) in registry.entries.read().unwrap().entries() {
+        extension_ids.insert(id.to_owned());
         overlay(&mut cfg["providers"][id], registration);
     }
     let auth = resources::auth_config(&dir)?;
@@ -1418,6 +1594,7 @@ pub(crate) fn refresh_providers_with_counts(
             {
                 let dir = &dir;
                 let raw = &auth[id];
+                let extension_owned = extension_ids.contains(id);
                 workers.push((
                     id,
                     scope.spawn(move || {
@@ -1433,6 +1610,8 @@ pub(crate) fn refresh_providers_with_counts(
                                         id,
                                         provider_config,
                                         &credential,
+                                        extension_owned || registration_revision != registry.revision
+                                            .load(std::sync::atomic::Ordering::Acquire),
                                         cancel,
                                     ) {
                                         Ok(Some(count)) => return Ok(Some(count)),
@@ -1479,12 +1658,23 @@ pub(crate) fn refresh_providers_with_counts(
             }
         }
     });
+    // Only a missing price: models work without it.
+    if let Err(error) = prices::refresh(&dir, &cfg, now, cancel)
+        && force
+        && !cancel.aborted()
+    {
+        errors.insert("prices".to_owned(), error.to_string());
+    }
     errors.extend(crate::radius_catalog::refresh_scoped(
         &dir, providers, registry, cancel,
     )?);
-    errors.extend(crate::freepi::catalog::refresh_scoped(
-        &dir, providers, registry, cancel,
-    )?);
+    // The active FreePi connection starts its own refresh. A generic
+    // background scan must never contact FreePi on an own-account session.
+    if active_freepi || providers.is_some() {
+        errors.extend(crate::freepi::catalog::refresh_scoped(
+            &dir, providers, registry, cancel,
+        )?);
+    }
     Ok((refreshed_counts, errors))
 }
 
@@ -1570,7 +1760,19 @@ pub(crate) fn refresh_background(registry: &ProviderRegistrations, offline: bool
         });
 }
 
+/// Write output in one shot so a reader that closes the pipe early (e.g.
+/// `typo --list-models | head -1`) reports a clean broken pipe instead of
+/// panicking in `println!`.
+fn write_stdout(text: &str) -> Result<(), Error> {
+    use std::io::Write as _;
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(), Error> {
+    use std::fmt::Write as _;
     let cancel = crate::provider::Cancellation::with_timeout(std::time::Duration::from_secs(15));
     let mut all = enumerate_models(true, extensions, Some(&cancel))?.0;
     let collator = icu_collator::Collator::try_new(Default::default(), Default::default())?;
@@ -1586,9 +1788,24 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
     if let Some(error) = extensions.config_error.lock().unwrap().as_ref() {
         eprintln!("Warning: errors loading models.json:\n{error}");
     }
+    let dir = resources::agent_dir()?;
+    if let Ok(config) = resources::config(&dir, "models.json") {
+        for note in extensions.unknown_apis(&config) {
+            eprintln!("Warning: {note}");
+        }
+        let registered = extensions.entries.read().unwrap();
+        let auth = resources::usable_auth_config(&dir).unwrap_or_else(|_| Value::new_object());
+        for (id, provider) in config["providers"].entries().filter(|(id, _)| !auth[*id].is_object() && !registered.has_key(id)) {
+            let names = unset_key_names(provider);
+            if !names.is_empty() {
+                eprintln!("Warning: {} is not set, so the models of provider \"{id}\" are hidden.", names.join(", "));
+            }
+        }
+    }
+    let mut out = String::new();
     if all.is_empty() {
-        println!("No models available. {}", login_help());
-        return Ok(());
+        writeln!(out, "No models available. {}", login_help())?;
+        return write_stdout(&out);
     }
     let mut rows = vec![
         [
@@ -1597,20 +1814,36 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         .map(str::to_owned),
     ];
     let words = crate::fuzzy::tokens(query.unwrap_or_default());
-    for m in all {
-        let p = m["provider"].to_string();
-        let id = m["id"].to_string();
-        if !words.is_empty() {
-            let name = format!("{p} {id}").to_lowercase();
-            if crate::fuzzy::score_tokens(&name, &words).is_none() {
-                continue;
-            }
+    if !words.is_empty() {
+        let name = |m: &Value| {
+            let (p, id) = (m["provider"].to_string(), m["id"].to_string());
+            let picker = crate::freepi::catalog::picker_id(&p, &id);
+            let fast = if picker == id { "" } else { " 🔥🔥🔥 ultrafast" };
+            format!("{p} {id} {picker}{fast}").to_lowercase()
+        };
+        let holds = |m: &Value| {
+            let name = name(m);
+            words.iter().all(|word| name.contains(word.as_str()))
+        };
+        // Scattered letters match half of a large catalog: they count only when nothing holds the words.
+        if all.iter().any(|m| holds(m)) {
+            all.retain(|m| holds(m));
+            // Then a provider or model of exactly that name comes first.
+            all.sort_by_key(|m| {
+                !["provider", "id"].iter().any(|field| m[*field].as_str().is_some_and(|v| words.contains(&v.to_lowercase())))
+            });
+        } else {
+            all.retain(|m| crate::fuzzy::score_tokens(&name(m), &words).is_some());
         }
+    }
+    for m in all {
+        // An ID from a config or an extension must not drive the terminal or add a row.
+        let [p, id] = ["provider", "id"].map(|key| crate::interactive::strip_ansi_and_controls(&m[key].to_string(), false));
         rows.push([
             p,
             id,
-            quantity(m["contextWindow"].as_u64().unwrap_or(0)),
-            quantity(m["maxTokens"].as_u64().unwrap_or(0)),
+            m["contextWindow"].as_u64().filter(|n| *n > 0).map_or("-".to_owned(), quantity),
+            m["maxTokens"].as_u64().filter(|n| *n > 0).map_or("-".to_owned(), quantity),
             if m["reasoning"] == true { "yes" } else { "no" }.into(),
             if m["input"].members().any(|v| v == "image") {
                 "yes"
@@ -1621,8 +1854,8 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
         ]);
     }
     if rows.len() == 1 {
-        println!("No models matching \"{}\"", query.unwrap_or(""));
-        return Ok(());
+        writeln!(out, "No models matching \"{}\"", query.unwrap_or(""))?;
+        return write_stdout(&out);
     }
     let widths: [usize; 6] = std::array::from_fn(|i| {
         rows.iter()
@@ -1631,16 +1864,17 @@ pub fn list(query: Option<&str>, extensions: &ProviderRegistrations) -> Result<(
             .unwrap()
     });
     for row in rows {
-        println!(
+        writeln!(
+            out,
             "{}",
             row.iter()
                 .zip(widths)
                 .map(|(v, w)| format!("{v}{}", " ".repeat(w - v.encode_utf16().count())))
                 .collect::<Vec<_>>()
                 .join("  ")
-        )
+        )?
     }
-    Ok(())
+    write_stdout(&out)
 }
 
 pub fn exact_reference<'a>(
@@ -1651,24 +1885,29 @@ pub fn exact_reference<'a>(
     if reference.is_empty() {
         return None;
     }
-    if let Some((provider, id)) = reference.split_once('/') {
+    let scoped = reference.split_once('/').map(|(p, id)| (p.trim(), id.trim()));
+    // An id can contain a slash, so a failed provider lookup still has to
+    // try the entire id. Only try FreePi aliases after literal ids.
+    for (scope, id) in scoped.map(|(p, id)| (Some(p), id)).into_iter()
+        .chain(std::iter::once((None, reference)))
+    {
         let mut matches = models.clone().into_iter().filter(|m| {
-            m["provider"]
-                .as_str()
-                .is_some_and(|p| p.eq_ignore_ascii_case(provider.trim()))
-                && m["id"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(id.trim()))
+            scope.is_none_or(|p| m["provider"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(p)))
+                && m["id"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(id))
         });
         if let Some(first) = matches.next() {
             return matches.next().is_none().then_some(first);
         }
     }
-    let mut matches = models.into_iter().filter(|m| {
-        m["id"]
-            .as_str()
-            .is_some_and(|id| id.eq_ignore_ascii_case(reference))
-    });
+    let alias = match scoped {
+        Some((p, id)) if p.eq_ignore_ascii_case(crate::freepi::PROVIDER_ID) => id,
+        Some(_) => return None,
+        None => reference,
+    };
+    let target = crate::freepi::catalog::alias_target(alias)?;
+    let mut matches = models.into_iter().filter(|m|
+        m["provider"] == crate::freepi::PROVIDER_ID && m["id"] == target
+    );
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
@@ -1676,6 +1915,56 @@ pub fn exact_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_free_choice_does_not_use_personal_credit() {
+        let own = object! {provider:"openai", id:"gpt-4o-mini"};
+        assert_eq!(automatic_model(vec![own.clone()], None, None, Some(true)), None);
+        assert_eq!(automatic_model(vec![own.clone()], None, None, None).unwrap().0, "openai");
+        assert_eq!(restored_model(vec![own.clone()], "free-pi", "missing"), None);
+        let free = crate::freepi::catalog::fallback_model(crate::freepi::DEFAULT_BASE_URL, None);
+        assert_eq!(restored_model(vec![own.clone(), free], "free-pi", "missing").unwrap().0, "free-pi");
+        assert_eq!(automatic_model(vec![own], Some("free-pi"), Some("missing"), Some(true)), None);
+    }
+
+    #[test]
+    fn automatic_model_respects_own_accounts_and_the_startup_preference() {
+        let own = object! {provider:"anthropic", id:"claude-opus-4-8"};
+        let free = object! {provider:"free-pi", id:crate::freepi::DEFAULT_MODEL_ID};
+        let defense = object! {provider:"free-pi-defense", id:"defense"};
+        let models = vec![free.clone(), defense.clone(), own];
+        assert_eq!(automatic_model(models.clone(), None, None, Some(true)).unwrap().0, "free-pi");
+        assert_eq!(automatic_model(models.clone(), Some("anthropic"), Some("claude-opus-4-8"), Some(true)).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(models, Some("free-pi"), Some(crate::freepi::DEFAULT_MODEL_ID), Some(false)).unwrap().0, "anthropic");
+        assert_eq!(automatic_model(vec![free.clone(), defense], None, None, Some(false)), None);
+        assert_eq!(automatic_model(vec![free], Some("anthropic"), Some("missing"), Some(true)), None);
+    }
+
+    #[test]
+    fn private_freepi_sessions_do_not_fall_back_to_a_public_provider() {
+        let default = object! {provider:"free-pi", id:crate::freepi::DEFAULT_MODEL_ID};
+        let cloud = object! {provider:"openai", id:"gpt-4o"};
+        assert_eq!(restored_model(vec![default.clone(), cloud.clone()], "free-pi-private", "missing"), None);
+        assert_eq!(automatic_model(vec![default, cloud], Some("free-pi-private"), Some("missing"), Some(true)), None);
+    }
+
+    #[test]
+    fn startup_prefers_freepi_over_env_providers_even_without_its_default_model() {
+        let anthropic = object! {provider:"anthropic",id:"claude-opus-4-8"};
+        let with_default = [
+            anthropic.clone(),
+            object! {provider:"free-pi",id:crate::freepi::DEFAULT_MODEL_ID},
+        ];
+        assert_eq!(
+            startup_default(&with_default, None, None),
+            Some(("free-pi".into(), crate::freepi::DEFAULT_MODEL_ID.into()))
+        );
+        let other = [anthropic, object! {provider:"free-pi",id:"other/model"}];
+        assert_eq!(
+            startup_default(&other, None, None),
+            Some(("free-pi".into(), "other/model".into()))
+        );
+    }
 
     #[test]
     fn qualified_model_references_take_precedence_over_unqualified_model_ids() {
@@ -1688,6 +1977,53 @@ mod tests {
         assert_eq!(exact_reference(&models, "router/foo/bar"), Some(&models[1]));
         assert_eq!(exact_reference(&models, "bar"), None);
         assert_eq!(exact_reference(&models[1..], "foo/bar"), Some(&models[1]));
+    }
+
+    #[test]
+    fn ultrafast_aliases_resolve_only_to_an_advertised_main_freepi_model() {
+        let physical = "deepseek-v4.1-flash-1017-ultrafast";
+        let picker = "deepseek-v4.1-flash-600tps";
+        let legacy = "🔥🔥🔥 ultrafast";
+        let freepi = object! {provider:"free-pi",id:physical};
+        let other = object! {provider:"personal",id:picker};
+
+        assert_eq!(exact_reference(&[freepi.clone()], "free-pi/deepseek-v4.1-flash-600tps"), Some(&freepi));
+        assert_eq!(exact_reference(&[freepi.clone()], legacy), Some(&freepi));
+        // An exact original personal-provider ID wins over a FreePi alias.
+        assert_eq!(exact_reference(&[freepi.clone(), other.clone()], picker), Some(&other));
+        assert_eq!(exact_reference(&[other.clone()], legacy), None);
+        assert_eq!(exact_reference(&[object! {provider:"free-pi-defense",id:physical}], picker), None);
+
+        assert_eq!(
+            startup_default(&[freepi], Some("free-pi"), Some(legacy)),
+            Some(("free-pi".into(), physical.into()))
+        );
+        assert_eq!(
+            startup_default(&[other.clone()], Some("personal"), Some(picker)),
+            Some(("personal".into(), picker.into()))
+        );
+        // A legacy FreePi name is not an alias for a personal model.
+        // An unknown saved personal id keeps the normal provider fallback.
+        let fallback = object! {provider:"personal", id:"first"};
+        assert_eq!(
+            startup_default(&[fallback, other], Some("personal"), Some(legacy)),
+            Some(("personal".into(), "first".into()))
+        );
+        let slash = object! {provider:"personal", id:"owner/model"};
+        assert_eq!(exact_reference(&[slash.clone()], "owner/model"), Some(&slash));
+    }
+
+    #[test]
+    fn ultrafast_resolution_keeps_the_physical_billed_id() {
+        let physical = "deepseek-v4.1-flash-1017-ultrafast";
+        let picker = "deepseek-v4.1-flash-600tps";
+        let configured = object! {
+            models: [object! {id:physical,api:"openai-completions",baseUrl:"https://api.freepi.ai/v1"}]
+        };
+        assert_eq!(resolve("free-pi", picker, &configured)["id"], physical);
+
+        let absent = object! {models: []};
+        assert_eq!(resolve("free-pi", picker, &absent)["id"], picker);
     }
 }
 
@@ -1755,6 +2091,21 @@ mod bundled_tests {
     }
 
     #[test]
+    fn an_address_and_a_path_never_repeat_the_version_or_the_route() {
+        for (base, path, url) in [
+            ("https://a.test/inference/v1", "/v1/messages?beta=true", "https://a.test/inference/v1/messages?beta=true"),
+            ("https://a.test/inference/v1/", "/v1/models?limit=100", "https://a.test/inference/v1/models?limit=100"),
+            ("https://a.test", "/v1/messages", "https://a.test/v1/messages"),
+            ("https://a.test/v1/messages", "/v1/messages?beta=true", "https://a.test/v1/messages?beta=true"),
+            ("https://a.test/v1/chat/completions", "/chat/completions", "https://a.test/v1/chat/completions"),
+            ("https://a.test/v1", "/chat/completions", "https://a.test/v1/chat/completions"),
+            ("https://a.test/v1", "/v1/chat/completions", "https://a.test/v1/chat/completions"),
+        ] {
+            assert_eq!(join_endpoint(base, path), url);
+        }
+    }
+
+    #[test]
     fn indexed_groups_and_selector_summaries_match_the_original_catalogs() {
         for (index, source, chat) in [
             (
@@ -1809,5 +2160,34 @@ mod bundled_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod connected_refresh_tests {
+    #[test]
+    fn a_provider_that_can_never_be_listed_is_named() {
+        let config = json::object! {providers: {
+            bad: {api: "openai", models: [{id: "m"}]},
+            good: {api: "openai-completions", models: [{id: "m"}]},
+            pictures: {api: "own-images", models: [{id: "m", "type": "image"}]},
+        }};
+        let notes = super::ProviderRegistrations::default().unknown_apis(&config);
+        assert!(notes.len() == 1 && notes[0].contains("\"openai\" of provider \"bad\""), "{notes:?}");
+    }
+
+    #[test]
+    fn a_connected_key_is_never_expanded_and_stays_marked() {
+        let raw = json::object! {type:"api_key", key:"$HOME", freepiByo:true};
+        let credential = super::refresh_network_credential(
+            "openai",
+            std::path::Path::new("."),
+            &Default::default(),
+            &raw,
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(credential, raw);
     }
 }

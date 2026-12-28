@@ -1,0 +1,12 @@
+typo: tool calls 14 {'bash': 11, 'edit': 2, 'write': 1} assistant msgs 15 cost 0.0905
+tool errors: 0
+abnormal stops: []
+final text: All 995 tests pass (including the 4 new regression tests), 1 skipped as before.
+
+**Root cause:** `jmespath/functions.py` implemented `sort()`, `sort_by()`, and `reverse()` using in-place mutation (`list.sort()` / `list.reverse()`) on the input array object instead of returning a new list. JMESPath functions must be pure/non-destructive w.r.t. their input data, since a given input structure may be referenced multiple times (within a single expression evaluation, across subexpressions, or reused by the caller across multiple `search()` calls). The failing compliance test (`array[].to_number(@)` in `functions.json`) shared the same fixture object with an earlier case in the same group, `sort(numbers)`; the `sort()` call corrupted the shared `numbers` list in place, and parametrized test ordering caused the corrupted data to leak into the later test, producing the mismatched result.
+
+**Fix:** Changed `_func_sort` to use `sorted(arg)`, `_func_sort_by` to use `sorted(array, key=keyfunc)`, and `_func_reverse` to use `list(reversed(arg))` — all now return new lists rather than mutating the caller's input. This addresses the whole class of bug (any function silently corrupting input data), not just the one failing test case.
+
+**Added:** `tests/test_regression.py` with 4 tests verifying `sort`, `sort_by`, and `reverse` don't mutate their inputs, plus a test reproducing the original shared-reference corruption scenario.
+
+**Not verified:** I didn't audit the full history/changelog for ot

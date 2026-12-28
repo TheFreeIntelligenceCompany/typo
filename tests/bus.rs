@@ -179,6 +179,73 @@ mod unix_bus_tests {
     }
 
     #[test]
+    fn bus_bridge_survives_a_non_utf8_line_on_stdin() {
+        use std::process::{Command, Stdio};
+        let coord = AgentAddress {
+            node_id: "local".into(),
+            session_id: "s-utf8".into(),
+            agent_id: "coordinator".into(),
+            handle: "coordinator".into(),
+            depth: 0,
+            trust_tier: TrustTier::Coordinator,
+        };
+        let server = LocalUdsBusServer::start(coord, None).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+            .args(["mcp", "bus-bridge"])
+            .env("TYPO_BUS_SOCKET", server.socket_path())
+            .env("TYPO_BUS_TOKEN", server.token_hex())
+            .env("TYPO_SUBAGENT_ID", "sa-utf8")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"\xff\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        server.shutdown();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.lines().any(|l| json::parse(l).unwrap()["id"] == 1), "{stdout}");
+    }
+
+    #[test]
+    fn workspace_peer_messages_are_delivered_after_the_sender_restarts() {
+        let rt_root = short_tmp_dir("typo-ws-rs-rt");
+        let folder = short_tmp_dir("typo-ws-rs");
+        let start = |session: &str| {
+            WorkspacePeerBus::start_in_root(&rt_root, &folder, session, session, None).unwrap()
+        };
+        let receiver = start("sess-recv");
+        let send = |sender: &WorkspacePeerBus, text: &str| {
+            sender
+                .send_text(Recipient::WorkspaceSession("sess-recv".into()), None, text)
+                .unwrap()
+        };
+        let first = start("sess-send");
+        for text in ["one", "two", "three"] {
+            send(&first, text);
+        }
+        first.shutdown();
+        drop(first);
+        // The same session resumed, or `/peers off` then `/peers on`.
+        let resumed = start("sess-send");
+        assert_eq!(send(&resumed, "after restart"), 1);
+        let texts: Vec<String> = std::iter::from_fn(|| {
+            Some(receiver.wait_inbox(Duration::from_millis(500))).filter(|m| !m.is_empty())
+        })
+        .flatten()
+        .map(|m| m.payload_text())
+        .collect();
+        assert_eq!(texts.last().map(String::as_str), Some("after restart"), "{texts:?}");
+        resumed.shutdown();
+        receiver.shutdown();
+    }
+
+    #[test]
     fn workspace_peer_bus_same_folder_discovery_isolation_and_stale_pid_pruning() {
         let rt_root = short_tmp_dir("typo-ws-rt");
         let folder_a = short_tmp_dir("typo-ws-a");
@@ -287,5 +354,74 @@ mod unix_bus_tests {
         let _ = fs::remove_dir_all(&rt_root);
         let _ = fs::remove_dir_all(&folder_a);
         let _ = fs::remove_dir_all(&folder_b);
+    }
+
+    #[test]
+    fn a_message_to_an_agent_that_left_is_not_reported_delivered() {
+        let coord = AgentAddress::local_coordinator("sess-gone");
+        let server = LocalUdsBusServer::start(coord, None).unwrap();
+        let child = AgentAddress {
+            node_id: "local".into(),
+            session_id: "sess-gone".into(),
+            agent_id: "sa-1".into(),
+            handle: "worker".into(),
+            depth: 1,
+            trust_tier: TrustTier::Subagent,
+        };
+        let client = LocalUdsTransport::connect(
+            server.socket_path(),
+            server.token_hex(),
+            child,
+            "worker",
+            None,
+        )
+        .unwrap();
+        client.shutdown();
+        std::thread::sleep(Duration::from_millis(600));
+        let sent = server.send_from_coordinator(
+            Recipient::Agent("sa-1".into()),
+            MessageKind::Direct,
+            None,
+            None,
+            object! {"text": "hello"},
+        );
+        assert!(sent.is_err(), "{sent:?}");
+    }
+
+    fn workspace(name: &str) -> (PathBuf, PathBuf) {
+        let base = short_tmp_dir(name);
+        fs::create_dir_all(base.join("cwd")).unwrap();
+        (base.join("rt"), base.join("cwd"))
+    }
+
+    #[test]
+    fn a_session_open_twice_can_send_from_both() {
+        let (root, cwd) = workspace("typo-twice");
+        let start = |id: &str| WorkspacePeerBus::start_in_root(&root, &cwd, id, id, None).unwrap();
+        let receiver = start("receiver");
+        let first = start("same");
+        std::thread::sleep(Duration::from_millis(50));
+        let second = start("same");
+        let to = Recipient::WorkspaceSession("receiver".into());
+        second.send_text(to.clone(), None, "from the second").unwrap();
+        first.send_text(to, None, "from the first").unwrap();
+        assert_eq!(receiver.poll_inbox().len(), 2);
+    }
+
+    #[test]
+    fn an_unanswered_send_is_not_called_a_missing_peer() {
+        let (root, cwd) = workspace("typo-slow");
+        let start = |id: &str| WorkspacePeerBus::start_in_root(&root, &cwd, id, id, None).unwrap();
+        let victim = start("victim");
+        let sender = start("sender");
+        // Two silent connections keep the receiver busy for longer than the sender waits.
+        let _busy: Vec<UnixStream> =
+            (0..2).map(|_| UnixStream::connect(victim.socket_path()).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(100));
+        let error = sender
+            .send_text(Recipient::WorkspaceSession("victim".into()), None, "hi")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not confirmed"), "{error}");
     }
 }

@@ -25,6 +25,15 @@ pub(crate) fn truncate_error_body(body: &str) -> std::borrow::Cow<'_, str> {
     .into()
 }
 
+/// A plain body is kept whole, as Pi keeps it, until it is far longer than any error
+/// message: then it is a proxy's page, which can run to megabytes, and only its start stays.
+pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
+    if body.len() <= 16_000 {
+        return body.into();
+    }
+    truncate_error_body(body)
+}
+
 pub(crate) fn error_value_present(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -59,10 +68,27 @@ pub(crate) fn responses_error_message(model: &Value, mut message: String) -> Str
 
 fn sdk_http_message(status: u16, body: &str, payload: Option<&Value>) -> String {
     let text = payload.map_or_else(|| body.into(), sdk_error_payload);
+    let text = cut_error_page(&text);
     if text.is_empty() {
         format!("{status} status code (no body)")
     } else {
         format!("{status} {text}")
+    }
+}
+
+#[cfg(test)]
+mod error_body_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_error_page_is_cut_for_every_api() {
+        let body = format!("<html>{}</html>", "a line of the proxy's error page\n".repeat(40_000));
+        for api in ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] {
+            let error = native_http_error(&object! {api:api}, 502, "Bad Gateway", &body).to_string();
+            assert!(error.len() < 16_500 && error.contains("502"), "{api}: {}", error.len());
+        }
+        assert!(crate::codex_responses::http_error(502, "Bad Gateway", &body).to_string().len() < 4100);
+        assert_eq!(cut_error_page(&"a".repeat(4001)).len(), 4001);
     }
 }
 
@@ -81,12 +107,34 @@ fn headers_value(headers: &[String]) -> Value {
     object
 }
 
+fn freepi_skill_profile_from_response(
+    provider: &str,
+    configured_origin: bool,
+    native_transport: bool,
+    status: u16,
+    headers: &Value,
+) -> Option<String> {
+    if !configured_origin
+        || !native_transport
+        || !(200..300).contains(&status)
+        || !matches!(
+            provider,
+            crate::freepi::PROVIDER_ID | crate::freepi::DEFENSE_PROVIDER_ID
+        )
+    {
+        return None;
+    }
+    let profile = headers["x-freepi-skill-profile"].as_str()?;
+    crate::freepi::skill_lookup::valid_profile(profile).then(|| profile.to_owned())
+}
+
 fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Error {
     let response = json::parse(body).ok();
     if crate::google::uses_api(model) {
         return response
+            .filter(|value| value.dump().len() <= 16_000)
             .map_or_else(
-                || object! {error:{message:body,code:status,status:reason}}.dump(),
+                || object! {error:{message:cut_error_page(body).as_ref(),code:status,status:reason}}.dump(),
                 |value| value.dump(),
             )
             .into();
@@ -126,7 +174,14 @@ fn native_http_error(model: &Value, status: u16, reason: &str, body: &str) -> Er
                 && !message.contains(raw)
             {
                 message.push('\n');
-                message.push_str(raw);
+                message.push_str(&cut_error_page(raw));
+            }
+            if status == 401
+                && model["provider"]
+                    .as_str()
+                    .is_some_and(crate::freepi::is_freepi_provider)
+            {
+                message.push_str("\nRun /login to reconnect to FreePi.");
             }
             message.into()
         }
@@ -324,6 +379,22 @@ fn chat_tools(
     Ok(tools)
 }
 
+/// Text-only content as one string, where `compat.requiresStringContent` asks for it.
+fn plain_text(parts: &[json::JsonValue], model: &json::JsonValue) -> Option<String> {
+    if model["compat"]["requiresStringContent"] != true {
+        return None;
+    }
+    let texts = parts
+        .iter()
+        .map(|part| {
+            (part["type"] == "text" && part.entries().count() == 2)
+                .then(|| part["text"].as_str())
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(texts.join("\n"))
+}
+
 fn wire_messages(
     messages: &json::JsonValue,
     model: &json::JsonValue,
@@ -355,9 +426,11 @@ fn wire_messages(
                         };
                         let arguments =
                             json::parse(call["function"]["arguments"].as_str().unwrap_or(""))?;
-                        let input = arguments[property].as_str().ok_or_else(|| {
-                            format!("Grammar tool call \"{name}\" requires argument \"{property}\" to be a string.")
-                        })?;
+                        // A call made without the grammar (another model, or one
+                        // that failed validation) stays a function call.
+                        let Some(input) = arguments[property].as_str() else {
+                            continue;
+                        };
                         *call = object! {id:call["id"].clone(),"type":"custom",custom:{name:name.clone(),input:input}};
                     }
                 }
@@ -391,7 +464,11 @@ fn wire_messages(
                 if parts.is_empty() {
                     continue;
                 }
-                wire["content"] = parts.into();
+                // Some servers people run themselves fail on a list of parts.
+                wire["content"] = match plain_text(&parts, model) {
+                    Some(text) => text.into(),
+                    None => parts.into(),
+                };
             }
             out.push(wire);
             continue;
@@ -920,17 +997,16 @@ pub fn complete(
     stream: &mut crate::stream::Stream,
     sink: &crate::events::Events,
 ) -> Result<(json::JsonValue, String), Error> {
-    let result = complete_inner(
-        connection,
-        messages,
-        definitions,
-        options,
-        stream,
-        sink,
-        false,
-    );
+    let result = crate::request_line::send(connection, &sink.cancel, |connection| {
+        complete_inner(connection, messages, definitions, options, stream, sink, false)
+    });
     sink.print_run.end_request();
-    result
+    // Some providers say `tool_calls` for a reply that ran into its limit.
+    result.map(|(reply, reason)| {
+        let whole = matches!(reason.as_str(), "stop" | "end" | "tool_calls" | "function_call");
+        let reason = if whole && stream.cut_off_call() { "length".to_owned() } else { reason };
+        (reply, reason)
+    })
 }
 pub(crate) fn complete_warm(
     connection: &crate::connection::Connection,
@@ -940,8 +1016,9 @@ pub(crate) fn complete_warm(
     stream: &mut crate::stream::Stream,
     sink: &crate::events::Events,
 ) -> Result<(json::JsonValue, String), Error> {
+    let last = crate::request_line::last_used(connection);
     complete_inner(
-        connection,
+        last.as_ref().unwrap_or(connection),
         messages,
         definitions,
         options,
@@ -959,7 +1036,39 @@ fn complete_inner(
     sink: &crate::events::Events,
     warming: bool,
 ) -> Result<(json::JsonValue, String), Error> {
+    stream.freepi_skill_profile = None;
+    // The proxy may have a new port and token since this connection was made.
+    let timp = (connection.provider == crate::timp::ID && connection.stream_host.is_none())
+        .then(|| connection.timp_endpoint(&sink.cancel))
+        .transpose()?;
+    let timp_connection = timp.as_ref().map(|endpoint| connection.with_timp_endpoint(endpoint));
+    let connection = timp_connection.as_ref().unwrap_or(connection);
     let model = &connection.descriptor;
+    // Before every transport, including custom hosts and pi-messages.
+    let messages = &*crate::tool_history::repair(messages, model);
+    crate::freepi::private::require_route(
+        &connection.provider, &connection.model, model, &connection.url,
+    )?;
+    if connection.requires_native_transport()
+        && (connection.stream_host.is_some() || options.sdk_hooks.is_some_and(|hooks| hooks.has_fetch()))
+    {
+        return Err("This model requires a built-in transport. Remove the custom fetch adapter.".into());
+    }
+    let secret_shield =
+        crate::freepi::shield::for_provider(&connection.provider, options.cache_session)?;
+    stream.set_secret_shield(secret_shield.clone());
+    // Also cover warm requests, model routing and RPC model changes during a turn.
+    let filtered;
+    let definitions = if !crate::freepi::is_freepi_provider(&connection.provider)
+        && definitions.members().any(crate::freepi::tools::hosted)
+    {
+        filtered = Value::from(definitions.members().filter(|d| !crate::freepi::tools::hosted(d)
+                || crate::freepi::tools::kept_for_other_providers(d))
+            .cloned().collect::<Vec<_>>());
+        &filtered
+    } else {
+        definitions
+    };
     if !warming && !sink.print_run.begin_request() {
         return Err("Request aborted".into());
     }
@@ -978,10 +1087,12 @@ fn complete_inner(
     let observer = options.observer;
     let (key, mut header_options) =
         connection.prepare_headers(options.cache_session(), &sink.cancel)?;
+    let key_hint = crate::connection::forgotten_dollar(&key);
     if crate::freepi::is_freepi_provider(&connection.provider)
-        || crate::freepi::is_freepi_url(&connection.url)
+        && crate::freepi::is_freepi_url(&connection.url)
     {
-        for (name, value) in crate::freepi::guard::take_completion_headers(false) {
+        let subagent = crate::freepi::subagent_header_session(options.cache_session);
+        for (name, value) in crate::freepi::guard::take_completion_headers(subagent.as_deref()) {
             header_options[name.as_str()] = value.into();
         }
     }
@@ -1041,17 +1152,35 @@ fn complete_inner(
             );
             &filtered
         };
+        let shielded_messages = if let Some(shield) = &secret_shield {
+            let mut copy = messages.clone();
+            shield
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .scrub_value(&mut copy)?;
+            Some(copy)
+        } else {
+            None
+        };
+        let messages = shielded_messages.as_ref().unwrap_or(messages);
         if !warming && !sink.print_run.request_ready() {
             return Err("Request aborted".into());
         }
-        return host.stream_provider(
+        let (mut reply, reason) = host.stream_provider(
             connection.description(),
             messages,
             options_json,
             options.message_start,
             stream,
             sink,
-        );
+        )?;
+        if let Some(shield) = &secret_shield {
+            shield
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .restore_value(&mut reply);
+        }
+        return Ok((reply, reason));
     }
     let prepared;
     let messages = if model["api"] == "pi-messages" {
@@ -1099,24 +1228,20 @@ fn complete_inner(
     } else if model["api"] == "mistral-conversations" {
         crate::mistral::request(connection, messages, definitions, options)?
     } else if model["api"] == "anthropic-messages" {
-        let subscription = crate::anthropic::subscription::active(&connection.provider, &key);
-        if subscription {
-            stream.anthropic.subscription_tools =
-                crate::anthropic::subscription::current_tools(definitions, messages);
-        }
         let mut params =
-            crate::anthropic::request(connection, messages, definitions, options, subscription)?;
+            crate::anthropic::request(connection, messages, definitions, options)?;
         let betas = crate::anthropic::betas(
             model,
             &params,
             &header_options,
-            subscription,
             connection.sdk_interleaved,
         );
         if !betas.is_empty() {
             params["betas"] = betas.into();
         }
         params
+    } else if model["api"] == crate::claude_code::PROVIDER {
+        crate::claude_code::request(connection, messages, definitions, options)?
     } else {
         if model["compat"]["supportsOpenAIGrammarTools"] == true {
             let history = messages[0]["_chatGrammarTools"].members();
@@ -1141,6 +1266,12 @@ fn complete_inner(
             &stream.chat_grammar_properties,
         )?
     };
+    if let Some(shield) = &secret_shield {
+        shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .scrub_request(&mut request)?;
+    }
     if let Some(hook) = observer.filter(|h| h.listens("before_provider_request")) {
         if !warming && !sink.print_run.enter_request_hook() {
             return Err("Request aborted".into());
@@ -1152,6 +1283,12 @@ fn complete_inner(
     }
     if let Some(hooks) = options.sdk_hooks.filter(|hooks| hooks.has_payload()) {
         request = crate::model_call::hook_payload(hooks, &request, model, &sink.cancel)?;
+    }
+    if let Some(shield) = &secret_shield {
+        shield
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .scrub_request(&mut request)?;
     }
     if !warming && !sink.print_run.request_ready() {
         return Err("Request aborted".into());
@@ -1165,10 +1302,21 @@ fn complete_inner(
     {
         return Err("contents are required".into());
     }
+    if model["api"] == crate::claude_code::PROVIDER {
+        let host = stream.claude.clone();
+        return crate::claude_code::complete(connection, &request, host, options.message_start, stream, sink);
+    }
     let response_hook = observer.filter(|h| h.listens("after_provider_response"));
     let stream_hook = observer.filter(|h| h.listens("provider_stream_event"));
-    let headers =
+    let mut headers =
         connection.finish_headers(&request, options.cache_session(), &key, &header_options)?;
+    let paid = timp
+        .as_ref()
+        .map(|_| crate::timp::PaidRequest::begin(options.cache_session, &request.dump()))
+        .transpose()?;
+    if let Some(paid) = &paid {
+        headers.push(format!("Idempotency-Key: {}", paid.key));
+    }
     if model["api"] == "anthropic-messages" {
         request.remove("betas");
         request["stream"] = true.into();
@@ -1186,7 +1334,11 @@ fn complete_inner(
         || codex
         || openai_nonstream
         || response_hook.is_some()
-        || options.sdk_hooks.is_some_and(|hooks| hooks.has_response());
+        || options.sdk_hooks.is_some_and(|hooks| hooks.has_response())
+        || (matches!(
+            connection.provider.as_str(),
+            crate::freepi::PROVIDER_ID | crate::freepi::DEFENSE_PROVIDER_ID
+        ) && crate::freepi::is_freepi_url(&connection.url));
     let url = if bedrock {
         let id = request.remove("modelId");
         crate::bedrock::auth::endpoint(
@@ -1237,10 +1389,15 @@ fn complete_inner(
         .filter(|hooks| hooks.has_fetch() && !bedrock && (!codex || connection.transport == "sse"));
     let fetch_timeout = Duration::from_millis(connection.http_timeouts.request_ms());
     for attempt in 0..=max_retries {
+        stream.freepi_skill_profile = None;
+        stream.sent_at = crate::session::millis();
         let mut retry = false;
         let mut server_delay = None;
         let mut saw_http_error = false;
-        let response;
+        let mut response_accepted = false;
+        let mut may_be_paid = false;
+        let mut response_skill_profile = None;
+        let mut response;
         {
             let mut read_response = |reader: &mut dyn BufRead,
                                      head: Option<(u16, String, Value)>,
@@ -1249,7 +1406,15 @@ fn complete_inner(
                 let accepted = head
                     .as_ref()
                     .is_some_and(|(status, _, _)| (200..300).contains(status));
+                response_accepted |= accepted;
                 if let Some((status, reason, headers)) = head {
+                    response_skill_profile = freepi_skill_profile_from_response(
+                        &connection.provider,
+                        crate::freepi::is_freepi_url(&url),
+                        fetch_hooks.is_none(),
+                        status,
+                        &headers,
+                    );
                     let response_on_error = mistral
                         || pi_messages
                         || bedrock
@@ -1261,6 +1426,9 @@ fn complete_inner(
                         hooks
                             .on_response(status, &headers, model, &cancel)
                             .map_err(crate::model_call::hook_error)?;
+                    }
+                    if accepted && timp.is_some() {
+                        stream.timp_charge = headers["x-timp-charge"].as_str().and_then(|v| v.parse().ok());
                     }
                     if accepted && openai_nonstream {
                         let body = crate::stream::read_openai_nonstream_response(
@@ -1295,6 +1463,16 @@ fn complete_inner(
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let body = String::from_utf8_lossy(&body);
+                        if let Some(paid) = &paid {
+                            may_be_paid = headers["x-should-retry"] == "false";
+                            if status == 409 {
+                                // The key belongs to another request and can never succeed.
+                                paid.answered();
+                            }
+                            if let Some(error) = crate::timp::explain_error(status, &body, may_be_paid) {
+                                return Err(error.into());
+                            }
+                        }
                         if retry_provider_request && attempt < max_retries {
                             retry = if codex {
                                 codex_retryable_error(status, &body)
@@ -1309,7 +1487,7 @@ fn complete_inner(
                                 server_delay = classifier_http::server_delay(&headers);
                             }
                         }
-                        return Err(if pi_messages {
+                        let error: Error = if pi_messages {
                             stream
                                 .pi_messages
                                 .http_error(status, &reason, &body, &url, model)
@@ -1321,6 +1499,10 @@ fn complete_inner(
                             crate::mistral::http_error(status, &reason, &body).into()
                         } else {
                             native_http_error(model, status, &reason, &body)
+                        };
+                        return Err(match &key_hint {
+                            Some(hint) if matches!(status, 401 | 403) => format!("{error}\n{hint}").into(),
+                            _ => error,
                         });
                     }
                 }
@@ -1382,6 +1564,7 @@ fn complete_inner(
                     &url,
                     &request,
                     headers.clone(),
+                    Some(&key),
                     include_headers,
                     &cancel,
                     |mut reader, head| {
@@ -1390,6 +1573,35 @@ fn complete_inner(
                     },
                 )
             };
+        }
+        stream.freepi_skill_profile = response
+            .is_ok()
+            .then_some(response_skill_profile)
+            .flatten();
+        if let (Some(endpoint), Some(paid)) = (&timp, &paid) {
+            crate::timp_proxy::refresh_balance(endpoint);
+            if response.is_ok() {
+                stream.timp_unknown += paid.answered();
+            } else if stream.ended_with_error() && stream.timp_charge.is_some() {
+                // This is the whole answer. A repetition would bring it again, or cost again.
+                stream.timp_unknown += paid.answered();
+                response = response.map_err(|error| {
+                    format!("{}the answer ended with an error and is paid, so Typo did not repeat it. ({error})", crate::timp::FINAL).into()
+                });
+            } else {
+                stream.timp_charge = None;
+                stream.timp_failed = true;
+                // curl's error 7 means that there was no connection, so the proxy got no request.
+                let unsent = response.as_ref().is_err_and(|error| error.to_string().starts_with("curl: (7)"));
+                // Also when the proxy ended before it sent any headers: it may have paid first.
+                let sent = response_accepted || (!saw_http_error && !unsent);
+                if sent || may_be_paid {
+                    stream.timp_unknown += paid.cost_unknown();
+                }
+                if sent {
+                    response = response.map_err(|error| format!("{}{error}", crate::timp::BROKE_OFF).into());
+                }
+            }
         }
         if cancel.aborted() {
             return response.map_err(|_| {
@@ -1403,7 +1615,10 @@ fn complete_inner(
         if response.is_ok() {
             return response;
         }
-        if !retry && !(codex && !saw_http_error && attempt < max_retries) {
+        if !retry
+            && !(codex
+                && codex_transport_retry(saw_http_error, response_accepted, attempt, max_retries))
+        {
             return response;
         }
         let max_delay = connection.provider_retries.max_delay_ms;
@@ -1457,6 +1672,7 @@ pub(crate) fn post<T>(
         &connection.url,
         request,
         headers,
+        None,
         false,
         cancel,
         |reader, _| read(reader),
@@ -1545,10 +1761,13 @@ fn codex_retryable_error(status: u16, body: &str) -> bool {
 struct TempBody(std::path::PathBuf);
 impl TempBody {
     fn write(bytes: &[u8]) -> Result<Self, Error> {
+        Self::write_as(bytes, "tmp")
+    }
+    fn write_as(bytes: &[u8], suffix: &str) -> Result<Self, Error> {
         let mut random = [0u8; 16];
         getrandom::getrandom(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
         let path = std::env::temp_dir().join(format!(
-            "typo-request-body-{:032x}.tmp",
+            "typo-request-body-{:032x}.{suffix}",
             u128::from_ne_bytes(random)
         ));
         let mut options = std::fs::OpenOptions::new();
@@ -1570,18 +1789,27 @@ impl Drop for TempBody {
     }
 }
 
-fn post_with_headers<T>(
+/// Whether `url` holds something `ps` must not show: a user and password, or a query
+/// other than the ones Typo adds to pick an API.
+fn url_is_private(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+        || url.split_once('?').is_some_and(|(_, query)| {
+            query.split('&').any(|pair| {
+                let name = pair.split('=').next().unwrap_or("");
+                !matches!(name, "" | "alt" | "beta" | "api-version")
+            })
+        })
+}
+
+fn curl_request(
     connection: &crate::connection::Connection,
     url: &str,
-    request: &json::JsonValue,
+    request: &Value,
     headers: Vec<String>,
     include_headers: bool,
-    cancel: &Cancellation,
-    read: impl FnOnce(
-        std::io::BufReader<http_idle::Reader>,
-        Option<(u16, String, json::JsonValue)>,
-    ) -> Result<T, Error>,
-) -> Result<T, Error> {
+) -> Result<(std::process::Command, String, Option<TempBody>), Error> {
     let payload = crate::unicode::sanitized_dump(request);
     let mut config = if connection.descriptor["api"] == "bedrock-converse-stream" {
         let bearer = headers
@@ -1596,12 +1824,17 @@ fn post_with_headers<T>(
     }
     // curl 7.x limits a single --config line. JSON escaping can double its length.
     // Keep larger bodies in a private file until curl finishes reading them.
+    // A full disk or a file size limit must not end the run: without the file the body
+    // goes inline, uncompressed, which current curl accepts at any size we send.
     let file_body = if connection.descriptor["api"] == "openai-codex-responses" {
         let compressed = zstd::bulk::compress(payload.as_bytes(), 3)?;
-        config.push_str("header = \"content-encoding: zstd\"\n");
-        Some(TempBody::write(&compressed)?)
+        let file = TempBody::write(&compressed).ok();
+        if file.is_some() {
+            config.push_str("header = \"content-encoding: zstd\"\n");
+        }
+        file
     } else if payload.len() > 32 * 1024 {
-        Some(TempBody::write(payload.as_bytes())?)
+        TempBody::write(payload.as_bytes()).ok()
     } else {
         None
     };
@@ -1610,6 +1843,10 @@ fn post_with_headers<T>(
         None => config_value(&payload),
     };
     config.push_str(&format!("data-binary = {body_argument}\n"));
+    let private_url = url_is_private(url);
+    if private_url {
+        config.push_str(&format!("url = {}\n", config_value(url)));
+    }
     let mut command = crate::process_env::command("curl");
     command.arg("--disable");
     if include_headers {
@@ -1617,27 +1854,76 @@ fn post_with_headers<T>(
     } else {
         command.args(["--dump-header", "-", "--suppress-connect-headers"]);
     }
-    // The provider adapter reports HTTP failures from the status and response body.
-    // Keep curl's duplicate diagnostic off the CLI and RPC stderr.
+    if connection.provider == crate::timp::ID && crate::timp::is_local(url) {
+        // Another computer must not see the prompt and the token on their way to this one.
+        command.args(["--noproxy", "*"]);
+    }
+    // Without --globoff, `{a,b}` or `[1-3]` in a base URL sends several requests.
+    // The unit test of a reply that stays open reads a pipe through file://.
+    let protocols = if cfg!(test) { "=http,https,file" } else { "=http,https" };
+    command.args(["--globoff", "--proto", protocols]);
+    command.args([
+        "--silent", "--show-error", "--no-buffer", "--fail-with-body", "--config", "-",
+    ]);
+    if !private_url {
+        command.arg(url);
+    }
+    Ok((command, config, file_body))
+}
+
+fn post_with_headers<T>(
+    connection: &crate::connection::Connection,
+    url: &str,
+    request: &json::JsonValue,
+    headers: Vec<String>,
+    account: Option<&str>,
+    include_headers: bool,
+    cancel: &Cancellation,
+    read: impl FnOnce(
+        std::io::BufReader<http_idle::Reader>,
+        Option<(u16, String, json::JsonValue)>,
+    ) -> Result<T, Error>,
+) -> Result<T, Error> {
+    use crate::freepi::{PRIVATE_PROVIDER_ID, private};
+    private::require_route(&connection.provider, &connection.model, &connection.descriptor, url)?;
+    let mut private_session = None;
+    let (mut command, config, _file_body) = if connection.provider == PRIVATE_PROVIDER_ID {
+        let key = account.ok_or("Private FreePi requires the chat transport.")?;
+        let (input, session) = private::input(connection, request, key)?;
+        // The temporary script contains only published code. Request data and
+        // credentials go through stdin, never argv, an env var, or the file.
+        let script = TempBody::write_as(private::BRIDGE.as_bytes(), "cjs")?;
+        let mut node = crate::media_file::command("node");
+        node.args(["--no-addons", "--no-warnings"]).arg(&script.0);
+        private_session = Some(session);
+        (node, input, Some(script))
+    } else {
+        curl_request(connection, url, request, headers, include_headers)?
+    };
     let mut child = command
-        .args([
-            "--silent",
-            "--no-buffer",
-            "--fail-with-body",
-            "--config",
-            "-",
-            url,
-        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
+    // Drain stderr while the transport runs so a chatty failure cannot fill the pipe and stall the
+    // request; keep only the first 4 KiB for the error message.
+    let stderr = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut kept = Vec::new();
+            let _ = (&mut pipe).take(4096).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+            kept
+        })
+    });
     let mut stdin = child.stdin.take().ok_or("Missing transport pipe")?;
     let stdout = child.stdout.take().ok_or("Missing response pipe")?;
     let child = Arc::new(Mutex::new(child));
     let _active = cancel.track(&child)?;
+    let http_timeouts = connection.http_timeouts.for_provider(&connection.provider);
     let watch = match http_idle::Watch::new(
         child.clone(),
-        connection.http_timeouts,
+        http_timeouts,
         connection.descriptor["api"].as_str().unwrap_or(""),
     ) {
         Ok(watch) => watch,
@@ -1648,12 +1934,14 @@ fn post_with_headers<T>(
             return Err(e);
         }
     };
+    let mut received_bytes = false;
     let response = (|| {
         stdin.write_all(config.as_bytes())?;
         drop(stdin);
         let mut reader = watch.reader(stdout);
         use std::io::BufRead;
         let start = reader.fill_buf()?;
+        received_bytes = !start.is_empty();
         let has_headers =
             !start.is_empty() && (start.starts_with(b"HTTP/") || b"HTTP/".starts_with(start));
         let head = if include_headers || has_headers {
@@ -1666,10 +1954,25 @@ fn post_with_headers<T>(
     })();
     let mut c = child.lock().unwrap();
     // Release transports that finish at a terminal event while their server keeps the socket open.
-    let terminal_event_received = matches!(
-        connection.descriptor["api"].as_str(),
-        Some("openai-codex-responses" | "pi-messages")
-    ) && response.is_ok();
+    // Other SSE parsers stop at `[DONE]` or a final event, or else read to the end of the
+    // transport, where curl's exit status still counts.
+    let stopped_early = private_session.is_none()
+        && !watch.reached_eof()
+        && matches!(
+            connection.descriptor["api"].as_str(),
+            Some(
+                "openai-completions"
+                    | "openai-responses"
+                    | "azure-openai-responses"
+                    | "mistral-conversations"
+            )
+        );
+    let terminal_event_received = (stopped_early
+        || matches!(
+            connection.descriptor["api"].as_str(),
+            Some("openai-codex-responses" | "pi-messages")
+        ))
+        && response.is_ok();
     if response.is_err() || terminal_event_received {
         let _ = c.kill();
     }
@@ -1694,6 +1997,37 @@ fn post_with_headers<T>(
         }
         return Err(failure.into());
     }
+    if let Some(session) = private_session {
+        let kept = stderr.and_then(|thread| thread.join().ok()).unwrap_or_default();
+        if !status.success() {
+            let reason = match String::from_utf8_lossy(&kept).trim() {
+                "E_ATTESTATION" => "The enclave did not pass verification.",
+                "E_UNENCRYPTED" => "The enclave returned an unencrypted response.",
+                "E_UPSTREAM" => "The gateway rejected the request. Check your login and model access.",
+                "E_INCOMPLETE" => "The response ended before completion.",
+                "E_E2EE" => "The encrypted response could not be verified.",
+                _ => "Check Node.js 24, the pinned model, and your connection.",
+            };
+            return Err(format!("Private FreePi request failed. {reason} No public fallback was used.").into());
+        }
+        let value = response?;
+        private::record_proof(&connection.descriptor["freepiTimp"], &session, &kept)?;
+        return Ok(value);
+    }
+    // curl failed before the server sent anything (connection refused, DNS, proxy, TLS):
+    // report curl's own message instead of the parser's "Stream ended" error. Exit 22 is an
+    // HTTP error status, which the adapter reports from the response body.
+    // This holds even when the parser accepted the empty stream (no finish_reason required).
+    if !received_bytes && matches!(status.code(), Some(c) if c != 0 && c != 22) {
+        let kept = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
+        let text = redact_url_credentials(String::from_utf8_lossy(&kept).trim());
+        return Err(if text.is_empty() {
+            format!("Provider request failed ({status})")
+        } else {
+            text
+        }
+        .into());
+    }
     if !status.success() && response.is_ok() && !terminal_event_received {
         return Err(format!("Provider request failed ({status})").into());
     }
@@ -1701,12 +2035,104 @@ fn post_with_headers<T>(
 }
 
 #[cfg(test)]
+mod curl_url_tests {
+    use super::*;
+
+    #[test]
+    fn a_url_with_a_password_or_a_key_goes_through_stdin_and_is_not_globbed() {
+        let connection = crate::connection::Connection::for_upstream_test(
+            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:"http://127.0.0.1/v1"},
+            "off",
+            None,
+        );
+        let request = |url: &str| {
+            let (command, config, _body) =
+                curl_request(&connection, url, &object! {}, vec![], false).unwrap();
+            let args: Vec<String> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            (args, config)
+        };
+        for url in ["http://u:pw@127.0.0.1/v1/{a,b}", "https://a.test/v1?alt=sse&key=pw"] {
+            let (args, config) = request(url);
+            assert!(!args.iter().any(|arg| arg.contains("pw")), "{args:?}");
+            assert!(args.iter().any(|arg| arg == "--globoff"), "{args:?}");
+            assert!(config.contains(&format!("url = \"{url}\"\n")), "{config}");
+        }
+        let plain = "https://a.test/v1/messages?beta=true";
+        let (args, config) = request(plain);
+        assert_eq!(args.last().map(String::as_str), Some(plain));
+        assert!(!config.contains("url = "), "{config}");
+    }
+}
+
+#[cfg(test)]
 mod upstream_tool_choice_tests;
+
+/// Codex retries a request whose response never arrived. Once a response was
+/// accepted, its events are already in the reply (and may hold tool calls), so
+/// a second attempt would append to them and run those calls twice.
+fn codex_transport_retry(
+    saw_http_error: bool,
+    response_accepted: bool,
+    attempt: u32,
+    max_retries: u32,
+) -> bool {
+    !saw_http_error && !response_accepted && attempt < max_retries
+}
+
+/// curl names the proxy URL in some errors, with or without a `scheme://` and sometimes in
+/// quotes; hide everything before the last `@` of any word, so `user:password@` never shows.
+fn redact_url_credentials(text: &str) -> String {
+    static USERINFO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(^|[\s'"(\[=])((?:[A-Za-z][A-Za-z0-9+.-]*://)?)[^\s'"]*@"#).unwrap()
+    });
+    USERINFO.replace_all(text, "${1}${2}***@").into_owned()
+}
 
 #[cfg(test)]
 mod transcript_tests {
     use super::*;
     use json::{JsonValue as Value, array};
+
+    #[test]
+    fn freepi_skill_profile_requires_public_origin_native_success_and_valid_header() {
+        let profile = "0123456789abcdef01234567";
+        let headers = object! {"x-freepi-skill-profile":profile};
+        for provider in [crate::freepi::PROVIDER_ID, crate::freepi::DEFENSE_PROVIDER_ID] {
+            assert_eq!(
+                freepi_skill_profile_from_response(provider, true, true, 200, &headers),
+                Some(profile.to_owned())
+            );
+        }
+        for (provider, origin, native, status, headers) in [
+            (
+                crate::freepi::PRIVATE_PROVIDER_ID,
+                true,
+                true,
+                200,
+                headers.clone(),
+            ),
+            ("openai", true, true, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, false, true, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, true, false, 200, headers.clone()),
+            (crate::freepi::PROVIDER_ID, true, true, 500, headers.clone()),
+            (
+                crate::freepi::PROVIDER_ID,
+                true,
+                true,
+                200,
+                object! {"x-freepi-skill-profile":"0123456789abcdef0123456G"},
+            ),
+            (crate::freepi::PROVIDER_ID, true, true, 200, Value::new_object()),
+        ] {
+            assert_eq!(
+                freepi_skill_profile_from_response(provider, origin, native, status, &headers),
+                None
+            );
+        }
+    }
 
     #[test]
     fn chat_omits_empty_text_in_user_image_messages() {
@@ -1725,6 +2151,47 @@ mod transcript_tests {
                 {type:"text",text:"describe this"}
             ]}]
         );
+    }
+
+    #[test]
+    fn curl_errors_hide_proxy_credentials() {
+        assert_eq!(
+            super::redact_url_credentials("curl: (5) Could not resolve proxy: http://bob:s3cret@px:8080/"),
+            "curl: (5) Could not resolve proxy: http://***@px:8080/"
+        );
+        // No scheme, a malformed port, quoted, and a `/` in the password.
+        assert_eq!(
+            super::redact_url_credentials("curl: (5) Unsupported proxy syntax in 'bob:s3/cret@px:99x'"),
+            "curl: (5) Unsupported proxy syntax in '***@px:99x'"
+        );
+        assert_eq!(super::redact_url_credentials("bob:s3cret@px:1"), "***@px:1");
+    }
+
+    #[test]
+    fn refused_connection_reports_curl_error_not_stream_end() {
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let connection = crate::connection::Connection::for_upstream_test(
+            object! {provider:"test",id:"m",api:"openai-completions",baseUrl:format!("http://127.0.0.1:{port}")},
+            "off",
+            None,
+        );
+        let error = post_with_headers(
+            &connection,
+            &format!("http://127.0.0.1:{port}/chat/completions"),
+            &object! {},
+            vec![],
+            None,
+            false,
+            &Cancellation::default(),
+            |_, _| -> Result<(), Error> { Err("Stream ended without finish_reason".into()) },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("curl: (7)"), "{error}");
+        assert!(!error.contains("finish_reason"), "{error}");
     }
 
     #[cfg(unix)]
@@ -1834,5 +2301,80 @@ mod transcript_tests {
         }
         drop(first);
         assert!(!first_path.exists());
+    }
+}
+
+#[cfg(test)]
+mod codex_retry_tests {
+    use super::codex_transport_retry;
+
+    #[test]
+    fn a_reply_that_started_streaming_is_not_requested_again() {
+        assert!(codex_transport_retry(false, false, 0, 1));
+        assert!(!codex_transport_retry(false, true, 0, 1));
+        assert!(!codex_transport_retry(true, false, 0, 1));
+        assert!(!codex_transport_retry(false, false, 1, 1));
+    }
+}
+
+#[cfg(test)]
+mod grammar_replay_tests {
+    #[test]
+    fn a_call_without_the_grammar_argument_stays_a_function_call() {
+        let messages = json::array![json::object! {role:"assistant",tool_calls:[{id:"call_1",type:"function",function:{name:"codemode",arguments:"{}"}}]}];
+        let properties = [("codemode".to_owned(), "code".to_owned())].into();
+        let model = json::object! {api:"openai-completions",id:"fixture"};
+        let wire = super::wire_messages(&messages, &model, false, false, &properties).unwrap();
+        assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod open_response_tests {
+    use std::io::{BufRead, Write};
+
+    #[test]
+    fn a_completed_reply_does_not_wait_for_the_response_to_close() {
+        let dir = std::env::temp_dir().join(format!("typo-open-response-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("response");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let writer_path = fifo.clone();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        // curl reads a real pipe that stays open after the last event.
+        let writer = std::thread::spawn(move || {
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(writer_path).unwrap();
+            pipe.write_all(b"data: [DONE]\n\n").unwrap();
+            let _ = held.recv_timeout(std::time::Duration::from_secs(8));
+        });
+        let connection = crate::connection::Connection::for_upstream_test(
+            json::object! {api:"openai-completions",provider:"test",id:"fixture"},
+            "off",
+            None,
+        );
+        let started = std::time::Instant::now();
+        let result = super::post_with_headers(
+            &connection,
+            &format!("file://{}", fifo.display()),
+            &json::JsonValue::new_object(),
+            Vec::new(),
+            None,
+            false,
+            &Default::default(),
+            |reader, _| {
+                for line in reader.lines() {
+                    if line? == "data: [DONE]" {
+                        return Ok(());
+                    }
+                }
+                Err("Stream ended".into())
+            },
+        );
+        let elapsed = started.elapsed();
+        let _ = release.send(());
+        writer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
     }
 }

@@ -7,13 +7,13 @@ Typo is a coding agent for your terminal.
 On macOS with Apple Silicon, or Linux:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 Or with npm, on macOS, Linux or Windows:
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
 :::more Windows, install script or source
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/mai
 From source with Rust 1.89 or newer, including on Intel Macs:
 
 ```sh
-cargo install --locked typo-code
+cargo install --locked --path .
 ```
 :::
 

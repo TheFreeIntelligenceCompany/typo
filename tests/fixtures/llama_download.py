@@ -111,6 +111,7 @@ print(json.dumps(data));print(status,end="")
         send(b"\x7f"*5+b"lab/Otter-GGUF:F16\r");expect("Manual approval is required")
         send(b"\r");expect("25%")
         send(b"\x1b");expect("Stop download?")
+        time.sleep(0.55)  # An Enter in the first half second is not an answer.
         send(b"\r");expect("Download model")
         assert (root/"actions").read_text().splitlines()==[
             "download lab/Otter-GGUF:Q4_K_M","download lab/Otter-GGUF:F16","cancel lab/Otter-GGUF:F16"]

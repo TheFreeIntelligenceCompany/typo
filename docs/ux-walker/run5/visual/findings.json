@@ -1,0 +1,232 @@
+[
+  {
+    "id": "V01",
+    "severity": "high",
+    "surface": "approval prompt (ask mode)",
+    "terminal": "120x36 fullscreen",
+    "description": "The approval prompt clears the whole screen (transcript, editor, footer gone) and is drawn with no colour at all: the selected row is not accented. The title shows literal markdown backticks (\"write: `hello.txt`\"), the reason \"(`write` requires approval in `ask` permission mode.)\" is glued onto the 'Allow once' option, the content about to be written is not shown, and the hint 'Enter select' repeats the verb of '↑↓ select' and does not say Esc denies.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/12-approval-ask.png",
+    "proposal": "Draw the prompt in the editor slot so transcript and footer stay visible: accent title 'Allow write to hello.txt?', one dim reason line, a preview (write: first 8 lines; edit: the diff; bash: the command), options 'Allow once / Allow write for this session / Deny', hint '↑↓ move · Enter choose · Esc deny'. The reason goes on its own line, never inside an option label.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V02",
+    "severity": "high",
+    "surface": "error states",
+    "terminal": "120x36 fullscreen",
+    "description": "Error lines carry no SGR colour (plain white, verified in the .ans capture). A connection refused through an unreachable proxy is reported as 'Error: Stream ended without finish_reason' four times (one per retry) plus 'Retry failed after 3 attempts: ...' (5 lines for one failure, rows 14-18). A 400 prints the raw JSON body: 'Error: 400: {\"message\":\"nonexistent/fake-model-xyz is not a valid model ID\",\"code\":400}'.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/13-error-network.png",
+    "proposal": "Paint errors with the theme error token; print one line per failed request (retry attempts only in the spinner line, as Pi does); extract the JSON 'message': 'Error: openrouter 400: nonexistent/fake-model-xyz is not a valid model ID'; report the transport cause (connection refused) instead of 'Stream ended without finish_reason'. For 4xx errors add one dim next-step line (for example 'Check the model id with /model').",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V03",
+    "severity": "medium",
+    "surface": "markdown code block",
+    "terminal": "120x36 fullscreen + regular",
+    "description": "Under the default system theme a fenced rust block has no fence, no language label and no indent (rows 8-14 of 03-markdown.txt start at column 2 like prose). The .ans shows the code band painted as pure black (ESC[48;2;0;0;0m), which is invisible on a black terminal and would show as a black slab with green text on a light terminal.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/03-markdown.png",
+    "proposal": "When the theme has no real band colour, emit no background (not black) and fall back to Pi's fence lines (```rust ... ```) in mdCodeBlockBorder colour.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V04",
+    "severity": "medium",
+    "surface": "transcript turn spacing",
+    "terminal": "120x36 fullscreen + regular",
+    "description": "No blank row separates turns: each '❯' user prompt sits directly under the previous turn's 'tok/s' stats row (02 rows 16-17, 04 rows 10-11), the first prompt sits directly under the '[Prompts] /dream' list (row 12-13), and replies start on the row after the prompt. Turns read as one block. The user prompt row already carries a background, but it is the same pure black (48;2;0;0;0) as the terminal, so it adds no separation.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/02-editor-multiline.png",
+    "proposal": "Insert one blank row before every user message, including the first (Pi's Spacer(1)), and give the user message a real userMessageBg tint instead of black, as Pi does.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V05",
+    "severity": "medium",
+    "surface": "dialog overlay state (/model and other overlays)",
+    "terminal": "120x36 and 80x24 fullscreen",
+    "description": "While /model is open the editor still holds '/model ...' with its own block cursor, so two cursors are visible; the footer disappears (rows 32-35 blank); at 80x24 the editor's top and bottom rules show as '─' stubs at columns 1 and 79-80 beside the dialog (rows 15 and 17).",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/20-80x24-model.png",
+    "proposal": "Target: render selectors in the editor slot as Pi does, which removes the double cursor, the missing footer and the rule stubs together. Ship first as a stopgap: clear the editor when a slash command is submitted, hide the editor cursor while an overlay has focus, and blank the editor rows under the overlay.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V06",
+    "severity": "medium",
+    "surface": "notices after resize",
+    "terminal": "fullscreen 120x36 -> 80x24",
+    "description": "'Permission mode set to `ask` for this session.' appears at 120x36 and is gone after resizing to 80x24 (reproduced twice: 20-80x24-transcript rows 12-13 and 15-notice-after-resize rows 12-18).",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/15-notice-after-resize.png",
+    "proposal": "Store notices as transcript entries so a reflow re-renders them.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V07",
+    "severity": "medium",
+    "surface": "bash tool card (collapsed)",
+    "terminal": "120x36 fullscreen + regular",
+    "description": "Collapsed bash output shows the head ('1 2 3 4' then '… (+56 more lines · Ctrl+O to expand)'). The end of the output, where errors and exit summaries appear, is hidden. Pi shows the last lines with an 'earlier lines' note.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/04-tools-collapsed.png",
+    "proposal": "Show the last 5 lines, preceded by '… (56 earlier lines · Ctrl+O to expand)'.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V08",
+    "severity": "medium",
+    "surface": "write tool card",
+    "terminal": "120x36 fullscreen",
+    "description": "The write card shows only 'Successfully wrote to notes.txt', collapsed and expanded, so the user never sees what was written. Pi previews the written content.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/05-tools-expanded.png",
+    "proposal": "Show the first 10 lines of the written content collapsed and all lines expanded, like the read card.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V09",
+    "severity": "medium",
+    "surface": "/session",
+    "terminal": "120x36 fullscreen",
+    "description": "Every line, including the headings 'Session Info', 'Messages', 'Tokens', 'Cost', is wrapped in SGR 2 (dim), so headings and values have the same weight and the block has no hierarchy.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/10-session.png",
+    "proposal": "Headings bold at normal intensity, labels dim, values normal (Pi uses bold section titles).",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V10",
+    "severity": "medium",
+    "surface": "picker chrome: /settings, /resume, /tree, approval, /hotkeys",
+    "terminal": "120x36 and 80x24 fullscreen",
+    "description": "Left margins differ between siblings: /settings, /resume, /tree and the approval prompt start at column 1; transcript, editor, /help and /session start at column 2. /hotkeys section headers sit at column 1 with descriptions at column 32, while /help uses column 2 and 29.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/10-settings.png",
+    "proposal": "Give all pickers and help blocks the same 1-column left margin as the transcript; align /hotkeys headers and description column with /help.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V11",
+    "severity": "medium",
+    "surface": "picker hint bars",
+    "terminal": "120x36 and 80x24 fullscreen",
+    "description": "Hint bars use ' · ' in /model but three spaces in /settings, /resume, /tree and approval. /resume mixes 'Ctrl+S' with '^D delete   ^R rename'. At 80 columns /resume's first hint row is truncated ('Ctrl+N named …', Ctrl+P path lost) although a second hint row exists.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/20-80x24-resume.png",
+    "proposal": "One hint renderer for every picker: 'key action' pairs joined by ' · ', Ctrl+ notation everywhere, wrap instead of truncate.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V12",
+    "severity": "medium",
+    "surface": "/tree",
+    "terminal": "120x36 fullscreen",
+    "description": "At 120 columns, unselected rows are cut exactly at column 120 without an ellipsis (rows 5-10, e.g. '...with \"line one of a multi-l'), while the selected row and every row at 80 columns end with '…'.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/10-tree.png",
+    "proposal": "Fix the width budget so every truncated row ends with '…' at all widths.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V13",
+    "severity": "medium",
+    "surface": "@-file completion",
+    "terminal": "120x36 fullscreen",
+    "description": "The description column repeats the label ('calc.py   calc.py', 'notes.txt   notes.txt'). One 78-character filename pushes its description to column 84 and it is cut mid-name without an ellipsis.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/11-at-file.png",
+    "proposal": "Hide the description when it equals the label; cap the label column (about 40% of width) with a middle ellipsis so descriptions stay aligned.",
+    "diverges_from_pi": true
+  },
+  {
+    "id": "V14",
+    "severity": "medium",
+    "surface": "/model at 80x24",
+    "terminal": "80x24 fullscreen",
+    "description": "At 80 columns the description column truncates the current model's '· default' marker ('OpenAI: GPT-4o-mini · defa…') and names ('Claude Sonnet 4…'), while every id repeats the 'openrouter/' prefix (11 columns) already named by the [ OpenRouter ] tab.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/20-80x24-model.png",
+    "proposal": "Truncate the description before the default marker, never the marker itself (render '· default' first or reserve its width).",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V15",
+    "severity": "low",
+    "surface": "/settings list height",
+    "terminal": "120x36 fullscreen",
+    "description": "At 120x36 the list shows 22 of 40 settings with 8 blank rows below the hint line.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/10-settings.png",
+    "proposal": "Size the visible list to terminal rows minus chrome (30 rows at 36).",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V16",
+    "severity": "low",
+    "surface": "welcome box with an invalid model",
+    "terminal": "120x36 fullscreen",
+    "description": "Launching with --model nonexistent/fake-model-xyz shows a green '●' next to the model in the welcome box, the same healthy marker as a valid model; the first prompt then fails with the raw 400 body.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/14-error-bad-model-startup.png",
+    "proposal": "Show a yellow '●' and 'not in catalog' when the id is not in the model catalog.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V17",
+    "severity": "low",
+    "surface": "welcome hint row",
+    "terminal": "80x24 fullscreen",
+    "description": "At 80 columns the hint row compresses to '/provider setup  /model models  /help cmds  @/! files/sh' (cryptic abbreviations, /theme dropped). At 120 columns '/theme colors' duplicates the box's '(run /theme to change)'.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/15-notice-after-resize.png",
+    "proposal": "Drop '/theme colors' from the row at all widths and keep full words: '/provider setup  /model switch/add  /help commands  @ files  ! shell' (67 columns, fits 80).",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V18",
+    "severity": "low",
+    "surface": "markdown table",
+    "terminal": "120x36 fullscreen + regular",
+    "description": "A separator row is drawn between every data row, so a 3-row table takes 9 rows (03-markdown rows 16-24).",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/03-markdown.png",
+    "proposal": "Draw the separator only under the header unless a cell wraps. Verify Pi's table renderer first; if Pi separates every row, keep it.",
+    "diverges_from_pi": true
+  },
+  {
+    "id": "V19",
+    "severity": "low",
+    "surface": "edit tool card",
+    "terminal": "120x36 fullscreen",
+    "description": "'Edited (+1 -0)' paints a red '-0' for a pure insertion.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/04-tools-collapsed.png",
+    "proposal": "Omit zero counts: 'Edited (+1)'.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V20",
+    "severity": "low",
+    "surface": "plain-text notices",
+    "terminal": "120x36 fullscreen",
+    "description": "Notices show literal markdown backticks: 'Permission mode set to `ask` for this session.'",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/12b-after-approval.png",
+    "proposal": "Render inline code in notices with the mdCode style or drop the backticks.",
+    "diverges_from_pi": false
+  },
+  {
+    "id": "V21",
+    "severity": "low",
+    "surface": "footer",
+    "terminal": "120x36 fullscreen",
+    "description": "After '/permissions ask' nothing on screen shows the active permission mode, so the user cannot tell that tools will prompt.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/12b-after-approval.png",
+    "proposal": "Show the mode in the footer stats line when it is not the default (e.g. 'ask').",
+    "diverges_from_pi": true
+  },
+  {
+    "id": "V22",
+    "severity": "low",
+    "surface": "read tool card",
+    "terminal": "120x36 fullscreen",
+    "description": "'Read calc.py:1-100' for a 2-line file shows the requested range, not what was read (Pi prints the requested range the same way).",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/04-tools-collapsed.png",
+    "proposal": "Show the range actually read ('calc.py:1-2') or omit it when the whole file was read.",
+    "diverges_from_pi": true
+  },
+  {
+    "id": "V23",
+    "severity": "low",
+    "surface": "streaming indicator",
+    "terminal": "120x36 fullscreen",
+    "description": "At 4 s into a deepseek-r1 stream no working indicator was visible above the editor (the spinner does appear for retries). Observed once; suspected, not confirmed.",
+    "evidence_png": "/Users/dennison/develop/typo/docs/ux-walker/run5/visual/shots/07-thinking-streaming.png",
+    "proposal": "Keep the working spinner row visible for the whole turn, as Pi does.",
+    "diverges_from_pi": false
+  }
+]

@@ -33,7 +33,8 @@ use std::{
     collections::{HashMap, HashSet},
     io::{self, BufRead, BufReader, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 
 const SUPPORTED_VERSIONS: &[&str] = &[
@@ -41,6 +42,19 @@ const SUPPORTED_VERSIONS: &[&str] = &[
     "2025-06-18",
     "2025-03-26",
     "2024-11-05",
+];
+
+/// How long queued calls may finish after stdin closes, so that piping requests
+/// into the server still gets replies, before they are cancelled.
+const EOF_GRACE: Duration = Duration::from_secs(2);
+
+/// Requests accepted and not yet answered, keyed by their JSON-RPC id.
+type InFlight = Arc<Mutex<HashMap<String, Cancellation>>>;
+
+/// Every tool this server can offer, for `--tools`.
+const TOOL_NAMES: &[&str] = &[
+    "typo_prompt", "typo_classify", "typo_todo", "typo_sessions", "typo_models",
+    "read", "grep", "find", "ls", "write", "edit", "bash",
 ];
 
 const SERVE_HELP: &str = r#"Usage:
@@ -131,6 +145,12 @@ impl ServeConfig {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .collect();
+                    let mut unknown: Vec<&str> =
+                        set.iter().map(String::as_str).filter(|name| !TOOL_NAMES.contains(name)).collect();
+                    if !unknown.is_empty() {
+                        unknown.sort_unstable();
+                        eprintln!("Warning: --tools names no tool: {}", unknown.join(", "));
+                    }
                     exposed_allowlist = Some(set);
                 }
                 "--no-extensions" => base_args.no_extensions = true,
@@ -161,46 +181,155 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let Some(cfg) = ServeConfig::parse(args)? else {
         return Ok(());
     };
-    let stdin = io::stdin();
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(cfg, BufReader::new(stdin.lock()), stdout)
+    serve_stdio(cfg, BufReader::new(io::stdin()), stdout, true)
 }
 
-pub(crate) fn serve_stdio<R: BufRead>(
+pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     cfg: ServeConfig,
-    mut reader: R,
+    reader: R,
     writer: Box<dyn Write + Send>,
+    handle_signals: bool,
 ) -> Result<(), Error> {
+    let in_flight = InFlight::default();
+    let (queue, requests) = mpsc::channel();
+    // Replies that cannot be delivered end the server, as a signal does.
+    let (gone_in_flight, gone_queue) = (in_flight.clone(), queue.clone());
+    let writer: Box<dyn Write + Send> = Box::new(crate::acp_server::ClientOutput(
+        writer,
+        Box::new(move || {
+            for cancel in gone_in_flight.lock().unwrap().values() {
+                cancel.abort();
+            }
+            let _ = gone_queue.send(None);
+        }),
+    ));
     let out = Arc::new(Mutex::new(writer));
     let mut state = McpServerState::new(cfg)?;
+    let (reader_out, reader_in_flight) = (out.clone(), in_flight.clone());
+    #[cfg(unix)]
+    if handle_signals {
+        stop_on_signals(in_flight.clone(), queue.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = handle_signals;
+    // Tool calls block this thread, so stdin is read on its own: cancellations
+    // and pings have to get through while a call runs.
+    std::thread::Builder::new()
+        .name("typo-mcp-stdin".into())
+        .spawn(move || read_requests(reader, &reader_out, &reader_in_flight, queue))?;
+    while let Ok(Some(request)) = requests.recv() {
+        let (req, cancel): (Value, Cancellation) = request?;
+        if cancel.aborted() {
+            continue;
+        }
+        state.cancel = cancel.clone();
+        let reply = state.handle_request(&req, &out);
+        in_flight.lock().unwrap().remove(&req["id"].dump());
+        // MCP: a cancelled request gets no response.
+        if let Some(reply) = reply
+            && !cancel.aborted()
+        {
+            let _ = write_frame(&out, &reply);
+        }
+    }
+    state.shutdown();
+    let signal = crate::terminal::process_signal();
+    if signal != 0 {
+        crate::background_shells::manager().stop_all_reporting();
+        std::process::exit(128 + signal);
+    }
+    Ok(())
+}
+
+/// SIGINT, SIGTERM and SIGHUP cancel the running call, which stops its command, and end
+/// the server. A second one exits at once.
+#[cfg(unix)]
+fn stop_on_signals(in_flight: InFlight, queue: mpsc::Sender<Queued>) -> Result<(), Error> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    crate::stop_on_signals("typo-mcp-signals", &[SIGINT, SIGTERM, SIGHUP], move |signal| {
+        let first = crate::terminal::set_process_signal(signal);
+        if first {
+            for cancel in in_flight.lock().unwrap().values() {
+                cancel.abort();
+            }
+            let _ = queue.send(None);
+            crate::acp_server::exit_if_client_stalls(signal);
+        }
+        first
+    })?;
+    Ok(())
+}
+
+/// A request for the serving thread, or `None` when there are no more.
+type Queued = Option<Result<(Value, Cancellation), io::Error>>;
+
+fn read_requests<R: BufRead>(
+    mut reader: R,
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    in_flight: &InFlight,
+    queue: mpsc::Sender<Queued>,
+) {
     let mut line = String::new();
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match crate::acp_server::read_line_lossy(&mut reader, &mut line) {
+            Ok(false) => break,
+            Ok(true) => {}
+            Err(error) => {
+                let _ = queue.send(Some(Err(error)));
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(req) = json::parse(trimmed) else {
-            let _ = write_frame(&out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
+        let Ok(message) = json::parse(trimmed) else {
+            let _ = write_frame(out, &jsonrpc_error(Value::Null, -32700, "Parse error"));
             continue;
         };
-        if !req.is_object() {
-            let _ = write_frame(
-                &out,
-                &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
-            );
-            continue;
-        }
-        if let Some(reply) = state.handle_request(&req, &out) {
-            let _ = write_frame(&out, &reply);
+        // Protocol 2025-03-26 lets a client send several in an array. Each is answered by its id.
+        let messages = match message {
+            Value::Array(members) if !members.is_empty() => members,
+            single => vec![single],
+        };
+        for req in messages {
+            if !req.is_object() {
+                let _ = write_frame(
+                    out,
+                    &jsonrpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
+                );
+                continue;
+            }
+            if req["method"] == "notifications/cancelled" {
+                let id = req["params"]["requestId"].dump();
+                if let Some(cancel) = in_flight.lock().unwrap().get(&id) {
+                    cancel.abort();
+                }
+                continue;
+            }
+            if req["method"] == "ping" && !req["id"].is_null() {
+                let _ = write_frame(out, &jsonrpc_result(req["id"].clone(), object! {}));
+                continue;
+            }
+            let cancel = Cancellation::default();
+            if !req["id"].is_null() {
+                in_flight
+                    .lock()
+                    .unwrap()
+                    .insert(req["id"].dump(), cancel.clone());
+            }
+            if queue.send(Some(Ok((req, cancel)))).is_err() {
+                return;
+            }
         }
     }
-    state.shutdown();
-    Ok(())
+    // The signal thread holds a sender too, so the end is said, not left to the last drop.
+    let _ = queue.send(None);
+    std::thread::sleep(EOF_GRACE);
+    for cancel in in_flight.lock().unwrap().values() {
+        cancel.abort();
+    }
 }
 
 struct McpServerState {
@@ -211,6 +340,22 @@ struct McpServerState {
     shell: crate::shell::Settings,
     sessions: HashMap<String, Agent>,
     todos: TodoList,
+    /// Cancels the request being handled.
+    cancel: Cancellation,
+}
+
+/// `session_id`, or `sessionId` as results spell it.
+fn requested_session(args: &Value) -> Result<Option<&str>, Error> {
+    let value = if args["session_id"].is_null() { &args["sessionId"] } else { &args["session_id"] };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let id = value.as_str().ok_or("`session_id` must be a string")?.trim();
+    Ok(Some(id).filter(|id| !id.is_empty()))
+}
+
+fn no_session(id: &str) -> String {
+    format!("No saved session has the id `{id}`. Omit `session_id` to start a new conversation.")
 }
 
 impl McpServerState {
@@ -232,9 +377,15 @@ impl McpServerState {
         );
         if let Some(m) = cfg.permission_override {
             policy.mode = m;
+        } else if let Some(said) = policy.ask_if_settings_unreadable(&agent_dir, &cfg.cwd, resources.trusted) {
+            eprintln!("{said}");
+        }
+        for problem in policy.broken.iter().chain(&policy.warnings) {
+            eprintln!("Warning: {problem}");
         }
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();
+        shell.deny = policy.deny.clone();
         Ok(Self {
             cfg,
             resources,
@@ -243,6 +394,7 @@ impl McpServerState {
             shell,
             sessions: HashMap::new(),
             todos: TodoList::default(),
+            cancel: Cancellation::default(),
         })
     }
 
@@ -270,11 +422,16 @@ impl McpServerState {
         req: &Value,
         out: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> Option<Value> {
-        if !req.has_key("method") && !req["id"].is_null() {
+        if !req.has_key("method")
+            && (req.has_key("result") || req.has_key("error"))
+            && !req["id"].is_null()
+        {
             // Incoming response to a server notification/request; ignore cleanly.
             return None;
         }
-        let method = req["method"].as_str()?;
+        let Some(method) = req["method"].as_str() else {
+            return Some(jsonrpc_error(req["id"].clone(), -32600, "Invalid Request: missing method"));
+        };
         let id = req["id"].clone();
         let is_notification = id.is_null();
 
@@ -427,7 +584,8 @@ impl McpServerState {
                     "type": "object",
                     properties: {
                         prompt: { "type": "string", description: "Instruction or question for Typo." },
-                        session_id: { "type": "string", description: "Optional session ID to continue an existing conversation." },
+                        session_id: { "type": "string", description: "Optional ID of a conversation to continue: the `sessionId` of an earlier result. Omit to start a new one." },
+                        sessionId: { "type": "string", description: "Same as `session_id`." },
                         model: { "type": "string", description: "Optional model override (`provider/id` or model id)." },
                         thinking: { "type": "string", description: "Optional reasoning level (`off`, `low`, `medium`, `high`, `xhigh`, `max`)." },
                         read_only: { "type": "boolean", description: "Restrict this turn to read-only tools." },
@@ -454,14 +612,15 @@ impl McpServerState {
             },
             object! {
                 name: "typo_todo",
-                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `remove`, `clear`), optionally scoped to a live `session_id`.",
+                description: "Manage a task checklist (`list`, `set`, `add`, `update`, `toggle`, `remove`, `clear`), or the checklist of the conversation `session_id`, which its agent reads with its `todo` tool.",
                 inputSchema: {
                     "type": "object",
                     properties: {
-                        action: { "type": "string", "enum": ["list", "set", "add", "update", "remove", "clear"] },
-                        session_id: { "type": "string", description: "Optional live Typo session ID." },
+                        action: { "type": "string", "enum": ["list", "set", "add", "update", "toggle", "remove", "clear"] },
+                        session_id: { "type": "string", description: "Optional: the `sessionId` of a conversation, to use its checklist." },
                         items: { "type": "array", items: { "type": "object" } },
-                        id: { "type": "string" },
+                        id: { "type": ["string", "integer"] },
+                        text: { "type": "string", description: "Alias for title." },
                         title: { "type": "string" },
                         status: { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
                         note: { "type": "string" },
@@ -498,10 +657,16 @@ impl McpServerState {
         for def in tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members() {
             let func = &def["function"];
             if let Some(name) = func["name"].as_str() {
+                let mut schema = func["parameters"].clone();
+                // No tool here reads or stops a background job, so none can be started.
+                if name == "bash" {
+                    schema["properties"].remove("background");
+                    schema["properties"].remove("label");
+                }
                 all.push(object! {
                     name: name,
                     description: func["description"].as_str().unwrap_or(""),
-                    inputSchema: func["parameters"].clone(),
+                    inputSchema: schema,
                 });
             }
         }
@@ -518,7 +683,6 @@ impl McpServerState {
     }
 
     fn check_direct_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
-        let cancel = Cancellation::default();
         match self.policy.evaluate_static(tool_name, args) {
             PolicyVerdict::Allow { .. } => Ok(()),
             PolicyVerdict::Deny { reason } => Err(reason),
@@ -538,7 +702,7 @@ impl McpServerState {
                     &self.cfg.cwd,
                     Some("MCP client tool call"),
                     &self.resources.providers(),
-                    &cancel,
+                    &self.cancel,
                 ) {
                     ClassifierVerdict::AutoApprove { .. } => Ok(()),
                     ClassifierVerdict::EscalateToAsk { reason } => Err(format!(
@@ -566,9 +730,11 @@ impl McpServerState {
                 if let Err(reason) = self.check_direct_tool_permission(name, args) {
                     return tool_err(&reason);
                 }
-                let cancel = Cancellation::default();
+                if name == "bash" && args["background"] == true {
+                    return tool_err("`typo mcp serve` cannot run background commands: nothing here can read or stop them. Run the command without `background`.");
+                }
                 let model = Value::new_object();
-                match tools::execute(name, args.clone(), &cancel, &model, false, &self.shell) {
+                match tools::execute(name, args.clone(), &self.cancel, &model, false, &self.shell) {
                     Ok(res) => {
                         let is_err = res["isError"] == true;
                         let mut text_parts = Vec::new();
@@ -602,14 +768,17 @@ impl McpServerState {
         let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return tool_err("typo_prompt requires a non-empty `prompt` string");
         };
-        let requested_sid = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let requested_sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
 
         let sid = if let Some(existing_id) = requested_sid {
+            if let Err(e) = Session::check_id(existing_id) {
+                return tool_err(&e.to_string());
+            }
             if !self.sessions.contains_key(existing_id) {
-                match self.open_or_create_agent(Some(existing_id), args) {
+                match self.open_or_create_agent(Some(existing_id)) {
                     Ok((actual_id, agent)) => {
                         self.sessions.insert(actual_id.clone(), agent);
                         actual_id
@@ -620,7 +789,7 @@ impl McpServerState {
                 existing_id.to_owned()
             }
         } else {
-            match self.open_or_create_agent(None, args) {
+            match self.open_or_create_agent(None) {
                 Ok((actual_id, agent)) => {
                     self.sessions.insert(actual_id.clone(), agent);
                     actual_id
@@ -631,27 +800,36 @@ impl McpServerState {
 
         let agent = self.sessions.get_mut(&sid).unwrap();
 
-        // Apply optional per-call overrides (only tightening allowed for read_only)
-        if args["read_only"] == true {
-            agent.permissions.mode = PermissionMode::ReadOnly;
-        }
-        if let Some(model_spec) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            if let Ok(avail) = catalog::available(&agent.prompt_resources.providers) {
-                let found = if let Some((prov, id)) = model_spec.split_once('/') {
-                    avail.iter().find(|m| m["provider"] == prov && m["id"] == id)
-                } else {
-                    avail.iter().find(|m| m["id"] == model_spec)
-                };
-                if let Some(m) = found {
-                    let _ = agent.switch_model(m, None, "mcp");
-                }
-            }
+        // Set on every call: `read_only` restricts this turn, not the session.
+        agent.permissions.mode = if args["read_only"] == true {
+            PermissionMode::ReadOnly
+        } else {
+            self.policy.mode
+        };
+        if let Some(model) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            && let Err(e) = crate::acp_server::switch_session_model(agent, model, "mcp")
+        {
+            return tool_err(&e.to_string());
         }
         if let Some(thinking) = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            let _ = agent.set_thinking(thinking);
+            // `set_thinking` clamps to the model, which would hide a misspelt level.
+            if !crate::thinking::LEVELS.contains(&thinking) {
+                return tool_err(&format!("Unknown thinking level `{thinking}`"));
+            }
+            if let Err(e) = agent.set_thinking(thinking) {
+                return tool_err(&e.to_string());
+            }
         }
 
-        let effective_prompt = if let Some(max_c) = args["goal_max_continuations"].as_usize().filter(|n| *n > 0) {
+        let goal_cap = args["goal_max_continuations"].as_usize().filter(|n| *n > 0);
+        // The goal wrapping would hide a terminal command from the check in `prompt`.
+        if goal_cap.is_some()
+            && let Some(name) = crate::editor_completion::builtin_in(prompt, &agent.commands())
+        {
+            return tool_err(&crate::editor_completion::terminal_only(name, false));
+        }
+
+        let effective_prompt = if let Some(max_c) = goal_cap {
             let goal = GoalState::new(prompt.to_owned(), max_c.min(20));
             let initial = goal.initial_prompt();
             *agent.goal.lock().unwrap() = Some(goal);
@@ -693,6 +871,9 @@ impl McpServerState {
                 let _ = write_frame(&out_cb, &note);
             }
         });
+
+        sink.cancel = self.cancel.clone();
+        sink.from_client = true;
 
         let outcome = agent.prompt(effective_prompt, Vec::new(), &mut sink);
         if let Err(err) = outcome
@@ -737,32 +918,29 @@ impl McpServerState {
     fn open_or_create_agent(
         &self,
         requested_sid: Option<&str>,
-        call_args: &Value,
     ) -> Result<(String, Agent), Error> {
         let mut args = self.cfg.base_args.clone();
+        args.todo_tool = true;
         if let Some(sid) = requested_sid {
             args.session = Some(sid.to_owned());
         }
         let session = if args.no_session {
-            Some(Session::memory(requested_sid)?)
-        } else if let Some(sid) = requested_sid {
-            if let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? {
-                Some(Session::load(path)?)
-            } else {
-                let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
-                Some(Session::fresh(Some(sid), &self.cfg.cwd, Some(&dir), None)?)
+            // Nothing is saved, so only the conversations of this server can be continued.
+            if let Some(sid) = requested_sid {
+                return Err(no_session(sid).into());
             }
+            Some(Session::memory(None)?)
+        } else if let Some(sid) = requested_sid {
+            let Some((path, _)) = Session::resolve_selector(&args, &self.cfg.cwd, sid)? else {
+                return Err(no_session(sid).into());
+            };
+            Some(Session::load(path)?)
         } else {
             let dir = Session::directory(&args, &self.cfg.cwd.to_string_lossy())?;
             Some(Session::fresh(None, &self.cfg.cwd, Some(&dir), None)?)
         };
 
         let mut agent = Agent::load_in(&args, session, &self.cfg.cwd)?;
-        agent.permissions.mode = if call_args["read_only"] == true {
-            PermissionMode::ReadOnly
-        } else {
-            self.policy.mode
-        };
         let actual_id = agent
             .session
             .as_ref()
@@ -775,8 +953,7 @@ impl McpServerState {
     fn tool_typo_classify(&self, args: &Value) -> Value {
         let providers = self.resources.providers();
         let default_cls = self.resources.setting("defaultClassifierModel").as_str();
-        let cancel = Cancellation::default();
-        match decision::execute_tool(args, default_cls, &providers, &cancel) {
+        match decision::execute_tool(args, default_cls, &providers, &self.cancel) {
             Ok(res) => {
                 let text = res["content"][0]["text"].as_str().unwrap_or("");
                 if res["isError"] == true {
@@ -790,12 +967,22 @@ impl McpServerState {
     }
 
     fn tool_typo_todo(&mut self, args: &Value) -> Value {
-        if let Some(sid) = args["session_id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && let Some(agent) = self.sessions.get_mut(sid)
-        {
+        let sid = match requested_session(args) {
+            Ok(id) => id,
+            Err(e) => return tool_err(&e.to_string()),
+        };
+        if let Some(sid) = sid {
+            // A saved conversation that is not open yet, as `typo_prompt` would open it.
+            if !self.sessions.contains_key(sid) {
+                if let Err(e) = Session::check_id(sid) {
+                    return tool_err(&e.to_string());
+                }
+                match self.open_or_create_agent(Some(sid)) {
+                    Ok((_, agent)) => self.sessions.insert(sid.to_owned(), agent),
+                    Err(e) => return tool_err(&e.to_string()),
+                };
+            }
+            let agent = self.sessions.get_mut(sid).unwrap();
             let outcome = {
                 let mut list = agent.todos.lock().unwrap();
                 list.execute(args).map(|(s, m)| (s, m, list.to_json()))
@@ -823,8 +1010,7 @@ impl McpServerState {
         let action = args["action"].as_str().unwrap_or("list");
         match action {
             "read" => {
-                let Some(sid) = args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty())
-                else {
+                let Ok(Some(sid)) = requested_session(args) else {
                     return tool_err("typo_sessions(action=\"read\") requires `session_id`");
                 };
                 match self.read_session_messages(sid) {
@@ -933,7 +1119,8 @@ impl McpServerState {
         } else {
             return Err(format!("Session `{sid}` not found").into());
         };
-        let session = Session::load(path)?;
+        // Reading must not initialise, repair or migrate the file.
+        let session = Session::read_export(path)?;
         let msgs = session.projected_messages()?;
         Ok(object! {
             sessionId: session.header["id"].clone(),
@@ -1126,6 +1313,86 @@ mod tests {
     }
 
     #[test]
+    fn typo_prompt_read_only_applies_to_that_call_only() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: Some(PermissionMode::Unrestricted),
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let (sid, mut agent) = state.open_or_create_agent(None).unwrap();
+        // With no connection a turn fails before any request leaves the process.
+        agent.connection = None;
+        state.sessions.insert(sid.clone(), agent);
+        let out: Arc<Mutex<Box<dyn Write + Send>>> =
+            Arc::new(Mutex::new(Box::new(io::sink())));
+        for (read_only, expected) in [
+            (true, PermissionMode::ReadOnly),
+            (false, PermissionMode::Unrestricted),
+        ] {
+            let call = object! { prompt: "hi", session_id: sid.as_str(), read_only: read_only };
+            state.tool_typo_prompt(&call, &Value::Null, &out);
+            assert_eq!(state.sessions[&sid].permissions.mode, expected);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typo_todo_with_a_session_id_is_the_list_that_session_reads() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-todo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: None,
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let empty = state.tool_typo_todo(&object! { action: "list" }).dump();
+        assert!(empty.contains("No todos yet") && !empty.contains("/todo"), "{empty}");
+        let (sid, agent) = state.open_or_create_agent(None).unwrap();
+        assert!(
+            agent.active_parent_tool_names().iter().any(|n| n == "todo"),
+            "the session's agent has no todo tool"
+        );
+        state.sessions.insert(sid, agent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_bash_neither_offers_nor_starts_background_commands() {
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: std::env::temp_dir(),
+            base_args,
+            permission_override: Some(PermissionMode::Unrestricted),
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let tools = state.tool_definitions();
+        let bash = tools.members().find(|t| t["name"] == "bash").unwrap();
+        assert!(!bash["inputSchema"]["properties"].has_key("background"), "{bash}");
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(io::sink())));
+        let call = object! { command: "true", background: true };
+        let result = state.call_tool("bash", &call, &Value::Null, &out);
+        assert_eq!(result["isError"], true, "{result}");
+    }
+
+    #[test]
     fn mcp_serve_initialize_lists_tools_resources_prompts_and_respects_read_only() {
         let dir = std::env::temp_dir().join(format!("typo-mcp-serve-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1156,7 +1423,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"prompts/get\",\"params\":{\"name\":\"typo_goal\",\"arguments\":{\"objective\":\"Ship MCP\"}}}\n"
         );
         let buf = Arc::new(Mutex::new(Vec::new()));
-        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone()))).unwrap();
+        serve_stdio(cfg, BufReader::new(input.as_bytes()), Box::new(SharedBuf(buf.clone())), false).unwrap();
 
         let raw = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         let frames: Vec<Value> = raw.lines().map(|l| json::parse(l).unwrap()).collect();

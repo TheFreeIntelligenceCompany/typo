@@ -136,7 +136,8 @@ for mode in ["regular", "fullscreen"]:
             expect("⠋ Working".encode())
             (root/"stream").touch()
             expect(b"DeltaOne")
-            quiet(b"Working")
+            # The turn is still running, so the line stays under the half-written reply.
+            expect(b"Working")
             (root/"finish").touch()
             expect(b"DeltaTwo")
             deadline = time.monotonic() + 10
@@ -144,7 +145,14 @@ for mode in ["regular", "fullscreen"]:
                 assert select.select([m], [], [], max(0, deadline - time.monotonic()))[0], (mode, screen.snapshot())
                 read_output()
             (root/"settle").touch()
-            expect(b"\x1b[7m \x1b[0m")
+            # Earlier frames also draw the prompt; wait for the finished reply first.
+            expect(b"tok/s")
+            # A frame drawn just before the turn ended may still hold the line; the screen may not keep it.
+            deadline = time.monotonic() + 10
+            while any("Working" in row["text"] for row in screen.snapshot()):
+                assert select.select([m], [], [], max(0, deadline - time.monotonic()))[0], (mode, screen.snapshot())
+                read_output()
+            buf.clear()
             quiet(b"Working")
             os.write(m,b"/quit\r")
             assert drain_wait(proc, 20, m) == 0

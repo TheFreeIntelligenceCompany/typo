@@ -196,7 +196,8 @@ pub(crate) fn post_cancellable(
         .map_err(|_| "OAuth response reader failed")??;
     sent?;
     if !status.success() {
-        return Err("OAuth token refresh failed".into());
+        // Every sign-in posts through here too, so do not call this a token refresh.
+        return Err("Could not reach the sign-in server. Check your connection and try again.".into());
     }
     let (body, status) = std::str::from_utf8(&stdout)?
         .rsplit_once('\n')

@@ -1,0 +1,52 @@
+--- git status
+ M README.md
+ M package-lock.json
+ M package.json
+ M src/index.js
+?? test/humanize.test.js
+ README.md         |  2 +-
+ package-lock.json |  6 +++---
+ package.json      |  2 +-
+ src/index.js      | 21 ++++++++++++++++++++-
+ 4 files changed, 25 insertions(+), 6 deletions(-)
+--- package.json/.nvmrc/.npmrc diffs
+diff --git a/package-lock.json b/package-lock.json
+index ed9e00e..c490a0f 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,15 +8,15 @@
+       "name": "durations",
+       "version": "1.0.0",
+       "dependencies": {
+-        "ms": "^2.0.0"
++        "ms": "^2.1.3"
+       },
+       "engines": {
+         "node": "^18.0.0"
+       }
+     },
+     "node_modules/ms": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz",
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+       "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+       "license": "MIT"
+     }
+diff --git a/package.json b/package.json
+index a65409f..ecec073 100644
+--- a/package.json
++++ b/package.json
+@@ -4,6 +4,6 @@
+   "private": true,
+   "main": "src/index.js",
+   "engines": { "node": "^18.0.0" },
+-  "scripts": { "test": "node --test test/" },
++  "scripts": { "test": "node --test test/*.js" },
+   "dependencies": { "ms": "^2.1.3" }
+ }
+--- deps install (neutral): 
+ℹ tests 16
+ℹ pass 16
+ℹ fail 0
+orig tests intact:

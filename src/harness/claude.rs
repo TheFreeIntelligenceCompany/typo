@@ -6,8 +6,9 @@
 //! directly on Typo's authenticated Tree Bus.
 
 use super::process::{
-    PrivateTempFile, configure_isolated_process_group, reap_harness_child, run_bounded_probe,
-    scrub_typo_secrets, terminate_process_group,
+    ErrorOutput, next_line, unfinished,
+    PrivateTempFile, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
+    scrub_typo_secrets,
 };
 use super::{
     HarnessAuthState, HarnessEvent, HarnessLaunchContext, HarnessProbeResult, HarnessSpec,
@@ -16,11 +17,9 @@ use crate::Error;
 use crate::bus::{ENV_BUS_SOCKET, ENV_BUS_TOKEN};
 use crate::subagent::Cancellation;
 use json::{JsonValue as Value, object};
-use std::io::{BufRead, BufReader, Write};
+use std::io::BufReader;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
     let ver_args = if spec.version_args.is_empty() {
@@ -45,10 +44,10 @@ pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
             if let Ok(parsed) = json::parse(&out.stdout) {
                 let logged_in = parsed["loggedIn"].as_bool().unwrap_or(out.success());
                 if logged_in {
-                    let method = parsed["authMethod"]
+                    // `oauth_token` and friends are the CLI's words, not a person's.
+                    let method = parsed["subscriptionType"]
                         .as_str()
-                        .or_else(|| parsed["subscriptionType"].as_str())
-                        .unwrap_or("claude.ai");
+                        .map_or_else(|| "Signed in.".to_owned(), |plan| format!("Signed in ({plan} plan)."));
                     return HarnessProbeResult {
                         id: spec.id.clone(),
                         display_name: spec.display_name.clone(),
@@ -57,7 +56,7 @@ pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
                         installed: true,
                         version: Some(first_line(&ver)),
                         auth: HarnessAuthState::Ready,
-                        auth_detail: method.to_owned(),
+                        auth_detail: method,
                         enabled: spec.enabled,
                         login_hint: spec.login_hint(),
                     };
@@ -172,6 +171,10 @@ pub(crate) fn run(
     if spec.strict_mcp_config {
         cmd.arg("--strict-mcp-config");
     }
+    // `-p` skips Claude Code's own trust question, and project settings can run commands.
+    if !ctx.project_trusted && has_project_settings(&ctx.spec.cwd) {
+        cmd.arg("--setting-sources").arg("user");
+    }
 
     let model = ctx
         .explicit_model
@@ -193,11 +196,11 @@ pub(crate) fn run(
             .arg("Write")
             .arg("NotebookEdit")
             .arg("Bash");
-    } else if spec.unsafe_bypass_permissions {
+    } else if ctx.unrestricted(spec) {
         cmd.arg("--dangerously-skip-permissions");
     } else {
         let perm = match spec.permission_mode.as_str() {
-            "plan" => "plan",
+            mode if super::only_reads(mode) => "plan",
             "default" => "default",
             _ => "acceptEdits",
         };
@@ -220,62 +223,31 @@ pub(crate) fn run(
     on_pid(pid);
 
     // Deliver task prompt over stdin (never argv) and close stdin cleanly.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(ctx.spec.task.as_bytes());
-        let _ = stdin.flush();
+    if let Some(stdin) = child.stdin.take() {
+        feed_stdin(stdin, ctx.spec.task.clone());
     }
 
     let stdout = child.stdout.take().ok_or("missing claude stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
-    let done_flag = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let wd_done = done_flag.clone();
-    let wd_timed_out = timed_out.clone();
-    let wd_cancel = cancel.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
-    let watchdog = std::thread::Builder::new()
-        .name(format!("typo-claude-wd-{}", ctx.spec.id))
-        .spawn(move || {
-            while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
-                if wd_cancel.aborted() || expired {
-                    if expired {
-                        wd_timed_out.store(true, Ordering::Relaxed);
-                    }
-                    terminate_process_group(pid, Duration::from_millis(1200));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-        .ok();
+    let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(watchdog.output(stdout));
     let mut line = String::new();
     let mut streamed_text = String::new();
     let mut final_result_text = String::new();
     let mut turn_error: Option<String> = None;
 
+    let mut read_error = None;
+    let mut completed = false;
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match next_line(&mut reader, &mut line) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                read_error = Some(error);
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -284,6 +256,7 @@ pub(crate) fn run(
         let Ok(ev) = json::parse(trimmed) else {
             continue;
         };
+        completed |= ev["type"] == "result";
         parse_claude_event(
             &ev,
             &mut streamed_text,
@@ -293,24 +266,25 @@ pub(crate) fn run(
         );
     }
 
-    done_flag.store(true, Ordering::Relaxed);
-    reap_harness_child(&mut child, pid);
-    if let Some(w) = watchdog {
-        let _ = w.join();
-    }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    let timed_out = watchdog.finish();
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
     drop(mcp_file);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    if timed_out.load(Ordering::Relaxed) {
+    if timed_out {
         return Err(format!("Claude Code harness timed out after {}s", ctx.spec.timeout_secs).into());
     }
+    if let Some(error) = read_error {
+        return Err(format!("Could not read the output of the Claude Code harness (`{}`): {error}. Run the task again.", spec.command).into());
+    }
     if let Some(err) = turn_error {
-        return Err(err.into());
+        let env_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.is_empty());
+        return Err(explain_error(err, env_key).into());
+    }
+    if !completed {
+        return Err(unfinished("Claude Code", status, &errors.text(), &streamed_text).into());
     }
     let output = if !final_result_text.is_empty() {
         final_result_text
@@ -318,12 +292,20 @@ pub(crate) fn run(
         streamed_text
     };
     if output.is_empty() {
-        let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+        let stderr = errors.text();
         if !stderr.is_empty() {
             return Err(format!("Claude Code exited without output: {stderr}").into());
         }
     }
     Ok(output)
+}
+
+/// Claude settings files at or above `cwd`, other than the user's own in the home folder.
+fn has_project_settings(cwd: &std::path::Path) -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    cwd.ancestors()
+        .filter(|dir| home.as_deref() != Some(*dir))
+        .any(|dir| dir.join(".claude/settings.json").is_file() || dir.join(".claude/settings.local.json").is_file())
 }
 
 pub(crate) fn parse_claude_event(
@@ -438,6 +420,18 @@ pub(crate) fn parse_claude_event(
     }
 }
 
+/// Claude Code prefers an `ANTHROPIC_API_KEY` from the environment over the
+/// user's subscription, and its own error does not name the variable.
+fn explain_error(err: String, env_key: bool) -> String {
+    let lower = err.to_ascii_lowercase();
+    if env_key && (lower.contains("api key") || lower.contains("credit balance")) {
+        return format!(
+            "{err}\nClaude Code used the ANTHROPIC_API_KEY set in this terminal instead of your Claude sign-in. To use your Claude subscription, quit Typo, run `unset ANTHROPIC_API_KEY` and start Typo again."
+        );
+    }
+    err
+}
+
 fn summarize_input(input: &Value) -> String {
     for key in ["file_path", "path", "command", "pattern", "to", "topic", "query"] {
         if let Some(s) = input[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -454,4 +448,17 @@ fn summarize_input(input: &Value) -> String {
 
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_error;
+
+    #[test]
+    fn key_errors_name_the_environment_variable_that_caused_them() {
+        let real = "Invalid API key · Fix external API key";
+        assert!(explain_error(real.into(), true).contains("unset ANTHROPIC_API_KEY"));
+        assert_eq!(explain_error(real.into(), false), real);
+        assert_eq!(explain_error("Overloaded".into(), true), "Overloaded");
+    }
 }

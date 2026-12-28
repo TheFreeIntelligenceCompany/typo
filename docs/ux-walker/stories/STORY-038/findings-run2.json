@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-038-01",
+    "story_id": "STORY-038",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": "F-038-01",
+    "description": "Cycling an inherited global skill to project unload writes both the bare path and '-path' into .pi/settings.json (same for '+').",
+    "expected": "One override entry.",
+    "actual": "['/\u2026/SKILL.md','-/\u2026/SKILL.md'] after first Space; ['\u2026','+\u2026'] after second; back to [] on third.",
+    "evidence": "walk-report-run2.md",
+    "suggested_fix": "Replace the entry instead of appending."
+  },
+  {
+    "id": "F2-038-02",
+    "story_id": "STORY-038",
+    "severity": "medium",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": "F-038-02",
+    "description": "In an untrusted workspace with no .pi, 'typo config' shows 'Tab switch mode', allows Project Local mode, and creates .pi/settings.json.",
+    "expected": "Hide the hint and block local edits, as the story says.",
+    "actual": "Header 'Tab switch mode \u00b7 Space toggle'; Tab switched; .pi created.",
+    "evidence": "walk-report-run2.md",
+    "suggested_fix": ""
+  }
+]

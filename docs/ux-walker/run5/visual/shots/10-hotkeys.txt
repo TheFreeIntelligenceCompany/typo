@@ -1,0 +1,36 @@
+Editing
+  Enter                        Send message
+  Shift+Enter/Ctrl+J           New line
+  Alt+Enter                    Submit when idle
+  Alt+Up                       Restore queued messages
+  Ctrl+W/Alt+Backspace         Delete word backwards
+  Alt+D/Alt+Delete             Delete word forwards
+  Ctrl+U                       Delete to start of line
+  Ctrl+K                       Delete to end of line
+  Ctrl+Y                       Paste the most-recently-deleted text
+  Alt+Y                        Cycle through the deleted text after pasting
+  Ctrl+-                       Undo
+
+Other
+  Ctrl+C                       Clear editor / press twice to exit
+  Ctrl+D                       Exit when editor is empty
+  Shift+Tab                    Cycle thinking level
+  Ctrl+T                       Toggle thinking block visibility
+  Ctrl+O                       Toggle tool output expansion
+  Ctrl+P                       Cycle models forward
+  Ctrl+Shift+P                 Cycle models backward
+  Ctrl+L                       Open model selector
+  Ctrl+G                       Edit message in external editor
+  Ctrl+X                       Copy last assistant message
+  Ctrl+V                       Paste image from clipboard
+
+Prefixes
+  /                            Slash commands
+  !                            Run bash command
+  !!                           Run bash command (excluded from context)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)                                     deepseek/deepseek-r1-0528 • minimal
+

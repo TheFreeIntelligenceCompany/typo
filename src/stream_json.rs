@@ -11,8 +11,7 @@ pub(crate) struct StreamingArguments {
 impl StreamingArguments {
     pub fn append(&mut self, delta: &str) {
         if !delta.is_empty() {
-            self.source.push_str(delta);
-            crate::unicode::combine_markers(&mut self.source);
+            crate::unicode::push_joined(&mut self.source, delta);
             self.parsed.take();
         }
     }
@@ -27,11 +26,29 @@ impl StreamingArguments {
             .unwrap_or_else(|| parse(&self.source))
     }
 
+    pub fn cut_off(&self) -> bool {
+        cut_off(&self.source)
+    }
+
     pub fn release_source(&mut self) {
         self.parsed();
         self.source = String::new();
     }
 }
+
+/// Whether arguments still streaming in are worth parsing again. Parsing every small
+/// delta of a large call costs the square of its size, so past 4 KiB wait until they
+/// have grown by 1/64. Finished arguments are always parsed whole.
+pub(crate) fn preview_due(parsed_len: &mut usize, len: usize) -> bool {
+    let due = len < 4096 || len >= *parsed_len + *parsed_len / 64;
+    if due {
+        *parsed_len = len;
+    }
+    due
+}
+
+#[cfg(test)]
+thread_local! { pub(crate) static PARSE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(crate) fn parse_repaired(input: &str) -> Result<Value, json::Error> {
     let error = match json::parse(input) {
@@ -71,6 +88,8 @@ pub(crate) fn parse_repaired(input: &str) -> Result<Value, json::Error> {
 }
 
 pub fn parse(input: &str) -> Value {
+    #[cfg(test)]
+    PARSE_CALLS.set(PARSE_CALLS.get() + 1);
     let mut value = json::parse(input).unwrap_or_else(|_| {
         // Pi's fallback parser trims the entire incomplete document before parsing.
         let rest =
@@ -79,6 +98,7 @@ pub fn parse(input: &str) -> Value {
             input: rest,
             rest,
             malformed_string: false,
+            unclosed: false,
         };
         let value = parser.value(0);
         if parser.malformed_string
@@ -92,6 +112,19 @@ pub fn parse(input: &str) -> Value {
     });
     normalize_numbers(&mut value);
     value
+}
+
+/// Whether the finished arguments of a tool call stop early or break off at a quote that
+/// was not escaped. `parse` still makes a value of them, for the preview; to run it would
+/// write half a file or run half a command.
+pub(crate) fn cut_off(input: &str) -> bool {
+    if input.trim().is_empty() || parse_repaired(input).is_ok() {
+        return false;
+    }
+    let rest = input.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    let mut parser = Parser { input: rest, rest, malformed_string: false, unclosed: false };
+    // A quote left over after the value closed means a brace inside a string closed it early.
+    parser.value(0).is_none() || parser.unclosed || parser.rest.contains('"')
 }
 
 fn normalize_numbers(value: &mut Value) {
@@ -134,6 +167,8 @@ struct Parser<'a> {
     input: &'a str,
     rest: &'a str,
     malformed_string: bool,
+    /// An object or list did not come to its closing bracket.
+    unclosed: bool,
 }
 impl Parser<'_> {
     fn skip_space(&mut self) {
@@ -163,9 +198,11 @@ impl Parser<'_> {
                 } else {
                     Value::new_array()
                 };
+                let mut closed = false;
                 loop {
                     self.skip_space();
                     if self.eat(if object { '}' } else { ']' }) {
+                        closed = true;
                         break;
                     }
                     if object {
@@ -189,6 +226,7 @@ impl Parser<'_> {
                     self.skip_space();
                     self.eat(',');
                 }
+                self.unclosed |= !closed;
                 Some(value)
             }
             b'"' => self.string().map(Value::from),
@@ -324,6 +362,15 @@ mod tests {
         );
         assert!(parse_repaired("{\"text\":\"raw\tline\\H\"").is_err());
         assert!(parse_repaired("{\"text\":\"invalid\\u12GH\"}").is_err());
+    }
+    #[test]
+    fn arguments_that_break_off_are_told_from_whole_ones() {
+        for whole in ["", " ", "{}", r#"{"a":"x"}"#, r#"{"a":"x",}"#, r#"{"a":"x"}}"#, "{\"a\":\"x\ty\\H\"}"] {
+            assert!(!cut_off(whole), "{whole}");
+        }
+        for cut in ["{", r#"{"path":"a","content":"1\n2"#, r#"{"path":"a""#, r#"{"a":["x"}"#, r#"{"command":"rm -rf build/"old cache" dist"}"#, r#"{"content":"import os\nprint("hello")"}"#, "ls", r#"{"path":"a.py","content":"print("}")\nimport os\n"}"#, r#"{"command":"awk '{print "}"}' f && rm x"}"#] {
+            assert!(cut_off(cut), "{cut}");
+        }
     }
     #[test]
     fn streamed_numbers_follow_javascript_recovery_and_rounding() {

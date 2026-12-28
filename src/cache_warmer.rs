@@ -31,7 +31,20 @@ fn decision(model: &Value, tokens: u64, idle: bool) -> Value {
     let savings = probability * miss_cost - warm;
     object! {phase:if idle{"idle"}else{"streaming"},warmCost:warm,missCost:miss_cost,continuationProbability:probability,expectedSavings:savings,economicsAvailable:tokens>0 &&(read>0.||miss>0.),action:if savings>=0.05{"warm"}else{"stop"}}
 }
-fn delay(ttl: u64) -> Option<u64> {
+pub(crate) fn lifetime(descriptor: &Value) -> u64 {
+    lifetime_for(descriptor, std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long"))
+}
+
+fn lifetime_for(descriptor: &Value, long: bool) -> u64 {
+    let tier = if long && descriptor["compat"]["supportsLongCacheRetention"] != false {
+        "long"
+    } else {
+        "short"
+    };
+    (descriptor["promptCache"][tier].as_f64().unwrap_or(0.) * 1000.) as u64
+}
+
+pub(crate) fn delay(ttl: u64) -> Option<u64> {
     (ttl > 10_000).then(|| {
         (ttl / 10 * 9 + (ttl % 10 * 9) / 10)
             .min(ttl - 10_000)
@@ -225,6 +238,12 @@ impl CacheWarmer {
             self.cancel("cache warming disabled");
             return;
         }
+        // FreePi publishes cache lifetimes for idle compaction only; replaying a request there
+        // would be an extra inference call, so an extension cannot turn it on either.
+        if crate::freepi::is_freepi_provider(&conn.provider) {
+            self.cancel("not used with FreePi models");
+            return;
+        }
         if conn.thinking != "off"
             && conn.descriptor["api"] == "anthropic-messages"
             && conn.descriptor["compat"]["forceAdaptiveThinking"] != true
@@ -232,12 +251,7 @@ impl CacheWarmer {
             self.cancel("request cannot be replayed safely");
             return;
         }
-        let tier = if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
-            "long"
-        } else {
-            "short"
-        };
-        let ttl = (conn.descriptor["promptCache"][tier].as_f64().unwrap_or(0.) * 1000.) as u64;
+        let ttl = lifetime(&conn.descriptor);
         let Some(wait) = delay(ttl) else {
             self.cancel("cache lifetime unavailable");
             return;
@@ -456,10 +470,11 @@ pub(crate) fn entry_text(entry: &Value) -> Option<String> {
         .as_str()
         .map(|s| format!(" ({})", crate::interactive::printable(s)))
         .unwrap_or_default();
-    let mut cost = format!(
-        "{:.6}",
-        entry["usage"]["cost"]["total"].as_f64().unwrap_or(0.)
-    );
+    let total = entry["usage"]["cost"]["total"].as_f64().unwrap_or(0.);
+    if total > 0. && total < 0.001 {
+        return Some(format!("Cache warmed{note}: {}", crate::usage::money(total)));
+    }
+    let mut cost = format!("{total:.6}");
     while cost.ends_with('0')
         && cost
             .split_once('.')
@@ -473,6 +488,16 @@ pub(crate) fn entry_text(entry: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_lifetime_respects_the_requested_tier_and_model_support() {
+        let mut descriptor = object! {promptCache:{short:300,long:3600},compat:{}};
+        assert_eq!(lifetime_for(&descriptor, true), 3_600_000);
+        assert_eq!(lifetime_for(&descriptor, false), 300_000);
+        descriptor["compat"]["supportsLongCacheRetention"] = false.into();
+        assert_eq!(lifetime_for(&descriptor, true), 300_000);
+        assert_eq!(lifetime_for(&Value::Null, false), 0);
+    }
 
     #[test]
     fn refresh_delay_and_decisions_match_the_source_thresholds() {

@@ -27,6 +27,10 @@ pub(super) fn relative(base: &Path, path: &Path) -> String {
 fn source(v: &Value) -> Option<&str> {
     v.as_str().or_else(|| v["source"].as_str())
 }
+/// What a local package's source names: the file itself, or the folder.
+fn root(item: &Item) -> &Path {
+    if item.file_package { &item.path } else { &item.base }
+}
 fn pkg_index(settings: &Value, item: &Item, base: &Path) -> Option<usize> {
     settings["packages"].members().position(|p| {
         source(p).is_some_and(|s| {
@@ -35,10 +39,10 @@ fn pkg_index(settings: &Value, item: &Item, base: &Path) -> Option<usize> {
                     && crate::path_input::normalize(s)
                         .and_then(|v| crate::path_input::resolve(base, &v))
                         .is_ok_and(|p| {
-                            p == item.base
+                            p == root(item)
                                 || p.canonicalize()
                                     .ok()
-                                    .zip(item.base.canonicalize().ok())
+                                    .zip(root(item).canonicalize().ok())
                                     .is_some_and(|(p, q)| p == q)
                         })
         })
@@ -111,7 +115,7 @@ pub(super) fn update(
             i
         } else if project && state != State::Inherit {
             let origin = if item.local_package {
-                relative(base, &item.base)
+                relative(base, root(item))
             } else {
                 item.source.clone()
             };

@@ -321,9 +321,7 @@ impl Listener {
                     eprintln!("Warning: MCP server event stream dropped and could not be reopened");
                     return;
                 }
-                let delay = cursor
-                    .retry
-                    .unwrap_or(Duration::from_secs((1 << attempt).min(30)));
+                let delay = reopen_delay(cursor.retry, attempt, opened.elapsed());
                 attempt += 1;
                 if stopped.recv_timeout(delay) != Err(RecvTimeoutError::Timeout) {
                     return;
@@ -337,6 +335,17 @@ impl Listener {
             worker: Some(worker),
             join_on_drop,
         }
+    }
+}
+
+/// The server's `retry` or a backoff. After a stream that ended at once, never less than half a
+/// second: `retry: 0` would otherwise start a new curl over and over without pause.
+fn reopen_delay(retry: Option<Duration>, attempt: u32, lasted: Duration) -> Duration {
+    let delay = retry.unwrap_or(Duration::from_secs((1 << attempt).min(30)));
+    if lasted < Duration::from_secs(1) {
+        delay.max(Duration::from_millis(500))
+    } else {
+        delay
     }
 }
 
@@ -397,6 +406,13 @@ impl Drop for Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stream_that_ends_at_once_is_not_reopened_without_pause() {
+        let now = Duration::ZERO;
+        assert_eq!(reopen_delay(Some(now), 0, now), Duration::from_millis(500));
+        assert_eq!(reopen_delay(Some(now), 0, Duration::from_secs(2)), now);
+        assert_eq!(reopen_delay(Some(Duration::from_secs(3)), 0, now), Duration::from_secs(3));
+    }
     #[test]
     fn incomplete_frame_advances_the_cursor_and_empty_id_is_preserved() {
         let (send, recv) = sync_channel(2);

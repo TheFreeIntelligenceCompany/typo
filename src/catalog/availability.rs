@@ -49,6 +49,9 @@ pub(super) fn provider_auth(
     registry: &ProviderRegistrations,
     cancel: &Cancellation,
 ) -> Result<bool, Error> {
+    if provider == crate::claude_code::PROVIDER {
+        return Ok(super::has_credentials(provider, cfg, record, false));
+    }
     let runtime = registry.api_key(provider).is_some();
     // A runtime API key replaces the whole stored credential for this provider.
     let record = if runtime { &Value::Null } else { record };
@@ -72,8 +75,11 @@ pub(super) fn provider_auth(
         return Ok(false);
     }
     let has_key = runtime || stored_key(record, cancel)?;
+    if provider == crate::timp::ID {
+        return Ok(has_key || crate::timp::is_configured());
+    }
     if provider == crate::llama::ID && cfg["llamaRouter"] == true && !cfg["apiKey"].is_string() {
-        return Ok(crate::llama::Client::configured(record)?.is_some());
+        return Ok(crate::llama::Client::configured(record).ok().flatten().is_some());
     }
     // Configured providers expose a check method. A stored key takes priority;
     // unexecuted models.json command keys and resolved templates pass that check.
@@ -97,12 +103,16 @@ pub(super) fn provider_auth(
     } else {
         env_name(provider)
     };
-    let present = |name: &str| env::var_os(name).is_some_and(|value| !value.is_empty());
+    let present = |name: &str| {
+        env::var_os(name).is_some_and(|value| {
+            !value.is_empty() && !crate::connection::is_claude_subscription_token(&value.to_string_lossy())
+        })
+    };
     if ambient.as_deref().is_some_and(present) {
         return Ok(crate::cloudflare::Route::load(provider, vars).is_ok());
     }
     Ok(match provider {
-        "free-pi" | "free-pi-defense" => crate::resources::agent_dir()
+        "free-pi" | "free-pi-defense" | "free-pi-private" => crate::resources::agent_dir()
             .ok()
             .and_then(|dir| {
                 crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
@@ -155,7 +165,7 @@ pub(crate) fn available_of_type(
     for (id, registration) in registrations.entries() {
         overlay(&mut configs["providers"][id], registration);
     }
-    let auth = resources::auth_config(&dir)?;
+    let auth = resources::usable_auth_config(&dir)?;
     let virtuals = registry.virtuals.read().unwrap().clone();
     let mut available = HashSet::new();
     for (id, _) in snapshot["providers"].entries() {
@@ -253,6 +263,23 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn an_invalid_llama_url_does_not_fail_the_listing_of_every_provider() {
+        let registry = ProviderRegistrations::default();
+        let router = object! {llamaRouter: true};
+        let record = object! {type:"api_key", env:{LLAMA_BASE_URL:"localhost:8080"}};
+        let available = provider_auth(
+            crate::llama::ID,
+            &router,
+            &record,
+            &Value::Null,
+            &registry,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert!(!available);
     }
 
     #[test]

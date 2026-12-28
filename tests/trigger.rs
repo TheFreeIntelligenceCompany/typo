@@ -227,3 +227,101 @@ fn a_client_that_drips_its_request_is_cut_off_and_cannot_hold_the_server() {
     }
     assert!(healthy, "the server recovers when the connections go away");
 }
+
+#[test]
+fn removing_a_trigger_removes_only_the_token_it_generated() {
+    let env = Env::new("rm");
+    let secrets = |env: &Env| String::from_utf8_lossy(&env.run(&["secret", "list"]).stdout).into_owned();
+    assert!(env.run(&["trigger", "add", "t9", "x"]).status.success());
+    assert!(secrets(&env).contains("TYPO_TRIGGER_T9_TOKEN"));
+    let removed = env.run(&["trigger", "rm", "t9"]);
+    assert!(removed.status.success(), "{}", String::from_utf8_lossy(&removed.stderr));
+    assert!(String::from_utf8_lossy(&removed.stdout).contains("and its generated token"), "{}", String::from_utf8_lossy(&removed.stdout));
+    assert!(!secrets(&env).contains("TYPO_TRIGGER_T9_TOKEN"), "the generated token is gone");
+
+    // A token the user named stays: they may use it elsewhere.
+    env.secret("MY_TOKEN", "synthetic-user-token");
+    assert!(env.run(&["trigger", "add", "t8", "x", "--token-secret", "MY_TOKEN"]).status.success());
+    let removed = env.run(&["trigger", "rm", "t8"]);
+    assert!(removed.status.success());
+    assert!(!String::from_utf8_lossy(&removed.stdout).contains("token"), "{}", String::from_utf8_lossy(&removed.stdout));
+    assert!(secrets(&env).contains("MY_TOKEN"));
+}
+
+#[test]
+fn a_secret_flag_naming_a_missing_secret_is_refused() {
+    let env = Env::new("nosecret");
+    let out = env.run(&["trigger", "add", "t2", "x", "--token-secret", "NOPE"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("NOPE") && stderr.contains("typo secret set NOPE"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).contains("t2"), "nothing was saved");
+}
+
+#[test]
+fn a_trigger_list_that_cannot_be_read_whole_is_never_saved_over() {
+    let env = Env::new("damaged");
+    assert!(env.run(&["trigger", "add", "keep", "p"]).status.success());
+    let file = env.dir.join("agent/triggers.json");
+    let good = std::fs::read(&file).unwrap();
+    let mut not_utf8 = good.clone();
+    not_utf8.push(0xff);
+    let partial = br#"{"triggers":{"keep":{"prompt":"p"},"ok":{"prompt":"q","cwd":"/"}}}"#.to_vec();
+    for damaged in [not_utf8, partial] {
+        std::fs::write(&file, &damaged).unwrap();
+        for command in [&["trigger", "add", "new", "p"][..], &["trigger", "rm", "ok"], &["trigger", "list"]] {
+            assert!(!env.run(command).status.success(), "{command:?}");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), damaged);
+    }
+}
+
+#[test]
+fn triggers_added_at_the_same_time_are_all_kept() {
+    let env = Env::new("concurrent");
+    env.secret("SHARED_TOKEN", "synthetic-shared-token");
+    let children: Vec<_> = (0..16)
+        .map(|n| env.command(&["trigger", "add", &format!("t{n}"), "p", "--token-secret", "SHARED_TOKEN"]).stdout(Stdio::null()).spawn().unwrap())
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let listing = env.run(&["trigger", "list"]);
+    assert_eq!(String::from_utf8_lossy(&listing.stdout).lines().count(), 16);
+}
+
+#[test]
+fn a_new_trigger_never_takes_over_another_triggers_token() {
+    let env = Env::new("collide");
+    assert!(env.run(&["trigger", "add", "a-b", "p"]).status.success());
+    let token = |name: &str| String::from_utf8_lossy(&env.run(&["secret", "get", name, "--show"]).stdout).trim().to_owned();
+    let first = token("TYPO_TRIGGER_A_B_TOKEN");
+    assert!(!first.is_empty());
+    for other in ["a_b", "A-B"] {
+        assert!(env.run(&["trigger", "add", other, "p"]).status.success(), "{other}");
+    }
+    assert_eq!(token("TYPO_TRIGGER_A_B_TOKEN"), first);
+    let listing = String::from_utf8_lossy(&env.run(&["trigger", "list"]).stdout).into_owned();
+    assert!(listing.contains("TYPO_TRIGGER_A_B_TOKEN_2") && listing.contains("TYPO_TRIGGER_A_B_TOKEN_3"), "{listing}");
+    assert!(env.run(&["trigger", "rm", "a_b"]).status.success());
+    assert!(token("TYPO_TRIGGER_A_B_TOKEN_2").is_empty());
+    assert_eq!(token("TYPO_TRIGGER_A_B_TOKEN"), first);
+}
+
+#[test]
+fn a_refused_client_cannot_keep_its_connection_by_trickling_bytes() {
+    let env = Env::new("trickle");
+    let (_server, port) = env.serve();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"POST /trigger/none HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
+    let started = std::time::Instant::now();
+    // The server has finished sending; a write fails once it has let the connection go.
+    let closed = (0..16).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        stream.write_all(b"x").is_err()
+    });
+    assert!(closed, "still open after {:?}", started.elapsed());
+}

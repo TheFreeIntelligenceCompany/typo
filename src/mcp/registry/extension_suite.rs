@@ -401,6 +401,24 @@ fn tool_names_are_provider_safe() {
 }
 
 #[test]
+fn one_tool_name_is_declared_once() {
+    let tool = |name: &str| object! {name:name,inputSchema:{type:"object"}};
+    let mut pages = crate::mcp::client::Pages::default();
+    pages.append("s", "tools/list", "tools", &object! {tools:[tool("echo"),tool("echo")],nextCursor:"2"}).unwrap();
+    pages.append("s", "tools/list", "tools", &object! {tools:[tool("echo")]}).unwrap();
+    assert_eq!(pages.items.len(), 1);
+
+    let mut registry = Registry::default();
+    let mut definitions = json::array![];
+    for (server, name) in [("a", "b__c"), ("a__b", "c")] {
+        let server = list::Server::registered(&object! {name:server,config:{command:"x",exposure:"direct"}}).unwrap();
+        let entries = registry.entries(&server, "", vec![tool(name)]).unwrap();
+        registry.insert(entries, &mut definitions);
+    }
+    assert_eq!(definitions.len(), 1, "{}", definitions.dump());
+}
+
+#[test]
 fn tool_result_conversion_preserves_structured_content() {
     let blocks = array![
         object! {"type":"resource_link",uri:"file:///a",name:"a"},

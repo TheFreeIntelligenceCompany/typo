@@ -234,7 +234,8 @@ impl<'a> Options<'a> {
             .ok_or("Invalid Codex Responses URL")?;
         let connect_timeout =
             Duration::from_millis(connection.websocket_connect_timeout_ms.unwrap_or(15_000));
-        let idle_timeout = connection.http_timeouts.provider.map(Duration::from_millis);
+        // The same limit on silence as over SSE: the provider timeout, else `httpIdleTimeoutMs`.
+        let idle_timeout = Some(Duration::from_millis(connection.http_timeouts.request_ms()));
         let cache_idle = cache_idle(connection);
         Ok(Self {
             cache: shared_cache(session),
@@ -540,6 +541,11 @@ fn publish_stats(hooks: Option<&crate::extensions::ModelHooks>, session: Option<
     }
 }
 
+/// The text of one request frame, with lone surrogates removed as on the HTTP paths.
+fn frame_text(frame: &Value) -> String {
+    crate::unicode::sanitized_dump(frame)
+}
+
 pub(crate) fn complete(
     options: Options<'_>,
     body: &Value,
@@ -580,7 +586,7 @@ pub(crate) fn complete(
             }
             entry
                 .socket
-                .send_text(&frame.dump(), &sink.cancel)
+                .send_text(&frame_text(&frame), &sink.cancel)
                 .map_err(Failure::Transport)?;
             loop {
                 let idle = options.idle_timeout.unwrap_or(Duration::from_secs(180));
@@ -710,6 +716,13 @@ pub(crate) fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_frame_carries_no_lone_surrogate() {
+        let frame = object! {input: [json::parse(r#""cut \ud83d""#).unwrap()]};
+        let text = frame_text(&frame);
+        assert!(!text.to_ascii_lowercase().contains("\\ud83d"), "{text}");
+    }
     #[test]
     fn continuation_requires_identical_options_and_full_prefix() {
         let original = object! {model:"m",input:["first"],tools:[]};
@@ -877,5 +890,26 @@ mod tests {
         assert!(fallback_active_for_test("s"));
         clear_fallback_for_test("s");
         peer.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod idle_setting_tests {
+    use super::*;
+
+    #[test]
+    fn the_websocket_waits_as_long_as_the_idle_setting_says() {
+        for (settings, expected) in [
+            (object! {}, 300_000),
+            (object! {httpIdleTimeoutMs:600000}, 600_000),
+            (object! {httpIdleTimeoutMs:0}, 2_147_483_647),
+            (object! {httpIdleTimeoutMs:600000, retry:{provider:{timeoutMs:900000}}}, 900_000),
+        ] {
+            let model = object! {provider:"openai-codex",id:"m",api:"openai-codex-responses",baseUrl:"https://example.invalid"};
+            let mut connection = crate::connection::Connection::for_upstream_test(model, "off", None);
+            connection.http_timeouts = crate::provider::http_idle::Timeouts::load(&settings).unwrap();
+            let options = Options::new(&connection, None, &[], "a").unwrap();
+            assert_eq!(options.idle_timeout, Some(Duration::from_millis(expected)), "{}", settings.dump());
+        }
     }
 }

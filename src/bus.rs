@@ -926,7 +926,7 @@ pub struct InProcessBus {
 
 impl InProcessBus {
     pub fn new() -> Result<Arc<Self>, Error> {
-        Self::with_spawn_budget(24)
+        Self::with_spawn_budget(crate::subagent::DEFAULT_MAX_TOTAL_IN_TREE)
     }
 
     pub fn with_spawn_budget(budget: usize) -> Result<Arc<Self>, Error> {
@@ -1366,7 +1366,7 @@ mod unix_uds {
                 rate: RateLimiter::default(),
                 observer: None,
                 workspace_bus: None,
-                spawns_remaining: 24,
+                spawns_remaining: crate::subagent::DEFAULT_MAX_TOTAL_IN_TREE,
             }));
             let shutdown = Arc::new(AtomicBool::new(false));
             let server = Arc::new(Self {
@@ -1554,10 +1554,14 @@ mod unix_uds {
     }
 
     fn write_json_line(stream: &mut UnixStream, v: &Value) -> io::Result<()> {
-        let line = v.dump();
-        stream.write_all(line.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()
+        let mut line = v.dump();
+        line.push('\n');
+        let sent = stream.write_all(line.as_bytes()).and_then(|()| stream.flush());
+        if sent.is_err() {
+            // Part of a line may have gone out; nothing can follow it.
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        sent
     }
 
     fn route_uds_envelope(
@@ -1605,12 +1609,14 @@ mod unix_uds {
                     deliver_coord = Some(st.local_mailbox.clone());
                 } else if let Some(w) = st.writers.get(&id).cloned() {
                     writers.push(w);
-                } else if st.peers.contains_key(&id) {
+                } else if st.peers.get(&id).is_some_and(|peer| peer.status == "running") {
+                    // Only a peer still starting is waited for: one that has left reads nothing.
                     // Pre-registered peer (e.g. external harness booting its MCP bus-bridge)
                     // receives queued messages immediately once its bridge authenticates.
                     let q = st.pending_mailboxes.entry(id).or_default();
+                    // A full mailbox keeps what it has; the new message is not counted.
                     if q.len() >= 64 {
-                        q.pop_front();
+                        continue;
                     }
                     q.push_back(envelope.clone());
                     buffered += 1;
@@ -1641,6 +1647,14 @@ mod unix_uds {
                 delivered += 1;
             }
         }
+        if delivered == 0
+            && matches!(envelope.to, Recipient::Agent(_) | Recipient::Coordinator)
+        {
+            return Err(BusError::Io(format!(
+                "message not delivered: {} is not reading",
+                envelope.to.display_label()
+            )));
+        }
         Ok(delivered)
     }
 
@@ -1656,6 +1670,8 @@ mod unix_uds {
         let Ok(write_clone) = stream.try_clone() else {
             return;
         };
+        // A peer that stops reading must not block the sender.
+        let _ = write_clone.set_write_timeout(Some(Duration::from_secs(3)));
         let writer = Arc::new(Mutex::new(write_clone));
         let mut reader = BufReader::new(stream);
 
@@ -2271,6 +2287,9 @@ mod unix_uds {
         observer: Arc<Mutex<Option<BusObserver>>>,
         shutdown: Arc<AtomicBool>,
         seq: AtomicU64,
+        /// Sets this instance apart from another one of the same session, which numbers
+        /// its messages on its own.
+        node_id: String,
         accept_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     }
 
@@ -2341,7 +2360,10 @@ mod unix_uds {
                 mailbox: mailbox.clone(),
                 observer: observer.clone(),
                 shutdown: shutdown.clone(),
-                seq: AtomicU64::new(1),
+                // Peers remember the last seq per session id, which outlives this
+                // process, so start above anything an earlier run can have sent.
+                seq: AtomicU64::new(now_ms()),
+                node_id: format!("local-{}", random_hex(8)?),
                 accept_thread: Mutex::new(None),
             });
 
@@ -2541,6 +2563,7 @@ mod unix_uds {
             // Re-sign under workspace key with workspace_peer trust tier so
             // peer session verifies authenticity cleanly.
             let mut outbound = envelope.clone();
+            outbound.from.node_id = self.node_id.clone();
             outbound.from.session_id = self.session_id.clone();
             outbound.from.trust_tier = TrustTier::WorkspacePeer;
             outbound.seq = self.seq.fetch_add(1, Ordering::Relaxed);
@@ -2562,7 +2585,8 @@ mod unix_uds {
                     let msg = err.to_string();
                     // Preserve explicit server rejections (e.g. rate limiting, replay, auth)
                     // instead of collapsing them into "peer not found".
-                    if msg.contains("rate limit")
+                    if msg.contains("not confirmed")
+                        || msg.contains("rate limit")
                         || msg.contains("replay")
                         || msg.contains("unauthorized")
                         || msg.contains("payload")
@@ -2730,8 +2754,14 @@ mod unix_uds {
         };
         write_json_line(&mut stream, &frame)?;
         let mut reader = BufReader::new(stream);
-        let reply_line = read_bounded_line(&mut reader, 16 * 1024)?
-            .ok_or("peer closed connection without ack")?;
+        // The message is on its way by now: a busy or suspended peer may still read it.
+        let Ok(Some(reply_line)) = read_bounded_line(&mut reader, 16 * 1024) else {
+            return Err(BusError::Io(
+                "message sent but not confirmed: the peer has not answered, and may still receive it"
+                    .to_owned(),
+            )
+            .into());
+        };
         let reply = json::parse(&reply_line)?;
         if reply["type"] == "ack" {
             Ok(())
@@ -2819,6 +2849,91 @@ pub use unix_uds::{LocalUdsBusServer, LocalUdsTransport, WorkspacePeerBus};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tree bus with `sa-slow` registered, and its token.
+    #[cfg(unix)]
+    fn slow_peer_bus() -> (Arc<LocalUdsBusServer>, AgentAddress) {
+        let server =
+            LocalUdsBusServer::start(AgentAddress::local_coordinator("sess-slow"), None).unwrap();
+        let address = AgentAddress {
+            node_id: "local".into(),
+            session_id: "sess-slow".into(),
+            agent_id: "sa-slow".into(),
+            handle: "slow".into(),
+            depth: 1,
+            trust_tier: TrustTier::Subagent,
+        };
+        server.register_local_peer(PeerInfo {
+            address: address.clone(),
+            role: "Subagent".into(),
+            status: "running".into(),
+            active_tool: None,
+            model: None,
+            pid: None,
+            transport: "local-uds".into(),
+            started_ms: now_ms(),
+        });
+        (server, address)
+    }
+
+    #[cfg(unix)]
+    fn send_to_slow(server: &LocalUdsBusServer, text: &str) -> Result<MessageEnvelope, Error> {
+        server.send_from_coordinator(
+            Recipient::Agent("sa-slow".into()),
+            MessageKind::Direct,
+            None,
+            None,
+            object! {"text": text},
+        )
+    }
+
+    #[cfg(unix)]
+    fn authenticate(
+        server: &LocalUdsBusServer,
+        address: &AgentAddress,
+    ) -> std::io::BufReader<std::os::unix::net::UnixStream> {
+        let mut stream = std::os::unix::net::UnixStream::connect(server.socket_path()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let hello = object! {"type":"auth",token:server.token_hex(),address:address.to_json()};
+        writeln!(stream, "{}", hello.dump()).unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("auth_ok"), "{line}");
+        reader
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_full_mailbox_refuses_the_new_message_and_keeps_the_first() {
+        let (server, address) = slow_peer_bus();
+        for n in 0..64 {
+            send_to_slow(&server, &n.to_string()).unwrap();
+        }
+        assert!(send_to_slow(&server, "64").is_err());
+        let mut reader = authenticate(&server, &address);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let frame = json::parse(&line).unwrap();
+        assert_eq!(frame["envelope"]["payload"]["text"], "0", "{line}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_peer_that_stops_reading_does_not_block_the_sender() {
+        let (server, address) = slow_peer_bus();
+        let _never_reads = authenticate(&server, &address);
+        let (done, result) = std::sync::mpsc::channel();
+        let sender = server.clone();
+        std::thread::spawn(move || {
+            let text = "x".repeat(100_000);
+            let failed = (0..100).any(|_| send_to_slow(&sender, &text).is_err());
+            let _ = done.send(failed);
+        });
+        assert!(result.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
 
     #[test]
     fn hmac_sha256_rfc4231_test_vector_2() {

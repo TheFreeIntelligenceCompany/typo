@@ -1,0 +1,41 @@
+[
+ {
+  "id": "F2-027-1",
+  "story_id": "STORY-027",
+  "severity": "medium",
+  "category": "layout",
+  "status": "open",
+  "prev_id": "F-027-001",
+  "description": "After closing /settings in fullscreen, a following notice ('Session name set: abc') is drawn next to the editor with ~18 blank rows between it and the Welcome Card, not under the card. A redraw (Ctrl+T) then moves notices up and removes the earlier one.",
+  "expected": "Notices appear directly under the transcript, consistent before and after redraw",
+  "actual": "Gap remains",
+  "evidence": "screens-run2/after-settings-close.txt",
+  "suggested_fix": "Anchor inline notices to the transcript end in fullscreen."
+ },
+ {
+  "id": "F2-027-2",
+  "story_id": "STORY-027",
+  "severity": "medium",
+  "category": "flow",
+  "status": "fixed",
+  "prev_id": "F-027-002",
+  "description": "Ctrl+T notice erased by redraw",
+  "expected": "Notice stays visible",
+  "actual": "'Thinking blocks: visible' still shown after 2s",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "none"
+ },
+ {
+  "id": "F2-027-3",
+  "story_id": "STORY-027",
+  "severity": "low",
+  "category": "flow",
+  "status": "unverified",
+  "prev_id": null,
+  "description": "Double Esc on an empty editor with doubleEscapeAction=fork showed no visible 'No messages to fork from'.",
+  "expected": "Visible notice",
+  "actual": "None observed after 1s",
+  "evidence": "walk-report-run2.md",
+  "suggested_fix": "Show a notice on no-op."
+ }
+]

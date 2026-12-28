@@ -1,0 +1,2 @@
+7d02329 2026-12-07T13:42:44-05:00 fix hidden-check bugs found by validating against reference solutions (before any tool run)
+9963e39 2026-12-07T13:40:12-05:00 hidden checks and prompts written before any run

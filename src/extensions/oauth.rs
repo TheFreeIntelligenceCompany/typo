@@ -15,7 +15,6 @@ pub fn supported(provider: &str, registration: &Value) -> bool {
             | "xai"
             | "github-copilot"
             | "openrouter"
-            | "anthropic"
     ) || crate::radius_catalog::gateway(provider, registration).is_some()
         || registration["oauth"].is_object()
 }
@@ -112,7 +111,6 @@ pub(crate) fn refresh_credential(
             credential,
             cancel,
         )?,
-        "anthropic" => crate::anthropic_oauth::refresh(credential, cancel)?,
         "github-copilot" => crate::copilot_oauth::refresh(credential, cancel)?,
         "xai" => crate::xai_oauth::refresh(credential, cancel)?,
         "meta" => crate::meta_oauth::refresh(credential, cancel)?,
@@ -276,7 +274,6 @@ pub(crate) fn credential_with_validity(
     let models = registrations.disk_config(dir);
     let gateway = crate::radius_catalog::gateway(provider, &models["providers"][provider])
         .filter(|_| !registrations.has_extension_oauth(provider));
-    let anthropic = provider == "anthropic" && !registrations.has_extension_oauth(provider);
     let openrouter = provider == "openrouter" && !registrations.has_extension_oauth(provider);
     let copilot = provider == "github-copilot" && !registrations.has_extension_oauth(provider);
     let xai = provider == "xai" && !registrations.has_extension_oauth(provider);
@@ -306,27 +303,26 @@ pub(crate) fn credential_with_validity(
     // handed to the provider's toAuth unchanged. Only refreshed credentials
     // (which this process received from a provider) are validated.
     if expires_soon(&credential, validity.trigger()) {
-        let next = if let Some(gateway) = gateway {
-            crate::radius_oauth::refresh(gateway, &credential, cancel)?
-        } else if anthropic {
-            crate::anthropic_oauth::refresh(&credential, cancel)?
+        let refreshed = if let Some(gateway) = gateway {
+            crate::radius_oauth::refresh(gateway, &credential, cancel)
         } else if openrouter {
-            credential.clone()
+            Ok(credential.clone())
         } else if copilot {
-            crate::copilot_oauth::refresh(&credential, cancel)?
+            crate::copilot_oauth::refresh(&credential, cancel)
         } else if xai {
-            crate::xai_oauth::refresh(&credential, cancel)?
+            crate::xai_oauth::refresh(&credential, cancel)
         } else if meta {
-            crate::meta_oauth::refresh(&credential, cancel)?
+            crate::meta_oauth::refresh(&credential, cancel)
         } else if kimi {
-            crate::kimi_oauth::refresh(&credential, cancel)?
+            crate::kimi_oauth::refresh(&credential, cancel)
         } else if chatgpt {
-            crate::chatgpt_oauth::refresh(&credential, cancel)?
+            crate::chatgpt_oauth::refresh(&credential, cancel)
         } else if codex {
-            crate::codex_oauth::refresh(&credential, cancel)?
+            crate::codex_oauth::refresh(&credential, cancel)
         } else {
-            operation("oauth_refresh", &credential)?
+            operation("oauth_refresh", &credential)
         };
+        let next = refreshed.map_err(|error| sign_in_again(error, provider))?;
         let latest = resources::update_json_if_locked(
             &lock,
             &path,
@@ -369,7 +365,7 @@ pub(crate) fn token_with_validity(
     }
     if native {
         match provider {
-            "openai-codex" | "anthropic" | "openrouter" | "github-copilot" | "kimi-coding"
+            "openai-codex" | "openrouter" | "github-copilot" | "kimi-coding"
             | "xai" | "meta" | "openai" => return Ok(js_access(&credential["access"])),
             _ => {}
         }
@@ -387,4 +383,29 @@ pub(crate) fn token_with_validity(
     .filter(|s| !s.is_empty())
     .map(|s| Some(s.to_owned()))
     .ok_or_else(|| "OAuth provider returned an empty API key".into())
+}
+
+/// A refresh the server turned down will not succeed until the next sign-in.
+fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
+    let text = error.to_string();
+    let refused = text.starts_with("401 ") || text.starts_with("403 ")
+        || ["(400)", "(401)", "(403)", "status 400", "status 401", "status 403", "invalid_grant"].iter().any(|sign| text.contains(sign));
+    if refused && !text.contains("/login") {
+        format!("{}. Run /login {provider} to sign in again.", text.trim_end_matches('.')).into()
+    } else {
+        error
+    }
+}
+
+#[cfg(test)]
+mod refresh_hint_tests {
+    #[test]
+    fn a_refused_refresh_names_the_command_to_run() {
+        let said = |error: &str| super::sign_in_again(error.into(), "openai-codex").to_string();
+        assert_eq!(said("OpenAI Codex token request failed (401)"), "OpenAI Codex token request failed (401). Run /login openai-codex to sign in again.");
+        assert!(said("Kimi Code token refresh unauthorized (status 401)").contains("/login"));
+        for kept in ["OpenAI OAuth token request failed (503)", "Login cancelled", "Run `/login meta`"] {
+            assert_eq!(said(kept), kept);
+        }
+    }
 }

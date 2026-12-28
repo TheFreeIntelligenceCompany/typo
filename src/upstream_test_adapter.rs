@@ -206,19 +206,6 @@ fn resolved(
     Value::Array(array)
 }
 
-fn builtin_state(settings: &Value, name: &str) -> Option<bool> {
-    let key = format!("builtin:{name}");
-    let mut state = None;
-    for setting in settings["extensions"].members().filter_map(Value::as_str) {
-        if setting == key || setting == format!("+{key}") {
-            state = Some(true);
-        } else if setting == format!("-{key}") {
-            state = Some(false);
-        }
-    }
-    state
-}
-
 fn resolve(call: &Value) -> Result<Value, Error> {
     let resources = resources(call)?;
     let mut result = Value::new_object();
@@ -230,12 +217,14 @@ fn resolve(call: &Value) -> Result<Value, Error> {
         .members()
         .filter_map(Value::as_str)
     {
-        let project = builtin_state(&call["projectSettings"], name);
-        let enabled = project
-            .or_else(|| builtin_state(&call["userSettings"], name))
-            .unwrap_or(true);
+        let key = format!("builtin:{name}");
+        let project = resource_paths::exact_override(
+            &resources.project_settings["extensions"],
+            Path::new(&key),
+        );
+        let enabled = resource_paths::builtin_enabled(&resources, &key);
         builtins.push(object! {
-            path: format!("builtin:{name}"),
+            path: key,
             enabled: enabled,
             metadata: object! {
                 source: "builtin",

@@ -39,6 +39,19 @@ impl Rule {
                         pattern.push(c)
                     }
                 }
+                // As in git, stars that are not a whole path component are one ordinary star.
+                // Left doubled, the glob is refused and the line silently ignores nothing.
+                let pattern = pattern
+                    .split('/')
+                    .map(|part| {
+                        let mut part = part.to_owned();
+                        while part != "**" && part.contains("**") {
+                            part = part.replace("**", "*");
+                        }
+                        part
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
                 if let Ok(matcher) = Pattern::new(&pattern) {
                     rules.push(Self {
                         base: base.into(),
@@ -80,5 +93,22 @@ impl Rule {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stars_beside_other_characters_still_ignore() {
+        let dir = std::env::temp_dir().join(format!("typo-ignore-stars-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(".gitignore"), "t**\n**d.md\n*.log**\nkept\\**\n").unwrap();
+        let rules = Rule::load(&dir);
+        for (name, ignored) in [("text", true), ("end.md", true), ("a.log.1", true), ("kept*x", true), ("keptx", false), ("other", false)] {
+            assert_eq!(Rule::ignores(&dir.join(name), &rules), ignored, "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }

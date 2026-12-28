@@ -83,7 +83,8 @@ for mode in ("regular", "fullscreen"):
         def command_of(pid):
             if not pid:
                 return ""
-            return subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+            # -ww: BSD ps otherwise cuts the line at the terminal width, before the folder.
+            return subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="],
                 capture_output=True, text=True).stdout
 
         def alive(pid):
@@ -130,11 +131,13 @@ for mode in ("regular", "fullscreen"):
             submit("!" + local_wait)
             expect(b"LOCAL-waiting")
             deadline = time.monotonic() + 10
-            while not (root / "held-child.pid").exists():
+            # The redirection creates the file before printf fills it.
+            child_pid = root / "held-child.pid"
+            while not (child_pid.exists() and child_pid.read_text()):
                 assert time.monotonic() < deadline, (mode, "held child did not start", pending)
                 if select.select([master], [], [], 0.05)[0]:
                     pending.extend(os.read(master, 16384))
-            held_child = int((root / "held-child.pid").read_text())
+            held_child = int(child_pid.read_text())
             held_parent = int((root / "held-parent.pid").read_text())
             assert alive(held_child) and alive(held_parent), (mode, held_parent, held_child)
             # Interrupt bytes inside a bracketed paste belong to the editor.
@@ -170,9 +173,10 @@ for mode in ("regular", "fullscreen"):
             expect(b"(exit 9)")
             expect(b"\x1b[7m \x1b[0m")
             submit('!for ((n=1; n<=2005; n++)); do printf "line-%d\\n" "$n"; done')
-            expect(b"Output truncated. Full output: ")
+            expect(b"Output truncated. Full output:")
             full_output, = root.glob("typo-bash-*.log")
-            expect(str(full_output).encode())
+            # The path wraps inside the conversation.
+            expect(b"typo-bash-")
             assert full_output.read_text().splitlines() == [f"line-{n}" for n in range(1, 2006)]
             expect(b"\x1b[7m \x1b[0m")
             (root / "transcripts").mkdir()

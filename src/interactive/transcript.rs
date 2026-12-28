@@ -9,11 +9,23 @@ use std::{
 pub(crate) struct Display {
     pub expanded: bool,
     pub hidden_label: Option<std::sync::Arc<str>>,
+    pub freepi: bool,
+    /// The provider's name and address, for errors in plain words. None on FreePi, whose
+    /// errors already say what to do.
+    pub endpoint: Option<(String, String)>,
+    /// How often a failed request is tried again, so only the last failure is shown.
+    pub attempts: u32,
+    /// An editor is drawing the reply, and holds its notices above the prompt.
+    pub pins_notices: bool,
 }
 
 impl Display {
     fn hidden_label(&self) -> &str {
         self.hidden_label.as_deref().unwrap_or("Thinking...")
+    }
+    /// Hidden reasoning shows in the working line only, unless an extension gave it a label.
+    pub(crate) fn skips_thinking(&self, hide_thinking: bool) -> bool {
+        hide_thinking && self.hidden_label.is_none()
     }
 }
 
@@ -66,21 +78,289 @@ pub(super) fn custom_entry(
     ))
 }
 
-fn message_status(message: &Value) -> Option<String> {
+/// A branch or compaction summary: one line until Ctrl+O expands it, as in Pi.
+pub(super) fn summary_entry(entry: &Value, expanded: bool, markdown: &super::markdown::Markdown) -> Option<String> {
+    let summary = entry["summary"].as_str().filter(|text| !text.is_empty())?;
+    let (label, title) = match entry["type"].as_str()? {
+        "branch_summary" => ("[branch]", "Branch summary".to_owned()),
+        "compaction" => ("[compaction]", match entry["tokensBefore"].as_u64() {
+            Some(tokens) => format!("Compacted from {tokens} tokens"),
+            None => "Compacted".to_owned(),
+        }),
+        _ => return None,
+    };
+    let text = if expanded {
+        let width = super::terminal_width().saturating_sub(2).max(1);
+        format!("{label}\n{title}\n\n{}", markdown.render_untransformed(&super::strip_ansi_and_controls(summary, true), width))
+    } else {
+        format!("{label}\n{}", crate::canvas::dim(&format!("{title} · Ctrl+O to expand")))
+    };
+    Some(text.split('\n').fold(String::new(), |out, line| out + "\n " + line))
+}
+
+/// Extract a clean human-readable message from provider error strings that
+/// embed raw JSON payloads (e.g. `403: {"message":"...","code":"..."}` or
+/// `OpenAI API error (400): {"error":{"message":"..."}}`), while preserving
+/// any status prefix and trailing hint lines.
+fn humanize_error_detail(raw: &str) -> String {
+    let extract_from_json = |val: &Value| -> Option<String> {
+        let candidates = [
+            val["error"]["message"].as_str(),
+            val["message"].as_str(),
+            val["detail"].as_str(),
+            val["error"].as_str(),
+        ];
+        candidates
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Unknown error".to_owned();
+    }
+
+    // Preserve any non-JSON trailing lines (e.g. "Run /login to reconnect to FreePi.").
+    let (first_line, rest) = match trimmed.split_once('\n') {
+        Some((head, tail)) => (head.trim(), Some(tail.trim()).filter(|t| !t.is_empty())),
+        None => (trimmed, None),
+    };
+
+    let cleaned_head = if let Some(brace) = first_line.find('{') {
+        let prefix = first_line[..brace].trim_end();
+        let json_part = &first_line[brace..];
+        if let Ok(parsed) = json::parse(json_part)
+            && let Some(msg) = extract_from_json(&parsed)
+        {
+            if prefix.is_empty() {
+                msg
+            } else {
+                format!("{prefix} {msg}")
+            }
+        } else {
+            first_line.to_owned()
+        }
+    } else {
+        first_line.to_owned()
+    };
+
+    // JSON decodes `\u001b` into a real escape, which must not reach the screen.
+    let message = match rest {
+        Some(tail) => format!("{cleaned_head}\n{tail}"),
+        None => cleaned_head,
+    };
+    super::strip_ansi_and_controls(&message, true)
+}
+
+/// The HTTP status an error starts with.
+fn status_of(raw: &str) -> Option<u16> {
+    let digits = raw.get(..3)?;
+    raw[3..].starts_with([':', ' ']).then(|| digits.parse().ok()).flatten()
+}
+
+fn is_transport(lower: &str) -> bool {
+    // A credential command that fails or hangs is not the network: its own words say more.
+    !lower.contains("credential command")
+        && ["curl: (", "could not resolve host", "could not resolve proxy", "connection refused", "failed to connect", "couldn't connect", "timed out"]
+            .iter()
+            .any(|sign| lower.contains(sign))
+}
+
+/// A model the server cannot give Typo's tools to, said by name.
+pub(crate) fn no_tools(raw: &str, model: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    ["support tool use", "does not support tools"]
+        .iter()
+        .any(|sign| lower.contains(sign))
+        .then(|| format!("{model} cannot use tools, which Typo needs. Choose another model with /model."))
+}
+
+/// Rule 8: a failed request as what happened and what to do, or None to show it as it came.
+pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Option<String> {
+    let (name, url) = endpoint?;
+    let lower = raw.to_ascii_lowercase();
+    let status = status_of(raw);
+    let no_model = || format!("This model is not available from {name}. Choose another with /model.");
+    if let Some(text) = no_tools(raw, "This model") {
+        return Some(text);
+    }
+    let text = match status {
+        Some(401) => format!("{name} refused your key. Change it in /provider."),
+        Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
+            format!("{name} refused your key. Change it in /provider.")
+        }
+        Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
+        Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
+        Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
+        None if lower.contains("stream ended without") => {
+            format!("{name} stopped before finishing its reply. Try again, or choose another model with /model.")
+        }
+        None if is_transport(&lower) => {
+            let host = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next().unwrap_or(host);
+            let host = host.rsplit('@').next().unwrap_or(host);
+            if host.is_empty() {
+                return Some(format!("Could not reach {name}. Check its address in /provider."));
+            }
+            if name == "FreePi" {
+                // Its address is not the user's to change.
+                return Some(format!("Could not reach FreePi ({host}). Check your connection, then try again."));
+            }
+            let local = ["localhost", "127.", "0.0.0.0", "[::1]"].iter().any(|start| host.starts_with(start));
+            let first = if local { "Start it" } else { "Check your connection" };
+            let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
+            format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
+        }
+        _ => return None,
+    };
+    // Why the key was refused, when Typo knows.
+    match raw.lines().find(|line| line.contains(crate::connection::LOOKS_LIKE_A_NAME)) {
+        Some(hint) => Some(format!("{text} {hint}")),
+        None => Some(text),
+    }
+}
+
+/// A failed save of the conversation, with what to do next. The raw text stays for scripts.
+pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option<String> {
+    if raw == "Session changed in another process" {
+        return Some("Session changed in another process. Close any other Typo using this session, then run /resume and pick it again to load the latest messages.".into());
+    }
+    // A read-only file, or a folder a new file cannot be made in.
+    let locked = |path: &std::path::Path| path.metadata().is_ok_and(|m| m.permissions().readonly());
+    let blocked = locked(session) || session.ancestors().skip(1).find(|p| p.exists()).is_some_and(|p| locked(p));
+    (raw.starts_with("Permission denied") && blocked).then(|| {
+        format!("Could not save this session to {}: permission denied. Check that you can write to that file and its folder.", session.display())
+    })
+}
+
+/// [`plain_error`] for a saved reply, which names the provider that was asked and
+/// not the one in use now. The current address is only known for the current one.
+pub(crate) fn plain_saved_error(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    if let Some(text) = message["model"].as_str().and_then(|model| no_tools(raw, model)) {
+        return Some(text);
+    }
+    let Some(id) = message["provider"].as_str() else {
+        return plain_error(raw, endpoint);
+    };
+    if crate::freepi::is_freepi_provider(id) {
+        return None;
+    }
+    let name = crate::provider_names::shown_name(id);
+    match endpoint.filter(|(current, _)| *current == name) {
+        Some(current) => plain_error(raw, Some(current)),
+        None => plain_error(raw, Some(&(name, String::new()))),
+    }
+}
+
+/// The same failure in a few words, for the line shown while trying again.
+pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> String {
+    let name = endpoint.map_or("the provider", |(name, _)| name.as_str());
+    match status_of(raw) {
+        Some(429) => format!("{name} is limiting your requests"),
+        None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
+        None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
+        _ => format!("No answer from {name}"),
+    }
+}
+
+/// The provider a saved message was sent to, which can differ from the one in use now.
+fn sent_to(message: &Value, endpoint: Option<&(String, String)>) -> Option<(String, String)> {
+    let Some(id) = message["provider"].as_str().filter(|id| !crate::freepi::is_freepi_provider(id)) else {
+        return endpoint.cloned();
+    };
+    let name = crate::provider_names::shown_name(id);
+    Some(endpoint.filter(|(current, _)| *current == name).cloned().unwrap_or_else(|| (name, String::new())))
+}
+
+/// An attempt that was tried again: the live transcript showed it as one "Trying again" line.
+pub(crate) fn retried(message: &Value, next: Option<&Value>) -> bool {
+    message["role"] == "assistant"
+        && message["stopReason"] == "error"
+        && next.is_some_and(|next| next["role"] == "assistant")
+        && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""))
+}
+
+/// A failed reply for a one-line list: the sentence the chat shows, never raw JSON.
+pub(crate) fn error_summary(raw: &str, provider: &str) -> String {
+    let name = match provider {
+        "" => "The provider".to_owned(),
+        id => crate::provider_names::shown_name(id),
+    };
+    // A list has no address at hand, so an unreachable server is only named.
+    if status_of(raw).is_none() && is_transport(&raw.to_ascii_lowercase()) {
+        return format!("Could not reach {name}.");
+    }
+    plain_error(raw, Some(&(name, String::new())))
+        .unwrap_or_else(|| format!("Error: {}", humanize_error_detail(raw)))
+}
+
+/// What `-p` prints for a failed reply: the chat's sentence when it has one, never raw JSON.
+pub(crate) fn print_failure(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let raw = message["errorMessage"].as_str()?;
+    let provider = message["provider"].as_str().unwrap_or("");
+    Some(plain_saved_error(message, sent_to(message, endpoint).as_ref()).unwrap_or_else(|| {
+        if raw.contains("{\"") { error_summary(raw, provider) } else { raw.to_owned() }
+    }))
+}
+
+/// An agent's failure in the words the chat uses, never raw JSON.
+pub(crate) fn agent_failure(raw: &str, model: &str, provider: &str) -> String {
+    if let Some(text) = no_tools(raw, model) {
+        text
+    } else if raw.contains("{\"") {
+        error_summary(raw, provider)
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// An unreachable server leaves the message unanswered: say how to send it once more.
+fn how_to_resend(text: String) -> String {
+    if !text.starts_with("Could not reach ") {
+        return text;
+    }
+    match text.strip_suffix("then try again.") {
+        Some(start) => format!("{start}then press ↑ to send your message again."),
+        None => format!("{text} Press ↑ to send your message again."),
+    }
+}
+
+fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+    let endpoint = sent_to(message, endpoint);
+    let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
+        "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
         "length" => Some("Response was truncated before completion.".into()),
         "aborted" => Some(printable(
             detail
                 .filter(|s| !matches!(*s, "Request was aborted" | "Request aborted"))
-                .unwrap_or("Operation aborted"),
+                .filter(|s| *s != "Operation aborted")
+                .unwrap_or("Stopped. Send a message to go on."),
         )),
-        "error" => Some(format!(
-            "Error: {}",
-            printable(detail.unwrap_or("Unknown error"))
-        )),
+        "error" => {
+            let detail = detail.unwrap_or("Unknown error");
+            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
+                || format!("Error: {}", printable(&humanize_error_detail(detail))),
+                |text| printable(&how_to_resend(text)),
+            )))
+        }
         _ => None,
     }
+}
+
+/// Wrapped inside the transcript's margins, so long errors do not run on from column 0.
+fn wrapped(text: &str) -> String {
+    let width = super::terminal_width().saturating_sub(2).max(20);
+    text.lines()
+        .flat_map(|line| crate::session_picker::wrap_with_hang(line, "", "", width))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Minimum terminal width required to show the single-line response stats footer
@@ -119,7 +399,10 @@ fn response_stats_line_for_width(
     }
     let output_tokens = message["usage"]["output"].as_u64().unwrap_or(0);
     let mut parts = Vec::new();
+    let complete = message["stopReason"].as_str() == Some("stop");
     if let Some(ms) = duration_ms {
+        let dur = format_response_duration(ms);
+        parts.push(if complete { format!("✓ {dur}") } else { dur });
         if output_tokens > 0 && ms > 0 {
             let tps = (output_tokens as f64) / ((ms as f64) / 1000.0);
             if tps >= 100.0 {
@@ -128,20 +411,21 @@ fn response_stats_line_for_width(
                 parts.push(format!("{tps:.1} tok/s"));
             }
         }
-        parts.push(format_response_duration(ms));
     }
     if let Some(ts) = finished_at.or_else(|| message["timestamp"].as_u64()) {
         parts.push(crate::session::local_datetime(ts));
     }
     let running_shells = crate::background_shells::manager().running_count();
     if running_shells > 0 {
-        let noun = if running_shells == 1 { "shell" } else { "shells" };
+        let noun = if running_shells == 1 { "background command" } else { "background commands" };
         parts.push(format!("{running_shells} {noun} still running"));
     }
     if parts.is_empty() {
         return None;
     }
-    Some(theme.add_margin(&theme.paint("dim", &parts.join(" · "))))
+    // Wrapped here, so a second row keeps the margin.
+    let line = crate::wrap::wrap_text_with_ansi(&parts.join(" · "), width.saturating_sub(2).max(1));
+    Some(theme.add_margin(&theme.paint("dim", &line.join("\n"))))
 }
 
 fn format_response_duration(ms: u64) -> String {
@@ -181,9 +465,29 @@ pub(crate) fn renderer_text(text: &str) -> String {
         if text.as_bytes()[pos] == 0x1b {
             let length = crate::wrap::ansi_code_length(text, pos);
             if length > 0 {
-                result.push_str(&text[pos..pos + length]);
-                pos += length;
-                continue;
+                // Styles, links, prompt marks and images. Not the clipboard, the title or
+                // cursor moves, which text an extension passes on could contain.
+                let code = &text[pos + 1..pos + length];
+                let styled = code.starts_with('[') && code.ends_with(['m', 'K']);
+                let linked = ["_", "]8;", "]133;", "]1337;File="]
+                    .iter()
+                    .any(|start| code.starts_with(start));
+                // Nothing may hide inside: a terminal acts on a sequence that
+                // starts within another one.
+                let clean = if styled {
+                    code[1..code.len() - 1].bytes().all(|b| (0x20..=0x3f).contains(&b))
+                } else {
+                    let body = code.strip_suffix('\x07').or_else(|| code.strip_suffix("\x1b\\"));
+                    body.is_some_and(|body| body.chars().all(|c| c == '\t' || !c.is_control()))
+                };
+                if (styled || linked) && clean {
+                    result.push_str(&text[pos..pos + length]);
+                }
+                if clean || !(styled || linked) {
+                    pos += length;
+                    continue;
+                }
+                // Drop only the ESC and filter what follows like any other text.
             }
         }
         let character = text[pos..].chars().next().unwrap();
@@ -206,25 +510,33 @@ fn format_compact_tokens(n: u64) -> String {
 
 fn short_tool_label(name: &str, args: &Value) -> Option<String> {
     let raw = match name {
-        "read" | "write" | "edit" => args["path"].as_str().map(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(p)
-                .to_owned()
-        }),
+        // The path as the model gave it, not the bare file name: with parallel
+        // calls the results arrive after all the headers, and `src/x.rs` vs
+        // `tests/x.rs` is how a result is matched to its call.
+        "read" | "write" | "edit" => args["path"].as_str().map(str::to_owned),
         "grep" => args["pattern"]
             .as_str()
             .filter(|s| !s.is_empty())
             .map(|p| format!("\"{p}\"")),
         "find" => args["pattern"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
         "ls" => Some(args["path"].as_str().unwrap_or(".").to_owned()),
-        "bash" | "powershell" => args["command"]
-            .as_str()
-            .and_then(|c| c.lines().next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
+        "bash" | "powershell" => {
+            let cmd = args["command"]
+                .as_str()
+                .and_then(|c| c.lines().next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let desc = args["description"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (desc, cmd) {
+                (Some(d), Some(c)) => Some(format!("{d} · $ {c}")),
+                (Some(d), None) => Some(d.to_owned()),
+                (None, Some(c)) => Some(c.to_owned()),
+                (None, None) => None,
+            }
+        }
         _ => None,
     }?;
     let clean = super::strip_ansi_and_controls(&raw, false);
@@ -261,56 +573,6 @@ fn render_image_read_result(
         crate::canvas::success("✓")
     };
     let max_w = width.saturating_sub(6).max(24);
-    let mut cards = Vec::new();
-    if images.show {
-        let mut caps = crate::terminal_image::get_capabilities();
-        caps.images = images.protocol_for(fullscreen);
-        if caps.images.is_some() || caps.true_color {
-            let base_id = identity
-                .or_else(|| result["toolCallId"].as_str())
-                .or_else(|| result["id"].as_str())
-                .unwrap_or("read-img");
-            for (index, part) in result["content"]
-                .members()
-                .enumerate()
-                .filter(|(_, p)| p["type"] == "image")
-            {
-                let (Some(data), Some(mime)) = (part["data"].as_str(), part["mimeType"].as_str())
-                else {
-                    continue;
-                };
-                let card_label = label
-                    .map(|l| {
-                        std::path::Path::new(l)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or(l)
-                    })
-                    .unwrap_or("image")
-                    .to_owned();
-                let opts = crate::image_card::ImageCardOptions {
-                    label: card_label,
-                    display_path: label.map(str::to_owned),
-                    real_path: None,
-                    identity: format!("{base_id}:{index}"),
-                    show_images: true,
-                    max_width_cells: images.width_cells.min(crate::image_card::DEFAULT_MAX_W),
-                    max_height_cells: crate::image_card::DEFAULT_MAX_H,
-                    width: width.saturating_sub(CARD_INDENT.len()),
-                    fullscreen,
-                    capabilities: caps,
-                };
-                cards.push(crate::image_card::render_image_card_from_b64(data, None, mime, &opts));
-            }
-        }
-    }
-    // Each card caption already shows the format and size, so the summary
-    // only records the action when cards follow.
-    let summary = match cards.len() {
-        0 => summary,
-        1 => "Read image".to_owned(),
-        n => format!("Read {n} images"),
-    };
     let text = match label {
         Some(l) if !l.is_empty() => format!("{l} · {summary}"),
         _ => summary,
@@ -319,115 +581,27 @@ fn render_image_read_result(
         "   {glyph} {}",
         crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, max_w))
     );
-    for card in cards {
-        push_card(&mut out, card);
+    if images.show {
+        let rendered = images.rendered(
+            result,
+            identity,
+            fullscreen,
+            width.saturating_sub(3).max(16),
+        );
+        if !rendered.is_empty() {
+            for line in rendered {
+                out.push('\n');
+                if !line.is_empty() {
+                    out.push_str("   ");
+                    out.push_str(&line);
+                }
+            }
+            // One blank row underneath so the inline image never touches the
+            // working line or next transcript block.
+            out.push('\n');
+        }
     }
     out
-}
-
-/// Inline media cards are children of the `✓` result line, so they sit at
-/// its text column, directly under it.
-const CARD_INDENT: &str = "     ";
-
-fn push_card(out: &mut String, lines: Vec<String>) {
-    for line in lines {
-        out.push('\n');
-        out.push_str(CARD_INDENT);
-        out.push_str(&line);
-    }
-}
-
-/// Render inline framed `ImageCard` output for FreePi media tools
-/// (`generate_image`, `look_at_image`, `capture_screenshot`).
-pub(crate) fn render_media_tool_result(
-    name: &str,
-    details: &Value,
-    is_error: bool,
-    result_text: &str,
-    identity: Option<&str>,
-    expanded: bool,
-    images: &Images,
-    fullscreen: bool,
-    width: usize,
-) -> Option<String> {
-    if !matches!(name, "generate_image" | "look_at_image" | "capture_screenshot") {
-        return None;
-    }
-    let max_w = width.saturating_sub(6).max(24);
-    if is_error || details["ok"] == false {
-        let first = result_text
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("Tool failed");
-        return Some(crate::canvas::error(&format!(
-            "   ✗ {}",
-            crate::session_picker::clipped_ellipsis(
-                &super::strip_ansi_and_controls(first, false),
-                max_w
-            )
-        )));
-    }
-    let path = details["path"].as_str().unwrap_or("");
-    let verb = match name {
-        "generate_image" => "Generated image",
-        "look_at_image" => "Inspected image",
-        "capture_screenshot" => "Captured screenshot",
-        _ => name,
-    };
-    let summary = if path.is_empty() {
-        verb.to_owned()
-    } else {
-        format!("{verb} · {}", super::strip_ansi_and_controls(path, false))
-    };
-    let mut out = format!(
-        "   {} {}",
-        crate::canvas::success("✓"),
-        crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&summary, max_w))
-    );
-
-    if name == "look_at_image" && !result_text.trim().is_empty() {
-        let preview_lines: Vec<&str> = if expanded {
-            result_text.lines().collect()
-        } else {
-            result_text.lines().take(6).collect()
-        };
-        let total = result_text.lines().count();
-        for line in preview_lines {
-            let clean = super::strip_ansi_and_controls(line, false);
-            out.push_str("\n     ");
-            out.push_str(&crate::session_picker::clipped_ellipsis(
-                &clean,
-                width.saturating_sub(6).max(24),
-            ));
-        }
-        if !expanded && total > 6 {
-            out.push_str(&format!(
-                "\n     {}",
-                crate::canvas::muted(&format!("… ({} more lines, ctrl+o to expand)", total - 6))
-            ));
-        }
-    }
-
-    if !path.is_empty() && images.show {
-        if let Ok(cwd) = std::env::current_dir() {
-            let allowed = crate::image_paste::allowed_roots_with_paste_cache(&cwd);
-            let card_id = format!("{name}:{}", identity.unwrap_or(path));
-            if let Some((card_lines, _)) = crate::image_card::render_local_image_card(
-                &cwd,
-                path,
-                &allowed,
-                &card_id,
-                width.saturating_sub(CARD_INDENT.len()),
-                fullscreen,
-                images.show,
-            ) {
-                push_card(&mut out, card_lines);
-            }
-        }
-    }
-
-    Some(out)
 }
 
 /// Self-contained single-line launch header for a `subagent` tool call.
@@ -435,11 +609,10 @@ pub(crate) fn render_media_tool_result(
 /// transcript replay (`Ctrl+O`, resize, overlay dismissal, `/resume`) so
 /// parallel subagents never interleave unclosed box borders.
 pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
+    let group = args["tasks"].len().max(args["chain"].len());
+    let fallback = if group > 1 { format!("{group} agents") } else { "agent".to_owned() };
     let handle = super::strip_ansi_and_controls(
-        args["handle"]
-            .as_str()
-            .or_else(|| args["role"].as_str())
-            .unwrap_or("subagent"),
+        args["handle"].as_str().or_else(|| args["role"].as_str()).unwrap_or(&fallback),
         false,
     );
     let role = super::strip_ansi_and_controls(args["role"].as_str().unwrap_or(""), false);
@@ -447,7 +620,8 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .as_str()
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
-    let bg = args["background"] == true;
+    // A chain or workflow runs in the foreground whatever was asked.
+    let bg = crate::subagent::wants_background(args) && args["chain"].is_empty() && args["workflow"].is_null();
     let harness = args["harness"]
         .as_str()
         .map(str::trim)
@@ -457,7 +631,9 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         args["task"].as_str().unwrap_or("").lines().next().unwrap_or(""),
         false,
     );
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
+    // `Helper A` beside `helper-a` is a second name, not a role.
+    let plain = |text: &str| text.to_lowercase().replace(['-', '_'], " ");
+    let label = if !role.is_empty() && plain(&role) != plain(&handle) {
         format!("{handle} · {role}")
     } else {
         handle
@@ -471,7 +647,7 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         parts.push("bg".to_owned());
     }
     let tag = parts.join(" · ");
-    let prefix = format!(" ● Subagent · {label} [{tag}]");
+    let prefix = format!(" ● Agent · {label} [{tag}]");
     let prefix_w = crate::width::visible_width(&prefix);
     let max_w = width.saturating_sub(2).max(36);
     if task.trim().is_empty() || prefix_w + 4 >= max_w {
@@ -488,6 +664,58 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
     )
 }
 
+/// The name the agent was given, else `Agent N`.
+fn agent_name(id: &str, handle: &str, title: &str, kind: &str) -> String {
+    // A single agent's handle repeats its kind when nothing else was asked for.
+    let handle = if handle == kind { "" } else { handle };
+    super::tasks::agent_name(id, handle, title).unwrap_or_else(|| match id.strip_prefix("sa-") {
+        Some(number) => format!("Agent {}", super::strip_ansi_and_controls(number, false)),
+        None => "Agent".to_owned(),
+    })
+}
+
+/// `sa-1` in a call reads as `Agent 1`; a name stays as it is.
+fn called(target: &str) -> String {
+    match target.strip_prefix("sa-") {
+        Some(number) => format!("Agent {number}"),
+        None => target.to_owned(),
+    }
+}
+
+/// `3 · sleeper 1`, with the panel's number for the agent when it has one.
+fn numbered(id: &str, name: &str) -> String {
+    match id.strip_prefix("sa-") {
+        Some(number) if name != format!("Agent {number}") => format!("{} · {name}", super::strip_ansi_and_controls(number, false)),
+        _ => name.to_owned(),
+    }
+}
+
+/// `✓ 1 · sleeper 1 · 0:06 · first line of its answer` for each agent of a group.
+fn group_rows(runs: &Value) -> Vec<String> {
+    runs.members()
+        .map(|run| {
+            let mark = match run["status"].as_str() {
+                Some("completed") => "✓",
+                Some("aborted") => "⊘",
+                _ => "✗",
+            };
+            let role = run["agent"].as_str().unwrap_or("worker");
+            let id = run["subagentId"].as_str().unwrap_or("");
+            let name = agent_name(id, run["name"].as_str().unwrap_or(""), run["title"].as_str().unwrap_or(""), role);
+            let who = numbered(id, &name);
+            let time = run["elapsedMs"]
+                .as_u64()
+                .filter(|&ms| ms > 0)
+                .map_or_else(String::new, |ms| format!(" · {}", super::tasks::clock(ms)));
+            let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
+            // All of it on one row: a first line like "Done. Output:" says nothing.
+            let said = said.replace("```", " ").replace("**", "");
+            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+            super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
+        })
+        .collect()
+}
+
 /// Complete, self-contained 4-sided Kimi rounded card for a `subagent` tool
 /// result. Used identically across live fullscreen streaming, regular
 /// scrollback mode, `Ctrl+O` expand/collapse, terminal resize, overlay
@@ -499,15 +727,41 @@ pub(crate) fn render_subagent_card(
     expanded: bool,
     width: usize,
 ) -> String {
-    let box_w = width.saturating_sub(2).clamp(36, 108);
+    // Several agents started in the background: one line each.
+    if details["started"].is_array() {
+        let lines: Vec<String> = details["started"]
+            .members()
+            .map(|agent| {
+                let handle = super::strip_ansi_and_controls(agent["handle"].as_str().unwrap_or("agent"), false);
+                let who = agent["subagentId"].as_str().map_or_else(
+                    || handle.clone(),
+                    |id| numbered(id, &agent_name(id, &handle, agent["role"].as_str().unwrap_or(""), "")),
+                );
+                let text = match (agent["error"].as_str(), agent["state"].as_str()) {
+                    (Some(error), _) => format!("{who} was not started: {}", super::strip_ansi_and_controls(error, false)),
+                    (None, Some("completed")) => format!("{who} finished in the background · /panel"),
+                    (None, Some("failed" | "aborted")) => format!("{who} stopped before it finished · /panel"),
+                    (None, Some("cut off")) => format!("{who}: {}", crate::subagent::STOPPED_AT_CLOSE),
+                    (None, Some("prior")) => format!("{who} was started in a prior session"),
+                    (None, _) => format!("{who} is running in the background · /panel"),
+                };
+                crate::canvas::muted(&format!("   ↳ {text}"))
+            })
+            .collect();
+        return lines.join("\n");
+    }
+    let box_w = width.saturating_sub(2).max(36);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
-        details["handle"].as_str().unwrap_or("subagent"),
+        details["handle"].as_str().unwrap_or("agent"),
         false,
     );
     let role = super::strip_ansi_and_controls(details["role"].as_str().unwrap_or(""), false);
-    let depth = details["depth"].as_u32().unwrap_or(1);
-    let elapsed = details["elapsedMs"].as_u64().unwrap_or(0) as f64 / 1000.0;
+    // The stored text of a denial is written for the model.
+    let denied = denial(result_text);
+    let result_text = denied.unwrap_or(result_text);
+    // Unknown for a call that was blocked or stopped: say nothing rather than 0.0s.
+    let elapsed = details["elapsedMs"].as_u64();
     let tokens = details["usage"]["totalTokens"].as_u64().unwrap_or(0);
     let messages_count = details["messagesCount"].as_usize().unwrap_or(0);
     let task = super::strip_ansi_and_controls(
@@ -520,12 +774,18 @@ pub(crate) fn render_subagent_card(
         "completed"
     });
 
+    // `sa-1` is an internal id: the panel's number and name say more.
+    let id = details["subagentId"].as_str().filter(|id| !id.is_empty());
+    let id = id.unwrap_or(if handle.starts_with("sa-") { &handle } else { "" });
+    let is_group = details["runs"].is_array();
+    let who = if is_group { handle.clone() } else { numbered(id, &agent_name(id, &handle, &role, "")) };
+
     // Compact single-line receipt when a background subagent is first launched
     // (avoid repeating an empty 3-line box right beneath the launch header;
     // live progress animates in the docked Kimi panel and completion renders
     // full Kimi rounded cards via `wait_subagent` or session replay).
     if !expanded && matches!(status, "running" | "queued") {
-        let line = format!("   ↳ Running in background · d{depth} · live panel below · /tasks");
+        let line = format!("   ↳ {who} is running in the background · /panel");
         return crate::canvas::muted(&crate::session_picker::clipped(
             &line,
             width.saturating_sub(1).max(36),
@@ -544,29 +804,32 @@ pub(crate) fn render_subagent_card(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("typo"))
         .map(|s| super::strip_ansi_and_controls(s, false));
-    let label = if !role.is_empty() && !role.eq_ignore_ascii_case(&handle) {
-        match harness {
-            Some(h) => format!("{handle} · {role} [{h}]"),
-            None => format!("{handle} · {role}"),
-        }
-    } else {
-        match harness {
-            Some(h) => format!("{handle} [{h}]"),
-            None => handle.clone(),
-        }
-    };
+    let mut label = who;
+    if is_group && !role.is_empty() {
+        // A group's role is its count, said as the panel says it.
+        label = format!("{label} · {}", role.replace(" completed", " finished"));
+    }
+    if let Some(harness) = harness {
+        label = format!("{label} [{harness}]");
+    }
     let meta = if matches!(status, "running" | "queued") {
-        format!("d{depth} · bg")
+        "bg".to_owned()
     } else if status == "launched" {
-        format!("d{depth} · bg (prior session)")
-    } else if tokens > 0 {
-        format!("d{depth} · {elapsed:.1}s · {}t", format_compact_tokens(tokens))
+        "bg (prior session)".to_owned()
+    } else if denied.is_some() {
+        "denied".to_owned()
     } else {
-        format!("d{depth} · {elapsed:.1}s")
+        let tokens = (tokens > 0).then(|| format!("{}t", format_compact_tokens(tokens)));
+        elapsed
+            .map(super::tasks::clock)
+            .into_iter()
+            .chain(tokens)
+            .collect::<Vec<_>>()
+            .join(" · ")
     };
 
     // Preserve `meta` (depth/time/tokens) on the top border even when handle/role is long.
-    let meta_suffix = format!(" · {meta} ");
+    let meta_suffix = if meta.is_empty() { " ".to_owned() } else { format!(" · {meta} ") };
     let meta_w = crate::width::visible_width(&meta_suffix);
     let top_rest_budget = box_w.saturating_sub(6); // "╭─ " + badge + " " + rest + "╮"
     let top_rest_clip = if meta_w + 6 <= top_rest_budget {
@@ -596,7 +859,7 @@ pub(crate) fn render_subagent_card(
 
     if !task.trim().is_empty() {
         let task_budget = inner_w.saturating_sub(9);
-        let task_clip = crate::session_picker::clipped(task.trim(), task_budget);
+        let task_clip = crate::session_picker::clipped_ellipsis(task.trim(), task_budget);
         rows.push(wrap_row(&format!(
             "  {} {}",
             crate::canvas::dim("Task:"),
@@ -604,10 +867,27 @@ pub(crate) fn render_subagent_card(
         )));
     }
 
-    let clean_result = super::strip_ansi_and_controls(result_text, true);
+    let mut clean_result = super::strip_ansi_and_controls(result_text, true);
+    if status == "failed" && clean_result.contains("{\"") {
+        let raw = details["error"].as_str().unwrap_or(&clean_result);
+        let model = details["model"].as_str().unwrap_or("");
+        // The provider's own words, which may carry escapes of their own.
+        let said = agent_failure(raw, model, details["provider"].as_str().unwrap_or(""));
+        clean_result = super::strip_ansi_and_controls(&said, true);
+    }
     let tool_count = details["toolCalls"].len();
 
-    if expanded {
+    if expanded && details["runs"].is_array() {
+        for row in group_rows(&details["runs"]) {
+            rows.push(wrap_row(&format!("  {row}")));
+        }
+        for run in details["runs"].members() {
+            let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
+            for line in super::strip_ansi_and_controls(said, true).lines().take(20) {
+                rows.push(wrap_row(&crate::canvas::muted(&format!("    {line}"))));
+            }
+        }
+    } else if expanded {
         for tc in details["toolCalls"].members() {
             let tname = super::strip_ansi_and_controls(tc["name"].as_str().unwrap_or("tool"), false);
             let targ = super::strip_ansi_and_controls(tc["summary"].as_str().unwrap_or(""), false);
@@ -648,7 +928,7 @@ pub(crate) fn render_subagent_card(
         }
         if body_lines.len() > limit {
             rows.push(wrap_row(&crate::canvas::dim(&format!(
-                "  … (+{} more lines — inspect full transcript in /tasks)",
+                "  … (+{} more lines — inspect full transcript in /panel)",
                 body_lines.len() - limit
             ))));
         }
@@ -658,8 +938,13 @@ pub(crate) fn render_subagent_card(
         )));
     } else if status == "launched" {
         rows.push(wrap_row(&crate::canvas::muted(
-            "  Background subagent launched in a prior session",
+            "  Background agent launched in a prior session",
         )));
+    } else if details["runs"].is_array() {
+        // A group's result text is written for the model; show a line per agent.
+        for row in group_rows(&details["runs"]) {
+            rows.push(wrap_row(&crate::canvas::muted(&format!("  {row}"))));
+        }
     } else {
         let mut meta_parts = Vec::new();
         if tool_count > 0 {
@@ -721,6 +1006,9 @@ pub(crate) fn render_subagent_card(
                     wrapped_lines.push(std::mem::take(&mut cur));
                     cur_w = 0;
                     if wrapped_lines.len() >= 2 {
+                        // More follows: Ctrl+O shows it.
+                        let last = &mut wrapped_lines[1];
+                        *last = format!("{}…", crate::session_picker::clipped(last, body_w - 1));
                         break;
                     }
                 }
@@ -741,11 +1029,11 @@ pub(crate) fn render_subagent_card(
     }
 
     let foot_raw = if matches!(status, "running" | "queued") {
-        " live panel below · /tasks "
+        " live panel below · /panel "
     } else if expanded {
-        " Ctrl+O collapse · /tasks "
+        " Ctrl+O collapse · /panel "
     } else {
-        " Ctrl+O expand · /tasks "
+        " Ctrl+O expand · /panel "
     };
     let foot_clip = crate::session_picker::clipped(foot_raw, box_w.saturating_sub(4));
     let foot_fill = box_w.saturating_sub(2 + crate::width::visible_width(&foot_clip) + 1);
@@ -764,6 +1052,13 @@ pub(crate) fn render_subagent_card(
 
 /// Clean single-line call header for native subagent/bus tools AND built-in
 /// file/shell tools (Muse Code / Claude Code / FreePi style — never raw JSON).
+/// Another call was printed since this one started: name the call its result belongs to again,
+/// on one row and without its preview, so it does not read as a second call.
+fn result_header(header: &str) -> String {
+    let name = header.trim_start_matches('\n').lines().next().unwrap_or_default();
+    format!("{name}{}", crate::canvas::muted(" · result"))
+}
+
 pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Option<String> {
     let max_w = width.saturating_sub(2).max(36);
     match name {
@@ -810,24 +1105,24 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|s| super::strip_ansi_and_controls(s, false));
+                .map(|s| called(&super::strip_ansi_and_controls(s, false)));
             let label = match (action, target.as_deref()) {
-                ("abort", Some(t)) => format!(" ● Abort subagent · {t}"),
-                ("abort", None) => " ● Abort all subagents".to_owned(),
-                ("status", Some(t)) => format!(" ● Subagent status · {t}"),
-                ("status", None) => " ● Subagent status".to_owned(),
+                ("abort", Some(t)) => format!(" ● Stop agent · {t}"),
+                ("abort", None) => " ● Stop all agents".to_owned(),
+                ("status", Some(t)) => format!(" ● Agent status · {t}"),
+                ("status", None) => " ● Agent status".to_owned(),
                 (_, Some(t)) => format!(" ● Wait · {t}"),
-                (_, None) => " ● Wait · awaiting subagents".to_owned(),
+                (_, None) => " ● Wait for agents".to_owned(),
             };
             Some(crate::canvas::bold_accent(
                 &crate::session_picker::clipped_ellipsis(&label, max_w),
             ))
         }
         "send_message" => {
-            let to = super::strip_ansi_and_controls(
+            let to = called(&super::strip_ansi_and_controls(
                 args["to"].as_str().unwrap_or("peer"),
                 false,
-            );
+            ));
             let topic = super::strip_ansi_and_controls(
                 args["topic"].as_str().unwrap_or(""),
                 false,
@@ -871,7 +1166,8 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
         "read" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let range = match (args["offset"].as_u64(), args["limit"].as_u64()) {
-                (Some(o), Some(l)) => format!(":{o}..{}", o + l),
+                // Inclusive, like Pi's tree label: offset 1 + limit 10 reads lines 1-10.
+                (Some(o), Some(l)) => format!(":{o}-{}", o.saturating_add(l.max(1) - 1)),
                 (Some(o), None) => format!(":{o}+"),
                 (None, Some(l)) => format!(" (first {l} lines)"),
                 _ => String::new(),
@@ -896,29 +1192,85 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
             } else {
                 first
             };
-            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(9));
+            // Named like the other cards ("● Write"): the header shows before the command
+            // runs and stays when it is denied, so a past-tense "Ran" would be wrong.
+            let title = if name == "powershell" { "● PowerShell" } else { "● Bash" };
+            let desc = args["description"]
+                .as_str()
+                .map(|s| super::strip_ansi_and_controls(s, false))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            // Keep both the plain-English description and the actual command on line 1
+            // so collapsed ToolRows, denied headers, and result headers always show what ran.
+            let combined = match (desc, detail.is_empty()) {
+                (Some(d), false) => format!("{d} · $ {detail}"),
+                (Some(d), true) => d,
+                (None, _) => detail,
+            };
+            let clip = crate::session_picker::clipped_ellipsis(
+                &combined,
+                max_w.saturating_sub(title.chars().count() + 3),
+            );
             Some(format!(
                 " {} {}",
-                crate::canvas::accent("● Ran"),
+                crate::canvas::accent(title),
                 crate::canvas::muted(&clip)
             ))
         }
         "write" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
-            let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(11));
-            Some(format!(
+            let display_path = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| {
+                    std::path::Path::new(&path)
+                        .strip_prefix(&cwd)
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| path.clone());
+            let clip = crate::session_picker::clipped_ellipsis(&display_path, max_w.saturating_sub(11));
+            let linked = if !path.is_empty()
+                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
+            {
+                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
+            } else {
+                crate::canvas::muted(&clip)
+            };
+            let mut out = vec![format!(
                 " {} {}",
                 crate::canvas::accent("● Write"),
-                crate::canvas::muted(&clip)
-            ))
+                linked
+            )];
+            let content =
+                super::strip_ansi_and_controls(args["content"].as_str().unwrap_or(""), true);
+            let lines: Vec<&str> = content.trim_end().lines().collect();
+            if lines.len() == 1 {
+                let clipped =
+                    crate::session_picker::clipped_ellipsis(lines[0], max_w.saturating_sub(5));
+                out.push(format!("     {}", crate::canvas::dim(&clipped)));
+            } else if lines.len() > 1 {
+                out.push(format!(
+                    "     {}",
+                    crate::canvas::dim(&format!("{} lines · click for diff", lines.len()))
+                ));
+            }
+            Some(out.join("\n"))
         }
         "edit" => {
             let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
             let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(10));
+            let linked = if !path.is_empty()
+                && let Ok(url) = url::Url::from_file_path(std::path::Path::new(&path))
+            {
+                format!("\x1b]8;;{url}\x07{}\x1b]8;;\x07", crate::canvas::muted(&clip))
+            } else {
+                crate::canvas::muted(&clip)
+            };
             Some(format!(
                 " {} {}",
                 crate::canvas::accent("● Edit"),
-                crate::canvas::muted(&clip)
+                linked
             ))
         }
         "grep" => {
@@ -962,46 +1314,15 @@ pub(crate) fn render_bus_tool_call(name: &str, args: &Value, width: usize) -> Op
                 crate::canvas::muted(&clip)
             ))
         }
-        "generate_image" => {
-            let prompt =
-                super::strip_ansi_and_controls(args["prompt"].as_str().unwrap_or(""), false);
-            let clip = crate::session_picker::clipped_ellipsis(&prompt, max_w.saturating_sub(14));
-            Some(format!(
-                " {} {}",
-                crate::canvas::accent("● Generate"),
-                crate::canvas::muted(&clip)
-            ))
-        }
-        "look_at_image" => {
-            let path = super::strip_ansi_and_controls(args["path"].as_str().unwrap_or(""), false);
-            let clip = crate::session_picker::clipped_ellipsis(&path, max_w.saturating_sub(10));
-            Some(format!(
-                " {} {}",
-                crate::canvas::accent("● Look"),
-                crate::canvas::muted(&clip)
-            ))
-        }
-        "capture_screenshot" => {
-            let mode = super::strip_ansi_and_controls(args["mode"].as_str().unwrap_or("shot"), false);
-            let target = args["url"]
-                .as_str()
-                .or_else(|| args["path"].as_str())
-                .map(|s| super::strip_ansi_and_controls(s, false))
-                .unwrap_or_default();
-            let detail = if target.is_empty() {
-                mode
-            } else {
-                format!("{mode} {target}")
-            };
-            let clip = crate::session_picker::clipped_ellipsis(&detail, max_w.saturating_sub(16));
-            Some(format!(
-                " {} {}",
-                crate::canvas::accent("● Screenshot"),
-                crate::canvas::muted(&clip)
-            ))
-        }
         _ => None,
     }
+}
+
+/// What to call one entry of a `list_peers` result.
+fn peer_name(peer: &Value) -> String {
+    let address = &peer["address"];
+    let name = [&address["handle"], &address["agentId"]].into_iter().find_map(|name| name.as_str().filter(|name| !name.is_empty()));
+    super::strip_ansi_and_controls(name.unwrap_or("peer"), false)
 }
 
 /// Clean, human-readable rendering for built-in and subagent/bus tool results.
@@ -1025,6 +1346,7 @@ pub(crate) fn render_bus_tool_result_labeled(
     width: usize,
     label: Option<&str>,
 ) -> Option<String> {
+    let result_text = denial(result_text).unwrap_or(result_text);
     let tag = |summary: &str| match label {
         Some(l) if !l.is_empty() => format!("{l} · {summary}"),
         _ => summary.to_owned(),
@@ -1121,18 +1443,18 @@ pub(crate) fn render_bus_tool_result_labeled(
                 }
                 let mut status_parts = Vec::new();
                 if completed > 0 {
-                    status_parts.push(format!("{completed} completed"));
+                    status_parts.push(format!("{completed} finished"));
                 }
                 if running > 0 {
-                    status_parts.push(format!("{running} running"));
+                    status_parts.push(format!("{running} working"));
                 }
                 if aborted > 0 {
-                    status_parts.push(format!("{aborted} aborted"));
+                    status_parts.push(format!("{aborted} stopped"));
                 }
                 if failed > 0 {
                     status_parts.push(format!("{failed} failed"));
                 }
-                let elapsed = max_elapsed_ms as f64 / 1000.0;
+                let elapsed = super::tasks::clock(max_elapsed_ms);
                 let badge = if failed > 0 && completed > 0 {
                     crate::canvas::warning("⚠")
                 } else if failed > 0 {
@@ -1143,9 +1465,9 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓")
                 };
                 let stats = if total_tokens > 0 {
-                    format!("{elapsed:.1}s · {} tok", format_compact_tokens(total_tokens))
+                    format!("{elapsed} · {} tok", format_compact_tokens(total_tokens))
                 } else {
-                    format!("{elapsed:.1}s")
+                    elapsed
                 };
                 let summary = format!(
                     "   {badge} {} · {}",
@@ -1160,31 +1482,31 @@ pub(crate) fn render_bus_tool_result_labeled(
                 return Some(format!(
                     "   {} {}",
                     crate::canvas::warning("⊘"),
-                    crate::canvas::muted("Aborted all running subagents")
+                    crate::canvas::muted("Stopped all agents")
                 ));
             }
             if details.has_key("aborted") {
                 let target = super::strip_ansi_and_controls(
-                    details["target"].as_str().unwrap_or("subagent"),
+                    details["target"].as_str().unwrap_or("agent"),
                     false,
                 );
                 return Some(if details["aborted"] == true {
                     format!(
                         "   {} {}",
                         crate::canvas::warning("⊘"),
-                        crate::canvas::muted(&format!("Aborted subagent {target}"))
+                        crate::canvas::muted(&format!("Stopped agent {target}"))
                     )
                 } else {
                     format!(
                         "   {}",
-                        crate::canvas::dim(&format!("No running subagent matching '{target}'"))
+                        crate::canvas::dim(&format!("No working agent matching '{target}'"))
                     )
                 });
             }
             let clean = super::strip_ansi_and_controls(result_text, false);
             let first = clean.lines().next().unwrap_or("").trim();
             if first.is_empty() {
-                Some(crate::canvas::dim("   No subagents found"))
+                Some(crate::canvas::dim("   No agents found"))
             } else {
                 Some(crate::canvas::muted(&format!("   {first}")))
             }
@@ -1240,16 +1562,13 @@ pub(crate) fn render_bus_tool_result_labeled(
             if expanded {
                 let mut lines = vec![crate::canvas::dim(&format!("   {count} peers:"))];
                 for p in details["peers"].members() {
-                    let handle = super::strip_ansi_and_controls(
-                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
-                        false,
-                    );
+                    let handle = peer_name(p);
                     let status = super::strip_ansi_and_controls(
                         p["status"].as_str().unwrap_or("active"),
                         false,
                     );
                     let tier = super::strip_ansi_and_controls(
-                        p["trustTier"].as_str().unwrap_or("subagent"),
+                        p["address"]["trustTier"].as_str().unwrap_or("subagent"),
                         false,
                     );
                     lines.push(crate::canvas::muted(&format!(
@@ -1262,10 +1581,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 .members()
                 .take(6)
                 .map(|p| {
-                    let handle = super::strip_ansi_and_controls(
-                        p["handle"].as_str().or_else(|| p["id"].as_str()).unwrap_or("peer"),
-                        false,
-                    );
+                    let handle = peer_name(p);
                     let status = super::strip_ansi_and_controls(
                         p["status"].as_str().unwrap_or("active"),
                         false,
@@ -1454,7 +1770,7 @@ pub(crate) fn render_bus_tool_result_labeled(
                 if body_lines.len() > body_limit {
                     let hidden = body_lines.len() - body_limit;
                     out.push(crate::canvas::dim(&format!(
-                        "     … ({hidden} earlier lines · Ctrl+O to expand)"
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
                     )));
                     for line in &body_lines[hidden..] {
                         let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
@@ -1472,20 +1788,29 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::success("✓"),
                     crate::canvas::muted(&crate::session_picker::clipped_ellipsis(l, max_w))
                 ));
-                for line in lines.iter().take(preview_n) {
+                // Like Pi: the end of the output is what matters, so show its last lines.
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(crate::canvas::dim(&format!(
+                        "     … ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }
+                    )));
+                }
+                for line in &lines[hidden..] {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
                     out.push(format!("     {}", crate::canvas::dim(&clipped)));
                 }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
-                }
             } else {
-                for (i, line) in lines.iter().take(preview_n).enumerate() {
+                let hidden = lines.len().saturating_sub(preview_n);
+                if hidden > 0 {
+                    out.push(format!(
+                        "   {} {}",
+                        crate::canvas::success("✓"),
+                        crate::canvas::dim(&format!("… ({hidden} earlier {} · Ctrl+O to expand)", if hidden == 1 { "line" } else { "lines" }))
+                    ));
+                }
+                for (i, line) in lines[hidden..].iter().enumerate() {
                     let clipped = crate::session_picker::clipped_ellipsis(line, max_w);
-                    if i == 0 {
+                    if i == 0 && hidden == 0 {
                         out.push(format!(
                             "   {} {}",
                             crate::canvas::success("✓"),
@@ -1494,12 +1819,6 @@ pub(crate) fn render_bus_tool_result_labeled(
                     } else {
                         out.push(format!("     {}", crate::canvas::dim(&clipped)));
                     }
-                }
-                if lines.len() > preview_n {
-                    out.push(crate::canvas::dim(&format!(
-                        "     … (+{} more lines · Ctrl+O to expand)",
-                        lines.len() - preview_n
-                    )));
                 }
             }
             Some(out.join("\n"))
@@ -1610,7 +1929,7 @@ fn bash_block(message: &Value, expanded: bool, width: usize) -> String {
     rows.join("\n")
 }
 
-fn generic_header(name: &Value, arguments: &Value) -> String {
+pub(super) fn generic_header(name: &Value, arguments: &Value) -> String {
     let raw = printable(name.as_str().unwrap_or("tool"));
     let label = match raw.strip_prefix("mcp__") {
         Some(rest) => match rest.split_once("__") {
@@ -1620,14 +1939,44 @@ fn generic_header(name: &Value, arguments: &Value) -> String {
         None => raw,
     };
     let mut detail = String::new();
-    for (key, value) in arguments.entries() {
-        let text = value
-            .as_str()
-            .map_or_else(|| value.dump(), |s| s.lines().next().unwrap_or("").to_owned());
+    // A background command reads as the command, not as its arguments.
+    let background = name == "background_shell";
+    let label = if background { "Background".to_owned() } else { label };
+    if background {
+        detail = ["action", "command", "id"]
+            .iter()
+            .filter(|key| **key != "action" || arguments["action"] != "start")
+            .filter_map(|key| arguments[*key].as_str().map(|text| match text.strip_prefix("sh-") {
+                Some(number) if *key == "id" => format!("command {number}"),
+                _ => text.to_owned(),
+            }))
+            .map(|text| {
+                // Say that more runs than the one line shown.
+                let more = match text.lines().count().saturating_sub(1) {
+                    0 => String::new(),
+                    1 => " … +1 line".to_owned(),
+                    n => format!(" … +{n} lines"),
+                };
+                crate::interactive::strip_ansi_and_controls(text.lines().next().unwrap_or(""), false) + &more
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    for (key, value) in arguments.entries().filter(|_| !background) {
+        // One header line: lists and objects as a size, not as raw JSON.
+        let text = if let Some(s) = value.as_str() {
+            s.lines().next().unwrap_or("").to_owned()
+        } else if value.is_array() {
+            format!("[{}]", value.len())
+        } else if value.is_object() {
+            "{…}".to_owned()
+        } else {
+            value.dump()
+        };
         if !detail.is_empty() {
             detail.push_str("  ");
         }
-        detail.push_str(&format!("{key}={}", printable(&text)));
+        detail.push_str(&format!("{key}={}", super::strip_ansi_and_controls(&text, false)));
     }
     let room = super::terminal_width().saturating_sub(crate::width::visible_width(&label) + 6).max(12);
     let detail = crate::session_picker::clipped_ellipsis(&detail, room);
@@ -1657,11 +2006,17 @@ fn generic_result(
     let text = tool_text(result);
     let lines: Vec<&str> = text.lines().collect();
     if expanded {
-        let paint = |line: &str| {
-            let line = format!("     {line}");
-            if error { crate::canvas::error(&line) } else { crate::canvas::muted(&line) }
+        let paint = |row: String| {
+            let row = format!("     {row}");
+            if error { crate::canvas::error(&row) } else { crate::canvas::muted(&row) }
         };
-        return lines.iter().map(|line| paint(line)).collect::<Vec<_>>().join("\n");
+        // Wrapped here, so a long line stays under its header instead of at column 0.
+        return lines
+            .iter()
+            .flat_map(|line| crate::wrap::wrap_text_with_ansi(line, width.saturating_sub(6).max(12)))
+            .map(paint)
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     let first = lines.iter().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
     let room = width.saturating_sub(24).max(12);
@@ -1679,7 +2034,7 @@ fn generic_result(
     format!("   {} {}", crate::canvas::success("✓"), crate::canvas::muted(&format!("{count}{tail}")))
 }
 
-fn raw_tool_text(result: &Value) -> String {
+pub(super) fn raw_tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return text.to_owned();
     }
@@ -1694,11 +2049,55 @@ fn raw_tool_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Shown under a saved call that has no result: Typo closed while it waited for approval, or crashed.
+pub(super) const NOT_RUN: &str = "No result: Typo closed before this call finished. It may have run.";
+
+/// A stand-in result for each saved call that never got one anywhere in the session file, so the
+/// transcript does not show it as done. The model is told when the next request is built.
+pub(super) fn unrun_results(branch: &[&Value], transcript: &[Value]) -> Vec<(usize, Value)> {
+    let answered: std::collections::HashSet<&str> =
+        transcript.iter().filter_map(|entry| entry["message"]["toolCallId"].as_str()).collect();
+    let mut unrun = Vec::new();
+    for (at, entry) in branch.iter().enumerate() {
+        // A reply that was stopped or lost says so itself; its calls were never started.
+        if matches!(entry["message"]["stopReason"].as_str(), Some("error" | "aborted")) {
+            continue;
+        }
+        for call in entry["message"]["content"].members().filter(|part| part["type"] == "toolCall") {
+            if let Some(id) = call["id"].as_str().filter(|id| !answered.contains(id)) {
+                unrun.push((at + 1, json::object! {type:"message",message:{role:"toolResult",toolCallId:id,toolName:call["name"].clone(),isError:true,content:[{type:"text",text:NOT_RUN}]}}));
+            }
+        }
+    }
+    unrun
+}
+
+/// The header of a call the user denied: `● Write b.txt · denied`, over the same preview.
+fn denied_header(name: &str, arguments: &Value, width: usize) -> String {
+    marked_header(" · denied", name, arguments, width)
+}
+
+fn marked_header(mark: &str, name: &str, arguments: &Value, width: usize) -> String {
+    let header = render_bus_tool_call(name, arguments, width.saturating_sub(mark.len()))
+        .unwrap_or_else(|| generic_header(&name.into(), arguments));
+    let start = header.len() - header.trim_start_matches('\n').len();
+    let end = header[start..].find('\n').map_or(header.len(), |at| start + at);
+    format!("{}{}{}", &header[..end], crate::canvas::error(mark), &header[end..])
+}
+
+/// What the user sees after denying a call; the stored result is worded for the model.
+pub(super) fn denial(text: &str) -> Option<&'static str> {
+    if text.starts_with("Look only is on, so ") {
+        return Some("Look only is on, so it did not run. Change that in /permissions.");
+    }
+    text.starts_with("The user denied this ").then_some("You denied this, so it did not run.")
+}
+
 fn tool_text(result: &Value) -> String {
     if let Some(text) = result["content"].as_str() {
         return printable(text);
     }
-    result["content"]
+    let text = result["content"]
         .members()
         .filter_map(|part| {
             (part["type"] == "text")
@@ -1707,7 +2106,8 @@ fn tool_text(result: &Value) -> String {
                 .map(printable)
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    denial(&text).map_or(text.clone(), str::to_owned)
 }
 
 /// The image settings and negotiated protocol a transcript render should use.
@@ -1774,8 +2174,9 @@ impl Images {
         output: String,
     ) -> String {
         let mut output = output;
-        if self.protocol_for(fullscreen).is_some() {
-            for line in self.rendered(result, identity, fullscreen, width) {
+        let rendered = self.rendered(result, identity, fullscreen, width);
+        if !rendered.is_empty() {
+            for line in rendered {
                 output.push('\n');
                 output.push_str(&line);
             }
@@ -1804,7 +2205,20 @@ impl Images {
         width: usize,
     ) -> Vec<String> {
         let Some(protocol) = self.protocol_for(fullscreen) else {
-            return Vec::new();
+            let cols = self.width_cells.min(width.saturating_sub(3)).min(80);
+            if !self.show || cols < 12 || std::env::var_os("NO_COLOR").is_some()
+                || !crate::terminal_image::get_capabilities().true_color {
+                return Vec::new();
+            }
+            let mut rows = Vec::new();
+            for part in result["content"].members().filter(|p| p["type"] == "image").take(4) {
+                if let Some(data) = part["data"].as_str().filter(|s| s.len() < 14 * 1024 * 1024)
+                    && let Some(image) = crate::image_render::decode_rgba(&crate::image::decode_image_data(data)) {
+                    rows.push(String::new());
+                    rows.extend(crate::image_render::render_half_block(&image, cols, 16, crate::canvas::image_backdrop_rgb()));
+                }
+            }
+            return rows;
         };
         let base_identity = identity
             .or_else(|| result["toolCallId"].as_str())
@@ -1876,6 +2290,50 @@ fn tool_result(
     images.decorate(result, None, fullscreen, width, output)
 }
 
+/// Reasoning rows carry their bar in the text, so a window narrower than the one they
+/// were wrapped for wraps them again, bar and all.
+pub(super) fn rewrap_barred(text: &str, width: usize) -> Option<String> {
+    let too_wide = |line: &str| {
+        let shown = crate::transcript_search::strip_terminal_sequences(line);
+        shown.starts_with(" │ ") && shown.matches('│').count() == 1 && crate::width::visible_width(&shown) > width
+    };
+    if !text.split('\n').any(too_wide) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        match line.split_once('│').filter(|_| too_wide(line)) {
+            Some((head, rest)) => {
+                let rest = rest.replacen(' ', "", 1);
+                let wrapped = crate::wrap::wrap_text_with_ansi(&rest, width.saturating_sub(4).max(1));
+                rows.extend(wrapped.iter().map(|row| format!("{head}│\x1b[39m {row}\x1b[0m")));
+            }
+            None => rows.push(line.to_owned()),
+        }
+    }
+    Some(rows.join("\n"))
+}
+
+/// Reasoning, set apart from the answer in every theme: a heading and a bar down its side.
+fn thinking_text(
+    markdown: &super::markdown::Markdown,
+    text: &str,
+    continuation: bool,
+    streaming: bool,
+) -> String {
+    let width = super::terminal_width().saturating_sub(2);
+    let body = markdown.render(text, width, "assistant-thinking", streaming);
+    if body.is_empty() {
+        return body;
+    }
+    let bar = markdown.paint("muted", "│");
+    let head = (!continuation).then(|| format!(" {bar} {}", markdown.paint("muted", "Thinking")));
+    head.into_iter()
+        .chain(body.split('\n').map(|line| format!(" {bar}{line}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Pi renders consecutive reasoning blocks as a single collapsible item.
 fn block_text(
     block: &Value,
@@ -1904,19 +2362,15 @@ fn block_text(
         });
     }
     let text = block["thinking"].as_str()?.trim();
-    if text.is_empty() {
+    if text.is_empty() || display.skips_thinking(hide_thinking) {
         return None;
     }
     let continuation = std::mem::replace(in_thinking_run, true);
     if hide_thinking {
         (!continuation).then(|| markdown.add_margin(display.hidden_label()))
-    } else if continuation {
-        Some(format!(
-            "\n{}",
-            markdown.render(text, super::terminal_width(), "assistant-thinking", false)
-        ))
     } else {
-        Some(markdown.render(text, super::terminal_width(), "assistant-thinking", false))
+        let block = thinking_text(markdown, text, continuation, false);
+        Some(if continuation { format!("\n{block}") } else { block })
     }
 }
 
@@ -1929,6 +2383,30 @@ pub(super) fn saved(
     images: &Images,
     fullscreen: bool,
     subagent_records: Option<&[crate::subagent::SubagentRecord]>,
+) -> Option<(bool, String)> {
+    saved_with_tool_mode(
+        message,
+        hide_thinking,
+        display,
+        rendered,
+        markdown,
+        images,
+        fullscreen,
+        subagent_records,
+        crate::freepi::tool_view::mode(display.freepi),
+    )
+}
+
+fn saved_with_tool_mode(
+    message: &Value,
+    hide_thinking: bool,
+    display: &Display,
+    rendered: &Value,
+    markdown: &super::markdown::Markdown,
+    images: &Images,
+    fullscreen: bool,
+    subagent_records: Option<&[crate::subagent::SubagentRecord]>,
+    tool_mode: crate::freepi::tool_view::Mode,
 ) -> Option<(bool, String)> {
     match message["role"].as_str()? {
         "bashExecution" => Some((false, bash_block(message, display.expanded, super::terminal_width()))),
@@ -1947,9 +2425,16 @@ pub(super) fn saved(
                 lines.push(markdown.render(text, super::terminal_width(), "assistant", false));
             }
             let mut in_thinking_run = false;
+            let mut after_call = false;
             for block in message["content"].members() {
                 if block["type"] == "toolCall" {
                     in_thinking_run = false;
+                    if display.freepi
+                        && !display.expanded
+                        && tool_mode != crate::freepi::tool_view::Mode::Full
+                    {
+                        continue;
+                    }
                     let call = &rendered[block["id"].as_str().unwrap_or("")];
                     let header = call["renderShell"]
                         .as_str()
@@ -1967,7 +2452,22 @@ pub(super) fn saved(
                                 })
                                 .unwrap_or_else(|| generic_header(&block["name"], &block["arguments"]))
                         });
+                    let header = match block["name"].as_str() {
+                        Some(name) if call["denied"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            denied_header(name, &block["arguments"], super::terminal_width())
+                        }
+                        Some(name) if call["unrun"] == true && !call["renderCall"].is_string() && name != "subagent" => {
+                            // The call may have run before Typo closed, so do not say it did not.
+                            marked_header(" · no result", name, &block["arguments"], super::terminal_width())
+                        }
+                        _ => header,
+                    };
                     if !header.is_empty() {
+                        // A blank row before the first of a run of calls.
+                        if !after_call && !lines.is_empty() {
+                            lines.push(String::new());
+                        }
+                        after_call = true;
                         lines.push(header);
                     }
                 } else if let Some(text) = block_text(
@@ -1981,11 +2481,59 @@ pub(super) fn saved(
                     lines.push(text);
                 }
             }
-            lines.extend(message_status(message).map(|status| markdown.add_margin(&status)));
+            // Pi paints the status in the error colour after a blank row.
+            lines.extend(message_status(message, display.endpoint.as_ref()).map(|status| {
+                format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
+            }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
         }
         "toolResult" => {
             let rendered = &rendered[message["toolCallId"].as_str().unwrap_or("")];
+            let name = message["toolName"].as_str().unwrap_or("");
+            let has_media = message["content"]
+                .members()
+                .any(|part| part["type"] == "image");
+            if display.freepi
+                && let Some(card) = crate::media::tool_card(
+                name,
+                message,
+                message["toolCallId"].as_str().unwrap_or(""),
+                *images,
+                fullscreen,
+                super::terminal_width(),
+                )
+            {
+                return Some((false, card));
+            }
+            if display.freepi
+                && !display.expanded
+                && tool_mode != crate::freepi::tool_view::Mode::Full
+                && name != "subagent"
+                && !has_media
+            {
+                let is_error = message["isError"] == true;
+                if !crate::freepi::tool_view::tool_visible(
+                    tool_mode,
+                    display.freepi,
+                    display.expanded,
+                    is_error,
+                    has_media,
+                    crate::freepi::tool_view::has_action_link(name, message),
+                ) {
+                    return None;
+                }
+                let args = &rendered["args"];
+                return Some((
+                    false,
+                    crate::freepi::tool_view::compact_result(
+                        name,
+                        args,
+                        message,
+                        is_error,
+                        super::terminal_width().saturating_sub(3),
+                    ),
+                ));
+            }
             // A default-shell tool renders its call and result as one component,
             // so the result is already present at the call site above.
             let output = if rendered["renderShell"].is_string() && rendered["hasResult"] == true {
@@ -1995,10 +2543,30 @@ pub(super) fn saved(
                     .as_str()
                     .map(renderer_text)
                     .unwrap_or_else(|| {
+                        if let Some(card) = crate::media::tool_card(
+                            message["toolName"].as_str().unwrap_or(""), message,
+                            message["toolCallId"].as_str().unwrap_or(""), *images, fullscreen, super::terminal_width(),
+                        ) {
+                            return card;
+                        }
                         if message["toolName"] == "subagent" && message["details"].is_object() {
                             let mut live_details = message["details"].clone();
                             let mut body_text = raw_tool_text(message);
                             let mut is_err = message["isError"] == true;
+                            if let Some(records) = subagent_records
+                                && live_details["started"].is_array()
+                            {
+                                for index in 0..live_details["started"].len() {
+                                    let agent = &live_details["started"][index];
+                                    let Some(id) = agent["subagentId"].as_str() else { continue };
+                                    let state = match records.iter().find(|r| r.id == id) {
+                                        None => "prior",
+                                        Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_CLOSE) => "cut off",
+                                        Some(r) => r.status.as_str(),
+                                    };
+                                    live_details["started"][index]["state"] = state.into();
+                                }
+                            }
                             if matches!(
                                 live_details["status"].as_str(),
                                 Some("running" | "queued")
@@ -2011,6 +2579,8 @@ pub(super) fn saved(
                                         body_text = out.clone();
                                     } else if !rec.transcript.is_empty() {
                                         body_text = rec.transcript.clone();
+                                    } else if let Some(error) = &rec.error {
+                                        body_text = error.clone();
                                     }
                                     is_err = matches!(
                                         rec.status,
@@ -2028,20 +2598,6 @@ pub(super) fn saved(
                                 display.expanded,
                                 super::terminal_width(),
                             )
-                        } else if let Some(media) = message["toolName"].as_str().and_then(|n| {
-                            render_media_tool_result(
-                                n,
-                                &message["details"],
-                                message["isError"] == true,
-                                &raw_tool_text(message),
-                                message["toolCallId"].as_str(),
-                                display.expanded,
-                                images,
-                                fullscreen,
-                                super::terminal_width(),
-                            )
-                        }) {
-                            media
                         } else if message["toolName"] == "read"
                             && message["content"]
                                 .members()
@@ -2095,6 +2651,13 @@ pub(super) fn saved(
     }
 }
 
+/// Whether the editor applies turn output to its viewport, which keeps every row. The
+/// editor sets it each time it drains turn output; the render thread reads it.
+// ponytail: a viewport can appear or vanish between a paint and the next drain, so one
+// rewrite may use the stale value; a shared per-turn handle would remove that.
+pub(crate) static VIEWPORT_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // A later delimiter can change text the terminal has already displayed.
 #[derive(Default)]
 struct StreamText {
@@ -2103,6 +2666,8 @@ struct StreamText {
     painted_len: usize,
     painted_at: Option<std::time::Instant>,
     thinking: bool,
+    /// A second block of the same run of reasoning: no new heading.
+    continuation: bool,
 }
 
 impl StreamText {
@@ -2115,17 +2680,13 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let next = crate::width::normalize_terminal_text(&markdown.render(
-            self.source.trim(),
-            super::terminal_width(),
-            if self.thinking {
-                "assistant-thinking"
-            } else {
-                "assistant"
-            },
-            streaming,
-        ))
-        .into_owned();
+        let text = self.source.trim();
+        let rendered = if self.thinking {
+            thinking_text(markdown, text, self.continuation, streaming)
+        } else {
+            markdown.render(text, super::terminal_width(), "assistant", streaming)
+        };
+        let next = crate::width::normalize_terminal_text(&rendered).into_owned();
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
         if let Some(added) = next.strip_prefix(&self.displayed) {
@@ -2143,10 +2704,16 @@ impl StreamText {
                 .filter(|&c| c == b'\n')
                 .count();
             let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed.
+            // Old rows may have scrolled off-screen while a long block streamed. The
+            // fullscreen viewport keeps every row, so it can rewrite all of them; a
+            // width change re-wraps old rows, so capping there leaves stale rows.
             let (rows_up, replacement) = {
                 let height = super::terminal_dimensions().1;
-                let reachable = rows_up.min(height - 1);
+                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                    rows_up
+                } else {
+                    rows_up.min(height - 1)
+                };
                 let skip = rows_up - reachable;
                 let start = if skip == 0 {
                     0
@@ -2169,6 +2736,67 @@ impl StreamText {
     }
 }
 
+/// What a stretch of the transcript is. One blank row goes where it changes, so
+/// consecutive tool calls stay together and everything else stands apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Block {
+    Prompt,
+    Thinking,
+    Text,
+    Tool,
+}
+
+/// The first and last block of a saved message, for the spacing around it.
+/// What `/compact` and an automatic compaction say when done.
+pub(super) fn compacted_notice(result: &Value) -> String {
+    let (before, after) = (&result["tokensBefore"], &result["estimatedTokensAfter"]);
+    let larger = if after.as_f64() >= before.as_f64() && before.as_f64().is_some() { "; the summary did not make the context smaller." } else { "" };
+    format!("Compacted {before} tokens to approximately {after}{larger}")
+}
+
+pub(crate) fn saved_blocks(message: &Value, skip_thinking: bool) -> Option<(Block, Block)> {
+    match message["role"].as_str()? {
+        "user" => Some((Block::Prompt, Block::Prompt)),
+        "toolResult" | "bashExecution" => Some((Block::Tool, Block::Tool)),
+        "assistant" => {
+            if message["content"].is_string() {
+                return Some((Block::Text, Block::Text));
+            }
+            let mut blocks = message["content"].members().filter_map(|b| match b["type"].as_str() {
+                Some("toolCall") => Some(Block::Tool),
+                Some("thinking") if skip_thinking => None,
+                Some("thinking") => (!b["thinking"].as_str()?.trim().is_empty()).then_some(Block::Thinking),
+                Some("text") => (!b["text"].as_str()?.trim().is_empty()).then_some(Block::Text),
+                _ => None,
+            });
+            let first = blocks.next()?;
+            Some((first, blocks.last().unwrap_or(first)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a finished call shows a picture or another media card.
+pub(crate) fn has_card(name: &str, result: &Value, id: &str, images: Images, fullscreen: bool) -> bool {
+    result["content"].members().any(|part| part["type"] == "image")
+        || crate::media::tool_card(name, result, id, images, fullscreen, super::terminal_width()).is_some()
+}
+
+/// Notices whether anything was printed.
+struct Watched<W> {
+    out: W,
+    wrote: bool,
+}
+impl<W: Write> Write for Watched<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.wrote |= !bytes.is_empty();
+        self.out.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Live {
     pub(crate) commands: crate::extensions::Commands,
@@ -2182,14 +2810,204 @@ pub(crate) struct Live {
     last: Option<(usize, bool)>,
     partial: Option<(String, usize, bool)>,
     tool_labels: std::collections::HashMap<String, String>,
+    tool_args: std::collections::HashMap<String, Value>,
     in_flight_tools: HashSet<String>,
-    subagent_last_tool: std::collections::HashMap<String, String>,
+    rows: super::tool_rows::ToolRows,
+    /// Calls shown in `rows` that have not finished.
+    open_calls: std::collections::HashMap<String, (String, Value)>,
+    /// The call whose own header is the last thing printed: its result needs no header again.
+    under: Option<String>,
+    /// How many notices the editor had printed when `under`'s header went out.
+    under_seen: usize,
+    hidden_tool_count: usize,
     seen_user_prompt: bool,
+    /// The same reply goes on after a compaction: a message sent meanwhile was not shown yet.
+    goes_on: bool,
+    /// The last block printed in this run.
+    block: Option<Block>,
     pub(crate) shown_error: Option<String>,
+    /// Attempts already made at the current request.
+    retries: u32,
+    /// Why it is being tried again.
+    retry_error: String,
 }
 
 impl Live {
+    /// Paint streamed text not yet on screen, at most once every 32 ms.
+    pub(crate) fn flush_held(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if self
+            .stream
+            .painted_at
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
+        {
+            self.stream.paint(&self.markdown, out, true)?;
+        }
+        Ok(())
+    }
+    fn gap(&mut self, next: Block, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        if self.block.is_some_and(|last| last != next) {
+            writeln!(out)?;
+        }
+        self.block = Some(next);
+        Ok(())
+    }
+
+    fn end_partial(&mut self, erase: bool, out: &mut impl Write) -> io::Result<()> {
+        match self.partial.take() {
+            Some((_, rows, transient)) if (transient || erase) && rows > 1 => {
+                write!(out, "\r\x1b[{}A\x1b[J", rows - 1)
+            }
+            Some((_, _, transient)) if transient || erase => write!(out, "\r\x1b[2K"),
+            Some(_) => writeln!(out),
+            None => Ok(()),
+        }
+    }
+
+    /// Before a result: name its call again if something came between, and mark a denied one.
+    /// A denied header that is still the last thing on screen is rewritten in place.
+    fn result_call(&self, id: &str, name: &str, args: &Value, result: &Value, out: &mut impl Write) -> io::Result<()> {
+        let width = super::terminal_width();
+        let Some(header) = render_bus_tool_call(name, args, width)
+            .or_else(|| Some(generic_header(&name.into(), args)))
+        else {
+            return Ok(());
+        };
+        let under = self.under.as_deref() == Some(id);
+        let header = if denial(&raw_tool_text(result)).is_some() {
+            if under && self.under_seen == super::tool_rows::interruptions() {
+                let rows = header.trim_start_matches('\n').lines().count();
+                write!(out, "\r\x1b[{rows}A\x1b[J")?;
+                denied_header(name, args, width)
+            } else {
+                denied_header(name, args, width).trim_start_matches('\n').lines().next().unwrap_or_default().to_owned()
+            }
+        } else if under {
+            return Ok(());
+        } else {
+            result_header(&header)
+        };
+        writeln!(out, "{}", crate::width::normalize_terminal_text(&header))
+    }
+
+    /// Show a call in the row of its tool. False when the call gets a card instead.
+    fn tool_row(
+        &mut self,
+        event: &Value,
+        fullscreen: bool,
+        display: &Display,
+        out: &mut impl Write,
+    ) -> io::Result<bool> {
+        let id = event["toolCallId"].as_str().unwrap_or("");
+        if id.is_empty() || event["rendered"].is_object() {
+            return Ok(false);
+        }
+        let mode = crate::freepi::tool_view::mode(display.freepi);
+        if self.rows.interrupted() {
+            self.rows.close();
+        }
+        if event["type"] == "tool_execution_start" {
+            let name = event["toolName"].as_str().unwrap_or("tool");
+            if !super::tool_rows::groups(name, display, mode) {
+                return Ok(false);
+            }
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            self.under = None;
+            self.rows.start(id, name, &event["args"]);
+            self.open_calls.insert(id.to_owned(), (name.to_owned(), event["args"].clone()));
+            self.rows.paint(out)?;
+            return Ok(true);
+        }
+        if event["type"] == "tool_execution_update" {
+            if self.rows.progress(id, &event["partialResult"]) {
+                self.rows.paint(out)?;
+            }
+            return Ok(self.open_calls.contains_key(id));
+        }
+        let Some((name, args)) = self.open_calls.remove(id) else {
+            return Ok(false);
+        };
+        let result = &event["result"];
+        let error = event["isError"] == true;
+        if has_card(&name, result, id, self.images, fullscreen) {
+            if self.rows.has(id) {
+                self.rows.remove(id);
+                self.rows.paint(out)?;
+            }
+            self.rows.close();
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            if !display.freepi {
+                let header = render_bus_tool_call(&name, &args, super::terminal_width())
+                    .unwrap_or_else(|| generic_header(&event["toolName"], &args));
+                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+            }
+            return Ok(false);
+        }
+        if !self.rows.has(id) {
+            // Something was printed since the call started; only a failure is worth a new row.
+            if !error {
+                return Ok(true);
+            }
+            self.end_partial(false, out)?;
+            self.gap(Block::Tool, out)?;
+            self.rows.start(id, &name, &args);
+        }
+        self.under = None;
+        self.rows.end(id, result, error);
+        self.rows.paint(out)?;
+        Ok(true)
+    }
+
     pub(crate) fn render(
+        &mut self,
+        event: &Value,
+        fullscreen: bool,
+        hide_thinking: bool,
+        display: &Display,
+        out: impl Write,
+    ) -> io::Result<()> {
+        let kind = event["type"].as_str().unwrap_or("");
+        crate::working_indicator::tool(event);
+        crate::working_indicator::observe_stream_event(event);
+        crate::footer::observe(event);
+        let mut out = Watched { out, wrote: false };
+        if matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end") {
+            self.finish_stream(&mut out)?;
+            if out.wrote {
+                self.rows.close();
+                self.under = None;
+            }
+            if self.tool_row(event, fullscreen, display, &mut out)? {
+                return out.flush();
+            }
+            out.wrote = false;
+        }
+        let result = self.render_event(event, fullscreen, hide_thinking, display, &mut out);
+        // The rows are no longer the last thing on screen.
+        if out.wrote || kind == "agent_start" {
+            self.rows.close();
+        }
+        // A progress line is erased again, so it changes nothing.
+        if out.wrote && kind != "tool_execution_update" {
+            self.under = (kind == "tool_execution_start").then(|| event["toolCallId"].as_str().unwrap_or("").to_owned());
+            self.under_seen = super::tool_rows::interruptions();
+        }
+        result
+    }
+
+    /// End the text being streamed before something else prints.
+    fn finish_stream(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if !self.stream.source.is_empty() {
+            self.stream.paint(&self.markdown, out, false)?;
+            writeln!(out)?;
+            self.stream = StreamText::default();
+            self.last = None;
+        }
+        Ok(())
+    }
+
+    fn render_event(
         &mut self,
         event: &Value,
         fullscreen: bool,
@@ -2198,6 +3016,10 @@ impl Live {
         mut out: impl Write,
     ) -> io::Result<()> {
         let expanded = display.expanded;
+        let tool_mode = crate::freepi::tool_view::mode(display.freepi);
+        let compact_freepi = display.freepi
+            && !expanded
+            && tool_mode != crate::freepi::tool_view::Mode::Full;
         let kind = event["type"].as_str().unwrap_or("");
         let id = event["toolCallId"].as_str().unwrap_or("");
         if kind == "entry_appended"
@@ -2206,16 +3028,46 @@ impl Live {
         {
             return Ok(());
         }
-        if (matches!(
-            kind,
-            "tool_execution_start" | "tool_execution_end" | "entry_appended"
-        ) || (kind == "extension_ui_request" && event["method"] == "notify"))
-            && !self.stream.source.is_empty()
+        if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
+            self.finish_stream(&mut out)?;
+        }
+        if fullscreen && kind == "extension_ui_request" && event["method"] == "notify" {
+            super::keep_command_notice(event["message"].as_str().unwrap_or(""));
+        }
+        if kind == "compaction_end" {
+            self.goes_on = event["willRetry"] == true;
+            self.finish_stream(&mut out)?;
+            // Beside an editor, the notice is held above the prompt where it stays in view.
+            if display.pins_notices && event["aborted"] != true && event["result"].is_object() {
+                crate::editor::pin_notice(&compacted_notice(&event["result"]));
+                return Ok(());
+            }
+            let (role, text) = if event["aborted"] == true {
+                ("warning", "Compaction cancelled.".to_owned())
+            } else if let Some(error) = event["errorMessage"].as_str() {
+                ("error", printable(error))
+            } else if event["result"].is_object() {
+                ("warning", compacted_notice(&event["result"]))
+            } else {
+                return Ok(());
+            };
+            writeln!(out, "{}", crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(role, &wrapped(&text)))))?;
+            return out.flush();
+        }
+        match kind {
+            "auto_retry_start" => {
+                self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
+                self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+            }
+            "auto_retry_end" => self.retries = 0,
+            _ => {}
+        }
+        // Already said by the last attempt's own message.
+        if kind == "auto_retry_end"
+            && self.shown_error.is_some()
+            && self.shown_error.as_deref() == event["finalError"].as_str()
         {
-            self.stream.paint(&self.markdown, &mut out, false)?;
-            writeln!(out)?;
-            self.stream = StreamText::default();
-            self.last = None;
+            return Ok(());
         }
         if kind == "auto_retry_end" && event["success"] != true {
             let attempt = event["attempt"].as_u64().unwrap_or(0);
@@ -2223,14 +3075,25 @@ impl Live {
                 .as_str()
                 .filter(|error| !error.is_empty())
                 .unwrap_or("Unknown error");
+            // Esc while waiting to try again is not a failure to report.
+            let cancelled = detail == "Retry cancelled";
+            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(how_to_resend)).unwrap_or_else(|| {
+                format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
+            });
+            let clean = printable(&text);
             writeln!(
                 out,
                 "{}",
-                crate::width::normalize_terminal_text(&self.markdown.add_margin(&format!(
-                    "Error: Retry failed after {attempt} attempts: {detail}"
+                crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint(
+                    "error",
+                    &wrapped(&clean)
                 )))
             )?;
-            if self.shown_error.is_none() {
+            // The turn then ends with the attempt's own error, which stopping has answered.
+            if cancelled {
+                self.shown_error = Some(std::mem::take(&mut self.retry_error));
+            } else if self.shown_error.is_none() {
                 self.shown_error = Some(detail.to_owned());
             }
             return out.flush();
@@ -2249,11 +3112,29 @@ impl Live {
             }
             return out.flush();
         }
-        if !fullscreen && !matches!(kind, "message_start" | "message_update" | "message_end") {
+        if kind == "tool_execution_start" && !compact_freepi {
+            self.gap(Block::Tool, &mut out)?;
+        }
+        if !fullscreen
+            // `agent_start` too: without its reset the next prompt looks steered and prints twice.
+            && !matches!(kind, "agent_start" | "message_start" | "message_update" | "message_end")
+            && !(compact_freepi
+                && matches!(kind, "tool_execution_start" | "tool_execution_update" | "tool_execution_end"))
+        {
+            if kind == "tool_execution_start" && !id.is_empty() {
+                self.tool_args.insert(id.to_owned(), event["args"].clone());
+            }
+            if kind == "tool_execution_end"
+                && let Some(args) = self.tool_args.remove(id)
+                && let Some(name) = event["toolName"].as_str().filter(|name| *name != "subagent")
+                && render_bus_tool_call(name, &args, super::terminal_width()).is_some()
+            {
+                self.result_call(id, name, &args, &event["result"], &mut out)?;
+            }
             return super::render(event, out);
         }
         let generic_tool = event["toolName"] != "codemode";
-        if let Some((ref current, rows, transient)) = self.partial
+        if let Some((ref current, _, _)) = self.partial
             && matches!(
                 kind,
                 "tool_execution_start"
@@ -2264,34 +3145,27 @@ impl Live {
                     | "agent_message"
             )
         {
-            if transient
-                || (current == id
-                    && matches!(kind, "tool_execution_update" | "tool_execution_end"))
-            {
-                if rows > 1 {
-                    write!(out, "\r\x1b[{}A\x1b[J", rows - 1)?;
-                } else {
-                    write!(out, "\r\x1b[2K")?;
-                }
-            } else {
-                writeln!(out)?;
-            }
-            self.partial = None;
+            let erase =
+                current == id && matches!(kind, "tool_execution_update" | "tool_execution_end");
+            self.end_partial(erase, &mut out)?;
         }
         match kind {
             "agent_start" => {
+                self.block = None;
                 self.shown_error = None;
-                self.seen_user_prompt = false;
+                self.seen_user_prompt = std::mem::take(&mut self.goes_on);
                 self.tool_labels.clear();
+                self.tool_args.clear();
                 self.in_flight_tools.clear();
-                crate::working_indicator::set_phase(crate::working_indicator::TurnPhase::WaitingModel {
-                    started_at: std::time::Instant::now(),
-                });
+                self.open_calls.clear();
+                self.hidden_tool_count = 0;
             }
             "message_start" if event["message"]["role"] == "user" => {
+                self.block = Some(Block::Prompt);
                 if !self.seen_user_prompt {
                     self.seen_user_prompt = true;
-                } else if fullscreen {
+                } else {
+                    // Steered messages arrive mid-run; the editor never echoed them.
                     let text = crate::session_message::user_text(&event["message"]);
                     if !text.trim().is_empty() {
                         let rendered = self.markdown.render(
@@ -2300,7 +3174,7 @@ impl Live {
                             "user",
                             false,
                         );
-                        writeln!(out, "\n{}", crate::width::normalize_terminal_text(&rendered))?;
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&rendered))?;
                     }
                 }
             }
@@ -2311,15 +3185,15 @@ impl Live {
                 self.shown_error = None;
             }
             "message_update" => {
-                crate::working_indicator::set_streaming_phase();
                 let update = &event["assistantMessageEvent"];
                 let thinking = update["type"] == "thinking_delta";
-                if ((thinking && fullscreen) || update["type"] == "text_delta")
+                if ((thinking && fullscreen && !display.skips_thinking(hide_thinking)) || update["type"] == "text_delta")
                     && let Some(delta) = update["delta"].as_str().filter(|s| !s.is_empty())
                 {
                     let index = update["contentIndex"].as_usize().unwrap_or(0);
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
+                    let block = if thinking { Block::Thinking } else { Block::Text };
                     if previous.is_some_and(|(i, _)| i != index) {
                         self.stream.paint(&self.markdown, &mut out, false)?;
                         self.stream = StreamText::default();
@@ -2337,16 +3211,19 @@ impl Live {
                             writeln!(out)?;
                         }
                     }
+                    // Within a message the lines above separate its blocks; across
+                    // messages and tool cards this does.
+                    if previous.is_none() {
+                        self.gap(block, &mut out)?;
+                    }
+                    self.block = Some(block);
                     if !thinking || !hide_thinking {
                         self.stream.thinking = thinking;
-                        self.stream.source.push_str(delta);
-                        if self
-                            .stream
-                            .painted_at
-                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(32))
-                        {
-                            self.stream.paint(&self.markdown, &mut out, true)?;
+                        if self.stream.source.is_empty() {
+                            self.stream.continuation = continuation;
                         }
+                        crate::unicode::push_joined(&mut self.stream.source, delta);
+                        self.flush_held(&mut out)?;
                     } else if first && !continuation {
                         write!(
                             out,
@@ -2411,11 +3288,17 @@ impl Live {
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
-                if let Some(status) = message_status(message) {
+                // A failure about to be retried shows as the one "Trying again" line.
+                let retrying = message["stopReason"] == "error"
+                    && self.retries < display.attempts
+                    && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""));
+                if let Some(status) = message_status(message, display.endpoint.as_ref()).filter(|_| !retrying) {
                     writeln!(
                         out,
-                        "{}",
-                        crate::width::normalize_terminal_text(&self.markdown.add_margin(&status))
+                        "\n{}",
+                        crate::width::normalize_terminal_text(
+                            &self.markdown.add_margin(&self.markdown.paint("error", &status))
+                        )
                     )?;
                     self.shown_error = message["errorMessage"].as_str().map(str::to_owned);
                 }
@@ -2435,6 +3318,68 @@ impl Live {
                 } else {
                     &event["partialResult"]
                 };
+                if compact_freepi && kind == "tool_execution_start" && !id.is_empty() {
+                    self.tool_args.insert(
+                        id.to_owned(),
+                        if rendered["args"].is_object() {
+                            rendered["args"].clone()
+                        } else {
+                            event["args"].clone()
+                        },
+                    );
+                }
+                let args = if compact_freepi && is_end && !id.is_empty() {
+                    self.tool_args.remove(id).unwrap_or_else(|| {
+                        if rendered["args"].is_object() {
+                            rendered["args"].clone()
+                        } else {
+                            event["args"].clone()
+                        }
+                    })
+                } else if compact_freepi && rendered["args"].is_object() {
+                    rendered["args"].clone()
+                } else {
+                    event["args"].clone()
+                };
+                let has_media = result["content"]
+                    .members()
+                    .any(|part| part["type"] == "image");
+                let media_card = (compact_freepi && is_end).then(|| {
+                    crate::media::tool_card(
+                        event["toolName"].as_str().unwrap_or("tool"),
+                        result,
+                        id,
+                        self.images,
+                        fullscreen,
+                        super::terminal_width(),
+                    )
+                }).flatten();
+                if compact_freepi && (!is_end || !has_media || media_card.is_some()) {
+                    if is_end {
+                        let name = event["toolName"].as_str().unwrap_or("tool");
+                        let error = event["isError"] == true;
+                        if let Some(card) = media_card {
+                            writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
+                        } else if crate::freepi::tool_view::tool_visible(
+                            tool_mode,
+                            display.freepi,
+                            expanded,
+                            error,
+                            false,
+                            crate::freepi::tool_view::has_action_link(name, result),
+                        )
+                        {
+                            let line = crate::freepi::tool_view::compact_result(
+                                name,
+                                &args,
+                                result,
+                                error,
+                                super::terminal_width().saturating_sub(3),
+                            );
+                            writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+                        }
+                    }
+                } else {
                 let text = if let Some(shell) = rendered["renderShell"].as_str() {
                     renderer_text(shell)
                 } else {
@@ -2499,8 +3444,10 @@ impl Live {
                         writeln!(out, "{}", crate::width::normalize_terminal_text(&text))?;
                     }
                 }
+                }
             }
-            "agent_message" => {
+            // Stop requests are the control itself, not something anybody wrote.
+            "agent_message" if event["message"]["topic"] != "abort" => {
                 let m = &event["message"];
                 let from = super::strip_ansi_and_controls(
                     m["fromHandle"]
@@ -2513,6 +3460,8 @@ impl Live {
                     m["to"].as_str().unwrap_or("coordinator"),
                     false,
                 );
+                let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
+                let (from, to) = (person(from), person(to));
                 let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
                 let preview = crate::session_picker::clipped_ellipsis(&text, 100);
                 let line = format!(
@@ -2528,39 +3477,7 @@ impl Live {
                 let header = render_subagent_launch(&event["args"], super::terminal_width());
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
             }
-            "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {
-                // The docked Kimi panel above the editor animates timers/tokens;
-                // in the transcript log distinct nested tool transitions cleanly
-                // without open box borders that could interleave with parallel siblings.
-                let d = &event["partialResult"]["details"];
-                let active_tool = super::strip_ansi_and_controls(
-                    d["activeTool"].as_str().unwrap_or("").trim(),
-                    false,
-                );
-                if !active_tool.is_empty() && active_tool != "thinking" {
-                    let prev = self
-                        .subagent_last_tool
-                        .get(id)
-                        .map(String::as_str)
-                        .unwrap_or("");
-                    if prev != active_tool {
-                        self.subagent_last_tool
-                            .insert(id.to_owned(), active_tool.clone());
-                        let handle = super::strip_ansi_and_controls(
-                            d["handle"].as_str().unwrap_or("subagent"),
-                            false,
-                        );
-                        let depth = d["depth"].as_u32().unwrap_or(1);
-                        let max_w = super::terminal_width().saturating_sub(4).max(24);
-                        let raw = crate::session_picker::clipped_ellipsis(
-                            &format!("↳ {handle} (d{depth}) · {active_tool}"),
-                            max_w,
-                        );
-                        let line = format!("   {}", crate::canvas::muted(&raw));
-                        writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
-                    }
-                }
-            }
+            "tool_execution_update" if generic_tool && event["toolName"] == "subagent" => {}
             "tool_execution_end" if generic_tool && event["toolName"] == "subagent" => {
                 let card = render_subagent_card(
                     &event["result"]["details"],
@@ -2572,64 +3489,47 @@ impl Live {
                 writeln!(out, "{}", crate::width::normalize_terminal_text(&card))?;
             }
             "tool_execution_start" if generic_tool => {
-                let tool_name = event["toolName"].as_str().unwrap_or("tool");
-                let phase_label = if tool_name == "bash" {
-                    event["args"]["command"]
-                        .as_str()
-                        .and_then(|s| s.trim().lines().next())
-                        .map(|s| s.chars().take(32).collect::<String>())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "bash".to_owned())
-                } else {
-                    tool_name.to_owned()
-                };
-                let now = std::time::Instant::now();
-                crate::working_indicator::set_phase(crate::working_indicator::TurnPhase::Tool {
-                    label: phase_label,
-                    started_at: now,
-                    last_output_at: now,
-                });
                 if !id.is_empty() {
                     self.in_flight_tools.insert(id.to_owned());
+                    self.tool_args.insert(id.to_owned(), event["args"].clone());
                     if let Some(name) = event["toolName"].as_str()
                         && let Some(label) = short_tool_label(name, &event["args"])
                     {
                         self.tool_labels.insert(id.to_owned(), label);
                     }
                 }
-                let header = event["toolName"]
-                    .as_str()
-                    .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
-                    .unwrap_or_else(|| generic_header(&event["toolName"], &event["args"]));
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                if !compact_freepi {
+                    let header = event["toolName"]
+                        .as_str()
+                        .and_then(|n| render_bus_tool_call(n, &event["args"], super::terminal_width()))
+                        .unwrap_or_else(|| generic_header(&event["toolName"], &event["args"]));
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&header))?;
+                }
             }
             "tool_execution_update" if generic_tool => {
-                crate::working_indicator::touch_tool_output();
-                let snapshot = tool_text(&event["partialResult"]);
-                if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
-                    let width = super::terminal_width().saturating_sub(5).max(16);
-                    #[cfg(any(unix, windows))]
-                    let line = crate::session_picker::clipped_ellipsis(
-                        &crate::width::normalize_terminal_text(line),
-                        width,
-                    );
-                    #[cfg(not(any(unix, windows)))]
-                    let line = crate::codemode::preview(line, width);
-                    write!(out, "   {}", crate::canvas::dim(&line))?;
-                    self.partial = Some((id.to_owned(), 1, true));
-                    crate::working_indicator::clear_partial_if_framed();
+                if !compact_freepi {
+                    let snapshot = tool_text(&event["partialResult"]);
+                    if let Some(line) = snapshot.lines().rev().find(|s| !s.is_empty()) {
+                        let width = super::terminal_width().saturating_sub(5).max(16);
+                        #[cfg(any(unix, windows))]
+                        let line = crate::session_picker::clipped_ellipsis(
+                            &crate::width::normalize_terminal_text(line),
+                            width,
+                        );
+                        #[cfg(not(any(unix, windows)))]
+                        let line = crate::codemode::preview(line, width);
+                        write!(out, "   {}", crate::canvas::dim(&line))?;
+                        self.partial = Some((id.to_owned(), 1, true));
+                    }
                 }
             }
             "tool_execution_end" if generic_tool => {
-                crate::working_indicator::set_phase(
-                    crate::working_indicator::TurnPhase::WaitingModel {
-                        started_at: std::time::Instant::now(),
-                    },
-                );
                 let was_parallel = self.in_flight_tools.len() > 1;
-                if !id.is_empty() {
-                    self.in_flight_tools.remove(id);
-                }
+                let started = !id.is_empty() && self.in_flight_tools.remove(id);
+                let stored_args = (!id.is_empty()).then(|| self.tool_args.remove(id)).flatten();
+                let args = stored_args.unwrap_or_else(|| event["args"].clone());
+                let name = event["toolName"].as_str().unwrap_or("tool");
+                let error = event["isError"] == true;
                 let call_label = if !id.is_empty() {
                     self.tool_labels.remove(id)
                 } else {
@@ -2639,25 +3539,35 @@ impl Live {
                 let has_image = event["result"]["content"]
                     .members()
                     .any(|p| p["type"] == "image");
-                let output = if let Some(media) = event["toolName"].as_str().and_then(|n| {
-                    render_media_tool_result(
-                        n,
-                        &event["result"]["details"],
-                        event["isError"] == true,
-                        &raw_tool_text(&event["result"]),
-                        event["toolCallId"].as_str(),
+                let output = if let Some(card) = crate::media::tool_card(
+                    name, &event["result"],
+                    id, self.images, fullscreen, super::terminal_width(),
+                ) {
+                    card
+                } else if compact_freepi && !has_image {
+                    if crate::freepi::tool_view::tool_visible(
+                        tool_mode,
+                        display.freepi,
                         expanded,
-                        &self.images,
-                        fullscreen,
-                        super::terminal_width(),
-                    )
-                }) {
-                    media
+                        error,
+                        false,
+                        crate::freepi::tool_view::has_action_link(name, &event["result"]),
+                    ) {
+                        crate::freepi::tool_view::compact_result(
+                            name,
+                            &args,
+                            &event["result"],
+                            error,
+                            super::terminal_width().saturating_sub(3),
+                        )
+                    } else {
+                        String::new()
+                    }
                 } else if has_image && event["toolName"] == "read" {
                     render_image_read_result(
                         &event["result"],
                         event["toolCallId"].as_str(),
-                        event["isError"] == true,
+                        error,
                         parallel_label,
                         &self.images,
                         fullscreen,
@@ -2670,7 +3580,7 @@ impl Live {
                                 render_bus_tool_result_labeled(
                                     n,
                                     &event["result"]["details"],
-                                    event["isError"] == true,
+                                    error,
                                     &raw_tool_text(&event["result"]),
                                     expanded,
                                     super::terminal_width(),
@@ -2682,7 +3592,7 @@ impl Live {
                         .unwrap_or_else(|| {
                             generic_result(
                                 &event["result"],
-                                event["isError"] == true,
+                                error,
                                 expanded,
                                 &self.images,
                                 fullscreen,
@@ -2691,10 +3601,31 @@ impl Live {
                         })
                 };
                 if !output.is_empty() {
+                    let denied = denial(&raw_tool_text(&event["result"])).is_some();
+                    if started && !compact_freepi && name != "subagent" && (parallel_label.is_none() || denied) {
+                        self.result_call(id, name, &args, &event["result"], &mut out)?;
+                    } else if started && !compact_freepi && self.under.as_deref() != Some(id) && parallel_label.is_none() {
+                        let header = render_bus_tool_call(name, &args, super::terminal_width())
+                            .unwrap_or_else(|| generic_header(&event["toolName"], &args));
+                        writeln!(out, "{}", crate::width::normalize_terminal_text(&result_header(&header)))?;
+                    }
                     writeln!(out, "{}", crate::width::normalize_terminal_text(&output))?;
                 }
             }
             _ => return super::render(event, out),
+        }
+        if compact_freepi
+            && tool_mode == crate::freepi::tool_view::Mode::Hidden
+            && kind == "tool_execution_end"
+        {
+            self.hidden_tool_count = self.hidden_tool_count.saturating_add(1);
+            let noun = if self.hidden_tool_count == 1 { "tool call" } else { "tool calls" };
+            writeln!(
+                out,
+                "{}",
+                crate::canvas::dim(&format!("· {} {noun}", self.hidden_tool_count))
+            )?;
+            self.partial = Some(("hidden-tool-count".into(), 1, true));
         }
         out.flush()
     }
@@ -2702,7 +3633,44 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{Display, Images, Live, saved, tool_result};
+    use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_header_drops_text_direction_overrides_from_arguments() {
+        let header = super::generic_header(&"mcp__docs__open".into(), &json::object! {title:"a\u{202e}b\u{061c}c"});
+        assert!(header.contains("title=abc"), "{header:?}");
+    }
+
+    #[test]
+    fn listed_peers_are_named_by_their_handle() {
+        let peer = crate::bus::PeerInfo {
+            address: crate::bus::AgentAddress { handle: "sa-1".into(), ..crate::bus::AgentAddress::local_coordinator("s") },
+            role: "README writer".into(), status: "aborted".into(), active_tool: None, model: None, pid: None,
+            transport: "local".into(), started_ms: 0,
+        };
+        let details = json::object! {peers: [peer.to_json()]};
+        for (expanded, expected) in [(false, "sa-1 [aborted]"), (true, "sa-1 (aborted · coordinator)")] {
+            let shown = super::render_bus_tool_result("list_peers", &details, false, "", expanded, 100).unwrap();
+            let shown = super::super::strip_ansi_and_controls(&shown, true);
+            assert!(shown.contains(expected), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_summary_is_collapsed_until_expanded() {
+        let markdown = super::super::markdown::Markdown::default();
+        let shown = |entry: json::JsonValue, expanded| super::summary_entry(&entry, expanded, &markdown);
+        let compaction = json::object! {type:"compaction",summary:"Kept ZEBRA",tokensBefore:21231};
+        let collapsed = shown(compaction.clone(), false).unwrap();
+        assert!(collapsed.contains("[compaction]") && collapsed.contains("Compacted from 21231 tokens"), "{collapsed}");
+        assert!(!collapsed.contains("ZEBRA"));
+        assert!(shown(compaction, true).unwrap().contains("ZEBRA"));
+        let branch = json::object! {type:"branch_summary",summary:"Other path"};
+        assert!(shown(branch.clone(), false).unwrap().contains("Branch summary"));
+        assert!(shown(branch, true).unwrap().contains("Other path"));
+        assert!(shown(json::object! {type:"branch_summary",summary:""}, false).is_none());
+        assert!(shown(json::object! {type:"message"}, false).is_none());
+    }
     use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
 
@@ -2713,6 +3681,47 @@ mod tests {
             {"type":"text",text:"PROBE RESULT"},
             {"type":"image",data:IMAGE_20X20,mimeType:"image/png"},
         ]}
+    }
+
+    #[test]
+    fn media_preview_tool_replays_with_only_local_pixels() {
+        use crate::freepi::tools::{Context, execute_for};
+        let cwd = std::env::current_dir().unwrap();
+        let cancel = crate::provider::Cancellation::default();
+        let ctx = Context {
+            call_id: None,
+            session_id: None,
+            cwd: &cwd,
+            model: &JsonValue::Null,
+            cancel: &cancel,
+            interactive: false,
+            resize: false,
+        };
+        let args = object! {path:"docs/brand/icon-512.png"};
+        assert!(execute_for("personal", "preview_media", &args, &ctx).is_err());
+        let mut result = execute_for(crate::freepi::PROVIDER_ID, "preview_media", &args, &ctx).unwrap();
+        assert_eq!(result["details"]["ok"], true);
+        assert_eq!(result["details"]["path"], args["path"]);
+        assert!(!result.dump().contains("base64"));
+        result["role"] = "toolResult".into();
+        result["toolName"] = "preview_media".into();
+        result["toolCallId"] = crate::freepi::new_uuid().into();
+        let replay = json::parse(&result.dump()).unwrap();
+        let (_, text) = saved_with_tool_mode(
+            &replay,
+            false,
+            &Display { freepi: true, ..Default::default() },
+            &JsonValue::Null,
+            &crate::interactive::markdown::Markdown::default(),
+            &Images::default(),
+            true,
+            None,
+            crate::freepi::tool_view::Mode::Hidden,
+        ).expect("replay a saved local image preview");
+        assert!(text.contains("icon-512.png") && text.contains("512 × 512"), "{text:?}");
+        assert!(!text.contains("\x1b_G") && !text.contains("\x1b]1337;"));
+        cancel.abort();
+        assert!(execute_for(crate::freepi::PROVIDER_ID, "preview_media", &args, &ctx).is_err());
     }
 
     #[test]
@@ -2818,6 +3827,186 @@ mod tests {
         );
     }
 
+    /// The screen after the rewrites in `output`, without colours.
+    fn shown(output: &[u8]) -> String {
+        let mut rows = vec![String::new()];
+        let text = String::from_utf8_lossy(output).into_owned();
+        let up = regex_lite::Regex::new(r"^\r\x1b\[(\d+)A\x1b\[J").unwrap();
+        let sgr = regex_lite::Regex::new(r"^\x1b\[[0-9;]*m").unwrap();
+        let mut rest = text.as_str();
+        while let Some(c) = rest.chars().next() {
+            if let Some(m) = up.captures(rest) {
+                rows.truncate(rows.len() - 1 - m[1].parse::<usize>().unwrap());
+                rows.push(String::new());
+                rest = &rest[m[0].len()..];
+            } else if let Some(m) = sgr.find(rest) {
+                rest = &rest[m.end()..];
+            } else {
+                if c == '\n' { rows.push(String::new()) } else { rows.last_mut().unwrap().push(c) }
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        rows.join("\n")
+    }
+
+    #[test]
+    fn repeated_calls_count_up_in_one_row_and_hidden_thinking_prints_nothing() {
+        for fullscreen in [true, false] {
+            let mut live = Live::default();
+            let mut output = Vec::new();
+            let mut send = |live: &mut Live, event: JsonValue| {
+                live.render(&event, fullscreen, true, &Display::default(), &mut output).unwrap();
+                shown(&output)
+            };
+            let start = |id: &str, name: &str, args: JsonValue| object! {"type":"tool_execution_start",toolName:name,toolCallId:id,args:args};
+            let end = |id: &str, name: &str, text: &str, error: bool| object! {"type":"tool_execution_end",toolName:name,toolCallId:id,isError:error,result:{content:[{"type":"text",text:text}]}};
+            for i in 1..=3 {
+                send(&mut live, object! {"type":"message_start",message:{role:"assistant"}});
+                send(&mut live, object! {"type":"message_update",assistantMessageEvent:{"type":"thinking_delta",contentIndex:0,delta:"hm"}});
+                send(&mut live, object! {"type":"message_end",message:{role:"assistant",content:[{"type":"thinking",thinking:"hm"}]}});
+                let id = format!("r{i}");
+                send(&mut live, start(&id, "read", object! {path:format!("src/{i}.rs")}));
+                send(&mut live, end(&id, "read", "a\nb", false));
+            }
+            // Parallel calls of two tools finish out of order.
+            send(&mut live, start("b1", "bash", object! {command:"ls"}));
+            let running = send(&mut live, object! {"type":"tool_execution_update",toolName:"bash",toolCallId:"b1",partialResult:{content:[{"type":"text",text:"step 1\nstep 2"}]}});
+            assert!(running.ends_with(" ● Bash ls\n   step 2\n"), "{running}");
+            send(&mut live, start("r4", "read", object! {path:"src/4.rs"}));
+            send(&mut live, end("r4", "read", "a", false));
+            let screen = send(&mut live, end("b1", "bash", "no such file\nCommand exited with code 1", true));
+            assert_eq!(
+                screen,
+                " ● Read 4 times · src/4.rs\n ● Bash ls · failed\n   ✗ Command exited with code 1 · Ctrl+O to open\n",
+                "fullscreen={fullscreen}"
+            );
+            // Text ends the run; the next call starts a new row below it.
+            send(&mut live, object! {"type":"message_start",message:{role:"assistant"}});
+            send(&mut live, object! {"type":"message_update",assistantMessageEvent:{"type":"text_delta",contentIndex:0,delta:"Found it."}});
+            send(&mut live, object! {"type":"message_end",message:{role:"assistant",content:[{"type":"text",text:"Found it."}]}});
+            send(&mut live, start("r5", "read", object! {path:"src/5.rs"}));
+            let screen = send(&mut live, end("r5", "read", "a\nb", false));
+            assert!(screen.contains("Read 4 times"), "{screen}");
+            assert!(screen.ends_with("Found it.\n\n ● Read src/5.rs · 2 lines · Ctrl+O to open\n"), "{screen}");
+            // A notice printed by the editor is never erased by a later count.
+            super::super::tool_rows::interrupt();
+            let screen = send(&mut live, start("r6", "read", object! {path:"src/6.rs"}));
+            assert!(screen.contains("src/5.rs · 2 lines") && screen.ends_with(" ● Read src/6.rs\n"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn an_expanded_result_wraps_under_its_header() {
+        let result = object! {content:[{"type":"text",text:"word ".repeat(40)}]};
+        let shown = super::generic_result(&result, false, true, &super::Images::default(), false, 40);
+        let shown = crate::interactive::strip_ansi_and_controls(&shown, true);
+        assert!(shown.lines().count() > 1 && shown.lines().all(|row| row.starts_with("     ")), "{shown}");
+    }
+
+    #[test]
+    fn a_denied_write_says_so_on_its_header() {
+        let start = object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"b.txt",content:"x"}};
+        let other = object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}};
+        let end = object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",isError:true,
+            result:{content:[{"type":"text",text:"The user denied this `write` call, so it did not run."}]}};
+        for fullscreen in [false, true] {
+            for between in [false, true] {
+                let mut live = Live::default();
+                let mut out = Vec::new();
+                for event in [Some(&start), between.then_some(&other), Some(&end)].into_iter().flatten() {
+                    live.render(event, fullscreen, false, &Display::default(), &mut out).unwrap();
+                }
+                let screen = shown(&out);
+                let header = screen[..screen.find("You denied this").unwrap()].rfind('●').unwrap();
+                assert!(screen[header..].starts_with("● Write b.txt · denied"), "{screen}");
+                // The preview is there once, so it does not read as a second write.
+                assert_eq!(screen.matches("     x").count(), 1, "{screen}");
+                assert_eq!(screen.matches("● Write").count(), if between { 2 } else { 1 }, "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrower_window_wraps_reasoning_behind_its_bar() {
+        let text = " │ Thinking\n │ one two three four five six seven\n plain";
+        assert!(super::rewrap_barred(text, 80).is_none());
+        let narrow = crate::interactive::strip_ansi_and_controls(&super::rewrap_barred(text, 20).unwrap(), true);
+        let lines: Vec<_> = narrow.lines().collect();
+        assert!(lines.len() > 3 && lines[..lines.len() - 1].iter().all(|line| line.starts_with(" │ ") && line.len() <= 24), "{narrow}");
+        // A table row has more than one bar and is left alone.
+        assert!(super::rewrap_barred(" │ a long cell indeed │ another long cell │", 20).is_none());
+    }
+
+    #[test]
+    fn automatic_compaction_says_how_it_ended() {
+        let ended = |event: JsonValue| {
+            let mut out = Vec::new();
+            Live::default().render(&event, false, false, &Display::default(), &mut out).unwrap();
+            shown(&out)
+        };
+        let done = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,result:{tokensBefore:21000,estimatedTokensAfter:9000}});
+        assert!(done.contains("Compacted 21000 tokens to approximately 9000"), "{done:?}");
+        let stopped = ended(object! {"type":"compaction_end",reason:"threshold",aborted:true});
+        assert!(stopped.contains("Compaction cancelled."), "{stopped:?}");
+        let failed = ended(object! {"type":"compaction_end",reason:"threshold",aborted:false,errorMessage:"Auto-compaction failed: no"});
+        assert!(failed.contains("Auto-compaction failed: no"), "{failed:?}");
+    }
+
+    #[test]
+    fn a_result_never_lands_under_another_call() {
+        for fullscreen in [false, true] {
+            let mut live = Live::default();
+            let mut out = Vec::new();
+            for event in [
+                object! {type:"tool_execution_start",toolCallId:"w",toolName:"write",args:{path:"a.txt",content:"x"}},
+                object! {type:"tool_execution_start",toolCallId:"b",toolName:"bash",args:{command:"ls"}},
+                object! {type:"tool_execution_end",toolCallId:"w",toolName:"write",result:{content:[{"type":"text",text:"Successfully wrote to a.txt"}]},isError:false},
+            ] {
+                live.render(&event, fullscreen, false, &Display::default(), &mut out).unwrap();
+            }
+            let shown = crate::interactive::strip_ansi_and_controls(&String::from_utf8(out).unwrap(), true);
+            let result = shown.find("Successfully wrote").unwrap();
+            let header = shown[..result].rfind('●').unwrap();
+            assert!(shown[header..result].contains("a.txt · result"), "{shown}");
+            // The preview belongs to the call, not to its result.
+            assert_eq!(shown.matches("     x").count(), 1, "{shown}");
+        }
+    }
+
+    #[test]
+    fn text_held_by_the_repaint_limit_appears_without_another_delta() {
+        let mut live = Live::default();
+        let mut output = Vec::new();
+        for delta in ["first", " second"] {
+            live.render(
+                &object! {"type":"message_update",assistantMessageEvent:{
+                "type":"text_delta",contentIndex:0,delta:delta}},
+                false,
+                false,
+                &Display::default(),
+                &mut output,
+            )
+            .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        live.flush_held(&mut output).unwrap();
+        assert!(String::from_utf8(output).unwrap().contains("second"));
+    }
+
+    #[test]
+    fn streamed_rows_always_keep_their_margin() {
+        let text = "End-to-end works: server boots, persists to JSON, balances/settlements are correct (Bob owes Ana $15.00), static files serve, traversal blocked, no leftover temp files. Let me clean up the smoke-test data dir and now run the reviewer subagent as requested.";
+        let markdown = super::super::markdown::Markdown::with_styles(true);
+        for width in [60, 80, 100, 119, 120, 121] {
+            for end in 1..=text.len() {
+                let rows = markdown.render(&text[..end], width, "assistant", end < text.len());
+                for row in crate::interactive::strip_ansi_and_controls(&rows, true).lines() {
+                    assert!(row.starts_with(' '), "width {width}, {end} bytes: {row:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_closing_delimiter_repaints_only_the_changed_streamed_row() {
         for fullscreen in [true, false] {
@@ -2857,6 +4046,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_retry_prints_the_provider_error_without_control_characters() {
+        let markdown = super::super::markdown::Markdown::with_styles(false);
+        // Raw text, and an escape that only appears once the JSON body is decoded.
+        for error in [
+            "boom \x1b]0;pwned\x07\u{9b}2J",
+            r#"503: {"error":{"message":"boom \u001b]0;pwned\u0007\u009b2J"}}"#,
+        ] {
+            let mut live = Live { markdown: markdown.clone(), ..Default::default() };
+            let mut output = Vec::new();
+            let event = object! {"type":"auto_retry_end",success:false,attempt:3,finalError:error};
+            live.render(&event, true, false, &Display::default(), &mut output).unwrap();
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("boom"), "{output:?}");
+            assert!(!output.chars().any(|c| c.is_control() && c != '\n'), "{output:?}");
+        }
+    }
+
+    #[test]
     fn thinking_runs_match_in_replay_streams_and_buffered_responses() {
         let content = [
             ("thinking", "first thought"),
@@ -2881,7 +4088,7 @@ mod tests {
                 (true, " Working notes\n\n answer\n Working notes"),
                 (
                     false,
-                    " first thought\n\n second thought\n\n answer\n third thought",
+                    " │ Thinking\n │ first thought\n\n │ second thought\n\n answer\n │ Thinking\n │ third thought",
                 ),
             ] {
                 let replay = saved(
@@ -2936,6 +4143,75 @@ mod renderer_text_tests {
         assert!(output.contains("OUT   A ໍາ"), "{output:?}");
     }
 
+    /// However a reply is cut into pieces, the transcript ends up with the same rows.
+    #[test]
+    fn streamed_pieces_end_as_the_final_render() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let text = "End-to-end works: server boots, persists to `JSON`, balances/settlements are correct (Bob owes Ana $15.00), static files serve, **traversal blocked**, no leftover temp files. Let me clean up the smoke-test data dir and now run the reviewer subagent as requested.";
+        super::VIEWPORT_ACTIVE.store(true, Relaxed);
+        let mut seed = 7usize;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+            (seed >> 8) % n
+        };
+        for round in 0..200 {
+            let markdown = Markdown::with_styles(true);
+            let mut stream = StreamText::default();
+            let (mut pending, mut rows) = (Vec::new(), vec![String::new(); 3]);
+            let mut drain = |pending: &mut Vec<u8>, all: bool| {
+                let rewind = crate::turn_input::apply_progress_rewrites(pending);
+                rows.truncate(rows.len() - rewind);
+                let end = if all { pending.len() } else { pending.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1) };
+                let done: Vec<u8> = pending.drain(..end).collect();
+                rows.extend(String::from_utf8(done).unwrap().lines().map(str::to_owned));
+                rows.clone()
+            };
+            let mut at = 0;
+            while at < text.len() {
+                let next = (at + 1 + random(40)).min(text.len());
+                stream.source.push_str(&text[at..next]);
+                at = next;
+                stream.paint(&markdown, &mut pending, true).unwrap();
+                if random(3) == 0 {
+                    drain(&mut pending, false);
+                }
+            }
+            stream.paint(&markdown, &mut pending, false).unwrap();
+            pending.push(b'\n');
+            let rows = drain(&mut pending, true);
+            let width = super::super::terminal_width();
+            let expected: Vec<String> = markdown.render(text, width, "assistant", false).lines().map(str::to_owned).collect();
+            assert_eq!(rows[3..], expected, "round {round}");
+        }
+        super::VIEWPORT_ACTIVE.store(false, Relaxed);
+    }
+
+    /// A width change re-wraps rows already shown. In the viewport every changed row
+    /// must be rewritten, even when there are more of them than terminal rows.
+    #[test]
+    fn viewport_rewrite_is_not_capped_at_the_terminal_height() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let rows = super::super::terminal_dimensions().1 + 20;
+        let paint = |viewport| {
+            super::VIEWPORT_ACTIVE.store(viewport, Relaxed);
+            let mut stream = StreamText {
+                // One-cell lines cannot wrap at any width.
+                source: vec!["a"; rows].join("\n\n"),
+                displayed: "z\n".repeat(rows),
+                ..StreamText::default()
+            };
+            let mut output = Vec::new();
+            stream
+                .paint(&Markdown::default(), &mut output, false)
+                .unwrap();
+            super::VIEWPORT_ACTIVE.store(false, Relaxed);
+            String::from_utf8(output).unwrap()
+        };
+        let up = format!("\x1b[{rows}A");
+        assert!(paint(true).contains(&up));
+        assert!(!paint(false).contains(&up));
+    }
+
     #[test]
     fn preserves_complete_terminal_sequences_and_strips_other_controls() {
         assert_eq!(
@@ -2946,8 +4222,52 @@ mod renderer_text_tests {
         assert_eq!(renderer_text(osc), osc);
         let apc = "\x1b_payload\tdata\x1b\\APC";
         assert_eq!(renderer_text(apc), apc);
+        assert_eq!(renderer_text("a\x1b]52;c;QQ==\x07b\x1b]0;title\x07c\x1b[2Jd\x1b[1;1He"), "abcde");
         // An incomplete ESC introducer is dropped like any other control.
         assert_eq!(renderer_text("a\x1b_rest"), "a_rest");
+    }
+
+    #[test]
+    fn a_sequence_hidden_inside_another_is_not_passed_on() {
+        for hidden in ["\x1b]0;pwned\x07", "\x1b]52;c;QQ==\x07", "\x1b[2J"] {
+            for text in [format!("\x1b[{hidden}m"), format!("\x1b]8;;{hidden}\x1b\\")] {
+                let shown = renderer_text(&text);
+                assert!(!shown.contains(hidden), "{text:?} -> {shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_subagent_card_shows_no_escapes_from_the_provider() {
+        let details = json::object! {
+            status:"failed",
+            error:r#"500: {"error":{"message":"boom \u001b]0;PWNED\u0007\u001b[2J end"}}"#,
+        };
+        for expanded in [false, true] {
+            let card = super::render_subagent_card(&details, expanded, r#"{"x":1}"#, true, 100);
+            assert!(!card.contains("\x1b]0;") && !card.contains("\x1b[2J"), "{card:?}");
+        }
+    }
+
+    #[test]
+    fn denied_and_grouped_cards_show_no_text_meant_for_the_model() {
+        let plain = |s: String| crate::interactive::strip_ansi_and_controls(&s, true);
+        let denied = plain(super::render_subagent_card(
+            &json::Null,
+            true,
+            "The user denied this `subagent` call, so it did not run. Do not retry it.",
+            false,
+            100,
+        ));
+        assert!(denied.contains("You denied this, so it did not run."), "{denied}");
+        assert!(!denied.contains("Do not retry") && !denied.contains("0.0s"), "{denied}");
+        let group = json::object! {handle:"Parallel tasks", role:"1/2 completed", elapsedMs:12024, runs:[
+            {agent:"worker", name:"sa-1", subagentId:"sa-1", status:"completed", elapsedMs:6274, modelId:"m/x", preview:"alpha\nmore"},
+            {agent:"worker", name:"sa-2", subagentId:"sa-2", status:"failed", elapsedMs:0, error:"boom"},
+        ]};
+        let card = plain(super::render_subagent_card(&group, false, "Parallel tasks - sa-1 (worker", false, 100));
+        assert!(card.contains("✓ Agent 1 · 0:06 · alpha") && card.contains("✗ Agent 2 · boom"), "{card}");
+        assert!(!card.contains("sa-1") && !card.contains("m/x") && !card.contains(" ms"), "{card}");
     }
 
     #[test]
@@ -2968,7 +4288,7 @@ mod renderer_text_tests {
         for expanded in [false, true] {
             for w in [40usize, 56, 80, 120] {
                 let card = super::render_subagent_card(&details, false, result_text, expanded, w);
-                let expected_w = 1 + w.saturating_sub(2).clamp(36, 108);
+                let expected_w = 1 + w.saturating_sub(2).max(36);
                 assert!(!card.contains("[31m"), "CSI debris leaked at w={w}");
                 assert!(!card.contains("31m"), "C1 CSI debris leaked at w={w}");
                 if !expanded {
@@ -3005,6 +4325,8 @@ mod renderer_text_tests {
         .expect("saved replay for subagent toolResult");
         assert!(replayed.contains('╭') && replayed.contains('╰'), "{replayed:?}");
         assert!(replayed.contains("alpha"), "{replayed:?}");
+        // The panel's words: its name for the agent, its clock and its command.
+        assert!(replayed.contains("alpha · 0:02") && replayed.contains("/panel"), "{replayed:?}");
         assert!(!replayed.contains("[31m"), "{replayed:?}");
     }
 
@@ -3060,9 +4382,9 @@ mod renderer_text_tests {
             100,
         )
         .expect("wait_subagent result");
-        assert!(rendered.contains("2 completed"), "{rendered:?}");
-        assert!(rendered.contains("snake-game"), "{rendered:?}");
-        assert!(rendered.contains("memory-game"), "{rendered:?}");
+        assert!(rendered.contains("2 finished"), "{rendered:?}");
+        assert!(rendered.contains("1 · snake-game · 1:26"), "{rendered:?}");
+        assert!(rendered.contains("2 · memory-game · 1:12"), "{rendered:?}");
         assert!(rendered.contains("write snake.html"), "{rendered:?}");
         assert!(rendered.contains('╭') && rendered.contains('╰'), "{rendered:?}");
         assert!(!rendered.contains("{\"subagents\""), "must never dump raw JSON: {rendered:?}");
@@ -3171,9 +4493,29 @@ mod renderer_text_tests {
             usage: { output: 125 }
         };
         let rendered = super::response_stats_line_for_width(&msg, &md, 80).expect("stats line");
+        assert!(rendered.contains("✓ 2.5s"), "{rendered:?}");
         assert!(rendered.contains("50.0 tok/s"), "{rendered:?}");
         assert!(rendered.contains("2.5s"), "{rendered:?}");
         assert!(rendered.contains("2026-11-29"), "{rendered:?}");
+
+        // Truncated `length` replies never display a `✓` completion check.
+        let mut trunc = msg.clone();
+        trunc["stopReason"] = "length".into();
+        let trunc_rendered = super::response_stats_line_for_width(&trunc, &md, 80).expect("trunc stats");
+        assert!(!trunc_rendered.contains('✓'), "{trunc_rendered:?}");
+        assert!(trunc_rendered.contains("2.5s"), "{trunc_rendered:?}");
+
+        // Intent-first bash description keeps both description and `$ command` on line 1
+        // so collapsed rows and one-line headers always show what executed.
+        let bash_hdr = super::render_bus_tool_call(
+            "bash",
+            &json::object! { command: "pytest -q", description: "Run unit tests" },
+            80,
+        )
+        .expect("bash header");
+        let plain_hdr = super::super::strip_ansi_and_controls(&bash_hdr, false);
+        assert_eq!(plain_hdr.lines().count(), 1, "{plain_hdr:?}");
+        assert!(plain_hdr.contains("● Bash Run unit tests · $ pytest -q"), "{plain_hdr:?}");
 
         // Ultra-narrow splits (< 30 cols) omit the stats line so it never wraps over reply text.
         assert!(super::response_stats_line_for_width(&msg, &md, 13).is_none());
@@ -3215,5 +4557,157 @@ mod renderer_text_tests {
             let line = super::response_stats_line_for_width(&extreme, &md, 80).expect("line");
             assert!(!line.is_empty());
         }
+    }
+
+    #[test]
+    fn a_failed_reply_in_a_list_is_a_sentence() {
+        let raw = r#"401 {"type":"error","error":{"type":"authentication_error"}}"#;
+        assert_eq!(super::error_summary(raw, "anthropic"), "Anthropic refused your key. Change it in /provider.");
+        assert_eq!(super::error_summary("curl: (7) Failed to connect", "groq"), "Could not reach Groq.");
+        assert_eq!(super::error_summary("boom", ""), "Error: boom");
+    }
+
+    #[test]
+    fn a_model_without_tools_is_named_and_points_to_model() {
+        use json::object;
+        let raw = "404: {\"message\":\"No endpoints found that support tool use. Try disabling \\\"read\\\".\",\"code\":404}";
+        let message = object! {provider:"openrouter",model:"perplexity/sonar",errorMessage:raw};
+        assert_eq!(
+            super::plain_saved_error(&message, None).unwrap(),
+            "perplexity/sonar cannot use tools, which Typo needs. Choose another model with /model."
+        );
+        assert!(super::no_tools("400: registry.ollama.ai/library/x does not support tools", "x").is_some());
+        assert!(super::no_tools("404: model not found", "x").is_none());
+    }
+
+    #[test]
+    fn humanize_error_detail_strips_raw_json_and_keeps_status_and_hints() {
+        let freepi_403 = r#"403: {"message":"This model needs premium credits. Get premium credits with /buy-credits.","code":"model_requires_credits","type":"free_pi_error"}"#;
+        assert_eq!(
+            super::humanize_error_detail(freepi_403),
+            "403: This model needs premium credits. Get premium credits with /buy-credits."
+        );
+
+        let nested_503 = r#"503: {"error":{"message":"Service temporarily unavailable","code":503}}"#;
+        assert_eq!(
+            super::humanize_error_detail(nested_503),
+            "503: Service temporarily unavailable"
+        );
+
+        let with_hint = "401: {\"message\":\"invalid or expired token\",\"type\":\"free_pi_error\"}\nRun /login to reconnect to FreePi.";
+        assert_eq!(
+            super::humanize_error_detail(with_hint),
+            "401: invalid or expired token\nRun /login to reconnect to FreePi."
+        );
+
+        let bare_json = r#"{"error":{"message":"Invalid API key"}}"#;
+        assert_eq!(super::humanize_error_detail(bare_json), "Invalid API key");
+
+        let plain = "Connection timed out";
+        assert_eq!(super::humanize_error_detail(plain), "Connection timed out");
+    }
+}
+
+#[cfg(test)]
+mod saved_blocks_tests {
+    use super::{Block, plain_error, plain_saved_error, retry_reason, saved_blocks};
+
+    #[test]
+    fn a_saved_failure_names_the_provider_that_was_asked() {
+        let message = json::object! {provider:"groq",errorMessage:"curl: (7) Failed to connect"};
+        assert_eq!(
+            plain_saved_error(&message, None).unwrap(),
+            "Could not reach Groq. Check its address in /provider."
+        );
+        let current = ("Groq".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        assert_eq!(
+            plain_saved_error(&message, Some(&current)).unwrap(),
+            "Could not reach Groq (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+    }
+
+    #[test]
+    fn a_credential_failure_is_not_called_a_network_failure() {
+        let cloud = ("Amazon Bedrock".to_owned(), "https://bedrock-runtime.us-east-1.amazonaws.com".to_owned());
+        for raw in [
+            "Could not resolve AWS credentials. Configure an AWS profile or access keys, or install AWS CLI v2 for the credential provider chain.",
+            "Could not resolve Vertex credentials with gcloud: Provider credential command failed",
+            "Provider credential command timed out",
+        ] {
+            assert_eq!(plain_error(raw, Some(&cloud)), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_failed_request_says_what_happened_and_what_to_do() {
+        let local = ("Acme".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        let groq = ("Groq".to_owned(), "https://api.groq.com/openai/v1".to_owned());
+        assert_eq!(
+            plain_error("curl: (7) Failed to connect to 127.0.0.1 port 9999", Some(&local)).unwrap(),
+            "Could not reach Acme (127.0.0.1:9999). Start it, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("curl: (6) Could not resolve host: api.groq.com", Some(&groq)).unwrap(),
+            "Could not reach Groq (api.groq.com). Check your connection, or change its address in /provider."
+        );
+        assert_eq!(
+            plain_error("401: {\"error\":\"bad key\"}", Some(&groq)).unwrap(),
+            "Groq refused your key. Change it in /provider."
+        );
+        assert_eq!(
+            plain_error("401: {}\nThe API key looks like a variable name. Did you mean $GROQ_API_KEY?", Some(&groq)).unwrap(),
+            "Groq refused your key. Change it in /provider. The API key looks like a variable name. Did you mean $GROQ_API_KEY?"
+        );
+        assert_eq!(
+            plain_error("404: model `x` does not exist", Some(&groq)).unwrap(),
+            "This model is not available from Groq. Choose another with /model."
+        );
+        assert_eq!(
+            plain_error("Stream ended without finish_reason", Some(&local)).unwrap(),
+            "Acme stopped before finishing its reply. Try again, or choose another model with /model."
+        );
+        assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
+        assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
+        assert_eq!(
+            super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
+            "Could not reach OpenAI. Check its address in /provider. Press ↑ to send your message again."
+        );
+        assert_eq!(
+            super::how_to_resend("Could not reach FreePi (freepi.ai). Check your connection, then try again.".into()),
+            "Could not reach FreePi (freepi.ai). Check your connection, then press ↑ to send your message again."
+        );
+        assert!(super::retried(&refused, Some(&refused)));
+        assert!(!super::retried(&refused, Some(&json::object! {role:"user"})));
+        assert!(!super::retried(&refused, None));
+        assert_eq!(plain_error("401: expired", None), None);
+        assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+    }
+
+    #[test]
+    fn a_saved_message_reports_the_blocks_that_border_its_neighbours() {
+        let message = json::object! {role:"assistant",content:[
+            {"type":"thinking",thinking:"hm"},
+            {"type":"text",text:"  "},
+            {"type":"toolCall",id:"1",name:"bash"},
+        ]};
+        assert_eq!(saved_blocks(&message, false), Some((Block::Thinking, Block::Tool)));
+        assert_eq!(saved_blocks(&message, true), Some((Block::Tool, Block::Tool)));
+        assert_eq!(saved_blocks(&json::object! {role:"assistant",content:[]}, false), None);
+        assert_eq!(
+            saved_blocks(&json::object! {role:"toolResult"}, false),
+            Some((Block::Tool, Block::Tool))
+        );
+    }
+}
+
+#[cfg(test)]
+mod background_header_tests {
+    #[test]
+    fn a_background_command_says_that_more_lines_run() {
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo ok\nrm -rf x"});
+        assert!(header.contains("echo ok … +1 line"), "{header}");
+        let header = super::generic_header(&"background_shell".into(), &json::object! {action: "start", command: "echo \u{202e}ko"});
+        assert!(!header.contains('\u{202e}'), "{header:?}");
     }
 }

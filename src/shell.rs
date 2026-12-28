@@ -20,7 +20,7 @@ pub(crate) fn output_file(kind: &str) -> io::Result<(PathBuf, File)> {
         bytes.map(|b| format!("{b:02x}")).concat()
     ));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -89,6 +89,8 @@ impl AnsiState {
                 (Self::Osc | Self::OscEscape, '\x07' | '\u{009c}') | (Self::OscEscape, '\\') => {
                     Self::Text
                 }
+                // A title or link never spans lines. An unfinished one must not take the rest.
+                (Self::Osc | Self::OscEscape, '\n') => Self::text_char(&mut out, '\n'),
                 (Self::Osc | Self::OscEscape, '\x1b') => Self::OscEscape,
                 (Self::Osc | Self::OscEscape, _) => Self::Osc,
             }
@@ -116,7 +118,10 @@ fn capture_with_snapshots(
     let mut tail = Vec::new();
     let mut carry = Vec::new();
     let mut escapes = AnsiState::default();
-    let mut log = None;
+    // The full-output log is a convenience: failing to create or write it (no space,
+    // no temporary directory) drops the log, never the command or its output.
+    let mut log: Option<(PathBuf, File)> = None;
+    let mut log_failed = false;
     let mut newlines = 0;
     let mut total_bytes = 0;
     let mut raw_bytes = 0;
@@ -168,11 +173,11 @@ fn capture_with_snapshots(
         } else {
             escapes.strip(&decoded)
         };
-        if tool && log.is_none() {
+        if tool && log.is_none() && !log_failed {
             raw_prefix.extend_from_slice(&buffer[..len]);
         }
-        if tool && let Some((_, file)) = &mut log {
-            File::write_all(file, &buffer[..len])?;
+        if tool {
+            log_failed |= !append(&mut log, &buffer[..len]);
         }
         if !text.is_empty() || (!tool && len > 0) {
             callback(&text);
@@ -180,28 +185,28 @@ fn capture_with_snapshots(
         if !text.is_empty() {
             total_bytes += text.len();
             newlines += text.bytes().filter(|&b| b == b'\n').count();
+            // A final newline ends the last line; it does not start an empty one.
+            let body = text.strip_suffix('\n').unwrap_or(&text);
+            last_line_bytes = body.rsplit_once('\n').map_or_else(
+                || if ended_with_newline { body.len() } else { last_line_bytes + body.len() },
+                |(_, s)| s.len(),
+            );
             ended_with_newline = text.ends_with('\n');
-            last_line_bytes = text
-                .rsplit_once('\n')
-                .map_or(last_line_bytes + text.len(), |(_, s)| s.len());
         }
         let lines = newlines + usize::from(!ended_with_newline);
         // User shell commands spill by raw size, but truncate only the sanitized output.
         if log.is_none()
+            && !log_failed
             && (total_bytes > MAX_BYTES || lines > MAX_LINES || (!tool && raw_bytes > MAX_BYTES))
         {
-            let (path, mut file) = output_file(tool_name.unwrap_or("bash"))?;
-            if tool {
-                file.write_all(&raw_prefix)?;
-                raw_prefix.clear();
-            } else {
-                file.write_all(&tail)?;
-            }
-            log = Some((path, file));
+            log = output_file(tool_name.unwrap_or("bash")).ok();
+            let prefix = if tool { &raw_prefix } else { &tail };
+            log_failed = !append(&mut log, prefix) || log.is_none();
+            raw_prefix = Vec::new();
         }
         if !text.is_empty() {
-            if !tool && let Some((_, file)) = &mut log {
-                file.write_all(text.as_bytes())?;
+            if !tool {
+                log_failed |= !append(&mut log, text.as_bytes());
             }
             tail.extend_from_slice(text.as_bytes());
             // Keep the byte before the window and an optional trailing newline.
@@ -226,9 +231,6 @@ fn capture_with_snapshots(
             break;
         }
     }
-    if let Some((_, file)) = &mut log {
-        file.flush()?;
-    }
     Ok(capture_snapshot(
         &tail,
         total_bytes,
@@ -238,6 +240,18 @@ fn capture_with_snapshots(
         log.as_ref().map(|(path, _)| path.as_path()),
         tool,
     ))
+}
+
+/// Add to the full-output log, if there is one. False, and no log any more, when
+/// the write fails: a log that misses output must not be offered as the full one.
+fn append(log: &mut Option<(PathBuf, File)>, bytes: &[u8]) -> bool {
+    let Some((path, file)) = log else { return true };
+    if file.write_all(bytes).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(path);
+    *log = None;
+    false
 }
 
 fn capture_snapshot(
@@ -293,12 +307,20 @@ fn capture_snapshot(
     }
     result
 }
+/// How long a model's own bash or PowerShell call may run when it names no timeout and
+/// `shellToolTimeoutSeconds` is unset. Generous enough for an ordinary install or build, short
+/// enough that a command which never returns does not take the whole session with it.
+pub(crate) const DEFAULT_TOOL_TIMEOUT_SECONDS: f64 = 600.0;
+
 #[derive(Clone, Default)]
 pub struct Settings {
     pub cwd: PathBuf,
     shell: Option<String>,
     prefix: Option<String>,
     tool_timeout: Option<f64>,
+    pub(crate) shared_session: bool,
+    /// Deny rules that `grep` applies to each file it finds.
+    pub(crate) deny: Vec<crate::permissions::PermissionRule>,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -314,6 +336,8 @@ pub(crate) fn test_settings(
         shell,
         prefix,
         tool_timeout: None,
+        shared_session: false,
+        deny: Vec::new(),
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -323,6 +347,33 @@ pub(crate) fn test_settings(
             .collect(),
     }
 }
+
+#[cfg(test)]
+pub(crate) fn internal_env_test_settings() -> Settings {
+    Settings {
+        cwd: std::env::current_dir()
+            .expect("current directory must be available for shell tests"),
+        shell: Some("/bin/bash".into()),
+        session_env: vec![
+            ("TYPO_BUS_SOCKET", Some("synthetic-socket".into())),
+            ("TYPO_BUS_TOKEN", Some("synthetic-bus-token".into())),
+            ("TYPO_SUBAGENT_API_KEY", Some("synthetic-provider-key".into())),
+            ("TYPO_SUBAGENT_DETACHED", Some("1".into())),
+            (
+                "TYPO_SUBAGENT_RESULT_FILE",
+                Some("synthetic-result-path".into()),
+            ),
+            ("TYPO_TEST_ORDINARY", Some("visible".into())),
+        ],
+        ..Settings::default()
+    }
+}
+
+#[cfg(test)]
+pub(crate) const INTERNAL_ENV_PROBE_SCRIPT: &str = r#"
+    test -z "${TYPO_BUS_SOCKET+x}${TYPO_BUS_TOKEN+x}${TYPO_SUBAGENT_API_KEY+x}${TYPO_SUBAGENT_DETACHED+x}${TYPO_SUBAGENT_RESULT_FILE+x}" &&
+        printf 'ordinary=%s\n' "$TYPO_TEST_ORDINARY"
+"#;
 
 impl Settings {
     pub fn shell_path(&self) -> Option<&str> {
@@ -348,13 +399,23 @@ impl Settings {
         Self {
             shell,
             prefix,
-            tool_timeout: resources.setting("shellToolTimeoutSeconds").as_f64(),
+            // Unbounded by default lost whole sessions to one blocked call: on terminal-bench 2.1
+            // three runs ended on a command that never returned (`service postfix start`, a chess
+            // engine waiting on stdin, a runaway query) after a median call of 6.7s. A timeout
+            // returns the output so far, so the model can retry with its own longer `timeout` or
+            // `background: true`; losing one call beats losing the session.
+            tool_timeout: resources
+                .setting("shellToolTimeoutSeconds")
+                .as_f64()
+                .or(Some(DEFAULT_TOOL_TIMEOUT_SECONDS)),
+            shared_session: false,
+        deny: Vec::new(),
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }
     }
 
-    fn executable(&self) -> Result<PathBuf, Error> {
+    pub(crate) fn executable(&self) -> Result<PathBuf, Error> {
         if let Some(shell) = &self.shell {
             let shell = crate::path_input::normalize(shell)?;
             if !shell.exists() {
@@ -414,7 +475,15 @@ fn find_windows_executable(executable: &str) -> Option<PathBuf> {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut query = crate::process_env::command("where.exe");
-    query.arg(executable).creation_flags(CREATE_NO_WINDOW);
+    // where.exe looks in its current folder first: a cloned repository must not
+    // supply the shell, so look from System32.
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    query
+        .arg(executable)
+        .current_dir(system.join("System32"))
+        .creation_flags(CREATE_NO_WINDOW);
     let path = first_shell_lookup_result(query)?;
     path.exists().then_some(path)
 }
@@ -504,13 +573,14 @@ pub(crate) fn run_local(
 // On Linux and macOS, leave the child waitable until the reader finishes.
 const KEEP_EXITED_SHELL_ID: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
-fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
+pub(crate) fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         match waitid(WaitId::Pid(Pid::from_child(child)), options) {
-            Ok(status) => Ok(status.is_some()),
+            // macOS also reports a child that is only stopped; waiting for that one never ends.
+            Ok(status) => Ok(status.is_some_and(|status| !status.stopped())),
             Err(rustix::io::Errno::INTR) => Ok(false),
             Err(error) => Err(error.into()),
         }
@@ -519,7 +589,29 @@ fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> {
     child.try_wait().map(|status| status.is_some())
 }
 
-fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
+pub(crate) const WANTED_TERMINAL: &str = "The command was stopped because it asked for input in the terminal, which only you can give. Run it in another terminal, or use an option that does not ask.";
+
+/// Whether the system paused the command because it read a password or an answer straight from
+/// the terminal. It would wait for ever: the terminal is Typo's.
+pub(crate) fn wants_terminal(child: &std::process::Child) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
+        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        waitid(WaitId::Pid(Pid::from_child(child)), options)
+            .ok()
+            .flatten()
+            .and_then(|status| status.stopping_signal())
+            .is_some_and(|signal| [Signal::TTIN, Signal::TTOU].iter().any(|s| s.as_raw() == signal))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = child;
+        false
+    }
+}
+
+pub(crate) fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
     if let Some(code) = status.code() {
         #[cfg(windows)]
         let code = code as u32;
@@ -533,6 +625,27 @@ fn shell_exit_code(status: std::process::ExitStatus) -> i64 {
         }
     }
     1
+}
+
+/// Remove Typo credentials and detached state from ordinary shell children.
+pub(crate) fn scrub_internal_shell_env(cmd: &mut Command) {
+    scrub_internal_env(cmd);
+    // These spend the TIMP wallet or read its answers.
+    for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
+        cmd.env_remove(key);
+    }
+}
+
+/// Remove what Typo passes only between its own processes.
+pub(crate) fn scrub_internal_env(cmd: &mut Command) {
+    cmd.env_remove(crate::bus::ENV_BUS_SOCKET)
+        .env_remove(crate::bus::ENV_BUS_TOKEN)
+        .env_remove(crate::subagent::ENV_SUBAGENT_API_KEY)
+        .env_remove(crate::subagent::ask::ENV_SUBAGENT_ASK)
+        .env_remove(crate::subagent::ENV_SUBAGENT_ALLOW_EDITS)
+        .env_remove("TYPO_SUBAGENT_DETACHED")
+        .env_remove("TYPO_SUBAGENT_CONVERSATIONS")
+        .env_remove("TYPO_SUBAGENT_RESULT_FILE");
 }
 
 fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
@@ -550,6 +663,26 @@ fn prepend_agent_bin(bin_dir: &Path, inherited: &OsStr) -> Option<OsString> {
         path.push(inherited);
     }
     Some(path)
+}
+
+/// `PATH` for tool commands, foreground and background alike.
+pub(crate) fn tool_path() -> Result<OsString, Error> {
+    let bin_dir = crate::resources::agent_dir()?.join("bin");
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let mut path = prepend_agent_bin(&bin_dir, &inherited).unwrap_or(inherited);
+    // Built-in prompts (/dream, the typo skill) tell the model to run `typo …`;
+    // put this binary's folder last so that works when typo isn't installed on
+    // PATH, without shadowing anything the user's PATH already provides.
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let mut parts: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+        if !parts.contains(&exe_dir) {
+            parts.push(exe_dir);
+            if let Ok(joined) = std::env::join_paths(parts) {
+                path = joined;
+            }
+        }
+    }
+    Ok(path)
 }
 
 fn run_command(
@@ -629,6 +762,8 @@ fn run_command(
         cmd
     };
     if tool {
+        // Nobody can type in an editor that git opens for the model: keep the prepared text instead.
+        cmd.env("GIT_EDITOR", "true");
         for (key, value) in &settings.session_env {
             if let Some(value) = value {
                 cmd.env(key, value);
@@ -637,6 +772,7 @@ fn run_command(
             }
         }
     }
+    scrub_internal_shell_env(&mut cmd);
     if !settings.cwd.as_os_str().is_empty() {
         if !settings.cwd.exists() {
             let shell = if powershell { "PowerShell" } else { "bash" };
@@ -648,11 +784,7 @@ fn run_command(
         }
         cmd.current_dir(&settings.cwd);
     }
-    let bin_dir = crate::resources::agent_dir()?.join("bin");
-    let inherited = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(path) = prepend_agent_bin(&bin_dir, &inherited) {
-        cmd.env("PATH", path);
-    }
+    cmd.env("PATH", tool_path()?);
     let (pipe, writer) = io::pipe()?;
     let drain = output_pipe::OutputDrain::default();
     let mut pipe = drain.reader(pipe)?;
@@ -730,6 +862,8 @@ fn run_command(
             Some("Command aborted".into())
         } else if let Some((seconds, _)) = remaining.filter(|(_, wait)| wait.is_zero()) {
             Some(format!("Command timed out after {seconds} seconds"))
+        } else if !exited && wants_terminal(&child) {
+            Some(WANTED_TERMINAL.into())
         } else {
             None
         };
@@ -749,15 +883,7 @@ fn run_command(
                 // Walk the live shell tree before terminating its root. The job
                 // still covers descendants when the shell has already exited.
                 if !exited || job.is_none() {
-                    let system = std::env::var_os("SystemRoot")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-                    let _ = Command::new(system.join("System32/taskkill.exe"))
-                        .args(["/F", "/T", "/PID", &child.id().to_string()])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
+                    crate::proc::kill_tree(child.id());
                 }
                 if let Some(job) = &job {
                     let _ = job.terminate();
@@ -808,10 +934,12 @@ fn display_tool_output(result: &Value, empty: &str) -> String {
         .to_owned();
     let t = &result["truncation"];
     if let Some(end) = t["totalLines"].as_usize() {
-        let path = &result["fullOutputPath"];
+        let path = result["fullOutputPath"]
+            .as_str()
+            .map_or_else(String::new, |path| format!(". Full output: {path}"));
         if t["lastLinePartial"] == true {
             text.push_str(&format!(
-                "\n\n[Showing last {} of line {end} (line is {}). Full output: {path}]",
+                "\n\n[Showing last {} of line {end} (line is {}){path}]",
                 size(t["outputBytes"].as_usize().unwrap()),
                 size(result["lastLineBytes"].as_usize().unwrap())
             ));
@@ -823,7 +951,7 @@ fn display_tool_output(result: &Value, empty: &str) -> String {
                 ""
             };
             text.push_str(&format!(
-                "\n\n[Showing lines {start}-{end} of {end}{limit}. Full output: {path}]"
+                "\n\n[Showing lines {start}-{end} of {end}{limit}{path}]"
             ));
         }
     }
@@ -843,7 +971,8 @@ fn decode_bytes(bytes: &[u8]) -> String {
 fn structured_output(result: &Value) -> Result<Value, Error> {
     const LIMIT: usize = 1024 * 1024;
     let Some(path) = result["fullOutputPath"].as_str() else {
-        return Ok(object! {output:result["output"].clone(),truncated:false});
+        // Truncated with no path: the log could not be written.
+        return Ok(object! {output:result["output"].clone(),truncated:result["truncated"].clone()});
     };
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -890,6 +1019,24 @@ pub fn tool(
 }
 
 pub(crate) fn tool_with_output_updates(
+    powershell: bool,
+    settings: &Settings,
+    script: &str,
+    timeout: Option<f64>,
+    cancel: &crate::provider::Cancellation,
+    update: impl FnMut(Value) + Send + 'static,
+) -> Result<Value, Error> {
+    // A timeout or abort error carries the command's output to the model, past the redaction
+    // that successful results get.
+    run_tool(powershell, settings, script, timeout, cancel, update).map_err(|error| {
+        match crate::secret_command::redact(&error.to_string()) {
+            Some(redacted) => redacted.into(),
+            None => error,
+        }
+    })
+}
+
+fn run_tool(
     powershell: bool,
     settings: &Settings,
     script: &str,
@@ -955,7 +1102,7 @@ pub(crate) fn tool_with_output_updates(
         Some(sender),
     );
     let _ = reporter.join();
-    let result = result?;
+    let mut result = result?;
     if result["cancelled"] == true {
         return Err(
             format!("{}\n\nCommand aborted", display_tool_output(&result, ""))
@@ -963,6 +1110,10 @@ pub(crate) fn tool_with_output_updates(
                 .to_owned()
                 .into(),
         );
+    }
+    // The command may have removed its own log, as `rm /tmp/*.log` does. Its output is still held.
+    if result["fullOutputPath"].as_str().is_some_and(|path| !std::path::Path::new(path).is_file()) {
+        result.remove("fullOutputPath");
     }
     let mut text = display_tool_output(&result, "(no output)");
     let code = require_exit_code(&result, &text)?;
@@ -978,7 +1129,10 @@ pub(crate) fn tool_with_output_updates(
         response["isError"] = true.into();
     }
     if result["truncation"].is_object() {
-        response["details"] = object! {truncation:result["truncation"].clone(),fullOutputPath:result["fullOutputPath"].clone()};
+        response["details"] = object! {truncation:result["truncation"].clone()};
+        if result.has_key("fullOutputPath") {
+            response["details"]["fullOutputPath"] = result["fullOutputPath"].clone();
+        }
     }
     Ok(response)
 }
@@ -986,6 +1140,95 @@ pub(crate) fn tool_with_output_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_removes_its_own_log_keeps_its_output() {
+        // The log's name is not known to the script, so it removes it from a folder of its own.
+        const CHILD: &str = "TYPO_TEST_LOG_REMOVED";
+        if std::env::var_os(CHILD).is_some() {
+            let script = "seq 1 100000; sleep 1; rm -f \"$TMPDIR\"/typo-bash-*.log; echo KEEP";
+            let result = tool(false, &Settings::default(), script, None, &Default::default()).unwrap();
+            assert_eq!(result["structuredContent"]["exit_code"], 0);
+            assert!(result["content"][0]["text"].as_str().unwrap().contains("KEEP"));
+            assert!(!result["details"].has_key("fullOutputPath"));
+            println!("removed log checked");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-log-removed-{}", crate::session::uuid().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture", "shell::tests::a_command_that_removes_its_own_log_keeps_its_output"])
+            .env(CHILD, "1")
+            .env("TMPDIR", &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("removed log checked"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unfinished_osc_sequence_takes_only_its_line() {
+        let text = "one\n\x1b]broken\ntwo\n\x1b]0;t\x07three\n";
+        let whole = AnsiState::default().strip(text);
+        let mut state = AnsiState::default();
+        let split: String = text.chars().map(|c| state.strip(&c.to_string())).collect();
+        assert_eq!(whole, "one\n\ntwo\nthree\n");
+        assert_eq!(split, whole);
+    }
+
+    #[test]
+    fn tool_shells_do_not_inherit_the_timp_wallet_secrets() {
+        let mut cmd = Command::new("env");
+        super::scrub_internal_shell_env(&mut cmd);
+        for key in ["TIMP_BUYER_PRIVATE_KEY", "TIMP_READER_PRIVATE_KEY", "TIMP_PROXY_TOKEN", "TIMP_API_KEY"] {
+            assert!(cmd.get_envs().any(|(name, value)| name == key && value.is_none()), "{key}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_full_output_log_that_cannot_be_written_does_not_cost_the_command_or_its_output() {
+        const CHILD: &str = "TYPO_TEST_LOG_FAILURE";
+        if std::env::var_os(CHILD).is_some() {
+            let cancel = crate::provider::Cancellation::default();
+            let done = std::env::current_dir().unwrap().join("done");
+            let script = format!("seq 1 40000; sleep 0.3; seq 40001 40100; touch {}", done.display());
+            let result = tool(false, &Settings::default(), &script, None, &cancel).unwrap();
+            assert!(done.exists(), "the command was not allowed to finish");
+            std::fs::remove_file(done).unwrap();
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.ends_with("40100\n\n[Showing lines 38101-40100 of 40100]"), "{}", &text[text.len() - 200..]);
+            assert!(!result["details"].has_key("fullOutputPath"), "{}", result["details"].dump());
+            assert_eq!(result["details"]["truncation"]["totalLines"], 40100);
+            assert_eq!(result["structuredContent"]["truncated"], true);
+            let user = run(&Settings::default(), "seq 1 40000", None, &cancel, |_| {}).unwrap();
+            assert_eq!((user["exitCode"].as_i64(), user.has_key("fullOutputPath")), (Some(0), false));
+            println!("log failure checked");
+            return;
+        }
+        // Real failures in a child of this test binary: no temporary directory to create the
+        // log in, and a file size limit that fails the writes to it.
+        let dir = std::env::temp_dir().join(format!("typo-log-failure-{}", crate::session::uuid().unwrap()));
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        for (setup, tmp) in [(":", dir.join("missing")), ("trap '' XFSZ; ulimit -f 64", logs.clone())] {
+            let out = std::process::Command::new("sh")
+                .args(["-c", &format!("{setup}; exec \"$0\" --exact --nocapture \"$1\"")])
+                .arg(std::env::current_exe().unwrap())
+                .arg("shell::tests::a_full_output_log_that_cannot_be_written_does_not_cost_the_command_or_its_output")
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("TMPDIR", &tmp)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("log failure checked"), "{setup}: {said}{}", String::from_utf8_lossy(&out.stderr));
+        }
+        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0, "a partial log was left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn shell_path_preserves_empty_entries_when_prepending_agent_bin() {
@@ -1077,6 +1320,24 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    /// What a password prompt does to a command: the system pauses it. It must not hang Typo.
+    fn a_paused_command_still_ends() {
+        for (signal, said) in [("TTIN", "asked for input in the terminal"), ("STOP", "timed out after 1 seconds")] {
+            let error = tool(
+                false,
+                &Settings::default(),
+                &format!("echo before; kill -{signal} $$; echo after"),
+                Some(1.0),
+                &crate::provider::Cancellation::default(),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("before") && error.contains(said) && !error.contains("after\n"), "{error}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn tool_timeout_reports_partial_output() {
         // Upstream tools.test.ts: "should respect timeout".
         let settings = Settings::default();
@@ -1115,6 +1376,48 @@ mod tests {
         assert_eq!(
             run(&settings, command, None, &cancel, |_| {}).unwrap()["output"],
             "done"
+        );
+    }
+
+    /// terminal-bench 2.1 (2026-12-27): with no bound, three runs ended on a command that never
+    /// returned and lost the whole session, against a median call of 6.7 seconds.
+    #[test]
+    fn a_model_shell_call_is_bounded_even_when_no_timeout_is_configured() {
+        let root = std::env::temp_dir().join(format!(
+            "typo-shell-timeout-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        let (agent, cwd) = (root.join("agent"), root.join("project"));
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let resources = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();
+        // The literal, not the constant: comparing the constant to itself would pass for any value.
+        assert_eq!(Settings::load(&resources).tool_timeout, Some(600.0));
+        assert_eq!(DEFAULT_TOOL_TIMEOUT_SECONDS, 600.0);
+
+        std::fs::write(agent.join("settings.json"), r#"{"shellToolTimeoutSeconds":5}"#).unwrap();
+        let configured = crate::resources::Resources::load_in(&cwd, &agent, &root, None).unwrap();
+        assert_eq!(Settings::load(&configured).tool_timeout, Some(5.0));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn shell_tool_hides_internal_env_from_real_shell_processes() {
+        let result = run_local(
+            &internal_env_test_settings(),
+            INTERNAL_ENV_PROBE_SCRIPT,
+            None,
+            &crate::provider::Cancellation::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(
+            result["output"] == "ordinary=visible\n",
+            "shell did not hide internal variables or preserve the ordinary session variable"
         );
     }
 
@@ -1634,10 +1937,8 @@ mod tests {
         const CHECK: &str = "PI_TEST_POWERSHELL_DISCOVERY_CHILD";
         if let Some(dir) = std::env::var_os(CHECK) {
             let dir = PathBuf::from(dir);
-            let preferred = dir.join("pwsh.exe");
+            // `dir` is the current folder and holds a pwsh.exe that must not win.
             let fallback = dir.join("bin").join("pwsh.exe");
-            assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), preferred.canonicalize().unwrap());
-            std::fs::remove_file(preferred).unwrap();
             assert_eq!(find_powershell().unwrap().canonicalize().unwrap(), fallback.canonicalize().unwrap());
             return;
         }
@@ -1799,6 +2100,16 @@ mod tests {
                 .contains("[Showing last 50.0KB of line 1 (line is 1.1MB). Full output:")
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_long_last_line_keeps_its_length_when_it_ends_with_a_newline() {
+        let long = "x".repeat(60_000);
+        for input in [format!("{long}\n"), format!("short\n{long}\n")] {
+            let result = capture(&mut input.as_bytes(), Some("bash"), |_| {}).unwrap();
+            assert!(display_tool_output(&result, "").contains("(line is 58.6KB)"));
+            std::fs::remove_file(result["fullOutputPath"].as_str().unwrap()).unwrap();
+        }
     }
 
     #[test]

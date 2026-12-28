@@ -8,11 +8,18 @@
 extern crate self as typo;
 
 mod agent;
+pub mod aside;
+mod audio_card;
+mod image_render;
+mod media;
+mod media_file;
+mod ollama;
+mod mesh;
+mod screenshot_tool;
+mod video_card;
+mod waveform;
 mod agents_mode;
 mod anthropic;
-mod anthropic_oauth;
-pub mod aside;
-pub mod audio_card;
 mod auth_command;
 mod auto_update;
 mod automation;
@@ -20,6 +27,7 @@ mod clock;
 mod secret_command;
 mod builtin_files;
 mod dream;
+pub mod journal;
 mod guide;
 mod deferred_tools;
 mod fsutil;
@@ -34,12 +42,17 @@ mod bedrock;
 mod bug_report;
 pub mod bus;
 mod cache_stats;
+mod idle_compaction;
+mod idle_handoff;
 mod cache_warmer;
 mod canvas;
+mod crew;
 mod catalog;
+mod claude_code;
 mod chat_reasoning;
 mod chatgpt_oauth;
 mod classifier;
+mod cli_help;
 mod clipboard;
 mod clipboard_command;
 mod clipboard_image;
@@ -54,6 +67,7 @@ mod connection;
 mod context;
 pub mod context_budget;
 pub mod coordinator;
+pub mod feedback;
 mod copilot_oauth;
 mod display_rows;
 pub mod doc_panel;
@@ -68,10 +82,12 @@ mod editor_layout;
 mod editor_viewport;
 mod events;
 mod export;
+mod extension_command;
 mod extensions;
 mod faux;
 mod file_mutation;
 mod footer;
+pub mod freehand;
 pub mod freepi;
 mod fuzzy;
 mod google;
@@ -79,13 +95,12 @@ pub mod decision;
 pub mod harness;
 pub mod hot_reload;
 pub mod permissions;
+pub mod sound;
 pub mod tasks_loop;
+pub mod workflows;
 mod ignore;
 mod image;
-pub mod image_card;
 mod image_generation;
-pub mod image_paste;
-pub mod image_render;
 mod input;
 mod interactive;
 mod keybinding_config;
@@ -99,6 +114,7 @@ mod llama;
 mod mcp;
 mod meta_oauth;
 mod mistral;
+mod modal;
 mod model_call;
 mod model_config;
 #[cfg(test)]
@@ -116,12 +132,14 @@ mod package_startup;
 mod packages;
 mod path_input;
 mod pi_messages;
+mod plan_usage;
 mod process_env;
 mod provider;
 mod provider_names;
 mod radius_catalog;
 mod radius_oauth;
 mod read_tool;
+mod request_line;
 #[cfg(test)]
 mod resource_loader_cases;
 mod resource_paths;
@@ -131,7 +149,6 @@ mod retry;
 pub mod acp_server;
 mod rpc;
 pub mod sdk;
-pub mod screenshot_tool;
 mod search;
 mod session;
 mod session_list;
@@ -139,8 +156,9 @@ mod session_message;
 #[cfg(any(unix, windows))]
 mod session_picker;
 mod session_tree;
-mod shell;
-mod skills;
+pub mod shell;
+pub mod skills;
+mod spend_limit;
 mod startup_session;
 #[cfg_attr(not(test), allow(dead_code))]
 mod stdin_buffer;
@@ -157,6 +175,9 @@ mod terminal;
 mod terminal_image;
 mod terminal_palette;
 mod thinking;
+mod timp;
+mod timp_proxy;
+mod timp_command;
 mod tool_arguments;
 mod tool_history;
 mod tools;
@@ -230,9 +251,12 @@ mod session_picker {
             );
         }
         if current.is_none() {
-            eprintln!("Is this a project you created or trust? Trusting it lets Typo load what is in it and run it.\nThis folder contains:");
-            for line in crate::session_picker::trust_summary_lines(&cwd) {
-                eprintln!("  {line}");
+            eprintln!("Is this a project you created or trust? Trusting it lets Typo run what is in it, and turns on /undo.");
+            for (title, lines) in crate::session_picker::trust_sections(&cwd, crate::session_picker::trust_summary_lines(&cwd)) {
+                eprintln!("{title}");
+                for line in lines {
+                    eprintln!("  {line}");
+                }
             }
         }
         let options = crate::session_picker::trust_options(&cwd, current);
@@ -323,7 +347,7 @@ mod session_picker {
         current: Option<usize>,
     ) -> Result<Option<(usize, bool)>, crate::Error> {
         let indices: Vec<_> = (0..labels.len()).collect();
-        choose("Thinking Level", labels, &indices, current, true)
+        choose("Thinking level", labels, &indices, current, true)
     }
     pub fn select_model(
         labels: &[String],
@@ -410,12 +434,115 @@ mod session_picker {
 }
 
 pub type Error = Box<dyn std::error::Error>;
+
+/// What stops part of Typo from working, said once at start: rules that refuse every tool,
+/// hooks that are not installed as written, and `mcp.json` files that could not be used.
+pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
+    let mcp = agent.mcp_view().1.into_iter();
+    // The others come from extensions, which have already been reported.
+    let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
+    // The project's file was only read if it is trusted.
+    let harnesses = resources::agent_dir().map(|dir| {
+        let trusted = agent.prompt_resources.project_files_trusted;
+        harness::HarnessRegistry::load(&agent.settings.shell.cwd, &dir, trusted).problems().to_vec()
+    });
+    agent.permissions.broken.iter().chain(&agent.permissions.warnings).cloned()
+        .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| format!("hooks: {warning}")))
+        .chain(mcp)
+        .chain(harnesses.unwrap_or_default())
+        .collect()
+}
+
+/// How long a signalled server waits for a client that takes none of its output.
+#[cfg(unix)]
+pub(crate) const CLIENT_STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The signal thread of `--mode rpc`, `typo acp` and `typo mcp serve`. `first` starts the
+/// shutdown and returns false once one is already under way: then the process ends at once.
+/// `first` must not block, or that second signal is never seen.
+#[cfg(unix)]
+pub(crate) fn stop_on_signals(
+    name: &str,
+    kinds: &[i32],
+    mut first: impl FnMut(i32) -> bool + Send + 'static,
+) -> io::Result<signal_hook::iterator::Handle> {
+    let mut signals = signal_hook::iterator::Signals::new(kinds)?;
+    let handle = signals.handle();
+    std::thread::Builder::new().name(name.into()).spawn(move || {
+        for signal in signals.forever() {
+            if !first(signal) {
+                proc::kill_running();
+                background_shells::manager().stop_all_reporting();
+                std::process::exit(128 + signal);
+            }
+        }
+    })?;
+    Ok(handle)
+}
+
+/// Run a read that may block on a thread: a signal does not interrupt a blocked read.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn unless_signalled<T: Send + 'static>(
+    agent: &mut agent::Agent,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Error> {
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(read());
+    });
+    loop {
+        match received.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(value) => return Ok(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(error.into()),
+        }
+        #[cfg(unix)]
+        if terminal::process_signal() != 0 {
+            agent.shutdown_mcp();
+            background_shells::manager().stop_all_reporting();
+            std::process::exit(128 + terminal::process_signal());
+        }
+    }
+}
+
+/// Said by name here; creating a session in a file only reports "File exists".
+fn session_folder_is_a_folder(flag: Option<&str>) -> Result<(), Error> {
+    let named = flag
+        .map(|dir| ("--session-dir", dir.to_owned()))
+        .into_iter()
+        .chain(["TYPO_SESSION_DIR", "PI_CODING_AGENT_SESSION_DIR"].into_iter().filter_map(|name| {
+            std::env::var(name).ok().map(|dir| (name, dir))
+        }))
+        .find(|(_, dir)| !dir.is_empty());
+    if let Some((name, dir)) = named
+        && std::fs::metadata(path_input::normalize(&dir)?).is_ok_and(|found| !found.is_dir())
+    {
+        return Err(format!("Error: {name}: {dir} is not a folder. Name a folder.").into());
+    }
+    Ok(())
+}
 pub use json::{JsonValue, object};
 pub use sdk::{AgentBuilder, AgentSession, CustomTool, PromptResponse, StreamEvent};
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
+
+/// A subcommand written after a flag would be sent to the model as a prompt. Only these
+/// pairs are unmistakably commands; anything else stays a prompt.
+fn misplaced_subcommand(words: &[String]) -> Option<&str> {
+    let [command, verb, ..] = words else { return None };
+    let verbs: &[&str] = match command.as_str() {
+        "cron" => &["add", "create", "list", "ls", "show", "run", "pause", "disable", "resume", "enable", "delete", "remove", "rm", "logs"],
+        "trigger" => &["add", "list", "ls", "rm", "remove", "delete", "fire", "test", "serve", "install", "uninstall", "status"],
+        "mcp" => &["list", "login", "logout", "add", "remove", "bus-bridge"],
+        "secret" => &["set", "list", "ls", "rm", "remove", "delete", "get", "run", "path"],
+        "extension" | "extensions" => &["new", "list", "check"],
+        "auth" => &["check", "print-api-key", "print-bearer-token"],
+        _ => return None,
+    };
+    verbs.contains(&verb.as_str()).then_some(command.as_str())
+}
 
 fn run_args(mut args: Args) -> Result<(), Error> {
     let diagnostics = args
@@ -426,6 +553,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     for warning in diagnostics {
         eprintln!("{warning}");
+    }
+    if let Some(command) = misplaced_subcommand(&args.messages) {
+        return Err(format!("`{command}` is a command: put it first, as in `typo {command} {}`. To send these words as a prompt, quote them as one argument.", args.messages[1]).into());
     }
     if args.version {
         println!("{}", env!("CARGO_PKG_VERSION"));
@@ -450,6 +580,11 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         return Err("Error: --name requires a non-empty value".into());
     }
+    if args.import_source.is_some() && !args.help
+        && !args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal())
+    {
+        return Err("Use --import in an interactive terminal to choose a session.".into());
+    }
     let migrated_credentials = legacy_auth::migrate();
     session::migrate_agent_root_sessions();
     let interactive = args.is_interactive(io::stdin().is_terminal(), io::stdout().is_terminal());
@@ -463,12 +598,33 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             .map_err(Error::from)
             .and_then(|cwd| resources::Resources::for_session(&cwd, &args))
             .and_then(|resources| extensions::Extensions::help(&resources, &args));
-        print!("{}", include_str!("help.txt"));
+        let help = include_str!("help.txt");
+        if io::stdout().is_terminal() {
+            print!("{}", cli_help::render(help, interactive::terminal_width()));
+        } else {
+            print!("{help}");
+        }
         match flags {
             Ok(text) => print!("{text}"),
             Err(error) => eprintln!("Unable to list extension flags: {error}"),
         }
         return Ok(());
+    }
+    if let Err(error) = std::env::current_dir() {
+        return Err(format!(
+            "The current folder no longer exists or cannot be read ({error}). Change to another folder and run typo again."
+        )
+        .into());
+    }
+    // A missing `--skill` path is a warning, as in Pi; these two are refused.
+    for (flag, paths) in [("--prompt-template", &args.prompt_template), ("--theme", &args.theme)] {
+        for path in paths {
+            if startup_session::is_local_source(path)
+                && !path_input::resolve(&std::env::current_dir()?, &path_input::normalize(path)?)?.exists()
+            {
+                return Err(format!("Error: {flag} path does not exist: {path}").into());
+            }
+        }
     }
     if let Some(query) = &args.list_models {
         resources::initialize_auth_storage();
@@ -492,6 +648,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             args.signup_src.as_deref(),
         );
         if let Some(ref code) = args.redeem {
+            let after_sign_in = || {
+                freepi::redeem_after_sign_in(code);
+                println!("FreePi code {code} will be redeemed once you sign in with /login.");
+            };
             if let Some(cred) = freepi::credentials::load_credential(&agent_dir, &freepi::base_url()) {
                 match freepi::api::redeem_code(&freepi::base_url(), &cred.token, code) {
                     Ok(val) => {
@@ -501,10 +661,21 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                             .unwrap_or_else(|| "credits".into());
                         println!("Redeemed FreePi code {code}: +{added} credits added.");
                     }
+                    Err(e) if e.to_string().contains("(guest_login_required)") => after_sign_in(),
                     Err(e) => eprintln!("Failed to redeem FreePi code {code}: {e}"),
                 }
+            } else {
+                after_sign_in();
             }
         }
+    }
+    if let Ok(dir) = resources::agent_dir()
+        && let Ok(settings) = resources::config(&dir, "settings.json")
+    {
+        freepi::shield::set_enabled(settings["freepiSecretShield"] == true);
+    }
+    if !args.no_session && !args.help {
+        session_folder_is_a_folder(args.session_dir.as_deref())?;
     }
     let Some(mut agent) = startup_session::open(&mut args)? else {
         return Ok(());
@@ -514,31 +685,35 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     {
         freepi::set_session_id(id);
     }
-    if agent
-        .connection
-        .as_ref()
-        .is_some_and(|c| freepi::is_freepi_provider(&c.provider))
-        && !resources::offline(args.offline)
-        && let Ok(agent_dir) = resources::agent_dir()
-        && let Some(cred) =
-            freepi::credentials::load_credential(&agent_dir, &freepi::base_url())
+    agent.publish_freepi_history();
+    // Only an extension that adds resources can add a theme later.
+    if let Some(name) = &args.use_theme
+        && !agent.has_theme(name)
     {
-        let token = cred.token.clone();
-        let base = freepi::base_url();
-        let _ = std::thread::Builder::new()
-            .name("freepi-me".into())
-            .spawn(move || {
-                if let Ok(me) = freepi::api::fetch_me(&base, &token)
-                    && let Ok(mut st) = freepi::state().lock()
-                {
-                    st.is_guest = me.guest;
-                    st.consent_current =
-                        me.consent_version.as_deref() == Some(freepi::CONSENT_VERSION);
-                    st.latest_me = Some(me);
-                    freepi::bump_ui_revision();
-                }
-                freepi::ads::refresh_banner_background(token);
-            });
+        agent.shutdown_mcp();
+        return Err(format!("Error: No theme \"{name}\". Use a built-in theme such as obsidian, dark or light, or load its file with --theme.").into());
+    }
+    // The terminal lists these at start; print mode has nowhere else to show them.
+    if !interactive && args.mode.as_deref() != Some("rpc") {
+        for diagnostic in agent.prompt_resources.skills.diagnostics() {
+            if diagnostic.message.starts_with("skill path ") {
+                eprintln!("Warning: {}: {}", diagnostic.message, diagnostic.path.display());
+            }
+        }
+    }
+    // The terminal shows these in its transcript.
+    if !interactive {
+        let models = resources::agent_dir().and_then(|dir| resources::config(&dir, "models.json"));
+        let models = models.err().map(|error| format!("models.json error: {error}"));
+        for problem in start_problems(&agent).into_iter().chain(models) {
+            eprintln!("Warning: {problem}");
+        }
+    }
+    let freepi_active = agent.connection.as_ref().is_some_and(|c| freepi::is_freepi_provider(&c.provider));
+    freepi::set_active(freepi_active);
+    freepi::set_interactive(interactive && args.mode.as_deref() != Some("rpc"));
+    if freepi_active {
+        freepi::refresh_session_async(args.offline);
     }
     if args.mode.as_deref() == Some("rpc") {
         catalog::refresh_background(&agent.prompt_resources.providers, args.offline);
@@ -546,18 +721,37 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     let json_mode = args.mode.as_deref() == Some("json");
     let mut sink = events::Events::new(json_mode);
+    sink.from_client = true;
+    // Print mode has no Ctrl+C path of its own, so SIGINT aborts in-flight
+    // work and exits 130 exactly like SIGTERM/SIGHUP. Installed before stdin is read:
+    // a signal there must still stop the MCP servers that are already running.
+    #[cfg(unix)]
+    let _signal_handle = if interactive {
+        None
+    } else {
+        Some(terminal::install_signal_handler(
+            std::sync::Arc::new(std::sync::Mutex::new(sink.cancel.clone())),
+            true,
+        )?)
+    };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        io::stdin().read_to_end(&mut stdin)?;
+        stdin = unless_signalled(&mut agent, || {
+            let mut bytes = Vec::new();
+            io::stdin().read_to_end(&mut bytes).map(|_| bytes)
+        })??;
     }
-    let (file_text, mut images) = input::attachments(&args.file_args)?;
+    // An @file may be a pipe that nothing has written to yet.
+    let files = args.file_args.clone();
+    let (file_text, mut images) = unless_signalled(&mut agent, move || {
+        input::attachments(&files).map_err(|error| error.to_string())
+    })??;
     let prompts = input::prompts(
         String::from_utf8_lossy(&stdin).trim_matches(ecmascript_whitespace),
         &file_text,
         std::mem::take(&mut args.messages),
     );
     if interactive {
-        freepi::catalog::refresh_background(args.offline);
         #[cfg(any(unix, windows))]
         if !deprecation_warnings.is_empty() {
             for warning in deprecation_warnings {
@@ -575,20 +769,21 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
-    #[cfg(unix)]
-    let _signal_handle = terminal::install_signal_handler(std::sync::Arc::new(
-        std::sync::Mutex::new(sink.cancel.clone()),
-    ))?;
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
             None => session::memory_header(args.session_id.as_deref())?,
         })?
     }
-    agent.session_event(
+    let started = agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
-    )?;
+    );
+    // A signal that aborts a slow session_start hook still runs shutdown and exits 130.
+    if terminal::process_signal() == 0 {
+        started?;
+    }
+    agent.warn_unknown_tools(&args);
     let result = (|| {
         let mut last_assistant_failure: Option<String> = None;
         let mut prompt_result = |result: Result<(), Error>| match result {
@@ -603,7 +798,17 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             result => result,
         };
         prompt_result(agent.run_triggered_messages(&mut sink))?;
+        let asked = !prompts.is_empty();
+        // The model would only guess at what `/undo` or `/new` does.
+        if let Some(command) = prompts.iter().find_map(|prompt| agent.terminal_only_command(prompt)) {
+            return Err(editor_completion::terminal_only(command, false).into());
+        }
         for prompt in prompts {
+            // After Ctrl+C/SIGTERM, don't start the next prompt (or its submit hooks).
+            // Nor after the spending limit stopped one.
+            if terminal::process_signal() != 0 || agent.spend_stopped().is_some() {
+                break;
+            }
             agent.finish_print_followups(&mut sink, false)?;
             prompt_result(
                 agent
@@ -611,36 +816,84 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .map(|_| ()),
             )?;
         }
-        if !json_mode {
-            if let Some(session) = &agent.session {
+        if let Some(said) = agent.spend_stopped() {
+            // What the model already wrote is printed; then the reason, and its own exit code.
+            if !json_mode && let Some(session) = &agent.session {
                 let history = session.projected_messages()?;
-                if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
-                    if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
-                        return Err(message["errorMessage"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("Request {reason}"))
-                            .into());
-                    }
-                    for block in message["content"].members().filter(|b| b["type"] == "text") {
-                        println!(
-                            "{}",
-                            crate::unicode::replace_lone(
-                                block["text"].as_str().unwrap_or_default()
-                            )
-                        );
-                    }
-                } else if let Some(err) = last_assistant_failure
-                    // An extension that answers a failed turn with its own
-                    // message has the last word, as in Pi.
-                    && history.last().is_none_or(|m| m["role"] != "custom")
-                {
-                    return Err(err.into());
+                let written = history.iter().rev().take_while(|m| m["role"] != "user")
+                    .filter(|m| m["role"] == "assistant" && m["stopReason"] != "error")
+                    .find(|m| m["content"].members().any(|b| b["type"] == "text"));
+                for block in written.iter().flat_map(|m| m["content"].members()).filter(|b| b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
                 }
-            } else if let Some(err) = last_assistant_failure {
+            }
+            return Err(spend_limit::Stopped(said).into());
+        }
+        // Scripts read the exit code, so a run that ends in an error fails in JSON mode too.
+        // Pi exits 0 there. A run that recovered after a retry ends in its answer, and a
+        // saved session opened without a question has not failed now.
+        if json_mode && !asked && last_assistant_failure.is_none() {
+            return Ok(());
+        }
+        if let Some(session) = &agent.session {
+            let history = session.projected_messages()?;
+            if let Some(message) = history.last().filter(|m| m["role"] == "assistant") {
+                if let Some(reason @ ("error" | "aborted")) = message["stopReason"].as_str() {
+                    // Plain text output says what the chat says. JSON keeps the provider's words.
+                    let plain = (!json_mode && reason == "error")
+                        .then(|| interactive::transcript::print_failure(message, interactive::endpoint(&agent).as_ref()))
+                        .flatten()
+                        .filter(|s| !s.is_empty());
+                    return Err(plain.as_deref().or(message["errorMessage"]
+                        .as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Request {reason}"))
+                        .into());
+                }
+                let cut_off_at_limit = message["stopReason"] == "length";
+                if cut_off_at_limit && !answered(message) {
+                    return Err(OUTPUT_LIMIT.into());
+                }
+                for block in message["content"].members().filter(|b| !json_mode && b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+                // Printing a cut-off reply alone presents it as the whole answer. Say that it may
+                // not be, on stderr so the answer on stdout stays usable as it is. The exit stays
+                // 0: `length` is not a failed request in Pi, and tests/events.rs `settled()`
+                // holds Typo to that, so only the notice is new.
+                if cut_off_at_limit && asked {
+                    eprintln!("{OUTPUT_LIMIT_PARTIAL}");
+                }
+            } else if let Some(cut_off) = history
+                .last()
+                .is_none_or(|m| m["role"] != "custom")
+                .then(|| truncated_attempt_kept_from_the_model(session.branch_entries()))
+                .flatten()
+            {
+                // Recovery hides a cut-off reply from the model before it finds out whether it
+                // can compact, and gives up with the reply already hidden when it cannot. The
+                // text still belongs to whoever asked, so a run never ends silently: without
+                // this, a long reply in a short session prints nothing and reports nothing.
+                if !answered(&cut_off) {
+                    return Err(OUTPUT_LIMIT.into());
+                }
+                for block in cut_off["content"].members().filter(|b| !json_mode && b["type"] == "text") {
+                    println!("{}", crate::unicode::replace_lone(block["text"].as_str().unwrap_or_default()));
+                }
+                // Hidden or not, the limit cut this reply short: report it as the branch above does.
+                if asked {
+                    eprintln!("{OUTPUT_LIMIT_PARTIAL}");
+                }
+            } else if let Some(err) = last_assistant_failure
+                // An extension that answers a failed turn with its own
+                // message has the last word, as in Pi.
+                && history.last().is_none_or(|m| m["role"] != "custom")
+            {
                 return Err(err.into());
             }
+        } else if let Some(err) = last_assistant_failure {
+            return Err(err.into());
         }
         Ok(())
     })();
@@ -649,11 +902,19 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         &sink,
     ));
     let result = result.and(agent.finish_print_followups(&mut sink, true));
-    // Upstream print mode disposes, then exits 129 (SIGHUP) / 143 (SIGTERM).
+    // Agents end with this run: say which, and keep it for the next time the session is opened.
+    for name in agent.subagents.running_names() {
+        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("Stopped background agent {name} because typo is exiting.\n"));
+    }
+    agent.note_agents_stopped_by_close();
+    // Upstream print mode disposes, then exits 129 (SIGHUP) / 130 (SIGINT) /
+    // 143 (SIGTERM).
     #[cfg(unix)]
     {
         let signal = terminal::process_signal();
         if signal != 0 {
+            background_shells::manager().stop_all_reporting();
+            agent.close_claude();
             std::process::exit(128 + signal);
         }
     }
@@ -662,12 +923,60 @@ fn run_args(mut args: Args) -> Result<(), Error> {
 
 /// Run the full `typo` CLI using the current process arguments.
 pub fn run_cli() -> ExitCode {
-    run_cli_with(std::env::args().skip(1))
+    quiet_closed_pipes();
+    // `std::env::args()` panics on non-UTF-8 arguments; convert explicitly so
+    // a bad byte reports an error instead of exiting 101.
+    match utf8_arguments(std::env::args_os().skip(1)) {
+        Ok(arguments) => run_cli_with(arguments),
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `println!` panics when the reader has gone (`typo cron list | head -1`). That ends the
+/// program quietly with success, as `--list-models` does; every other panic is unchanged.
+fn quiet_closed_pipes() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // ponytail: matches the standard library's message and the Unix "Broken pipe" text;
+        // another platform's wording keeps the ordinary panic.
+        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
+            text.starts_with("failed printing to std") && text.contains("Broken pipe")
+        });
+        if !closed {
+            report(info);
+        } else if std::thread::current().name() == Some("main") {
+            background_shells::manager().stop_all();
+            std::process::exit(0);
+        }
+    }));
+}
+
+/// The arguments as strings, or an error naming the first bad one by position only: echoing it
+/// could print part of an `--api-key` value or pass terminal control characters through.
+fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, String> {
+    arguments
+        .into_iter()
+        .enumerate()
+        .map(|(i, argument)| {
+            argument
+                .into_string()
+                .map_err(|_| format!("Error: argument {} is not valid UTF-8", i + 1))
+        })
+        .collect()
 }
 
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
 pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     let arguments = arguments.into_iter().collect::<Vec<_>>();
+    #[cfg(unix)]
+    if let [name, rest @ ..] = arguments.as_slice()
+        && name == timp_proxy::WATCHER
+    {
+        return timp_proxy::run_watcher(rest);
+    }
     process_env::configure(&arguments);
     if arguments.first().is_none_or(|arg| arg != "auth") {
         packages::cleanup_on_startup();
@@ -680,15 +989,24 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         )
     }) {
         packages::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "extension" || arg == "extensions") {
+        args.next();
+        extension_command::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "mcp") {
         args.next();
         mcp::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "preview") {
+        args.next();
+        media::cli(args.collect()).map(|_| ExitCode::SUCCESS)
     } else if args.peek().is_some_and(|arg| arg == "config") {
         args.next();
         package_config::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "auth") {
         args.next();
         auth_command::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "timp") {
+        args.next();
+        timp_command::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "secret") {
         args.next();
         secret_command::run(args.collect())
@@ -701,18 +1019,35 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else if args.peek().is_some_and(|arg| arg == "dream") {
         args.next();
         dream::run(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "journal") {
+        args.next();
+        journal::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "guide") {
         args.next();
         guide::run(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "harnesses") {
         args.next();
         harness::run_cli(args.collect())
+    } else if args.peek().is_some_and(|arg| arg == "panel") {
+        args.next();
+        // `typo panel [section] [options]`: a session that starts with the panel open.
+        let section = args.next_if(|arg| !arg.starts_with('-')).unwrap_or_default();
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            Err("typo panel needs a terminal.".into())
+        } else {
+            interactive::panel::open_first(&section)
+                .and_then(|()| run_args(parse_args(args)))
+                .map(|()| ExitCode::SUCCESS)
+        }
     } else if args.peek().is_some_and(|arg| arg == "classify") {
         args.next();
         decision::run_cli(&args.collect::<Vec<_>>())
     } else if args.peek().is_some_and(|arg| arg == "acp") {
         args.next();
         acp_server::run_cli(&args.collect::<Vec<_>>())
+    } else if args.peek().is_some_and(|arg| arg == "workflow") {
+        args.next();
+        workflows::run_cli(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "logout") {
         args.next();
         resources::agent_dir()
@@ -724,13 +1059,70 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
+    // Background commands have their own process groups: whatever started them, they
+    // end with this process.
+    background_shells::manager().stop_all_reporting();
+    timp_proxy::stop();
     match result {
         Ok(code) => code,
+        // Ctrl+C at a first-start question: leave without a message.
+        Err(_) if modal::quit_requested() => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
-            ExitCode::FAILURE
+            // An error can quote a provider's answer, which must not drive the terminal.
+            eprintln!("{}", interactive::strip_ansi_and_controls(&e.to_string(), true));
+            if e.is::<spend_limit::Stopped>() {
+                ExitCode::from(spend_limit::EXIT_CODE)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
+}
+
+/// Said when a reply used its whole output limit and holds no answer.
+pub(crate) const OUTPUT_LIMIT: &str = "Stopped: the model reached its output limit before it answered. Try a lower thinking level or a smaller task.";
+/// The reply carries text but stopped at the output limit, so it may be missing its end. A
+/// reply can also finish on the last permitted token, and Bedrock reports an overrun context
+/// the same way, so this says "may be" rather than claiming the answer certainly breaks off.
+pub(crate) const OUTPUT_LIMIT_PARTIAL: &str = "The model reached its output limit, so the answer above may be incomplete. Try a lower thinking level or a smaller task.";
+
+/// The newest reply that was cut off at its output limit and then hidden from the model, if the
+/// run ended with it hidden.
+///
+/// Recovery hides such a reply before it learns whether it can compact, and returns with the
+/// reply already hidden when it cannot: a single long reply in a short conversation leaves
+/// nothing to compact, so nothing is retried. The reply is gone from the projected history that
+/// print mode reads, which is why the run would otherwise end having said nothing at all. The
+/// model is still not shown it; this is only for reporting back to whoever asked.
+fn truncated_attempt_kept_from_the_model<'a>(
+    entries: impl Iterator<Item = &'a JsonValue>,
+) -> Option<JsonValue> {
+    let mut hidden: Vec<&JsonValue> = Vec::new();
+    // Newest first. Only the attempt the run ended on counts, so the scan stops at the first
+    // message of any kind: anything older belongs to an earlier turn, which has had its say.
+    for entry in entries {
+        if entry["type"] == "context_edit" {
+            // Every hidden id, not just the newest: a turn-end extension can hide something of
+            // its own after recovery hides the reply, and that must not mask it.
+            if entry["replacement"].is_null() {
+                hidden.push(&entry["targetId"]);
+            }
+            continue;
+        }
+        if entry["message"]["role"].is_null() {
+            continue;
+        }
+        let reply = &entry["message"];
+        return (reply["role"] == "assistant"
+            && reply["stopReason"] == "length"
+            && hidden.iter().any(|id| **id == entry["id"]))
+        .then(|| reply.clone());
+    }
+    None
+}
+
+pub(crate) fn answered(message: &JsonValue) -> bool {
+    message["content"].members().any(|b| b["type"] == "text" && b["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
 }
 
 /// Source-order index of a diagnostic collected while parsing arguments.
@@ -750,6 +1142,8 @@ pub struct Args {
     pub version: bool,
     pub describe: bool,
     pub continue_session: bool,
+    /// Empty string opens the history source chooser.
+    pub import_source: Option<String>,
     pub resume: bool,
     pub no_session: bool,
     pub no_tools: bool,
@@ -764,8 +1158,14 @@ pub struct Args {
     pub max_subagent_depth: Option<u32>,
     pub coordinator: Option<String>,
     pub peer_bus: bool,
+    pub freehand: bool,
+    pub agent: Option<String>,
     pub service_tier: Option<String>,
     pub hot_reload_policy: Option<String>,
+    /// Declare the `todo` tool although no terminal is attached (`typo mcp serve`).
+    pub(crate) todo_tool: bool,
+    /// `--spend-limit`: overrides `sessionSpendLimit` for this run.
+    pub spend_limit: Option<String>,
     /// `--permission-mode`: overrides `permissionMode` from settings for this run.
     pub permission_mode: Option<String>,
     pub allow_self_exec: bool,
@@ -898,11 +1298,57 @@ pub fn js_number_text(text: &str) -> f64 {
     text.parse().unwrap_or(f64::NAN)
 }
 
+/// Built-in flags that consume the next argument as a required value. A bare
+/// trailing occurrence reports a missing value rather than falling through to
+/// the unknown-option arms. Flags with an optional value (`-p/--print`,
+/// `--list-models`) and flags that validate their own values (`--name`,
+/// `--mode`, `--tui-mode`, `--use-theme`, `--service-tier`,
+/// `--max-subagent-depth`, `--hot-reload-policy`, `--permission-mode`,
+/// `--reload-handoff`) are not listed here.
+const REQUIRED_VALUE_FLAGS: &[&str] = &[
+    "--api-key",
+    "--append-system-prompt",
+    "--exclude-tools",
+    "-xt",
+    "--export",
+    "--extension",
+    "-e",
+    "--fork",
+    "--model",
+    "--models",
+    "--prompt-template",
+    "--provider",
+    "--redeem",
+    "--ref",
+    "--session",
+    "--session-dir",
+    "--session-id",
+    "--skill",
+    "--src",
+    "--system-prompt",
+    "--theme",
+    "--thinking",
+    "--tools",
+    "-t",
+];
+
+/// Is `flag` one of Typo's own that takes the next argument as its value?
+pub(crate) fn takes_a_value(flag: &str) -> bool {
+    REQUIRED_VALUE_FLAGS.contains(&flag)
+        || [
+            "--agent", "--hot-reload-policy", "--max-subagent-depth", "--mode", "--name",
+            "--permission-mode", "--reload-handoff", "--service-tier", "--spend-limit",
+            "--tui-mode", "--use-theme",
+        ]
+        .contains(&flag)
+}
+
 /// Parse command-line arguments, collecting errors instead of exiting.
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
     let raw_vec: Vec<String> = args.into_iter().collect();
     let mut it = raw_vec.clone().into_iter().peekable();
     let mut out = Args::default();
+    let mut fresh = false;
     out.raw_args = raw_vec;
     while let Some(arg) = it.next() {
         let next = it.peek().map(String::as_str);
@@ -911,6 +1357,22 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--version" | "-v" => out.version = true,
             "--describe" => out.describe = true,
             "--continue" | "-c" => out.continue_session = true,
+            "--new" => fresh = true,
+            "--import" => {
+                out.import_source = Some(if next.and_then(freepi::import::Source::parse).is_some() {
+                    it.next().unwrap()
+                } else {
+                    String::new()
+                });
+            }
+            s if s.starts_with("--import=") => {
+                let source = &s["--import=".len()..];
+                if freepi::import::Source::parse(source).is_none() {
+                    out.error("Use --import with claude, codex or opencode.".to_owned());
+                } else {
+                    out.import_source = Some(source.to_owned());
+                }
+            }
             "--resume" | "-r" => out.resume = true,
             "--no-session" => out.no_session = true,
             "--no-tools" | "-nt" => out.no_tools = true,
@@ -923,6 +1385,30 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--subagents" => out.subagents = true,
             "--no-subagents" => out.no_subagents = true,
             "--peer-bus" => out.peer_bus = true,
+            "--freehand" => out.freehand = true,
+            "--tutorial" => {
+                out.agent = Some("tutorial".to_owned());
+                if !out.no_subagents {
+                    out.subagents = true;
+                }
+            }
+            "--agent" if next.is_some_and(|s| !s.starts_with('-')) => {
+                out.agent = it.next().filter(|s| !s.is_empty());
+                if out
+                    .agent
+                    .as_deref()
+                    .is_some_and(|n| {
+                        n.eq_ignore_ascii_case("coordinator")
+                            || n.eq_ignore_ascii_case("tutorial")
+                    })
+                    && !out.no_subagents
+                {
+                    out.subagents = true;
+                }
+            }
+            "--agent" => {
+                out.error("--agent requires an agent name (e.g. coordinator)".to_owned());
+            }
             "--fast" => out.service_tier = Some("fast".into()),
             "--service-tier" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
@@ -976,6 +1462,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             "--hot-reload-policy" => {
                 out.error("--hot-reload-policy requires ask, auto, or deny".to_owned());
             }
+            "--spend-limit" if next.is_some_and(|s| !s.starts_with('-') || s.parse::<f64>().is_ok()) => {
+                let raw = it.next().unwrap();
+                match spend_limit::parse(&raw) {
+                    Ok(_) => out.spend_limit = Some(raw),
+                    Err(why) => out.error(format!("--spend-limit: {why}")),
+                }
+            }
+            "--spend-limit" => out.error("--spend-limit requires an amount in dollars, or off".to_owned()),
             "--permission-mode" if next.is_some_and(|s| !s.starts_with('-')) => {
                 let raw = it.next().unwrap();
                 match crate::permissions::PermissionMode::parse(&raw) {
@@ -996,8 +1490,13 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             }
             "--verbose" => out.verbose = true,
             "--offline" => out.offline = true,
+            "--timp" => {} // Read by `timp::enabled`.
             "--provider" if next.is_some() => out.provider = it.next().filter(|s| !s.is_empty()),
             "--model" if next.is_some() => out.model = it.next().filter(|s| !s.is_empty()),
+            "--api-key" if next == Some("") => {
+                it.next();
+                out.error("--api-key requires a value".to_owned());
+            }
             "--api-key" if next.is_some() => out.api_key = it.next(),
             "--system-prompt" if next.is_some() => out.system_prompt = it.next(),
             "--session" if next.is_some() => out.session = it.next(),
@@ -1117,6 +1616,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
                     }
                 }
             }
+            s if REQUIRED_VALUE_FLAGS.contains(&s) => {
+                out.error(format!("Option {s} requires a value"))
+            }
             s if s.starts_with("--") => {
                 let raw = &s[2..];
                 let (name, value) = if let Some((k, v)) = raw.split_once('=') {
@@ -1138,6 +1640,16 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Args {
             s if s.starts_with('-') => out.error(format!("Unknown option: {s}")),
             _ => out.positional(arg),
         }
+    }
+    let opening = out.continue_session || out.resume || out.session.is_some()
+        || out.session_id.is_some() || out.fork.is_some();
+    if fresh && (opening || out.import_source.is_some()) {
+        out.error("--new cannot be combined with a session selection.".to_owned());
+    }
+    if out.import_source.is_some() && (opening || out.no_session
+        || !out.messages.is_empty() || !out.file_args.is_empty())
+    {
+        out.error("Choose a history with --import before sending messages or selecting another session.".to_owned());
     }
     out
 }
@@ -1194,6 +1706,8 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--src", Some("CHANNEL"), false, "Record a FreePi signup source for attribution"),
         opt(Some("-c"), "--continue", None, false, "Continue latest session for current directory"),
         opt(Some("-r"), "--resume", None, false, "Open interactive session picker"),
+        opt(None, "--new", None, false, "Start a fresh session"),
+        opt(None, "--import", Some("[claude|codex|opencode]"), false, "Choose a project history to import into a new Typo session"),
         opt(None, "--session", Some("PATH|ID"), false, "Open session by path or ID prefix"),
         opt(None, "--session-id", Some("ID"), false, "Create or reopen session with this ID"),
         opt(None, "--session-dir", Some("DIR"), false, "Override session storage directory"),
@@ -1206,6 +1720,9 @@ pub fn describe_cli() -> JsonValue {
         opt(None, "--no-subagents", None, false, "Disable native subagent & bus tools"),
         opt(None, "--max-subagent-depth", Some("N"), false, "Maximum subagent recursion depth (default: 3; also enables subagents)"),
         opt(None, "--peer-bus", None, false, "Enable authenticated HMAC-SHA256 same-folder peer session bus"),
+        opt(None, "--freehand", None, false, "Start in minimal Freehand mode (single shell tool, ~160-word runtime prompt, self-managed editable transcript.json)"),
+        opt(None, "--tutorial", None, false, "Start the interactive Typo Tutorial Coach (alias for --agent tutorial; auto-enables --subagents)"),
+        opt(None, "--agent", Some("NAME"), false, "Start with an active agent mode (e.g. built-in `coordinator`, `tutorial`, or a persona from agents/*.md)"),
         opt(Some("-t"), "--tools", Some("NAMES"), false, "Allowlist comma-separated built-in tools (default: read,bash,edit,write)"),
         opt(Some("-xt"), "--exclude-tools", Some("NAMES"), false, "Exclude comma-separated tools"),
         opt(Some("-nt"), "--no-tools", None, false, "Disable default tool set"),
@@ -1216,7 +1733,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-e"), "--extension", Some("PATH"), true, "Load a local JS/TS extension"),
         opt(Some("-ne"), "--no-extensions", None, false, "Disable automatic extension discovery"),
         opt(None, "--skill", Some("PATH"), true, "Load a skill file or directory"),
-        opt(Some("-ns"), "--no-skills", None, false, "Disable automatic skill discovery"),
+        opt(Some("-ns"), "--no-skills", None, false, "Disable skill discovery and hosted guide lookup"),
         opt(None, "--prompt-template", Some("PATH"), true, "Load prompt templates from a path"),
         opt(Some("-np"), "--no-prompt-templates", None, false, "Disable automatic prompt template discovery"),
         opt(None, "--theme", Some("PATH"), true, "Load a theme file or directory"),
@@ -1224,6 +1741,7 @@ pub fn describe_cli() -> JsonValue {
         opt(Some("-a"), "--approve", None, false, "Trust project resources for this run"),
         opt(Some("-na"), "--no-approve", None, false, "Skip resources requiring project trust"),
         opt(None, "--hot-reload-policy", Some("ask|auto|deny"), false, "Approval policy for reload_harness and save_capability (default: ask)"),
+        opt(None, "--spend-limit", Some("DOLLARS|off"), false, "Pause once the session has spent this much (models billed per token)"),
         opt(None, "--permission-mode", Some("unrestricted|ask|auto|read-only"), false, "Override permissionMode for this run (unattended runs: use unrestricted, auto or read-only)"),
         opt(None, "--auto-hot-reload", None, false, "Shorthand for --hot-reload-policy auto (with 5m circuit breaker)"),
         opt(None, "--allow-self-exec", None, false, "Allow reload_harness(mode=\"exec\") binary replacement under auto policy")
@@ -1242,10 +1760,23 @@ pub fn describe_cli() -> JsonValue {
         "usage": [
             "typo [options] [@file ...] [message ...]",
             "typo --describe",
+            "typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]",
             "typo --export session.jsonl [output.html]",
             "typo auth --help",
             "typo mcp --help",
             "typo harnesses [list|check] [--json]",
+            "typo extension [new|list|check] [--json]",
+            "typo acp [options]",
+            "typo logout",
+            "typo secret --help",
+            "typo guide [topic]",
+            "typo panel [now|agents|changes|schedule|mcp|skills|permissions]",
+            "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]",
+            "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]]",
+            "typo cron --help",
+            "typo trigger --help",
+            "typo workflow --help",
+            "typo classify --help",
             "typo install|remove|uninstall|list|update --help",
             "typo config [-l] [--approve|--no-approve]"
         ],
@@ -1263,7 +1794,7 @@ pub fn describe_cli() -> JsonValue {
             },
             "json": {
                 "flags": ["--mode", "json"],
-                "description": "Non-interactive run streaming newline-delimited JSON events to stdout.",
+                "description": "Non-interactive run streaming newline-delimited JSON events to stdout. Exits 1 when the run ends in an error, after writing every event.",
                 "subagentsEnabledByDefault": false,
                 "example": "typo --mode json --no-session --subagents 'Run two subagents in parallel'"
             },
@@ -1283,15 +1814,20 @@ pub fn describe_cli() -> JsonValue {
         },
         "subcommands": [
             { "name": "acp", "usage": "typo acp [options]", "help": "typo acp --help" },
+            { "name": "preview", "usage": "typo preview [--open|--play|--left|--right|--up|--down] FILE [IMAGE ...]", "help": "typo preview --help" },
             { "name": "auth", "usage": "typo auth check|print-api-key|print-bearer-token [--provider P] [--model M] [--json]", "help": "typo auth --help" },
             { "name": "logout", "usage": "typo logout", "help": "Revoke FreePi server sessions and clear local FreePi credentials" },
             { "name": "secret", "usage": "typo secret set|list|rm|get|run|path [NAME] [--clipboard|--stdin]", "help": "typo secret --help" },
             { "name": "trigger", "usage": "typo trigger add|list|rm|fire|serve|install|uninstall|status", "help": "typo trigger --help" },
             { "name": "cron", "usage": "typo cron add|list|show|run|pause|resume|rm|logs|next|tick|install|uninstall|status", "help": "typo cron --help" },
             { "name": "guide", "usage": "typo guide [topic]", "help": "typo guide" },
+            { "name": "panel", "usage": "typo panel [now|agents|changes|schedule|mcp|skills|permissions]", "help": "Start a session with the control panel open" },
             { "name": "dream", "usage": "typo dream [--since 24h|7d|all] [--dir SESSIONS] [--limit N]", "help": "typo dream --help" },
+            { "name": "journal", "usage": "typo journal [--since 15m|1h|24h|7d|all] [--model P/M] [--html [FILE]] [--json]", "help": "typo journal --help" },
             { "name": "mcp", "usage": "typo mcp list|add|remove|login|logout|serve|bus-bridge [--json]", "help": "typo mcp --help" },
             { "name": "harnesses", "usage": "typo harnesses [list|check] [--json]", "help": "typo harnesses --help" },
+            { "name": "extension", "aliases": ["extensions"], "usage": "typo extension new NAME [--project] | list [--json] | check NAME|PATH [--json]", "help": "typo extension --help" },
+            { "name": "workflow", "usage": "typo workflow list|show|runs|status|delete [args]", "help": "typo workflow --help" },
             { "name": "classify", "usage": "typo classify --list|--questions <json> [--model P/M] [--concurrency N]", "help": "typo classify --help" },
             { "name": "install", "usage": "typo install <source> [-l]", "help": "typo install --help" },
             { "name": "remove", "aliases": ["uninstall"], "usage": "typo remove <source> [-l]", "help": "typo remove --help" },
@@ -1300,12 +1836,27 @@ pub fn describe_cli() -> JsonValue {
             { "name": "config", "usage": "typo config [-l] [--approve|--no-approve]", "help": "typo config --help" }
         ],
         "options": options,
+        "providerSetup": {
+            "interactive": ["/provider", "/setup", "/provider custom", "/provider key [id]", "/provider models [id]", "/provider remove [id]", "/provider model"],
+            "accountShortcuts": ["/login codex", "/login chatgpt"],
+            "apiFormats": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
+            "modelSearch": "active provider tab",
+            "keyStorage": "auth.json"
+        },
         "builtinTools": {
             "default": ["read", "bash", "edit", "write"],
             "all": ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]
         },
         "subagentTools": subagent_tools,
         "harnessTools": harness_tools,
+        "freepiTools": JsonValue::Array(freepi::tools::definitions().into_iter()
+            .map(|d| d["function"].clone()).collect()),
+        "claudeCodeModels": {
+            "provider": "claude-code",
+            "example": "claude-code/opus",
+            "requires": "Claude Code installed, with any sign-in it accepts (`claude auth login`, an API key or a cloud account)",
+            "startsWhen": "a claude-code model was chosen and a message is sent; never picked automatically"
+        },
         "harnesses": {
             "builtins": [
                 { "id": "claude", "displayName": "Claude Code", "protocol": "claude-stream-json", "command": "claude" },
@@ -1345,10 +1896,25 @@ pub fn describe_cli() -> JsonValue {
                 { "type": "new_session", "fields": { "id": "string (optional)" } },
                 { "type": "switch_session", "fields": { "sessionPath": "string (required)", "id": "string (optional)" } },
                 { "type": "fork", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
-                { "type": "clone", "fields": { "entryId": "string (required)", "id": "string (optional)" } },
+                { "type": "clone", "fields": { "id": "string (optional)" } },
                 { "type": "export_html", "fields": { "outputPath": "string (optional)", "id": "string (optional)" } },
                 { "type": "bash", "fields": { "command": "string (required)", "id": "string (optional)" } },
-                { "type": "abort_bash", "fields": { "id": "string (optional)" } }
+                { "type": "abort_bash", "fields": { "id": "string (optional)" } },
+                { "type": "get_entries", "fields": { "since": "string (optional entry id)", "id": "string (optional)" } },
+                { "type": "get_tree", "fields": { "id": "string (optional)" } },
+                { "type": "get_commands", "fields": { "id": "string (optional)" } },
+                { "type": "get_fork_messages", "fields": { "id": "string (optional)" } },
+                { "type": "get_available_thinking_levels", "fields": { "id": "string (optional)" } },
+                { "type": "cycle_thinking_level", "fields": { "id": "string (optional)" } },
+                { "type": "cycle_model", "fields": { "id": "string (optional)" } },
+                { "type": "set_session_name", "fields": { "name": "string (required)", "id": "string (optional)" } },
+                { "type": "set_steering_mode", "fields": { "mode": "all|one-at-a-time (required)", "id": "string (optional)" } },
+                { "type": "set_follow_up_mode", "fields": { "mode": "all|one-at-a-time (required)", "id": "string (optional)" } },
+                { "type": "clear_queue", "fields": { "id": "string (optional)" } },
+                { "type": "set_auto_compaction", "fields": { "enabled": "boolean (required)", "id": "string (optional)" } },
+                { "type": "set_auto_retry", "fields": { "enabled": "boolean (required)", "id": "string (optional)" } },
+                { "type": "abort_retry", "fields": { "id": "string (optional)" } },
+                { "type": "extension_ui_response", "fields": { "id": "string (required, the dialog request id)", "value": "string (answer to input, select or editor)", "confirmed": "boolean (answer to confirm)", "cancelled": "boolean (dismiss)" }, "description": "Answer a dialog raised by an extension." }
             ],
             "stdoutEvents": [
                 "response",
@@ -1371,25 +1937,246 @@ pub fn describe_cli() -> JsonValue {
         },
         "environment": {
             "FREEPI_BASE_URL": "Override FreePi API base URL (default: https://api.freepi.ai)",
-            "FREEPI_API_KEY": "FreePi bearer token override",
+            "FREEPI_API_KEY": "FreePi inference key when no account is signed in. Account tools require /login.",
+            "TYPO_CHROME_PATH": "Absolute browser executable path for local URL screenshots",
+            "FREEPI_NO_TIPS": "Set to 1 to hide FreePi session review tips",
+            "FREEPI_NO_INTRO": "Set to 1 or true to hide the first FreePi follow-up suggestion",
             "FREEPI_DEVICE_LOGIN": "Set to 1 to force GitHub device-code sign-in",
             "FREEPI_NO_GRAVITY_PIXEL": "Set to 1 to disable ad context (sends x-ad-context: none)",
-            "FREEPI_KEEP_ENV_PROVIDERS": "Set to 1 to keep non-FreePi environment providers in the picker",
             "FREEPI_REF": "Default FreePi referral code",
             "FREEPI_SRC": "Default FreePi signup source",
+            "FREEPI_BYO": "Set to 1 to enable /connect and /disconnect for personal provider keys",
+            "FREEPI_MAX_AUTONOMOUS_TURNS": "Pause after this many FreePi turns without user input (default 40)",
+            "FREEPI_MAX_AUTONOMOUS_COMPACTIONS": "Pause after this many automatic FreePi compactions (default 3)",
+            "FREEPI_NO_LOOP_GUARD": "Set to 1 to disable the automatic FreePi turn and compaction pauses",
+            "FREEPI_TIMP_ENCLAVE_URL": "HTTPS enclave endpoint for a pinned private model",
+            "FREEPI_TIMP_MODEL": "Private model ID for the configured enclave",
+            "FREEPI_TIMP_EXPECTED_MRTD": "Comma-separated allowed 48-byte MRTD measurements in hex",
+            "FREEPI_TIMP_EXPECTED_RTMR0": "Optional comma-separated allowed 48-byte RTMR0 measurements in hex",
+            "FREEPI_TIMP_EXPECTED_RTMR1": "Optional comma-separated allowed 48-byte RTMR1 measurements in hex",
+            "FREEPI_TIMP_EXPECTED_RTMR2": "Optional comma-separated allowed 48-byte RTMR2 measurements in hex",
+            "FREEPI_TIMP_EXPECTED_RTMR3": "Comma-separated allowed 48-byte RTMR3 measurements in hex",
+            "FREEPI_TIMP_STREAM": "Set to 1 if the configured enclave supports encrypted streaming",
+            "FREEPI_TIMP_UPSTREAM_BASE_URL": "Optional HTTPS private gateway base URL ending in /v1",
+            "FREEPI_TIMP_UPSTREAM_TOKEN": "Separate private gateway credential, required for another origin",
             "OPENROUTER_API_KEY": "OpenRouter API key",
             "OPENAI_API_KEY": "OpenAI API key",
             "ANTHROPIC_API_KEY": "Anthropic API key",
             "GEMINI_API_KEY": "Google Gemini API key",
             "TYPO_AGENT_DIR": "Config & auth directory (default: ~/.typo/agent; fallback: PI_CODING_AGENT_DIR)",
             "TYPO_SESSION_DIR": "Session storage directory (fallback: PI_CODING_AGENT_SESSION_DIR)",
-            "PI_OFFLINE": "Set to 1 to skip startup network checks"
+            "TYPO_OFFLINE": "Set to 1 to skip startup network checks (fallback: PI_OFFLINE)"
         },
         "exitCodes": {
             "0": "Success",
             "1": "Error or aborted request",
+            "3": "Spending limit reached (-p and --mode json)",
             "129": "Terminated by SIGHUP",
+            "130": "Terminated by SIGINT",
             "143": "Terminated by SIGTERM"
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod argument_tests {
+    #[test]
+    fn invalid_utf8_argument_is_reported_by_position_without_its_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(b"--api-key=SYNTH\x1b]0;x\x07\xff".to_vec());
+        let error = super::utf8_arguments(["-p".into(), bad]).unwrap_err();
+        assert_eq!(error, "Error: argument 2 is not valid UTF-8");
+        assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
+    }
+}
+
+#[cfg(test)]
+mod documentation_tests {
+    use super::describe_cli;
+
+    const HELP: &str = include_str!("help.txt");
+
+    #[test]
+    fn describe_lists_every_rpc_command() {
+        let described = describe_cli();
+        let listed: Vec<&str> = described["rpc"]["stdinCommands"]
+            .members()
+            .filter_map(|command| command["type"].as_str())
+            .collect();
+        let mut handled = Vec::new();
+        for line in include_str!("rpc.rs").lines() {
+            let trimmed = line.trim_start();
+            let arm = line.len() - trimmed.len() == 12
+                && trimmed.starts_with('"')
+                && trimmed.contains("=>");
+            if arm || (trimmed.starts_with("Some(\"") && trimmed.contains("\" | \"")) {
+                let patterns = trimmed.split("=>").next().unwrap_or("");
+                // Dialog methods, not commands.
+                if !patterns.contains("\"input\"") {
+                    handled.extend(patterns.split('"').skip(1).step_by(2));
+                }
+            } else if let Some((_, rest)) = line.split_once("cmd[\"type\"] == \"") {
+                handled.extend(rest.split('"').next());
+            }
+        }
+        assert!(handled.len() > 30, "{handled:?}");
+        for command in handled {
+            assert!(listed.contains(&command), "--describe lacks RPC command {command}");
+        }
+    }
+
+    #[test]
+    fn help_and_describe_name_every_subcommand() {
+        let described = describe_cli();
+        let names = |line: &str| -> Vec<String> {
+            let words = line.trim().strip_prefix("typo ").unwrap_or("");
+            let first = words.split(' ').next().unwrap_or("");
+            first.split('|').map(str::to_owned).collect()
+        };
+        let help: Vec<String> = HELP.lines().flat_map(names).collect();
+        let usage: Vec<String> = described["usage"]
+            .members()
+            .filter_map(|line| line.as_str())
+            .flat_map(names)
+            .collect();
+        for command in described["subcommands"].members() {
+            let name = command["name"].as_str().unwrap().to_owned();
+            assert!(help.contains(&name), "--help lacks typo {name}");
+            assert!(usage.contains(&name), "--describe usage lacks typo {name}");
+        }
+    }
+
+    #[test]
+    fn describe_lists_the_spend_limit_exit_code() {
+        assert!(describe_cli()["exitCodes"]["3"].is_string());
+    }
+
+    #[test]
+    fn describe_gives_clone_no_entry_id() {
+        let described = describe_cli();
+        let clone = described["rpc"]["stdinCommands"]
+            .members()
+            .find(|command| command["type"] == "clone")
+            .unwrap();
+        assert!(!clone["fields"].has_key("entryId"));
+    }
+
+    #[test]
+    fn help_names_shells_and_the_offline_variable() {
+        assert!(HELP.contains("  /shells "));
+        assert!(HELP.contains("TYPO_OFFLINE"));
+        assert!(describe_cli()["environment"].has_key("TYPO_OFFLINE"));
+    }
+
+    #[test]
+    fn getting_started_names_every_builtin_theme() {
+        let guide = include_str!("../docs/GETTING_STARTED.md");
+        let accepted = include_str!("canvas.rs")
+            .split_once("fn is_builtin_theme")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .unwrap()
+            .0;
+        for theme in accepted.split('"').skip(1).step_by(2) {
+            assert!(guide.contains(&format!("`/theme {theme}`")), "{theme}");
+        }
+    }
+
+    #[test]
+    fn install_instructions_name_the_shipping_package() {
+        for page in [
+            include_str!("../site/docs/index.md"),
+            include_str!("../site/pages/index.md"),
+        ] {
+            for line in page.lines().filter(|line| {
+                ["brew install", "npm i", "cargo install"]
+                    .iter()
+                    .any(|command| line.contains(command))
+            }) {
+                assert!(line.contains("free-typo-code") || line.contains("--path ."), "{line}");
+            }
+        }
+        assert!(!include_str!("../docs/distribution.md").contains("pi-port"));
+    }
+}
+
+#[cfg(test)]
+mod truncated_attempt_tests {
+    use super::*;
+    use json::object;
+
+    /// The shape recovery leaves behind: `Session::omit_last_attempt` appends a `context_edit`
+    /// with a null replacement aimed at the reply, which `projected_messages` then drops.
+    fn entries(stop: &str, text: &str, hidden: bool) -> Vec<JsonValue> {
+        let reply = object! {id:"a1",message:object!{role:"assistant",stopReason:stop,
+            content:[object!{"type":"text",text:text}]}};
+        // Newest first, as `branch_entries` yields them.
+        let mut out = Vec::new();
+        if hidden {
+            out.push(object! {"type":"context_edit",targetId:"a1",replacement:JsonValue::Null});
+        }
+        out.push(reply);
+        out.push(object! {id:"u1",message:object!{role:"user",content:"go"}});
+        out
+    }
+
+    /// A reply the limit severed is reported, not passed off as a finished answer: the run
+    /// printed 5,616 of 9,000 requested numbers and said nothing (verified against a live
+    /// endpoint whose model limit Typo had to guess).
+    #[test]
+    fn a_partial_answer_is_not_reported_as_a_whole_one() {
+        let severed = object! {
+            role: "assistant", stopReason: "length",
+            content: vec![object! {"type":"text", text:"1\n2\n3"}],
+        };
+        assert!(answered(&severed), "the reply carries text, so the no-text path does not apply");
+        // The constant the partial path returns has to say the answer breaks off; the older one
+        // claims the model stopped "before it answered", which is wrong once text exists.
+        assert!(
+            OUTPUT_LIMIT_PARTIAL.contains("may be incomplete"),
+            "a severed answer needs its own wording, not OUTPUT_LIMIT's"
+        );
+        assert!(OUTPUT_LIMIT.contains("before it answered"));
+        assert_ne!(OUTPUT_LIMIT, OUTPUT_LIMIT_PARTIAL);
+    }
+
+    /// Review findings on the first version of this scan: a later edit hid the reply from the
+    /// scan, and the scan wandered into earlier turns.
+    #[test]
+    fn a_later_edit_does_not_mask_the_reply_and_older_turns_are_left_alone() {
+        // A turn-end extension hides something of its own after recovery hid the reply.
+        // Recovery's edit is the newer of the two, so a scan that keeps only the newest id it
+        // sees ends up holding the extension's and never matches the reply.
+        let mut later = vec![
+            object! {"type":"context_edit",targetId:"a1",replacement:JsonValue::Null},
+            object! {"type":"context_edit",targetId:"x9",replacement:JsonValue::Null},
+        ];
+        later.extend(entries("length", "half an answer", false));
+        assert!(
+            truncated_attempt_kept_from_the_model(later.iter()).is_some(),
+            "a newer unrelated edit masked the reply"
+        );
+        // A newer request came after the hidden reply: that older turn has had its say.
+        let mut older = vec![object! {id:"u2",message:object!{role:"user",content:"next"}}];
+        older.extend(entries("length", "half an answer", true));
+        assert!(
+            truncated_attempt_kept_from_the_model(older.iter()).is_none(),
+            "the scan crossed into an earlier turn"
+        );
+    }
+
+    #[test]
+    fn a_reply_cut_off_and_hidden_is_still_reported_to_whoever_asked() {
+        // Hidden and cut off with nothing to show: the run must say so, not end silently.
+        let empty = entries("length", "", true);
+        let found = truncated_attempt_kept_from_the_model(empty.iter()).expect("should be found");
+        assert!(!answered(&found));
+        // Hidden and cut off mid-answer: the text is the caller's, so it is printed.
+        let partial = entries("length", "half an answer", true);
+        let found = truncated_attempt_kept_from_the_model(partial.iter()).expect("should be found");
+        assert!(answered(&found));
+        // Still visible to the model: the projected history reports it, as before.
+        assert!(truncated_attempt_kept_from_the_model(entries("length", "x", false).iter()).is_none());
+        // Hidden for another reason, not an output limit: not this path's business.
+        assert!(truncated_attempt_kept_from_the_model(entries("error", "x", true).iter()).is_none());
     }
 }

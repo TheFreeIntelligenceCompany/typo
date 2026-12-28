@@ -1,0 +1,28 @@
+[
+  {
+    "id": "F2-026-01",
+    "story_id": "STORY-026",
+    "severity": "low",
+    "category": "error-handling",
+    "status": "open",
+    "prev_id": null,
+    "description": "/import with a missing file shows a doubled path: '/\u2026/work/work/out.jsonl: No such file or directory (os error 2)' (I typed work/out.jsonl from inside work/).",
+    "expected": "Message names the path as typed and avoids '(os error 2)'.",
+    "actual": "Raw OS error text.",
+    "evidence": "screens-run2/import2.txt",
+    "suggested_fix": "Show 'File not found: <path as typed>'."
+  },
+  {
+    "id": "F2-026-F1",
+    "story_id": "STORY-026",
+    "severity": "high",
+    "category": "layout",
+    "status": "fixed",
+    "prev_id": "F-STORY-026-01",
+    "description": "/import leaves layout bottom-pinned (/share not walked)",
+    "expected": "",
+    "actual": "/import leaves layout bottom-pinned (/share not walked)",
+    "evidence": "screens-run2/import3.txt",
+    "suggested_fix": ""
+  }
+]

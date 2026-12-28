@@ -15,7 +15,7 @@
 - **Keyboard path:** `/settings` `Enter` → type `editor` → `Enter` (cycles `Editor padding`) → `Ctrl+U` → type `quiet` → `Enter` (cycles `Quiet startup`) → `Ctrl+U` → type `double` → `Enter` (cycles `Double-escape action`) → `Ctrl+U` → type `hide` → `Enter` (cycles `Hide thinking`) → `Esc` → verify in-session behavior (`Esc` `Esc`, `Ctrl+T`) → `/quit` `Enter` → relaunch `typo`.
 - **Preconditions:**
   - `TYPO_AGENT_DIR` points to a fresh temporary directory with `TYPO_SKIP_ONBOARDING=1` and a valid provider credential (e.g., `OPENAI_API_KEY` or `auth.json`), plus at least one `AGENTS.md` context file so startup details are observable before `quietStartup` is changed.
-  - Default `settings.json` has no overrides (`editorPaddingX`: `0`, `quietStartup`: `false`, `doubleEscapeAction`: `tree`, `hideThinkingBlock`: `false`).
+  - Default `settings.json` has no overrides (`editorPaddingX`: `0`, `quietStartup`: `"header"`, `doubleEscapeAction`: `tree`, `hideThinkingBlock`: `false`).
 - **Steps:**
   1. Launch `typo` in a TTY (`>= 80x24`). Confirm the Welcome Card and `[Context]` startup details appear, and note the input editor's horizontal padding (`0`).
   2. Type `/settings` and press `Enter`. Confirm the searchable **Settings** menu opens with `Search: `, row highlight `>`, current values in accent color, the active row's description below the list, and the footer hint.
@@ -179,7 +179,7 @@
      - Verify `TYPO_OFFLINE=true` and `PI_OFFLINE=yes` enable the same offline mode, and confirm startup completes without remote catalog refresh or managed tool download attempts.
 - **Ideal path:** Every `TYPO_*` variable takes strict precedence over its `PI_*` fallback, CLI `--session-dir` overrides all session env vars, empty-string env vars are ignored cleanly, and `TYPO_OFFLINE` propagates offline flags into child processes without leaking mutations to the parent shell.
 - **Alternate paths:**
-  - Setting `"sessionDir": "/tmp/sessions-from-settings"` in global `settings.json` (or trusted project `.pi/settings.json`) takes effect only when `--session-dir`, `TYPO_SESSION_DIR`, and `PI_CODING_AGENT_SESSION_DIR` are all unset/empty (with project `sessionDir` overriding global `sessionDir`).
+  - Setting `"sessionDir": "/tmp/sessions-from-settings"` in global `settings.json` (or a project `.pi/settings.json` that is not distrusted; a folder outside the project also needs trust decided before the run) takes effect only when `--session-dir`, `TYPO_SESSION_DIR`, and `PI_CODING_AGENT_SESSION_DIR` are all unset/empty (with project `sessionDir` overriding global `sessionDir`).
   - Passing `--no-session` ignores all `sessionDir` env vars and settings; `/session` reports `File: In-memory`.
   - In offline mode (`TYPO_OFFLINE=1` or `--offline`), reaching the final step of `/bug` blocks `Upload Report` and guides the user to `Export as Zip`.
 - **Edge cases:**

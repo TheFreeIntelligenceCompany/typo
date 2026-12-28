@@ -1,0 +1,11 @@
+typo: tool calls 16 {'bash': 11, 'edit': 5} assistant msgs 17 cost 0.1922
+tool errors: 0
+abnormal stops: []
+final text: I added `TimedSerializer.refresh(s, max_age=None, salt=None)`:
+
+- `src/itsdangerous/timed.py`: validates `s` via `self.loads` (so it honours `max_age`, the serializer's salt/the `salt` param, and iterates fallback signers for key rotation, raising the same `BadSignature`/`BadTimeSignature`/`SignatureExpired`), then re-`dumps` the recovered payload (fresh timestamp, current primary secret key, same salt). Output type is coerced to match the input (`str` in → `str` out, `bytes` in → `bytes` out), independent of what the configured data serializer naturally returns. `URLSafeTimedSerializer` inherits it unchanged, and since `dumps`/`loads` already go through `URLSafeSerializerMixin.dump_payload`/`load_payload`, zlib compression for large payloads is preserved automatically.
+- `tests/test_itsdangerous/test_timed.py`: added `test_refresh`, `test_refresh_preserves_type`, `test_refresh_max_age`, `test_refresh_bad_signature`, `test_refresh_salt`, `test_refresh_key_rotation` on `TestTimedSerializer`. Since `TestURLSafeTimedSerializer` in `test_url_safe.py` already inherits from `TestTimedSerializer` and parametrizes `value` with a large (1000-char) string to force zlib compression, these tests automatically also exercise `URLSafeTimedSerializer`'s refresh with compression — no separate file changes needed there.
+- `docs/timed.rst`: added a "Refreshing a Token" section with an example using `URLSafeTimedSerializer`.
+- `CHANGES.rst`: added a bullet under the unreleased 2.3.0 section.
+
+Ra

@@ -1,0 +1,22 @@
+diff --git a/src/cachetools/_decorator.py b/src/cachetools/_decorator.py
+index 32f6f95..51c4d85 100644
+--- a/src/cachetools/_decorator.py
++++ b/src/cachetools/_decorator.py
+@@ -104,7 +104,7 @@ class _ConditionMixin:
+         finally:
+             with lock:
+                 del self.__pending[key]
+-                cond.notify()
++                cond.notify_all()
+ 
+     def cache_clear(self):
+         with self.cache_lock:
+@@ -227,7 +227,7 @@ class _ConditionInfoMixin:
+         finally:
+             with lock:
+                 del self.__pending[key]
+-                cond.notify()
++                cond.notify_all()
+ 
+     def cache_clear(self):
+         with self.cache_lock:

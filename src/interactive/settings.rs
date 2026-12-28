@@ -19,7 +19,7 @@ const BOTTOM_MARGIN: &[&str] = &["0", "1", "2"];
 const IMAGE_WIDTH: &[&str] = &["60", "80", "120"];
 const OUTPUT_PADDING: &[&str] = &["0", "1"];
 const AUTOCOMPLETE: &[&str] = &["3", "5", "7", "10", "15", "20"];
-const TRUST_LABELS: &[&str] = &["Ask", "Always trust", "Never trust"];
+const TRUST_LABELS: &[&str] = &["ask", "always trust", "never trust"];
 const DOUBLE_ESCAPE: &[&str] = &["tree", "fork", "none"];
 const TREE_FILTER: &[&str] = &["default", "no-tools", "user-only", "labeled-only", "all"];
 const TUI_MODES: &[&str] = &["regular", "fullscreen"];
@@ -56,6 +56,22 @@ const SETTINGS: &[Setting] = &[
         path: &["compaction", "enabled"],
         label: "Auto-compact",
         description: "Automatically compact context when it gets too large",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "idle-compaction",
+        path: &["idleCompaction"],
+        label: "Idle compaction",
+        description: "Save notes and shorten a long idle chat so returning to it costs less. Requires Auto-compact.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "free-mode-at-startup",
+        path: &["freeModeAtStartup"],
+        label: "Free Mode at startup",
+        description: "Start with FreePi, the free ad-supported models, when you have not chosen a model.",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
@@ -108,30 +124,6 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
-        id: "show-hardware-cursor",
-        path: &["showHardwareCursor"],
-        label: "Show hardware cursor",
-        description: "Show the terminal cursor while still positioning it for IME support",
-        choices: Choices::Static(BOOLEANS),
-        kind: Kind::Bool,
-    },
-    Setting {
-        id: "editor-padding",
-        path: &["editorPaddingX"],
-        label: "Editor padding",
-        description: "Horizontal padding for input editor and footer (0-3)",
-        choices: Choices::Static(EDITOR_PADDING),
-        kind: Kind::Int,
-    },
-    Setting {
-        id: "output-padding",
-        path: &["outputPad"],
-        label: "Output padding",
-        description: "Horizontal padding for user messages, assistant messages, and thinking",
-        choices: Choices::Static(OUTPUT_PADDING),
-        kind: Kind::Int,
-    },
-    Setting {
         id: "autocomplete-max-visible",
         path: &["autocompleteMaxVisible"],
         label: "Autocomplete max items",
@@ -140,26 +132,10 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Int,
     },
     Setting {
-        id: "clear-on-shrink",
-        path: &["terminal", "clearOnShrink"],
-        label: "Clear on shrink",
-        description: "Clear empty rows when content shrinks (may cause flicker)",
-        choices: Choices::Static(BOOLEANS),
-        kind: Kind::Bool,
-    },
-    Setting {
-        id: "terminal-progress",
-        path: &["terminal", "showTerminalProgress"],
-        label: "Terminal progress",
-        description: "Show OSC 9;4 progress indicators in the terminal tab bar",
-        choices: Choices::Static(BOOLEANS),
-        kind: Kind::Bool,
-    },
-    Setting {
         id: "steering-mode",
         path: &["steeringMode"],
         label: "Steering mode",
-        description: "Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once.",
+        description: "Messages you send while Typo works: hand them over one at a time, or all at once.",
         choices: Choices::Static(QUEUE),
         kind: Kind::Text,
     },
@@ -167,7 +143,7 @@ const SETTINGS: &[Setting] = &[
         id: "follow-up-mode",
         path: &["followUpMode"],
         label: "Follow-up mode",
-        description: "Alt+Enter queues follow-up messages until agent stops. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once.",
+        description: "Messages queued with Alt+Enter for afterwards: one at a time, or all at once.",
         choices: Choices::Static(QUEUE),
         kind: Kind::Text,
     },
@@ -175,7 +151,7 @@ const SETTINGS: &[Setting] = &[
         id: "transport",
         path: &["transport"],
         label: "Transport",
-        description: "Preferred transport for providers that support multiple transports",
+        description: "How Typo connects to the provider. Leave it on auto unless replies fail.",
         choices: Choices::Static(&["sse", "websocket", "websocket-cached", "auto"]),
         kind: Kind::Text,
     },
@@ -191,7 +167,7 @@ const SETTINGS: &[Setting] = &[
         id: "cache-warming-mode",
         path: &["cacheWarming"],
         label: "Cache warming",
-        description: "off; streaming while the agent runs; idle also between runs while continuation stays profitable",
+        description: "Keep the provider's cache fresh: never, while working, or also between messages. It can cost more.",
         choices: Choices::Static(&["off", "streaming", "idle"]),
         kind: Kind::Text,
     },
@@ -204,10 +180,18 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "sound",
+        path: &["sound"],
+        label: "Sound level",
+        description: "Sound cues: off, on (start, finish, errors) or max (also clicks).",
+        choices: Choices::Static(&["off", "on", "max"]),
+        kind: Kind::Text,
+    },
+    Setting {
         id: "cache-miss-notices",
         path: &["showCacheMissNotices"],
         label: "Cache miss notices",
-        description: "Show transcript notices for cache costs and provider recovery diagnostics",
+        description: "Say in the chat when a reply cost more because the provider's cache had expired.",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
@@ -223,17 +207,9 @@ const SETTINGS: &[Setting] = &[
         id: "quiet-startup",
         path: &["quietStartup"],
         label: "Quiet startup",
-        description: "Disable verbose printing at startup (header: keep only the startup header)",
+        description: "What to hide when Typo starts: everything (on), all but the header, or nothing (off).",
         choices: Choices::Static(&["true", "header", "false"]),
         kind: Kind::Quiet,
-    },
-    Setting {
-        id: "install-telemetry",
-        path: &["enableInstallTelemetry"],
-        label: "Install telemetry",
-        description: "Send an anonymous version/update ping after changelog-detected updates (no-op in typo)",
-        choices: Choices::Static(BOOLEANS),
-        kind: Kind::Bool,
     },
     Setting {
         id: "default-project-trust",
@@ -247,7 +223,7 @@ const SETTINGS: &[Setting] = &[
         id: "double-escape-action",
         path: &["doubleEscapeAction"],
         label: "Double-escape action",
-        description: "Action when pressing Escape twice with empty editor",
+        description: "What pressing Esc twice on an empty message does: open the session tree, fork, or nothing.",
         choices: Choices::Static(DOUBLE_ESCAPE),
         kind: Kind::Text,
     },
@@ -255,16 +231,8 @@ const SETTINGS: &[Setting] = &[
         id: "tree-filter-mode",
         path: &["treeFilterMode"],
         label: "Tree filter mode",
-        description: "Default filter when opening /tree",
+        description: "Which messages /tree, the map of this session's branches, shows first.",
         choices: Choices::Static(TREE_FILTER),
-        kind: Kind::Text,
-    },
-    Setting {
-        id: "warnings",
-        path: &["warnings"],
-        label: "Warnings",
-        description: "Enable or disable individual warnings",
-        choices: Choices::Submenu,
         kind: Kind::Text,
     },
     Setting {
@@ -279,7 +247,7 @@ const SETTINGS: &[Setting] = &[
         id: "tui-mode",
         path: &["tuiMode"],
         label: "TUI mode",
-        description: "Interface layout; regular mode uses the terminal's normal scrollback",
+        description: "Fullscreen takes over the window; regular keeps the terminal's normal scrolling.",
         choices: Choices::Static(TUI_MODES),
         kind: Kind::Text,
     },
@@ -287,7 +255,7 @@ const SETTINGS: &[Setting] = &[
         id: "fullscreen-exit-output",
         path: &["fullscreenExitOutput"],
         label: "Fullscreen exit output",
-        description: "Print the transcript or only a session resume hint when exiting fullscreen mode",
+        description: "On leaving fullscreen, print the chat, or only how to resume it.",
         choices: Choices::Static(EXIT_OUTPUT),
         kind: Kind::Text,
     },
@@ -327,7 +295,7 @@ const SETTINGS: &[Setting] = &[
         id: "service-tier",
         path: &["serviceTier"],
         label: "Service tier / Fast mode",
-        description: "Provider speed tier: fast/ultrafast/priority/flex for OpenAI & Codex; fast mode for Anthropic (/fast)",
+        description: "Faster replies where the provider offers them, usually at a higher price (/fast).",
         choices: Choices::Static(SERVICE_TIERS),
         kind: Kind::Text,
     },
@@ -335,7 +303,7 @@ const SETTINGS: &[Setting] = &[
         id: "max-subagent-depth",
         path: &["maxSubagentDepth"],
         label: "Max subagent depth",
-        description: "Maximum recursion depth for spawned subagents (default: 3)",
+        description: "How many levels of agents may start more agents.",
         choices: Choices::Static(SUBAGENT_DEPTHS),
         kind: Kind::Int,
     },
@@ -343,7 +311,7 @@ const SETTINGS: &[Setting] = &[
         id: "peer-bus",
         path: &["peerBus"],
         label: "Workspace peer bus",
-        description: "Allow authenticated same-folder Typo sessions to discover and message each other (/peers)",
+        description: "Let Typo windows open in this folder send messages to each other (/peers).",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
@@ -351,7 +319,7 @@ const SETTINGS: &[Setting] = &[
         id: "hot-reload-policy",
         path: &["hotReloadPolicy"],
         label: "Hot reload policy",
-        description: "Approval mode when the agent calls reload_harness / save_capability: ask (prompt user), auto (autonomous w/ circuit breaker), or deny",
+        description: "When Typo wants to change itself and reload: ask you first, do it, or refuse.",
         choices: Choices::Static(HOT_RELOAD_POLICIES),
         kind: Kind::Text,
     },
@@ -359,7 +327,7 @@ const SETTINGS: &[Setting] = &[
         id: "allow-self-binary-exec",
         path: &["allowSelfBinaryExec"],
         label: "Allow self binary exec",
-        description: "When hot reload policy is auto, allow reload_harness(mode=\"exec\") to replace the running binary in-place",
+        description: "With reload set to auto, also let Typo replace its own running program.",
         choices: Choices::Static(BOOLEANS),
         kind: Kind::Bool,
     },
@@ -380,12 +348,60 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
+        id: "spend-limit",
+        path: &[crate::spend_limit::KEY],
+        label: "Spending limit per session",
+        description: "Pause and ask once a session has spent this much. For models billed per token.",
+        choices: Choices::Submenu,
+        kind: Kind::Text,
+    },
+    Setting {
         id: "permission-mode",
         path: &["permissionMode"],
         label: "Permission mode",
-        description: "Tool safety layer: unrestricted, ask (prompt writes/bash), auto (rules + System-1 classifier), or read-only",
+        description: "Run freely: no questions. Ask when risky: after a safety check. Ask me first. Look only: no writes. Kept for new sessions.",
         choices: Choices::Static(PERMISSION_MODES),
         kind: Kind::Text,
+    },
+    Setting {
+        id: "show-hardware-cursor",
+        path: &["showHardwareCursor"],
+        label: "Show hardware cursor",
+        description: "Also show the terminal's own cursor, which some keyboard input methods need.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "editor-padding",
+        path: &["editorPaddingX"],
+        label: "Editor padding",
+        description: "Horizontal padding for input editor and footer (0-3)",
+        choices: Choices::Static(EDITOR_PADDING),
+        kind: Kind::Int,
+    },
+    Setting {
+        id: "output-padding",
+        path: &["outputPad"],
+        label: "Output padding",
+        description: "Horizontal padding for user messages, assistant messages, and thinking",
+        choices: Choices::Static(OUTPUT_PADDING),
+        kind: Kind::Int,
+    },
+    Setting {
+        id: "clear-on-shrink",
+        path: &["terminal", "clearOnShrink"],
+        label: "Clear on shrink",
+        description: "Wipe leftover lines when the screen gets shorter. It may flicker.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
+    },
+    Setting {
+        id: "terminal-progress",
+        path: &["terminal", "showTerminalProgress"],
+        label: "Terminal progress",
+        description: "Show a busy mark on the terminal tab while Typo works.",
+        choices: Choices::Static(BOOLEANS),
+        kind: Kind::Bool,
     },
 ];
 
@@ -393,6 +409,8 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
         "autocompact" => settings.auto_compaction.get().to_string(),
+        "idle-compaction" => settings.idle_compaction.to_string(),
+        "free-mode-at-startup" => settings.free_mode_at_startup.to_string(),
         "color-blind" => settings.color_blind.to_string(),
         "show-images" => settings.show_images.to_string(),
         "image-width" => settings.image_width_cells.to_string(),
@@ -413,7 +431,6 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "hide-thinking" => settings.hide_thinking.to_string(),
         "collapse-changelog" => settings.collapse_changelog.to_string(),
         "quiet-startup" => settings.quiet_startup.clone(),
-        "install-telemetry" => settings.install_telemetry.to_string(),
         "default-project-trust" => match settings.default_project_trust.as_str() {
             "always" => TRUST_LABELS[1],
             "never" => TRUST_LABELS[2],
@@ -423,7 +440,6 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "double-escape-action" => settings.double_escape_action.clone(),
         "tree-filter-mode" => settings.tree_filter_mode.clone(),
         "cache-miss-notices" => settings.show_cache_miss_notices.to_string(),
-        "warnings" => "configure".into(),
         "model-thinking" => super::settings_thinking::summary(agent),
         "tui-mode" => if settings.fullscreen {
             "fullscreen"
@@ -448,6 +464,7 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "fullscreen-bottom-margin" => settings.fullscreen_bottom_margin.to_string(),
         "show-response-stats" => settings.show_response_stats.to_string(),
         "permission-mode" => agent.permissions.mode.as_str().into(),
+        "spend-limit" => settings.spend_limit.map_or_else(|| "No limit".into(), crate::spend_limit::dollars),
         "theme" => agent
             .extension_commands()
             .active_theme()
@@ -467,12 +484,59 @@ fn value(agent: &Agent, setting: &Setting) -> String {
         "peer-bus" => agent.subagents.peer_bus_enabled().to_string(),
         "hot-reload-policy" => settings.hot_reload_policy.as_str().into(),
         "allow-self-binary-exec" => settings.allow_self_binary_exec.to_string(),
+        "sound" => crate::sound::level().as_str().into(),
         _ => unreachable!(),
     }
 }
 
 fn wheel_choices(current: &str) -> Vec<String> {
     crate::wheel_scroll::WheelScrollLines::parse_label(current).choices()
+}
+
+/// Ask for an amount until it is one, save it, and use it from the next request.
+fn spend_limit(agent: &mut Agent, sink: &Events, term: &mut Terminal) -> Result<Option<String>, Error> {
+    use crate::spend_limit::{KEY, dollars, parse};
+    let mut typed = agent.settings.spend_limit.map_or_else(String::new, |n| dollars(n)[1..].to_owned());
+    let mut wrong = None;
+    let limit = loop {
+        let mut head: Vec<crate::session_picker::HeadRow> = vec![
+            (crate::session_picker::plain, "Spending limit per session".into()),
+            (crate::canvas::muted, "An amount in dollars, such as 5 or 0.50. Leave it empty for no limit.".into()),
+        ];
+        head.extend(wrong.take().map(|why| (crate::canvas::warning as fn(&str) -> String, why)));
+        let hint = "Enter save   Esc back";
+        let Some(entered) = crate::session_picker::line_input(term, &head, "› ", hint, &typed, true)? else {
+            return Ok(None);
+        };
+        match parse(&entered) {
+            Ok(limit) => break limit,
+            Err(why) => (wrong, typed) = (Some(why), entered),
+        }
+    };
+    crate::resources::update_global_settings(|settings| {
+        match limit {
+            Some(amount) => settings[KEY] = amount.into(),
+            None => {
+                settings.remove(KEY);
+            }
+        }
+        Ok(())
+    })?;
+    // A trusted project may hold it lower than what was just chosen.
+    let resources = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))?;
+    let lower = crate::spend_limit::from_json(resources.setting(KEY)).ok().flatten();
+    let effective = match (limit, lower) {
+        (Some(mine), Some(theirs)) => Some(mine.min(theirs)),
+        (mine, theirs) => mine.or(theirs),
+    };
+    agent.set_spend_limit(effective);
+    if effective != limit {
+        let markdown = crate::interactive::markdown::Markdown::for_agent(agent);
+        let text = format!("This project's settings set a limit of {}, which wins here.", dollars(effective.unwrap_or_default()));
+        sink.notice(&crate::interactive::notice_text(&markdown, &text))?;
+    }
+    agent.tell_spend_gap(sink)?;
+    Ok(Some(effective.map_or_else(|| "No limit".into(), dollars)))
 }
 
 struct Handler<'a> {
@@ -492,79 +556,13 @@ impl SettingsHandler for Handler<'_> {
                 super::settings_thinking::show(self.agent, self.sink, term)?;
                 Ok(Some(value(self.agent, self.active[index])))
             }
-            "warnings" => {
-                warnings(self.agent, term)?;
-                Ok(None)
-            }
+            "spend-limit" => spend_limit(self.agent, self.sink, term),
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
                 result
             }
             _ => Ok(None),
-        }
-    }
-}
-
-fn warnings(agent: &mut Agent, term: &mut Terminal) -> Result<(), Error> {
-    use crate::session_picker::clipped;
-    use crate::terminal::Key;
-    use std::io::Write;
-
-    // The open submenu holds its own value. Reopening it reloads the effective settings.
-    let mut enabled = agent.settings.warn_anthropic_extra_usage;
-    loop {
-        let rule = "─".repeat(term.width);
-        let mut screen = crate::canvas::clear_screen_seq();
-        let push_row = |buf: &mut String, row: &str| {
-            buf.push_str(&crate::canvas::paint_line(row));
-            buf.push_str("\r\n");
-        };
-        push_row(&mut screen, &crate::canvas::bold_accent("Warnings"));
-        push_row(&mut screen, &crate::canvas::border_accent(&rule));
-        push_row(
-            &mut screen,
-            &crate::canvas::selected_row(&clipped(
-                &format!("→ Anthropic extra usage  {enabled}"),
-                term.width,
-            )),
-        );
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &crate::canvas::muted(&clipped(
-                "  Warn when Anthropic subscription auth may use paid extra usage",
-                term.width,
-            )),
-        );
-        push_row(&mut screen, "");
-        push_row(
-            &mut screen,
-            &crate::canvas::dim(&clipped(
-                &format!("  {}", term.selection_hint("change", false)),
-                term.width,
-            )),
-        );
-        screen.push_str(&crate::canvas::paint_line(&crate::canvas::border_accent(
-            &rule,
-        )));
-        term.output.write_all(screen.as_bytes())?;
-        term.output.flush()?;
-        match term.key()? {
-            Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
-            Key::Enter | Key::Text(' ') => {
-                enabled = !enabled;
-                let saved = crate::resources::update_global_settings(|settings| {
-                    if !settings["warnings"].is_object() {
-                        settings["warnings"] = Value::new_object();
-                    }
-                    settings["warnings"]["anthropicExtraUsage"] = enabled.into();
-                    Ok(())
-                })?;
-                agent.settings.set_warn_anthropic_extra_usage_global(enabled);
-                agent.extension_commands().settings_changed(saved, &[&["warnings"]])?;
-            }
-            _ => {}
         }
     }
 }
@@ -584,8 +582,8 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
                 _ => false.into(),
             },
             Kind::Trust => match next {
-                "Always trust" => "always".into(),
-                "Never trust" => "never".into(),
+                "always trust" => "always".into(),
+                "never trust" => "never".into(),
                 _ => "ask".into(),
             },
             Kind::Text => next.into(),
@@ -608,6 +606,8 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
     };
     match setting.id {
         "autocompact" => {}
+        "idle-compaction" => agent.settings.idle_compaction = next == "true",
+        "free-mode-at-startup" => agent.settings.free_mode_at_startup = next == "true",
         "color-blind" => agent.settings.color_blind = next == "true",
         "show-images" => agent.settings.show_images = next == "true",
         "image-width" => {
@@ -619,6 +619,17 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
         "show-hardware-cursor" => agent.settings.show_hardware_cursor = next == "true",
         "clear-on-shrink" => agent.settings.clear_on_shrink = next == "true",
         "fullscreen-copy-on-select" => agent.settings.fullscreen_copy_on_select = next == "true",
+        "sound" => {
+            if let Some(level) = crate::sound::SoundLevel::parse(next) {
+                agent.settings.sound = level;
+                crate::sound::set_level(level);
+                match level {
+                    crate::sound::SoundLevel::On => crate::sound::preview(crate::sound::Cue::Toggle),
+                    crate::sound::SoundLevel::Max => crate::sound::preview(crate::sound::Cue::Bloom),
+                    crate::sound::SoundLevel::Off => {}
+                }
+            }
+        }
         "fullscreen-wheel-scroll-lines" => {
             agent.settings.fullscreen_wheel_scroll_lines = crate::wheel_scroll::WheelScrollLines::parse_label(next);
         }
@@ -683,11 +694,10 @@ fn apply(agent: &mut Agent, sink: &Events, setting: &Setting, next: &str) -> Res
             agent.settings.show_startup_details = agent.settings.verbose || next == "false";
             agent.settings.show_startup_header = agent.settings.verbose || next != "true";
         }
-        "install-telemetry" => agent.settings.install_telemetry = next == "true",
         "default-project-trust" => {
             agent.settings.default_project_trust = match next {
-                "Always trust" => "always",
-                "Never trust" => "never",
+                "always trust" => "always",
+                "never trust" => "never",
                 _ => "ask",
             }
             .into();
@@ -761,12 +771,18 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     );
     let key = crate::keybindings::format_keys(if key == "unbound" { "" } else { key }, true);
     let thinking_description = format!("{MODEL_THINKING_DESCRIPTION} {key} cycles in-session.");
+    let freepi_account = crate::resources::agent_dir()
+        .ok()
+        .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
+        .is_some();
     let mut rows: Vec<_> = active
         .iter()
         .map(|setting| SettingRow {
             label: setting.label,
             description: if setting.id == "model-thinking" {
                 &thinking_description
+            } else if setting.id == "free-mode-at-startup" && !freepi_account {
+                FREE_MODE_SIGNED_OUT
             } else {
                 setting.description
             },
@@ -799,4 +815,55 @@ pub(super) fn theme_command(
 
 pub(super) fn onboarding_theme(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
     theme::onboarding_picker(agent, sink, theme_setting())
+}
+
+const FREE_MODE_SIGNED_OUT: &str =
+    "Start with FreePi when you have not chosen a model. Takes effect after you sign in with /login free-pi.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_mode_at_startup_names_the_command_that_signs_in() {
+        assert!(FREE_MODE_SIGNED_OUT.ends_with("sign in with /login free-pi."));
+    }
+
+    #[test]
+    fn idle_compaction_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "idle-compaction")
+            .expect("idle compaction setting");
+        assert_eq!(setting.path, &["idleCompaction"]);
+        assert_eq!(setting.label, "Idle compaction");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("idle compaction must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn free_mode_at_startup_row_persists_a_top_level_boolean() {
+        let setting = SETTINGS
+            .iter()
+            .find(|setting| setting.id == "free-mode-at-startup")
+            .expect("free mode at startup setting");
+        assert_eq!(setting.path, &["freeModeAtStartup"]);
+        assert_eq!(setting.label, "Free Mode at startup");
+        assert!(matches!(setting.kind, Kind::Bool));
+        let Choices::Static(choices) = setting.choices else {
+            panic!("free mode at startup must offer static boolean choices")
+        };
+        assert_eq!(choices, BOOLEANS);
+    }
+
+    #[test]
+    fn setting_ids_are_unique() {
+        let mut ids: Vec<_> = SETTINGS.iter().map(|setting| setting.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SETTINGS.len());
+    }
 }

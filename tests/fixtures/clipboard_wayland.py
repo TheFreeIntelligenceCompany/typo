@@ -41,15 +41,15 @@ else: sys.exit(1)
             pty.read_some(0.05)
 
     try:
-        wait_for("(auto)")
+        wait_for("0.0%/")  # the footer is drawn
         pty.send(b"draft ")
         pty.send(b"\x16")
         wait_for("draft clipboard text")
         (root / "offer").write_text("image/png")
         pty.send(b"\x15")
         pty.send(b"\x16")
-        wait_for("pi-clipboard-")
-        output, = root.glob("pi-clipboard-*.png")
+        wait_for("pasted-images/paste-")
+        output, = root.glob("pasted-images/paste-*.png")
         wait_for(output.name)
         assert output.read_bytes() == image
     finally:

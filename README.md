@@ -29,7 +29,7 @@ Today's agent harnesses are not built for that world:
 People often argue that harness speed doesn't matter because LLM latency dominates. **We believe that assumption is temporary.** As inference speeds approach ordinary API latency and models emit dense, rapid decision streams, harness overhead becomes the bottleneck — especially when spinning up ephemeral agents across embedded devices, cloud sandboxes, and high-density servers.
 
 **Typo is built for that future:**
-- **v1 (Now):** A complete, fast, low-memory Rust port of Pi 1.0.0 — portable across macOS, Linux, Windows, and ARM/embedded targets, with ~8 ms startup, ~7–14 MiB RSS, full-screen themed TUI (`obsidian` pure-black/off-white default + `ember`, `nord`, `paper`, `system`), interactive `/provider` & `/setup` wizards, and an **embeddable in-process Rust library SDK** (`typo::AgentBuilder`, `typo::AgentSession`, `typo::CustomTool`).
+- **v1 (Now):** A complete, fast, low-memory Rust port of Pi 1.0.0 — portable across macOS, Linux, Windows, and ARM/embedded targets, with ~8 ms startup, ~7–14 MiB RSS, full-screen themed TUI (`obsidian` pure-black/off-white default + `ember`, `nord`, `paper`, `freepi`, `freepi-day`, `dark`, `light`, `system`), interactive `/provider` setup for API keys, custom endpoints and models, several keys per provider, plus guided key repair, and an **embeddable in-process Rust library SDK** (`typo::AgentBuilder`, `typo::AgentSession`, `typo::CustomTool`).
 - **Next on the Roadmap:**
   - **Native peer-to-peer harness messaging:** Transparent harness-to-harness communication across sandbox infrastructure and separate machines so swarms of Typo instances can coordinate large bodies of work directly.
   - **Cross-language native bindings:** Thin `napi-rs` (Node/Bun/TS), `PyO3` (Python), and C FFI bindings on top of Typo's Rust SDK alongside today's `--mode rpc` process embedding.
@@ -41,17 +41,25 @@ People often argue that harness speed doesn't matter because LLM latency dominat
 
 - **Single native binary, zero async runtime bloat:** Written in Rust (`unsafe_code = "forbid"` in the root crate) with ~8 ms cold start and ~7–14 MiB RSS on small/RPC workloads.
 - **Five execution modes + MCP server:** Fullscreen & regular interactive TUI, single-shot `-p` print mode, `--mode json` event stream, `--mode rpc` duplex JSONL server, **`typo acp` / `--mode acp`** (inbound Agent Client Protocol JSON-RPC 2.0 server for Zed/JetBrains/Neovim), and **`typo mcp serve`** (general-purpose inbound stdio MCP server).
-- **Multi-provider out of the box:** **FreePi (`free-pi` / `free-pi-defense`)**, OpenAI Responses & Codex WebSocket, OpenAI-compatible Chat Completions, Anthropic Messages, Google Gemini & Vertex AI, Amazon Bedrock ConverseStream, Azure OpenAI Responses, Mistral, OpenRouter, Cloudflare Workers AI, OpenCode, GitHub Copilot, Kimi, xAI, Meta, and Radius. See [docs/FREEPI.md](docs/FREEPI.md) for FreePi API auth, credits, ads, server-backed tools, and slash commands.
-- **Built-in coding tools + MCP + Code Mode:** `read`, `write`, `edit` (jsdiff-aligned), `bash`/`powershell`, `grep`/`find`/`ls`, stdio & Streamable HTTP MCP with OAuth and `tool_search`, plus sandboxed QuickJS WASM Code Mode.
-- **Inline rich media & visual verification:** Framed inline `ImageCard` and side-by-side contact-sheet `ImageGrid` (Kitty/Ghostty/WezTerm/Warp/iTerm2 native graphics + crisp 24-bit Unicode half-block `▀` fallback on VS Code/Windows Terminal/tmux/Alacritty/SSH + click-to-open in OS native viewer), zero-dep WAV waveform `AudioCard` with click-to-play/stop, `capture_screenshot` visual verification tool (loopback URL, desktop screen, project file), clipboard `ImagePasteStore` (`[Image #N]` chips), and live phase/stall working indicators.
+- **Multi-provider out of the box:** **FreePi (`free-pi`, `free-pi-defense`, `free-pi-private`)**, OpenAI Responses & Codex WebSocket, OpenAI-compatible Chat Completions, Anthropic Messages, Google Gemini & Vertex AI, Amazon Bedrock ConverseStream, Azure OpenAI Responses, Mistral, OpenRouter, Cloudflare Workers AI, OpenCode, GitHub Copilot, Kimi, xAI, Meta, and Radius. See [docs/FREEPI.md](docs/FREEPI.md) for FreePi API auth, credits, ads, server-backed tools, and slash commands.
+- **[Terminal media](docs/GETTING_STARTED.md#in-terminal-media-preview)** lets you compare images, inspect video frames, play audio with a waveform and rotate OBJ or STL models. Run `typo preview` on a project file or use `/preview` in chat. See the [FreePi feature list and parity checks](docs/FREEPI_PARITY.md).
+- [FreePi guides](docs/FREEPI.md#skill-guides) load on demand with `/skill:<id>` or through the model’s `find_skill` tool. Local skills take priority.
+- [FreePi session review](docs/FREEPI.md#reviewing-past-sessions) runs in the background with `/dream`. You can keep working and review suggested instruction and skill updates before saving them.
+- **Built-in coding tools + MCP + Code Mode:** `read`, `write`, `edit` (jsdiff-aligned), `bash`/`powershell`, `grep`/`find`/`ls`, stdio & Streamable HTTP MCP with OAuth and `tool_search`, plus sandboxed QuickJS WASM Code Mode, whose scripts the agent can save and reuse as tools (`/codemode`).
 - **Response stats & live account model discovery:** Displays tokens/sec (`tok/s`), elapsed duration, and local finish timestamp under completed responses (`showResponseStats`), and queries authenticated provider endpoints via `/model refresh [provider]` or `typo update --models` so your picker reflects exact account entitlements.
 - **Task tracking, verified goals & in-session loops:** Native `todo` tool & `/todo` checklist persisted in Pi v3 sessions, `/goal [--max N] <objective>` autonomous completion + verification loops, and `/loop` + `cron_create`/`cron_list`/`cron_update`/`cron_delete` interval and 5-field cron scheduling.
-- **First-class decision models & 3-layer permissions:** Native `classify` tool and `typo classify` batch JSONL CLI powered by System-1 classifiers (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp-classify`), plus `/permissions` (`unrestricted`, `ask`, `auto`, `read-only`) combining deterministic rules (`permissions.json`), hard safety floors, and fail-closed System-1 auto-approval.
+- **One control panel:** `/panel`, `Ctrl+R` or `typo panel` shows what needs you, agents, git changes, scheduled prompts, MCP servers, skills, permissions and usage on one screen, with keys or the mouse, also while Typo is answering.
+- **First-class decision models & 3-layer permissions:** Native `classify` tool and `typo classify` batch JSONL CLI powered by System-1 classifiers (`typesafe/jev-latest`, Cloudflare System One, or local `llama-cpp-classify`), plus `/permissions` (`unrestricted`, `ask`, `auto`, `read-only`; a new install asks once which way to start) combining deterministic rules (`permissions.json`), hard safety floors, and fail-closed System-1 auto-approval.
+- [Idle compaction](docs/CONFIGURATION.md#idle-compaction) saves a local work log and reduces large terminal sessions before a known prompt cache expiry. It is on by default and can be disabled in `/settings`.
 - **Tree-structured JSONL sessions:** Persistent branching, `/fork`, `/clone`, `/tree`, automatic & manual context compaction, and self-contained HTML transcript export.
+- **Optional spending limit:** set **Spending limit per session** in `/settings`, or pass `--spend-limit 5`. Typo pauses and asks when a session has spent that much. There is no limit unless you set one ([details](docs/CONFIGURATION.md#spending-limit-sessionspendlimit)).
+- **Minimal Freehand mode (`--freehand` / `/freehand`):** Inspired by Microsoft Research's *Freehand* (`arXiv:2612.02442`) — toggles Typo into a minimal harness with a ~160-word runtime-only prompt, a single shell tool (`bash`/`powershell`), self-managed editable `<session>.freehand.json` context with automatic rollback on API rejection, and a one-line per-turn `[harness]` token/cost meter.
 
 ---
 
 ## Quick Start
+
+Typo supports FreePi and personal accounts in one binary. On first launch, choose **Free models with FreePi** (conversations may be used for training) or **My own account or API key**. Use `/login free-pi` for FreePi or `/provider` for a personal account. Selecting a personal model keeps FreePi hosted tools and background refreshes out of that session, except web search: once you have signed in to Freepi with `/login`, [every model can search the web and look up docs](docs/FREEPI.md#web-search-with-any-model). Only the query is sent to Freepi. You can leave **Free Mode at startup** on. Change the default in `/settings` or switch the current session with `/free`. See [provider selection](docs/CONFIGURATION.md#free-mode-at-startup).
 
 ### Install (Prebuilt Binary)
 
@@ -70,22 +78,22 @@ irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/insta
 **Homebrew (macOS & Linux)**:
 
 ```sh
-brew install TheFreeIntelligenceCompany/tap/typo-code
+brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```
 
 **npm** (downloads the prebuilt program):
 
 ```sh
-npm i -g typo-code
+npm i -g free-typo-code
 ```
 
-**Cargo** (builds from source):
+**Cargo** (from a source checkout):
 
 ```sh
-cargo install --locked typo-code
+cargo install --locked --path .
 ```
 
-The package is named `typo-code` and installs the `typo` command. Prebuilt
+The package is named `free-typo-code` and installs the `typo` command. Prebuilt
 builds cover Apple Silicon macOS and Linux (x86-64 and ARM64). Intel
 Macs need to build from source.
 
@@ -117,34 +125,34 @@ export OPENROUTER_API_KEY="your-key"
 
 You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY` (`--model anthropic/claude-opus-4-8`), `GEMINI_API_KEY` (`--model google/gemini-3.1-pro-preview`), `MISTRAL_API_KEY`, or configure any custom OpenAI-compatible endpoint in `~/.typo/agent/models.json`.
 
+To use Claude on your Claude subscription, install Claude Code, run `claude auth login` and choose one of its models in `/model` (`--model claude-code/opus`), where `Shift+Tab` sets how much it thinks. Typo keeps its own prompt, tools and permissions. Typo starts `claude` only when it is installed and you have chosen a Claude Code model and sent a message; it never picks Claude Code by itself.
+
 ---
 
 ## Native Subagents & Secure Inter-Agent Messaging
 
-Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and a Kimi-inspired 3-pane `TASK BROWSER` (`/tasks` / `/subagents`).
+Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/subagent.rs`), a cryptographically authenticated messaging bus (`src/bus.rs`), and the Agents section of `/panel` (`/tasks`, alias `/subagents`) for watching and controlling agents.
 
 - **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
   - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
+  - [Delegate a group](docs/FREEPI.md#subagent-delegation) with up to 100 parallel tasks or eight chained ones. For a larger goal, let a planner divide the work and a reviewer check the results. The parent controls permissions and can cancel the group.
   - `send_message` — send authenticated messages to another subagent (`handle` / `id`), `"coordinator"`, `"siblings"`, `"tree"`, `"session:<id>"` (same-folder peer session), or `"workspace"`.
   - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
   - `wait_subagent` — await, inspect, or abort background subagents.
 - **Dual transports (`SubagentTransportKind`)**:
-  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. Pressing `Esc` during an active turn (or `X` inside `/tasks` for idle background subagents, or sending RPC `abort`) immediately reaps child processes with zero orphans.
+  - `LocalRpcProcess` (default): spawns isolated `typo --mode rpc --no-extensions` children over an authenticated Unix Domain Socket Tree Bus (`0700` UID-verified runtime dir, `0600` sockets). Capability tokens and inherited API keys are passed strictly via private environment variables — never on CLI argv. While agents are running, in the turn or in the background, one `Esc` only asks: Typo shows `Press Esc again to stop 3 agents` and the turn goes on. A second `Esc` within five seconds stops the turn and the agents; after that the offer is withdrawn. With no agents running, one `Esc` stops the turn. `X` inside `/tasks` stops one, and RPC `abort` stops them all at once. When the last background agent finishes, Typo says so; the main agent reads results when it calls `wait_subagent`.
   - `InProcess`: runs child agents directly in-process over `InProcessBus` via `typo::sdk::AgentBuilder` for ultra-low-latency Rust embedding.
 - **Recursion depth & monotonic safety budgets**:
-  - Enforces `--max-subagent-depth` (default `3`), max concurrency (`6`), and tree-wide spawn caps (`24`) to prevent fork bombs.
-  - Strict monotonic tightening: a `read_only` parent can never spawn a write-enabled (`coding`) child, child tool lists must be a subset of the parent's tools, and leaf workers at `max_depth` omit `subagent` while retaining `send_message` and `list_peers`.
+  - Enforces `--max-subagent-depth` (default `3`), max concurrency (`maxSubagents`, `100`), and tree-wide spawn caps (`maxSubagentsTotal`, `1000`) to prevent fork bombs.
+  - Every subagent starts with the rights of its parent session unless the parent restricts it. Native children inherit the active permission mode, tool exclusions and `--no-context-files`. A read-only parent cannot start a coding child. Leaf agents can only use messaging tools that the parent permits. The built-in coordinator may delegate tools enabled for its session, while custom agents are limited to their own tool list.
 - **Two local security domains + network-ready seam (`MessageTransport` / `RemoteStreamCodec`)**:
   - **Tree Bus**: ephemeral `0600` UDS + 256-bit random capability token + RFC 2104 HMAC-SHA256 envelopes + `ReplayGuard` + `RateLimiter` + 256 KiB payload cap + sender-identity binding.
   - **Same-Folder Workspace Peer Bus** (`--peer-bus` or `/peers on`): scoped to `ws-<sha256(canonical_cwd)>` with atomic `0600` `workspace.key` and `flock`-locked, stale-PID-pruned `peers.json`. Incoming peer-session messages are forcefully tagged `trust_tier = "workspace_peer"` and wrapped in untrusted-peer framing before LLM injection.
 - **Kimi-inspired Visual TUI**:
-  - `/tasks` (alias `/subagents`): 3-pane `TASK BROWSER` (`Tasks [all]`, `Detail`, `Preview Output` with `Tab` filters, `Enter/O` full transcript viewer, `M` live bus messaging, `X` abort, and automatic vertical stacking on narrow `<80`-col terminals).
-  - `/coordinator` (`--coordinator <profile>`): hierarchical Coordinator Mode with saved profiles (`~/.typo/agent/coordinators.json`), per-specialist provider/model and Advanced tool customization (`planner`, `implementor`, `reviewer`, plus custom roles), default-model AI description polishing & conflict auditing (`/coordinator check`), and opt-in nested sub-coordinator delegation.
-  - `/aside` (`? <question>`): live companion narrator panel powered by a small/cheap model that streams progress updates over changed files, tokens, todos/goals, and tool calls during long turns, and answers side questions without interrupting or steering the main agent.
-  - `/doc` (`share_document` tool): live scrollable, closeable, interactively commentable Markdown document panel displayed above the prompt while the agent is still working. Scroll with the mouse wheel or `Shift+↑`/`Shift+↓`; press `→` on an empty prompt (or click a block) to select blocks with `↑`/`↓` and type inline comments (`│ > ... ↵ send`) answered asynchronously by the active main-thread model with live word-level inline diffs (red strikethrough + green additions); press `Esc` to return to the prompt, or close via the top-right `×` button, `Alt+X`, or `/doc close`.
-  - Graphical rounded Kimi Subagent Updates Panel above the prompt box — active during foreground turns **and** persistently ticking while idle whenever background subagents are running or have just finished, plus rounded inline subagent cards in the transcript (`Ctrl+O` expand · `/tasks` browser · `Esc` abort).
+  - `/tasks` (alias `/subagents`): one row per agent in start order (number, short task name, `working` / `finished` / `stopped` / `failed`, current step or first line of the answer, time) and the selected agent's task, your messages (`waiting, read after this step`, `read`, or `not read: …` with why: `stopped first`, `it failed first` or `it finished first`), recent steps and answer. `Enter` shows everything, `M` messages, `X` stops one and `Shift+X` (or `S`) stops all working agents, both after a confirmation; `PgUp`/`PgDn` or the mouse wheel scroll it, `i` shows internals, `F` filters and `Esc` goes back one step. A message to a finished agent continues its conversation. Side by side from 100 columns, stacked below that.
+  - A live panel above the prompt with one row per agent (five, then `+N more · /panel`, working ones first), using the same counts as the footer. Press `Esc` twice to stop all agents. Stopping all agents also stops a running workflow. Rows lead with the agent's given name or role. Asking to start agents shows one line per task, and a finished group shows one line per agent. It stays for a few seconds after the last agent ends. Inline agent cards remain in the transcript (`Ctrl+O` expand).
   - `/peers [on|off|ui]` to inspect or toggle same-folder peer session discovery.
-  - `/shells [start <cmd>|stop <id|all>]` — live bottom-anchored background shell inspector drawer (`Status`, live `Runtime`, wrapped `Command`, bordered scrollable `Output` tail, `←` back to list, `x` stop process group, `Enter`/`Space`/`Esc` close). Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N shell(s) still running` in turn summaries and in the footer.
+  - `/shells [start <cmd>|stop <id|all>]` — `/shells` opens the panel's Now section: running commands with their output (`X` stops one, after asking), and ended ones below. Output that is not valid UTF-8 is shown with replacement characters. A background command keeps its last 2000 lines and at most 1 MiB, and the last 16 KiB of a longer line; the `background_shell` tool returns at most the last 50 KB. Models can also launch background shell jobs directly via `bash`/`powershell` with `background: true` and optional `label`; running shells surface as `· N background commands still running` in turn summaries and in the footer. When one ends while you are at the prompt, the footer updates and Typo prints its status and last line of output. A subagent cannot leave a background command behind: commands still running when it finishes are ended, and its answer lists them.
 - **Provider Fast & Ultrafast Modes (`/fast`, `--fast`, `--service-tier`)**:
   - **OpenAI & Codex (`openai-responses` / `openai-codex-responses`)**: supports `service_tier` values `fast`, `ultrafast`, `priority`, and `flex`, plus `/fast spark` to quick-switch to `gpt-5.3-codex-spark`.
   - **Anthropic (`anthropic-messages`)**: enables Fast Mode (`"speed": "fast"` + `anthropic-beta: fast-mode-2026-02-01`) when set to `fast`/`priority`/`ultrafast`.
@@ -163,15 +171,31 @@ cargo run --locked --example rust_subagents
 
 ---
 
+## Extensions
+
+Add your own tools, slash commands and checks in TypeScript or JavaScript. The API is Pi 1.0.0's, and Node.js 24 or newer runs them.
+
+```sh
+typo extension new hello     # a working starter
+typo extension check hello   # what it registers, or why it fails
+```
+
+See [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
+
+---
+
 ## Documentation
 
 | Guide | What It Covers |
 |---|---|
 | [Getting Started](docs/GETTING_STARTED.md) | Installing, authenticating providers (`/login` & API keys), interactive shortcuts, slash commands, and sessions |
+| [Extensions](docs/EXTENSIONS.md) | Write your own tools, slash commands and tool-call checks in TypeScript: `typo extension new NAME`, the full API, recipes and troubleshooting |
 | [Configuration Reference](docs/CONFIGURATION.md) | `TYPO_AGENT_DIR` (`~/.typo/agent`), `settings.json`, `models.json`, `mcp.json`, `keybindings.json`, project trust, context files, prompts, and skills |
 | [RPC & Embedding Guide](docs/RPC_AND_EMBEDDING.md) | Driving Typo programmatically via `--mode rpc` and `--mode json` for automation and cloud sandboxes |
+| [Cloud Testing](docs/CLOUD_TESTING.md) | The cloud environment and the scheduled tasks that test each release and fuzz one part a week |
 | [Architecture Overview](docs/ARCHITECTURE.md) | Rust module layout, tool scheduler, session tree, provider transports, and the current JS extension boundary |
 | [Runnable Examples](examples/README.md) | Self-contained offline & live examples covering print mode, tools, JSON streaming, RPC, sessions, HTML export, MCP, and extensions |
+| [Typo Chromatic](examples/chromatic/README.md) | Game Boy Color ROM and Apple silicon Mac app with local dictation, editable prompts and FreePi QR sign-in |
 
 For historical Pi 1.0.0 parity tracking and verification evidence, see [HANDOFF.md](HANDOFF.md), [RELEASE_AUDIT.md](RELEASE_AUDIT.md), and [docs/upstream-case-reconciliation.md](docs/upstream-case-reconciliation.md).
 
@@ -218,7 +242,7 @@ For ephemeral cloud sandboxes and high-density subagent swarms, **time-to-ready 
 ## Testing & Verification
 
 ```sh
-# Full offline Rust unit + integration suite (~1,390 tests; requires Python 3 for PTY fixtures)
+# Full offline Rust unit + integration suite (~2,500 tests; requires Python 3 for PTY fixtures)
 cargo test --locked --no-fail-fast
 
 # Run the offline in-process Rust SDK embedding example (native Rust tool, zero Node.js)

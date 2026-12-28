@@ -3845,3 +3845,26 @@ fn virtual_model_keeps_selection_and_routes_physical_requests_across_restart() {
         String::from_utf8_lossy(&result.stderr)
     );
 }
+
+#[test]
+fn prompt_migration_does_not_follow_project_links_out_of_the_project() {
+    for linked in [".pi", "commands"] {
+        let p = Project::new(&format!("linked-commands-{}", linked.trim_start_matches('.')));
+        let outside = p.dir.join("outside");
+        fs::create_dir_all(outside.join("commands")).unwrap();
+        fs::write(outside.join("commands/mine.md"), "The user's own").unwrap();
+        let project = p.cwd.join(".pi");
+        fs::remove_dir_all(&project).unwrap();
+        if linked == ".pi" {
+            std::os::unix::fs::symlink(&outside, &project).unwrap();
+        } else {
+            fs::create_dir(&project).unwrap();
+            std::os::unix::fs::symlink(outside.join("commands"), project.join("commands")).unwrap();
+        }
+        let output = p.run(&["--help"]);
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("Migrated Project"), "{linked}");
+        assert!(outside.join("commands/mine.md").is_file(), "{linked}");
+        assert!(!outside.join("prompts").exists(), "{linked}");
+        assert!(!project.join("prompts").exists(), "{linked}");
+    }
+}

@@ -1,0 +1,2 @@
+# Check files out exactly as committed: help and skill text is compiled into the binary.
+* -text

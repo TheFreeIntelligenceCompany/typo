@@ -23,6 +23,8 @@ if (require.main === module) {
   main().catch((error) => {
     // Not fatal: the launcher tries again the first time `typo` runs.
     console.warn(`free-typo-code: could not download Typo yet. ${error.message}`);
+    // Typo's own update: fail, so that npm puts the working version back.
+    if (process.env.TYPO_SELF_UPDATE) process.exitCode = 1;
   });
 }
 

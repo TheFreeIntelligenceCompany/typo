@@ -67,6 +67,8 @@ pub struct HandoffState {
     pub reload_count_window: u32,
     pub reload_window_start_ms: u64,
     pub last_error_diagnostic: Option<String>,
+    /// `/loop` and `cron_*` jobs, which live only in this process.
+    pub scheduled: Option<Value>,
 }
 
 impl HandoffState {
@@ -91,6 +93,7 @@ impl HandoffState {
             reloadWindowStartMs: self.reload_window_start_ms,
             lastErrorDiagnostic: self.last_error_diagnostic.clone(),
             mcpHttpSessions: json::array![],
+            scheduled: self.scheduled.clone(),
         }
     }
 
@@ -122,6 +125,7 @@ impl HandoffState {
             reload_count_window: v["reloadCountWindow"].as_u32().unwrap_or(0),
             reload_window_start_ms: v["reloadWindowStartMs"].as_u64().unwrap_or(0),
             last_error_diagnostic: v["lastErrorDiagnostic"].as_str().map(str::to_owned),
+            scheduled: Some(v["scheduled"].clone()).filter(|saved| !saved.is_null()),
         })
     }
 
@@ -275,13 +279,43 @@ fn program_name() -> &'static str {
     if cfg!(windows) { "typo.exe" } else { "typo" }
 }
 
-/// A Cargo build output (`target/debug` or `target/release`) is a development build:
-/// it is never replaced by an installed release.
-fn is_development_build(path: &Path) -> bool {
+/// A Cargo build output is a development build: it is never replaced by an
+/// installed release. Cargo locks each output directory with `.cargo-lock`, which
+/// also identifies custom target directories, target triples and profiles.
+pub(crate) fn is_development_build(path: &Path) -> bool {
+    if path.parent().is_some_and(|dir| dir.join(".cargo-lock").is_file()) {
+        return true;
+    }
     let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_owned()).collect();
     parts
         .windows(2)
         .any(|pair| pair[0] == "target" && (pair[1] == "debug" || pair[1] == "release"))
+}
+
+/// The newer release current in the managed install at `root`, if `executable`
+/// belongs to that install. The launcher exports the root, so other copies of
+/// Typo started from a managed session's shell inherit it.
+fn managed_release(root: &Path, executable: &Path) -> Option<PathBuf> {
+    let releases = fs::canonicalize(root.join("releases")).ok()?;
+    if !fs::canonicalize(executable).is_ok_and(|path| path.starts_with(releases)) {
+        return None;
+    }
+    let version = fs::read_to_string(root.join("current-version")).ok()?;
+    let version = version.trim();
+    let release = root.join("releases").join(version).join("bin").join(program_name());
+    (version_newer(version, env!("CARGO_PKG_VERSION"))
+        && !version.contains(['/', '\\'])
+        && release.is_file())
+    .then_some(release)
+}
+
+/// The first `typo` on `PATH`. Empty and relative entries would name a file in
+/// the project, so they are skipped.
+fn path_candidate(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program_name()))
+        .find(|candidate| candidate.is_file())
 }
 
 /// A newer build than the one running, if one is installed:
@@ -293,18 +327,11 @@ fn is_development_build(path: &Path) -> bool {
 pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -> Option<PathBuf> {
     let running = env!("CARGO_PKG_VERSION");
     let current = std::env::current_exe().ok()?;
-    if let Some(root) = std::env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|v| !v.is_empty()) {
-        let root = PathBuf::from(root);
-        if let Ok(version) = fs::read_to_string(root.join("current-version")) {
-            let version = version.trim();
-            let release = root.join("releases").join(version).join("bin").join(program_name());
-            if version_newer(version, running)
-                && !version.contains(['/', '\\'])
-                && release.is_file()
-            {
-                return Some(release);
-            }
-        }
+    let startup = fingerprint.map_or(current.as_path(), |f| f.path.as_path());
+    if let Some(root) = std::env::var_os("PI_MANAGED_INSTALL_ROOT").filter(|v| !v.is_empty())
+        && let Some(release) = managed_release(Path::new(&root), startup)
+    {
+        return Some(release);
     }
     if let Some(changed) = fingerprint.filter(|f| f.has_changed()) {
         // The path from startup: on Linux a replaced executable reads back as `... (deleted)`.
@@ -314,9 +341,7 @@ pub fn newer_binary(fingerprint: Option<&BinaryFingerprint>, check_path: bool) -
         let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let running_path = canonical(&current);
         let path = std::env::var_os("PATH")?;
-        let found = std::env::split_paths(&path)
-            .map(|dir| dir.join(program_name()))
-            .find(|candidate| candidate.is_file())?;
+        let found = path_candidate(&path)?;
         if canonical(&found) != running_path
             && verify_binary(&found).is_ok_and(|version| version_newer(&version, running))
         {
@@ -406,45 +431,51 @@ pub fn exec_replace(_binary: &Path, _args: &[String], _handoff_path: &Path) -> R
     Err("In-place exec hot-reload is currently supported on Unix/macOS only".into())
 }
 
-/// Build CLI argv for re-execing Typo cleanly: strips one-shot prompt/handoff flags
-/// and pins `--session <path>` so the exact conversation transcript resumes.
+/// Build CLI argv for re-execing Typo cleanly: drops startup prompts, `@file`
+/// arguments and one-shot flags, and pins `--session <path>` so the exact
+/// conversation transcript resumes.
 pub fn build_reexec_args(original_args: &[String], session_path: Option<&Path>) -> Vec<String> {
     let mut out = Vec::new();
-    let mut skip_next = false;
-    let mut saw_session = false;
-    for arg in original_args {
-        if skip_next {
-            skip_next = false;
+    let mut args = original_args.iter().peekable();
+    while let Some(arg) = args.next() {
+        // Everything after `--` is a prompt.
+        if arg == "--" {
+            break;
+        }
+        // Values are consumed with their flag, so a bare word is a prompt.
+        if !arg.starts_with('-') || arg.starts_with("---") {
             continue;
         }
-        match arg.as_str() {
-            "--reload-handoff" | "--fork" | "--session-id" => {
-                skip_next = true;
-                continue;
-            }
-            "--continue" | "-c" | "--resume" | "-r" => {
-                continue;
-            }
-            "--session" => {
-                skip_next = true;
-                saw_session = true;
-                continue;
-            }
-            a if a.starts_with("--reload-handoff=") || a.starts_with("--session=") => {
-                if a.starts_with("--session=") {
-                    saw_session = true;
-                }
-                continue;
-            }
-            _ => out.push(arg.clone()),
+        let value = args.next_if(|next| takes_value(arg, next));
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+        if matches!(
+            flag,
+            "--reload-handoff" | "--fork" | "--session-id" | "--session" | "--continue" | "-c"
+                | "--resume" | "-r" | "--new" | "--import"
+        ) {
+            continue;
         }
+        out.push(arg.clone());
+        out.extend(value.cloned());
     }
     if let Some(sp) = session_path {
-        let _ = saw_session;
         out.push("--session".to_owned());
         out.push(sp.to_string_lossy().into_owned());
     }
     out
+}
+
+/// Whether the parser reads `next` as the value of `flag`.
+fn takes_value(flag: &str, next: &str) -> bool {
+    if next.starts_with('-') {
+        return crate::REQUIRED_VALUE_FLAGS.contains(&flag) || matches!(flag, "--name" | "-n");
+    }
+    // `-p` takes a message, which is a prompt like any other.
+    if matches!(flag, "--print" | "-p") {
+        return false;
+    }
+    let parsed = crate::parse_args([flag.to_owned(), next.to_owned()]);
+    parsed.messages.is_empty() && parsed.file_args.is_empty()
 }
 
 pub fn is_harness_tool(name: &str) -> bool {
@@ -457,7 +488,7 @@ pub fn harness_tool_definitions() -> Vec<Value> {
             type: "function",
             function: {
                 name: "save_capability",
-                description: "Save a reusable self-improvement for Typo as a `skill` (SKILL.md), `plugin` (TypeScript/JavaScript extension with custom tools/commands/hooks), `agent` (Claude-style agent/mode persona with frontmatter + instructions), or `prompt` (slash template). Validates naming and frontmatter and writes atomically to `.pi/` (project) or `~/.typo/agent/` (user). Call `reload_harness` afterwards to activate immediately.",
+                description: "Save a reusable self-improvement for Typo as a `skill` (SKILL.md), `plugin` (TypeScript/JavaScript extension with custom tools/commands/hooks), `agent` (Claude-style agent/mode persona with frontmatter + instructions), or `prompt` (slash template). Validates naming and frontmatter and writes atomically to `.pi/` (project) or `~/.typo/agent/` (user). Before writing a `plugin`, read `typo guide extensions`; after saving it, run `typo extension check NAME`. Call `reload_harness` afterwards to activate immediately.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -529,7 +560,7 @@ pub fn harness_tool_definitions() -> Vec<Value> {
 pub fn validate_slug(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
-        return Err("Capability `name` must be 1..=64 characters".to_owned());
+        return Err("Capability `name` must be 1 to 64 characters".to_owned());
     }
     if trimmed.starts_with('.') || trimmed.starts_with('-') || trimmed.contains("..") {
         return Err(format!("Invalid capability name `{trimmed}`"));
@@ -593,9 +624,16 @@ pub fn write_capability(
             ));
         }
     };
-    let raw_content = args["content"].as_str().unwrap_or("");
+    let mut raw_content = args["content"].as_str().unwrap_or("");
     if raw_content.trim().is_empty() {
         return Err("Capability `content` cannot be empty".to_owned());
+    }
+    // Frontmatter the author wrote is kept: a second block in front would turn theirs, and a
+    // limit such as `mode: read_only`, into text. It may follow a byte order mark or use CRLF.
+    let unmarked = raw_content.trim_start_matches('\u{feff}').trim_start();
+    let has_frontmatter = unmarked.starts_with("---\n") || unmarked.starts_with("---\r");
+    if has_frontmatter {
+        raw_content = unmarked;
     }
     let description = args["description"].as_str().unwrap_or("").trim();
     let base_root = if scope == "user" {
@@ -608,7 +646,7 @@ pub fn write_capability(
         "skill" => {
             let fname = sanitize_filename(args["filename"].as_str().unwrap_or("SKILL.md"))?;
             let path = base_root.join("skills").join(&name).join(fname);
-            let content = if raw_content.trim_start().starts_with("---\n")
+            let content = if has_frontmatter
                 || !path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -621,7 +659,7 @@ pub fn write_capability(
                 } else {
                     description.to_owned()
                 };
-                format!("---\nname: {name}\ndescription: {desc}\n---\n\n{raw_content}")
+                format!("---\nname: {name}\ndescription: {}\n---\n\n{raw_content}", quoted(&desc))
             };
             (
                 path,
@@ -636,13 +674,12 @@ pub fn write_capability(
             (
                 path,
                 raw_content.to_owned(),
-                "Call `reload_harness(mode: \"resources\")` to load this plugin and register its tools/commands."
-                    .to_owned(),
+                format!("Run `typo extension check {name}` (if it says the folder is not trusted, ask the user whether to trust it), then call `reload_harness(mode: \"resources\")` to load this plugin."),
             )
         }
         "agent" => {
             let path = base_root.join("agents").join(format!("{name}.md"));
-            let content = if raw_content.trim_start().starts_with("---\n") {
+            let content = if has_frontmatter {
                 raw_content.to_owned()
             } else {
                 let desc = if description.is_empty() {
@@ -664,11 +701,11 @@ pub fn write_capability(
         }
         "prompt" => {
             let path = base_root.join("prompts").join(format!("{name}.md"));
-            let content = if raw_content.trim_start().starts_with("---\n") || description.is_empty()
+            let content = if has_frontmatter || description.is_empty()
             {
                 raw_content.to_owned()
             } else {
-                format!("---\ndescription: {description}\n---\n\n{raw_content}")
+                format!("---\ndescription: {}\n---\n\n{raw_content}", quoted(description))
             };
             (
                 path,
@@ -701,6 +738,12 @@ pub fn write_capability(
         bytes: final_content.len(),
         note,
     })
+}
+
+/// A description as a YAML string, so that one containing `: ` or `#` still loads. A JSON
+/// string is a YAML one.
+fn quoted(text: &str) -> String {
+    json::JsonValue::from(text).dump()
 }
 
 fn sanitize_filename(name: &str) -> Result<String, String> {
@@ -833,6 +876,37 @@ mod tests {
     }
 
     #[test]
+    fn a_description_with_a_colon_is_saved_so_that_it_loads() {
+        let dir = std::env::temp_dir().join(format!("typo_cap_colon_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for kind in ["skill", "prompt"] {
+            let said = "Profile: \"hot\" loops # fast";
+            let args = object! { kind: kind, name: "colon", scope: "user", description: said, content: "Do the steps." };
+            let saved = write_capability(&args, &dir, &dir).unwrap();
+            let (fields, _) = crate::resources::read_frontmatter(&saved.path).unwrap();
+            assert_eq!(fields["description"].as_str(), Some(said), "{kind}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frontmatter_with_crlf_or_a_byte_order_mark_is_kept() {
+        let dir = std::env::temp_dir().join(format!("typo_cap_crlf_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for content in [
+            "---\r\nname: ro\r\nmode: read_only\r\n---\r\nbody",
+            "\u{feff}---\nname: ro\nmode: read_only\n---\nbody",
+        ] {
+            let args = object! { kind: "agent", name: "ro", scope: "user", content: content };
+            let saved = write_capability(&args, &dir, &dir).unwrap();
+            let raw = fs::read_to_string(&saved.path).unwrap();
+            let mode = crate::agents_mode::parse_agent_markdown(&raw, "ro", &saved.path, "user").unwrap();
+            assert_eq!(mode.read_only, Some(true), "{raw:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reload_window_circuit_breaker_enforces_limit() {
         let mut w = ReloadWindow::default();
         assert!(w.try_record(2).is_ok());
@@ -858,6 +932,7 @@ mod tests {
             reload_count_window: 2,
             reload_window_start_ms: 123456,
             last_error_diagnostic: None,
+            scheduled: None,
         };
         let parsed = HandoffState::from_json(&state.to_json()).expect("round trip");
         assert_eq!(parsed.active_agent.as_deref(), Some("reviewer"));
@@ -877,4 +952,96 @@ mod tests {
         );
         assert_eq!(args, vec!["--model", "foo", "--session", "/tmp/s.jsonl"]);
     }
+
+    #[test]
+    fn a_reload_never_resubmits_the_prompts_typo_was_started_with() {
+        let session = Path::new("/tmp/s.jsonl");
+        for original in [
+            &["commit and push"][..],
+            &["--model", "m", "@notes.md", "do it", "--verbose"],
+            &["--", "hello"],
+            &["--new"],
+            &["--import", "codex"],
+            &["--import=claude", "--offline"],
+            &["-p", "once", "--api-key", "-k", "--name", "n", "again"],
+        ] {
+            let original: Vec<String> = original.iter().map(|a| a.to_string()).collect();
+            let args = build_reexec_args(&original, Some(session));
+            let parsed = crate::parse_args(args.clone());
+            assert!(parsed.errors.is_empty(), "{args:?}: {:?}", parsed.errors);
+            assert!(parsed.messages.is_empty() && parsed.file_args.is_empty(), "{args:?}");
+            assert_eq!(parsed.session.as_deref(), Some("/tmp/s.jsonl"), "{args:?}");
+            let before = crate::parse_args(original);
+            assert_eq!(parsed.model, before.model, "{args:?}");
+            assert_eq!(parsed.api_key, before.api_key, "{args:?}");
+            assert_eq!(parsed.verbose, before.verbose, "{args:?}");
+            assert_eq!(parsed.offline, before.offline, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_binary_inside_the_managed_install_moves_to_its_current_release() {
+        let root = std::env::temp_dir().join(format!("typo-managed-reload-{}", std::process::id()));
+        let release = root.join("releases/999.0.0/bin");
+        fs::create_dir_all(&release).unwrap();
+        fs::create_dir_all(root.join("releases/0.0.1/bin")).unwrap();
+        let old = root.join("releases/0.0.1/bin").join(super::program_name());
+        let new = release.join(super::program_name());
+        fs::write(&old, "").unwrap();
+        fs::write(&new, "").unwrap();
+        fs::write(root.join("current-version"), "999.0.0\n").unwrap();
+        assert_eq!(super::managed_release(&root, &old), Some(new));
+        assert_eq!(super::managed_release(&root, Path::new("/work/target/debug/typo")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)] // Windows has no relative path between two drives.
+    #[test]
+    fn a_relative_path_entry_never_supplies_the_next_binary() {
+        // Cargo runs unit tests in the package root, so `Cargo.toml` stands in
+        // for a file that a project could put there.
+        let name = super::program_name();
+        let dir = std::env::temp_dir().join(format!("typo-path-entry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(name), "").unwrap();
+        let relative = pathdiff_from_cwd(&dir);
+        let path = std::env::join_paths([relative.as_path(), Path::new("")]).unwrap();
+        assert_eq!(super::path_candidate(&path), None);
+        let path = std::env::join_paths([&relative, &dir]).unwrap();
+        assert_eq!(super::path_candidate(&path), Some(dir.join(name)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn pathdiff_from_cwd(target: &Path) -> PathBuf {
+        let cwd = std::env::current_dir().unwrap();
+        let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+        up.join(target.strip_prefix("/").unwrap())
+    }
+
+    #[test]
+    fn any_cargo_output_directory_is_a_development_build() {
+        let root = std::env::temp_dir().join(format!("typo-cargo-out-{}", std::process::id()));
+        for profile in ["x86_64-unknown-linux-gnu/release", "dist"] {
+            let dir = root.join("elsewhere").join(profile);
+            fs::create_dir_all(&dir).unwrap();
+            assert!(!super::is_development_build(&dir.join("typo")));
+            fs::write(dir.join(".cargo-lock"), "").unwrap();
+            assert!(super::is_development_build(&dir.join("typo")), "{profile}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn scheduled_jobs_cross_a_hot_restart() {
+        let mut before = crate::tasks_loop::CronScheduler::default();
+        before.create("30m", "check the build", Some("build".into()), Some(3), 1_000).unwrap();
+        before.create("0 9 * * 1-5", "report", None, None, 1_000).unwrap();
+        let handoff = HandoffState { scheduled: Some(before.to_handoff()), version: HANDOFF_VERSION, ..Default::default() };
+        let read = HandoffState::from_json(&json::parse(&handoff.to_json().dump()).unwrap()).unwrap();
+        let mut after = crate::tasks_loop::CronScheduler::from_handoff(&read.scheduled.unwrap());
+        assert_eq!(after.to_handoff(), before.to_handoff());
+        assert_eq!(after.create("1h", "next", None, None, 2_000).unwrap().id, "cron-3");
+    }
 }
+

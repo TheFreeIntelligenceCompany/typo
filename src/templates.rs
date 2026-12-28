@@ -194,7 +194,9 @@ impl Templates {
     /// Add the built-in `/dream` template from `path` (see `builtin_files`). A template of that name that the
     /// user wrote wins.
     pub(crate) fn add_builtin(&mut self, path: &Path) {
-        if !self.commands.iter().any(|command| command["name"] == "dream") {
+        // Someone's own template with the same name wins.
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+        if !self.commands.iter().any(|command| command["name"] == name) {
             self.add_discovered(path, "builtin", None);
         }
     }

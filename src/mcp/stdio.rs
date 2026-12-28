@@ -4,13 +4,15 @@ use std::{
     collections::VecDeque,
     io::{self, BufRead, BufReader, Read, Write},
     process::{Child, Stdio},
-    sync::mpsc::{Receiver, sync_channel},
+    sync::mpsc::{Receiver, Sender, channel, sync_channel},
     thread,
     time::{Duration, Instant},
 };
 
 pub(super) struct StdioTransport {
     child: Child,
+    /// Lines for the thread that writes to the server's stdin; `None` once closed.
+    input: Option<Sender<String>>,
     pub(super) messages: Receiver<io::Result<(Instant, String)>>,
 
     stderr: Receiver<Vec<u8>>,
@@ -79,10 +81,13 @@ impl StdioTransport {
         for arg in config["args"].members() {
             cmd.arg(expand_home(arg.as_str().ok_or("Invalid stdio argument")?));
         }
-        cmd.current_dir(config["cwd"].as_str().map_or_else(
+        let dir = config["cwd"].as_str().map_or_else(
             || workspace.to_owned(),
             |cwd| workspace.join(expand_home(cwd)),
-        ));
+        );
+        cmd.current_dir(&dir);
+        // Typo's bus token and subagent key are not for MCP servers; `env` below still wins.
+        crate::shell::scrub_internal_env(&mut cmd);
         for (key, v) in config["env"].entries() {
             cmd.env(
                 key,
@@ -97,7 +102,19 @@ impl StdioTransport {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| -> Error {
+                // A missing folder reports the same error kind as a missing program.
+                match error.kind() {
+                    io::ErrorKind::NotFound if !dir.is_dir() => {
+                        format!("could not start: the folder {} does not exist.", dir.display()).into()
+                    }
+                    io::ErrorKind::NotFound => {
+                        format!("could not start: \"{program}\" not found. Install it or give its full path.").into()
+                    }
+                    _ => error.into(),
+                }
+            })?;
         let mut stderr = child.stderr.take().expect("piped stderr");
         let (send_stderr, stderr_tail) = sync_channel(1);
         thread::spawn(move || {
@@ -137,8 +154,20 @@ impl StdioTransport {
                 }
             }
         });
+        // A server that stops reading fills the pipe. Writing on a thread of its own keeps the
+        // caller's time limit and cancel in force, and closing kills the server, which frees it.
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let (input, lines) = channel::<String>();
+        thread::spawn(move || {
+            for line in lines {
+                if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Self {
             child,
+            input: Some(input),
             messages,
 
             stderr: stderr_tail,
@@ -165,10 +194,23 @@ impl StdioTransport {
             format!("{error}\n{}", &log[start..]).into()
         }
     }
+    /// What a call says when the server stops under it, with the last thing it wrote to stderr.
+    pub(super) fn closed_error(&self, server: &str) -> Error {
+        let bytes = self
+            .stderr
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap_or_default();
+        let log = String::from_utf8_lossy(&bytes);
+        let mut said = format!("MCP connection closed: server \"{server}\" stopped");
+        if let Some(line) = log.trim().lines().last() {
+            let start = line.char_indices().rev().nth(499).map_or(0, |(pos, _)| pos);
+            said.push_str(&format!(": {}", &line[start..]));
+        }
+        said.into()
+    }
     pub(super) fn send(&mut self, msg: Value) -> Result<(), Error> {
-        let input = self.child.stdin.as_mut().ok_or("MCP server closed stdin")?;
-        writeln!(input, "{}", msg.dump())?;
-        input.flush()?;
+        let line = format!("{}\n", msg.dump());
+        self.input.as_ref().and_then(|input| input.send(line).ok()).ok_or("MCP server closed stdin")?;
         Ok(())
     }
 }
@@ -190,15 +232,28 @@ impl StdioTransport {
             return;
         }
         self.closed = true;
-        drop(self.child.stdin.take());
+        // The writer closes stdin once it has written what it was given.
+        self.input = None;
         let exited = wait_for_exit(&mut self.child, Duration::from_millis(500));
         #[cfg(unix)]
         {
             use rustix::process::{Signal, kill_process_group};
             let group = rustix::process::Pid::from_child(&self.child);
             let _ = kill_process_group(group, Signal::TERM);
-            if !exited && !wait_for_exit(&mut self.child, Duration::from_secs(2)) {
-                let _ = kill_process_group(group, Signal::KILL);
+            // A helper may ignore SIGTERM after the server is gone, so the whole group is waited
+            // for and then killed. An empty group costs no time.
+            let grace = Duration::from_millis(if exited { 500 } else { 2000 });
+            let deadline = Instant::now() + grace;
+            loop {
+                let _ = self.child.try_wait();
+                if rustix::process::test_kill_process_group(group).is_err() {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let _ = kill_process_group(group, Signal::KILL);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
             }
         }
         if !exited {
@@ -217,6 +272,79 @@ impl Drop for StdioTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_stops_reading_does_not_block_the_sender() {
+        let config = json::object! {command:"sleep",args:["8"]};
+        let mut transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        let started = Instant::now();
+        transport.send(json::object! {params:"x".repeat(4 * 1024 * 1024)}).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn closing_kills_a_helper_that_ignores_sigterm() {
+        let helper = "trap '' TERM; echo $$; exec sleep 30 >/dev/null 2>&1";
+        let config = json::object! {command:"sh",args:["-c",format!("sh -c \"{}\" & read x", helper.replace('$', "\\$"))]};
+        let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        let line = transport.messages.recv_timeout(Duration::from_secs(30)).unwrap().unwrap().1;
+        let pid: u32 = line.trim().parse().unwrap();
+        drop(transport);
+        let running = || {
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .is_ok_and(|out| {
+                    let stat = String::from_utf8_lossy(&out.stdout);
+                    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+                })
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!running(), "helper {pid} is still running");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_stops_is_named_with_its_last_stderr_line() {
+        let config = json::object! {command:"sh",args:["-c","echo first >&2; echo last words >&2"]};
+        let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+        assert!(transport.messages.recv_timeout(Duration::from_secs(30)).is_err());
+        assert_eq!(
+            transport.closed_error("files").to_string(),
+            "MCP connection closed: server \"files\" stopped: last words"
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_server_does_not_inherit_the_bus_token_or_the_subagent_key() {
+        // The variables are set on a copy of this test, not on this process.
+        if std::env::var_os("TYPO_TEST_MCP_ENV").is_some() {
+            let config = json::object! {
+                command:"sh",
+                args:["-c","echo \"${TYPO_BUS_TOKEN-none} ${TYPO_SUBAGENT_API_KEY-none} $KEPT\""],
+                env:{KEPT:"configured"}
+            };
+            let transport = StdioTransport::start(&config, &std::env::temp_dir()).unwrap();
+            let line = transport.messages.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(line.unwrap().1, "none none configured");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mcp::stdio::tests::a_server_does_not_inherit_the_bus_token_or_the_subagent_key",
+            ])
+            .env("TYPO_TEST_MCP_ENV", "1")
+            .env("TYPO_BUS_TOKEN", "synthetic-bus-token")
+            .env("TYPO_SUBAGENT_API_KEY", "synthetic-provider-key")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     #[test]
     fn stdio_framing_enforces_limit_before_allocating_whole_line() {
         let mut input = io::Cursor::new(b"\r\n    \nABCD\nXYZ\r\n");

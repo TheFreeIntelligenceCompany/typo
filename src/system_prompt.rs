@@ -10,6 +10,7 @@ pub(crate) const DEFAULT_PREAMBLE: &str = concat!(
     "You help users by reading files, running commands, editing code, and writing new files.\n\n",
     "- Read the relevant code before changing it. Keep the existing interface and style, and follow explicit format requirements literally.\n",
     "- Ask the user only when the decision is theirs to make. Otherwise pick a sensible default and say what you chose.\n",
+    "- Before spawning subagents or starting a multi-file edit batch, give the user a one-sentence heads-up on what you are about to do, and pass a short plain-English `description` on bash calls.\n",
     "- For bulk work, process inputs on disk in one pass with a single process, and try a slow transformation on a small copy first.\n",
     "- If a required runtime is missing, use a temporary standalone one when practical.\n",
     "- Check each requirement with the smallest conclusive test: run the program or its tests on a small example and one edge case. ",
@@ -150,6 +151,18 @@ pub(crate) fn builtin_prompt(tool: &str) -> Option<(&'static str, &'static [&'st
                 "Some of Typo's own tools are not loaded up front (scheduling, classifying, saving skills). Before saying you cannot do something like that, call load_tools with a few words describing it, then use the tools it adds.",
             ],
         ),
+        "search_skills" => (
+            "Search installed global skills by keyword or task description",
+            &[
+                "When many global skills are installed, only built-in and project skills are listed in `<available_skills>`. Call search_skills(query) to find specialized skills and load them with read.",
+            ],
+        ),
+        "background_shell" => (
+            "Run long commands in the background without blocking, or check/wait/stop them",
+            &[
+                "Use background_shell(action: \"start\", command, label) for slow builds, test suites, or dev servers so you can keep working while they run; check progress with status/wait/stop.",
+            ],
+        ),
         "tool_search" => (
             "Search for tools that are not loaded yet and load the matches",
             &[
@@ -258,6 +271,11 @@ pub(crate) fn tool_sections(
         &mut rules,
         "Show file paths clearly when working with files",
     );
+    // Typo's additions to Pi's rules: each closed a measured gap against Claude Code
+    // (docs/ux-walker/run9-parity/SUMMARY.md, docs/ux-walker/run5/parity/SUMMARY.md).
+    for rule in TYPO_RULES {
+        add_rule(&mut rules, rule);
+    }
     section(
         sections,
         "rules",
@@ -268,6 +286,13 @@ pub(crate) fn tool_sections(
             .join("\n"),
     );
 }
+
+/// Rules typo adds after Pi 1.0.0's defaults. Mirrored in `extensions/host.cjs`.
+pub(crate) const TYPO_RULES: [&str; 3] = [
+    "When you fix a bug, look for the same pattern in related and sibling code and fix it there too before you finish",
+    "When you write or change text a user will read (error messages, help, prompts), make it actionable: say what went wrong and what the user can do next, with a concrete example when one helps",
+    "In your final message, claim only what you verified",
+];
 
 pub(crate) struct Built {
     pub sections: json::JsonValue,
@@ -394,6 +419,28 @@ mod tests {
         let rules = sections["rules"].as_str().unwrap();
         assert!(rules.contains("- rule one\n- rule two"));
         assert_eq!(rules.matches("- rule one").count(), 1);
+    }
+
+    #[test]
+    fn typo_rules_follow_pis_defaults_in_both_prompt_builders() {
+        let mut sections = json::JsonValue::new_object();
+        tool_sections(&mut sections, &[], &HashMap::new());
+        let rules = sections["rules"].as_str().unwrap();
+        let pi_last = rules.find("Show file paths clearly").unwrap();
+        let host = include_str!("extensions/host.cjs");
+        let (mut in_rules, mut in_host) = (pi_last, 0);
+        for rule in TYPO_RULES {
+            // Each rule once, after Pi's, in the declared order in both builders.
+            assert_eq!(rules.matches(rule).count(), 1, "{rule}");
+            let at = rules.find(rule).unwrap();
+            assert!(at > in_rules, "out of order: {rule}");
+            in_rules = at;
+            let quoted = format!("\"{rule}\"");
+            assert_eq!(host.matches(&quoted).count(), 1, "host.cjs must mirror once: {rule}");
+            let at = host.find(&quoted).unwrap();
+            assert!(at > in_host, "host.cjs out of order: {rule}");
+            in_host = at;
+        }
     }
 
     #[test]

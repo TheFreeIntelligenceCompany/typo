@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
     curl=root/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{root}/errors"\n')
     curl.chmod(0o700)
-    env=dict(HOME=directory,PI_CODING_AGENT_DIR=directory,PATH=directory+":/bin:/usr/bin",TERM="xterm")
+    env=dict(SSH_CONNECTION="test", HOME=directory,PI_CODING_AGENT_DIR=directory,PATH=directory+":/bin:/usr/bin",TERM="xterm")
     master,slave=pty.openpty()
     proc=subprocess.Popen([sys.argv[1],"--offline","--tui-mode","regular","--no-session"],cwd=root,env=env,stdin=slave,stdout=slave,stderr=slave)
     os.close(slave)
@@ -89,13 +89,13 @@ with tempfile.TemporaryDirectory() as directory:
     def send(s):os.write(master,s.encode()+b"\r")
     def login():
         send("/login github-copilot\t");expect("Sign in with an account");send("")
-        expect("Enterprise URL/domain");send("https://company.test/path")
+        expect("GitHub address");send("https://company.test/path")
     try:
         expect("\x1b[7m \x1b[0m")
         (root/"unsafe").touch();login();expect("Untrusted verification_uri");expect("\x1b[7m \x1b[0m")
-        (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b")
+        (root/"unsafe").unlink();login();expect("ABCD-EFGH");os.write(master,b"\x1b");expect("Use an API key");os.write(master,b"\x1b")
         expect("\x1b[7m \x1b[0m");assert (root/"auth.json").read_bytes() == b"{}"
-        login();expect("ABCD-EFGH");expect("Enabling models");expect("Logged in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
+        login();expect("ABCD-EFGH");expect("Enabling models");expect("Signed in to GitHub Copilot");expect("\x1b[7m \x1b[0m")
         stored=json.loads((root/"auth.json").read_text())["github-copilot"]
         assert stored["refresh"]=="github-secret" and stored["enterpriseUrl"]=="company.test"
         assert stored["availableModelIds"]==["gpt-4o","claude-fable-5"],stored

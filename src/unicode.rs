@@ -92,6 +92,23 @@ pub(crate) fn combine_markers(text: &mut String) -> bool {
     changed
 }
 
+/// Append a streamed delta to text that has already been joined. A new pair can only lie
+/// across the seam or inside the delta, so only the end is read again: a whole-text scan
+/// per delta takes quadratic time once one marker is in it.
+pub(crate) fn push_joined(text: &mut String, delta: &str) {
+    // A marker is at most 8 bytes, so a high one ending the old text starts after this.
+    let mut from = text.len().saturating_sub(16);
+    while !text.is_char_boundary(from) {
+        from -= 1;
+    }
+    text.push_str(delta);
+    if text[from..].contains(MARKER) {
+        let mut tail = text.split_off(from);
+        combine_markers(&mut tail);
+        text.push_str(&tail);
+    }
+}
+
 /// Pi's `sanitizeSurrogates`: keep combined valid pairs, drop unpaired surrogates.
 pub(crate) fn sanitize(text: &str) -> Cow<'_, str> {
     if !text.contains(MARKER) {
@@ -125,6 +142,16 @@ pub(crate) fn sanitize(text: &str) -> Cow<'_, str> {
         at += ch.len_utf8();
     }
     Cow::Owned(output)
+}
+
+/// Streamed text as the screen shows it: markers never appear, and while more is coming
+/// the first half of a surrogate pair is held back until the second arrives.
+pub(crate) fn displayable(text: &str, streaming: bool) -> Cow<'_, str> {
+    let held = text.rfind(MARKER).filter(|&at| {
+        streaming
+            && marker_at(text, at).is_some_and(|marker| marker.high && !marker.literal && at + marker.len == text.len())
+    });
+    replace_lone(&text[..held.unwrap_or(text.len())])
 }
 
 /// Convert internal markers to valid UTF-8 for stdout/files (Node replaces lone
@@ -229,5 +256,58 @@ mod tests {
         assert_eq!(replace_lone(lone.as_str().unwrap()).as_ref(), "a\u{fffd}b");
         assert!(json::parse(r#""\ud83d\u12""#).is_err());
         assert!(json::parse(r#""\ud83d\ud83d""#).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn joining_delta_by_delta_equals_joining_the_whole_text() {
+        let parts = ["a", "é", "\u{fdd0}hd83d", "\u{fdd0}lde00", "\u{fdd0}0", "\u{fdd0}ldc00", "hd83d", "0123456789abcdef"];
+        let mut seed = 0x5eed_u64;
+        for _ in 0..3_000 {
+            let (mut whole, mut joined, mut delta) = (String::new(), String::new(), String::new());
+            for _ in 0..12 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let part = parts[seed as usize % parts.len()];
+                whole.push_str(part);
+                delta.push_str(part);
+                if seed >> 32 & 1 == 0 {
+                    push_joined(&mut joined, &delta);
+                    delta.clear();
+                }
+            }
+            push_joined(&mut joined, &delta);
+            combine_markers(&mut whole);
+            assert_eq!(joined, whole, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_pair_split_across_deltas_reaches_the_screen_whole() {
+        let mut live = crate::interactive::transcript::Live::default();
+        let mut out = Vec::new();
+        for delta in ["smile \u{fdd0}hd83d", "\u{fdd0}lde00 end \u{fdd0}ldc00"] {
+            let event = json::object! {"type":"message_update",assistantMessageEvent:{"type":"text_delta",contentIndex:0,delta:delta}};
+            live.render(&event, false, false, &Default::default(), &mut out).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            live.flush_held(&mut out).unwrap();
+        }
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.contains('\u{1f600}') && shown.contains('\u{fffd}') && !shown.contains(MARKER), "{shown:?}");
+    }
+
+    #[test]
+    fn a_lone_surrogate_does_not_make_later_deltas_slow() {
+        let started = std::time::Instant::now();
+        let mut text = "\u{fdd0}hd800".to_owned();
+        for _ in 0..20_000 {
+            push_joined(&mut text, "twenty bytes of text");
+        }
+        assert!(started.elapsed().as_secs() < 1, "{:?}", started.elapsed());
     }
 }

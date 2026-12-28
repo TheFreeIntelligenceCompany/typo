@@ -77,3 +77,32 @@ fn unverified_list_matches_reconciliation_summary() {
         "unverified list must stay explicit, never silently empty"
     );
 }
+
+#[test]
+fn reconciliation_evidence_symbols_exist() {
+    let doc = read("docs/upstream-case-reconciliation.md");
+    let part = |c: char| c.is_ascii_alphanumeric() || "_-./:".contains(c);
+    let mut missing = BTreeSet::new();
+    for reference in doc.split(|c| !part(c)) {
+        let Some((file, name)) = reference.split_once(".rs::") else {
+            continue;
+        };
+        if !file.starts_with("src/") && !file.starts_with("tests/") {
+            continue;
+        }
+        let file = format!("{file}.rs");
+        let name = name.trim_end_matches([':', '.']);
+        let name = name.rsplit("::").next().unwrap_or(name);
+        let name = name.split(['/', '-', '.']).next().unwrap_or(name);
+        let found = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&file))
+            .is_ok_and(|source| {
+                source
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|word| word == name)
+            });
+        if !found {
+            missing.insert(format!("{file}::{name}"));
+        }
+    }
+    assert!(missing.is_empty(), "stale evidence: {missing:?}");
+}

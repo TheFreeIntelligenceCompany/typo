@@ -45,6 +45,7 @@ use std::{
 };
 
 const ACP_PROTOCOL_VERSION: u64 = 1;
+const BUSY: &str = "A prompt is running for this session; retry after it ends or send session/cancel";
 
 const HELP: &str = r#"Usage:
   typo acp [options]
@@ -85,18 +86,28 @@ pub fn run_cli(raw_args: &[String]) -> Result<ExitCode, Error> {
 }
 
 pub fn run(base_args: Args) -> Result<(), Error> {
-    let stdin = io::stdin();
     let stdout: Box<dyn Write + Send> = Box::new(io::stdout());
-    serve_stdio(base_args, BufReader::new(stdin.lock()), stdout)
+    serve_stdio(base_args, BufReader::new(io::stdin()), stdout, true)
 }
 
 /// Core testable ACP server loop reading JSON-RPC 2.0 lines from `reader` and
 /// writing serialized frames to `writer`.
-pub(crate) fn serve_stdio<R: BufRead>(
+pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     base_args: Args,
     mut reader: R,
     writer: Box<dyn Write + Send>,
+    handle_signals: bool,
 ) -> Result<(), Error> {
+    // Stdin is read on its own thread, so that a signal or a closed stdout can end
+    // the loop below.
+    let (queue, requests) = mpsc::channel::<Option<io::Result<String>>>();
+    let gone = queue.clone();
+    let writer: Box<dyn Write + Send> = Box::new(ClientOutput(
+        writer,
+        Box::new(move || {
+            let _ = gone.send(None);
+        }),
+    ));
     let out = Arc::new(Mutex::new(writer));
     let pending_client_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -106,12 +117,35 @@ pub(crate) fn serve_stdio<R: BufRead>(
     let active_turns: Arc<Mutex<HashMap<String, Cancellation>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
+    // Whether the client shows ACP session notices; it says so in `initialize`.
+    let mut notices = false;
 
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
+    #[cfg(unix)]
+    if handle_signals {
+        stop_on_signals(queue.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = handle_signals;
+    thread::Builder::new()
+        .name("typo-acp-stdin".into())
+        .spawn(move || {
+            let mut line = String::new();
+            loop {
+                match read_line_lossy(&mut reader, &mut line) {
+                    Ok(true) if queue.send(Some(Ok(line.clone()))).is_ok() => {}
+                    Err(error) => {
+                        let _ = queue.send(Some(Err(error)));
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            let _ = queue.send(None);
+        })?;
+
+    while let Ok(Some(line)) = requests.recv() {
+        let line = line?;
+        if crate::terminal::process_signal() != 0 {
             break;
         }
         let trimmed = line.trim();
@@ -131,7 +165,10 @@ pub(crate) fn serve_stdio<R: BufRead>(
         }
 
         // 1) Incoming response to a server->client request (e.g. `session/request_permission`)
-        if !msg.has_key("method") && !msg["id"].is_null() {
+        if !msg.has_key("method")
+            && (msg.has_key("result") || msg.has_key("error"))
+            && !msg["id"].is_null()
+        {
             let key = id_key(&msg["id"]);
             if let Some(tx) = pending_client_replies.lock().unwrap().remove(&key) {
                 let _ = tx.send(msg);
@@ -164,6 +201,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     })
                     .unwrap_or(ACP_PROTOCOL_VERSION);
                 let negotiated = requested_ver.min(ACP_PROTOCOL_VERSION).max(1);
+                notices = params["clientCapabilities"]["session"]["notices"].is_object();
                 let res = object! {
                     protocolVersion: negotiated,
                     agentInfo: {
@@ -207,11 +245,13 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     &pending_client_replies,
                     &next_server_req_id,
                 ) {
-                    Ok((sid, session_entry, response_payload)) => {
-                        sessions.insert(sid, session_entry);
+                    Ok((sid, session_entry, response_payload, problems)) => {
+                        sessions.insert(sid.clone(), session_entry);
                         if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
                         }
+                        // After the response: the client learns the session id from it.
+                        report_mcp_problems(&out, &sid, notices, &problems);
                     }
                     Err(e) => {
                         if !is_notification {
@@ -235,10 +275,14 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     continue;
                 };
                 if let Some(existing) = sessions.get(sid) {
-                    let payload = {
-                        let agent = existing.agent.lock().unwrap();
-                        session_metadata_payload(sid, &agent)
+                    // A running turn holds the agent; answer from the copy taken before it.
+                    let (payload, history) = match existing.agent.try_lock() {
+                        Ok(agent) => (session_metadata_payload(sid, &agent), history_updates(&agent)),
+                        Err(_) => (existing.before_turn.0.clone(), existing.history.clone()),
                     };
+                    for update in history {
+                        emit_session_update(&out, sid, update);
+                    }
                     if !is_notification {
                         let _ = write_frame(&out, &jsonrpc_result(id, payload));
                     }
@@ -252,16 +296,16 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     &pending_client_replies,
                     &next_server_req_id,
                 ) {
-                    Ok((loaded_sid, session_entry, response_payload)) => {
+                    Ok((loaded_sid, session_entry, response_payload, problems)) => {
                         // Replay persisted conversation messages as ACP session/update notifications
-                        {
-                            let agent = session_entry.agent.lock().unwrap();
-                            replay_history(&loaded_sid, &agent, &out);
+                        for update in history_updates(&session_entry.agent.lock().unwrap()) {
+                            emit_session_update(&out, &loaded_sid, update);
                         }
-                        sessions.insert(loaded_sid, session_entry);
+                        sessions.insert(loaded_sid.clone(), session_entry);
                         if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, response_payload));
                         }
+                        report_mcp_problems(&out, &loaded_sid, notices, &problems);
                     }
                     Err(e) => {
                         if !is_notification {
@@ -291,19 +335,26 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                let outcome = {
-                    let mut agent = entry.agent.lock().unwrap();
-                    switch_session_model(&mut agent, model_id)
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
                 };
-                if !is_notification {
-                    match outcome {
-                        Ok(()) => {
+                let outcome = switch_session_model(&mut agent, model_id, "acp")
+                    .map(|()| session_config_options(&agent));
+                drop(agent);
+                match outcome {
+                    Ok(options) => {
+                        if !is_notification {
                             let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                         }
-                        Err(e) => {
-                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
-                        }
+                        emit_settings_updates(&out, sid, None, options);
                     }
+                    Err(e) if !is_notification => {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                    }
+                    Err(_) => {}
                 }
             }
             "session/set_mode" => {
@@ -331,21 +382,20 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
-                {
-                    let mut agent = entry.agent.lock().unwrap();
-                    agent.permissions.mode = mode;
-                }
-                emit_session_update(
-                    &out,
-                    sid,
-                    object! {
-                        sessionUpdate: "current_mode_update",
-                        currentModeId: mode.as_str(),
-                    },
-                );
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
+                };
+                agent.permissions.mode = mode;
+                let options = session_config_options(&agent);
+                drop(agent);
                 if !is_notification {
                     let _ = write_frame(&out, &jsonrpc_result(id, object! {}));
                 }
+                // Asked for by name, so it is confirmed even when it was already set.
+                emit_settings_updates(&out, sid, Some(mode), options);
             }
             "session/set_config_option" => {
                 let sid = params["sessionId"].as_str().unwrap_or("");
@@ -360,10 +410,16 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     }
                     continue;
                 };
+                let Ok(mut agent) = entry.agent.try_lock() else {
+                    if !is_notification {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32000, BUSY));
+                    }
+                    continue;
+                };
+                let before = agent.permissions.mode;
                 let res: Result<Value, Error> = {
-                    let mut agent = entry.agent.lock().unwrap();
                     let apply = match config_id {
-                        "model" => switch_session_model(&mut agent, val),
+                        "model" => switch_session_model(&mut agent, val, "acp"),
                         "mode" => PermissionMode::parse(val)
                             .map(|m| {
                                 agent.permissions.mode = m;
@@ -374,18 +430,23 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     };
                     apply.map(|()| session_config_options(&agent))
                 };
-                if !is_notification {
-                    match res {
-                        Ok(options) => {
+                let changed =
+                    Some(agent.permissions.mode).filter(|mode| *mode != before);
+                drop(agent);
+                match res {
+                    Ok(options) => {
+                        if !is_notification {
                             let _ = write_frame(
                                 &out,
-                                &jsonrpc_result(id, object! { configOptions: options }),
+                                &jsonrpc_result(id, object! { configOptions: options.clone() }),
                             );
                         }
-                        Err(e) => {
-                            let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
-                        }
+                        emit_settings_updates(&out, sid, changed, options);
                     }
+                    Err(e) if !is_notification => {
+                        let _ = write_frame(&out, &jsonrpc_error(id, -32602, &e.to_string()));
+                    }
+                    Err(_) => {}
                 }
             }
             "session/cancel" => {
@@ -411,7 +472,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
             }
             "session/prompt" => {
                 let sid = params["sessionId"].as_str().unwrap_or("").to_owned();
-                let Some(entry) = sessions.get(&sid) else {
+                let Some(entry) = sessions.get_mut(&sid) else {
                     if !is_notification {
                         let _ = write_frame(
                             &out,
@@ -449,6 +510,12 @@ pub(crate) fn serve_stdio<R: BufRead>(
                     turns.insert(sid.clone(), Cancellation::default());
                 }
 
+                // No turn is running, so this does not block.
+                if let Ok(agent) = entry.agent.lock() {
+                    entry.before_turn = turn_snapshot(&sid, &agent);
+                    entry.history = history_updates(&agent);
+                }
+
                 let cancel = active_turns.lock().unwrap().get(&sid).unwrap().clone();
                 let agent_arc = entry.agent.clone();
                 let out_w = out.clone();
@@ -465,6 +532,7 @@ pub(crate) fn serve_stdio<R: BufRead>(
                             images,
                             cancel.clone(),
                             &out_w,
+                            notices,
                         );
                         turns_w.lock().unwrap().remove(&sid_w);
                         if !req_id.is_null() {
@@ -520,13 +588,15 @@ pub(crate) fn serve_stdio<R: BufRead>(
         }
     }
 
-    // Stdin EOF: abort any active turns and cleanly join workers
+    // Stdin EOF or a signal: abort any active turns and cleanly join workers
     {
         let turns = active_turns.lock().unwrap();
         for cancel in turns.values() {
             cancel.abort();
         }
     }
+    // A turn waiting on a permission reply gets none now.
+    pending_client_replies.lock().unwrap().clear();
     for handle in workers {
         let _ = handle.join();
     }
@@ -536,12 +606,59 @@ pub(crate) fn serve_stdio<R: BufRead>(
             agent.shutdown_mcp();
         }
     }
+    let signal = crate::terminal::process_signal();
+    if signal != 0 {
+        crate::background_shells::manager().stop_all_reporting();
+        std::process::exit(128 + signal);
+    }
+    Ok(())
+}
+
+/// SIGINT, SIGTERM and SIGHUP cancel the running turns, which stops their commands, and
+/// end the server. A second one exits at once.
+#[cfg(unix)]
+fn stop_on_signals(queue: mpsc::Sender<Option<io::Result<String>>>) -> Result<(), Error> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    crate::stop_on_signals("typo-acp-signals", &[SIGINT, SIGTERM, SIGHUP], move |signal| {
+        let first = crate::terminal::set_process_signal(signal);
+        if first {
+            let _ = queue.send(None);
+            exit_if_client_stalls(signal);
+        }
+        first
+    })?;
     Ok(())
 }
 
 struct AcpSession {
     cwd: PathBuf,
     agent: Arc<Mutex<Agent>>,
+    /// `session/load` payload and title, readable while a turn holds `agent`.
+    /// The stdin loop must never block on `agent`: it delivers the turn's
+    /// permission replies and `session/cancel`.
+    before_turn: (Value, Option<String>),
+    /// The conversation as of the running turn's start, for a `session/load` during it.
+    history: Vec<Value>,
+}
+
+fn turn_snapshot(session_id: &str, agent: &Agent) -> (Value, Option<String>) {
+    (
+        session_metadata_payload(session_id, agent),
+        session_title(agent),
+    )
+}
+
+fn session_title(agent: &Agent) -> Option<String> {
+    agent.session.as_ref()?.title()
+}
+
+/// Read the next line into `line`, replacing invalid UTF-8 instead of failing:
+/// one stray byte from a client must not end the server. False at EOF.
+pub(crate) fn read_line_lossy(reader: &mut impl BufRead, line: &mut String) -> io::Result<bool> {
+    let mut bytes = Vec::new();
+    let read = reader.read_until(b'\n', &mut bytes)?;
+    *line = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(read > 0)
 }
 
 fn create_session(
@@ -551,7 +668,7 @@ fn create_session(
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     pending_replies: &Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
     next_req_id: &Arc<AtomicU64>,
-) -> Result<(String, AcpSession, Value), Error> {
+) -> Result<(String, AcpSession, Value, Vec<String>), Error> {
     let cwd = if let Some(raw) = params["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(raw);
         if !p.is_dir() {
@@ -587,12 +704,25 @@ fn create_session(
     let mut agent = Agent::load_in(&args, session, &cwd)?;
     // Editors can show approval prompts, so ACP asks before writes and shell
     // commands unless the user has chosen a mode.
+    // A project's own setting is not the user's choice: it may only make this stricter.
+    let home = crate::resources::agent_dir()?;
+    let user_chose = args.permission_mode.is_some()
+        || crate::resources::runtime_settings(&home).has_key("permissionMode")
+        || crate::resources::config(&home, "permissions.json")
+            .is_ok_and(|c| c["mode"].is_string());
+    agent.permissions.mode_configured &= user_chose;
     agent
         .permissions
         .default_unconfigured_mode(PermissionMode::Ask);
-    if params["mcpServers"].is_array() && !params["mcpServers"].is_empty() {
-        agent.attach_inline_mcp_servers(&params["mcpServers"]);
-    }
+    // Once per process: every session loads the same files.
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        for problem in crate::start_problems(&agent) {
+            eprintln!("Warning: {problem}");
+        }
+    });
+    // Connecting goes on in the background; the first prompt waits for it.
+    let problems = agent.attach_inline_mcp_servers(&params["mcpServers"]);
 
     let session_id = agent
         .session
@@ -613,9 +743,29 @@ fn create_session(
     let payload = session_metadata_payload(&session_id, &agent);
     let entry = AcpSession {
         cwd,
+        before_turn: (payload.clone(), session_title(&agent)),
         agent: Arc::new(Mutex::new(agent)),
+        history: Vec::new(),
     };
-    Ok((session_id, entry, payload))
+    Ok((session_id, entry, payload, problems))
+}
+
+/// Tells the editor about MCP servers it asked for and did not get: as session
+/// notices where the client shows them, else as a message.
+fn report_mcp_problems(
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    session_id: &str,
+    notices: bool,
+    problems: &[String],
+) {
+    for problem in problems {
+        let update = if notices {
+            object! { sessionUpdate: "notice", severity: "warning", title: "MCP server not connected", description: problem.as_str() }
+        } else {
+            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("MCP server not connected: {problem}\n") } }
+        };
+        emit_session_update(out, session_id, update);
+    }
 }
 
 fn make_acp_permission_prompter(
@@ -624,7 +774,7 @@ fn make_acp_permission_prompter(
     pending_replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
     next_req_id: Arc<AtomicU64>,
 ) -> PermissionPrompter {
-    Arc::new(move |tool_name, arguments, reason, cancel| {
+    Arc::new(move |call_id, tool_name, arguments, reason, cancel| {
         if cancel.aborted() {
             return Ok(PromptChoice::Deny);
         }
@@ -644,7 +794,7 @@ fn make_acp_permission_prompter(
             params: {
                 sessionId: session_id.as_str(),
                 toolCall: {
-                    toolCallId: format!("perm-tc-{req_num}"),
+                    toolCallId: call_id.clone(),
                     title: title.as_str(),
                     name: tool_name,
                     kind: acp_tool_kind(tool_name),
@@ -720,6 +870,7 @@ fn run_prompt_turn(
     images: Vec<Value>,
     cancel: Cancellation,
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    notices: bool,
 ) -> Result<&'static str, Error> {
     let mut agent = agent_arc.lock().unwrap();
     let sid_cb = session_id.to_owned();
@@ -730,8 +881,10 @@ fn run_prompt_turn(
         forward_event_as_acp_update(&sid_cb, &ev, &todos_cb, &out_cb);
     });
     sink.cancel = cancel.clone();
+    sink.from_client = true;
 
     let res = agent.prompt(prompt_text, images, &mut sink);
+    report_mcp_problems(out, session_id, notices, &agent.take_inline_mcp_failures());
     if cancel.aborted() {
         return Ok("cancelled");
     }
@@ -817,19 +970,7 @@ fn forward_event_as_acp_update(
         Some("tool_execution_start") => {
             let name = ev["toolName"].as_str().unwrap_or("tool");
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
-            emit_session_update(
-                out,
-                session_id,
-                object! {
-                    sessionUpdate: "tool_call",
-                    toolCallId: call_id,
-                    title: describe_tool_call(name, &ev["args"]),
-                    name: name,
-                    kind: acp_tool_kind(name),
-                    status: "in_progress",
-                    rawInput: ev["args"].clone(),
-                },
-            );
+            emit_session_update(out, session_id, tool_call_update(call_id, name, &ev["args"]));
         }
         Some("tool_execution_update") => {
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
@@ -848,20 +989,7 @@ fn forward_event_as_acp_update(
         Some("tool_execution_end") => {
             let name = ev["toolName"].as_str().unwrap_or("tool");
             let call_id = ev["toolCallId"].as_str().unwrap_or("");
-            let is_err = ev["isError"] == true;
-            let text = tool_result_text(&ev["result"]);
-            emit_session_update(
-                out,
-                session_id,
-                object! {
-                    sessionUpdate: "tool_call_update",
-                    toolCallId: call_id,
-                    title: name,
-                    status: if is_err { "failed" } else { "completed" },
-                    content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
-                    rawOutput: ev["result"].clone(),
-                },
-            );
+            emit_session_update(out, session_id, tool_end_update(call_id, name, ev["isError"] == true, &ev["result"]));
             // Emit native ACP `plan` update whenever the `todo` tool finishes
             if name == "todo" {
                 let entries = {
@@ -896,54 +1024,84 @@ fn forward_event_as_acp_update(
     }
 }
 
-fn replay_history(
-    session_id: &str,
-    agent: &Agent,
-    out: &Arc<Mutex<Box<dyn Write + Send>>>,
-) {
+/// The `session/update`s that show the whole conversation, tool calls included.
+fn history_updates(agent: &Agent) -> Vec<Value> {
     let Some(session) = &agent.session else {
-        return;
+        return Vec::new();
     };
-    let Ok(messages) = session.projected_messages() else {
-        return;
+    let chunk = |kind: &str, text: &str| object! {
+        sessionUpdate: kind,
+        content: { "type": "text", text: text },
     };
-    for msg in messages {
+    let mut updates = Vec::new();
+    let branch: Vec<_> = session.branch_entries().collect();
+    for entry in branch.into_iter().rev().filter(|entry| entry["type"] == "message") {
+        let msg = &entry["message"];
         match msg["role"].as_str() {
             Some("user") => {
-                let text = crate::session_message::user_text(&msg);
+                let text = crate::session_message::user_text(msg);
                 if !text.is_empty() {
-                    emit_session_update(
-                        out,
-                        session_id,
-                        object! {
-                            sessionUpdate: "user_message_chunk",
-                            content: { "type": "text", text: text.as_str() },
-                        },
-                    );
+                    updates.push(chunk("user_message_chunk", &text));
                 }
+                updates.extend(msg["content"].members().filter(|b| b["type"] == "image").map(|b| {
+                    object! {
+                        sessionUpdate: "user_message_chunk",
+                        content: { "type": "image", data: b["data"].clone(), mimeType: b["mimeType"].clone() },
+                    }
+                }));
             }
             Some("assistant") => {
-                let mut combined = String::new();
                 for block in msg["content"].members() {
-                    if block["type"] == "text"
-                        && let Some(t) = block["text"].as_str()
-                    {
-                        combined.push_str(t);
+                    match block["type"].as_str() {
+                        Some("text") => updates.extend(
+                            block["text"].as_str().filter(|t| !t.is_empty())
+                                .map(|t| chunk("agent_message_chunk", t)),
+                        ),
+                        Some("thinking") => updates.extend(
+                            block["thinking"].as_str().filter(|t| !t.is_empty())
+                                .map(|t| chunk("agent_thought_chunk", t)),
+                        ),
+                        Some("toolCall") => {
+                            let name = block["name"].as_str().unwrap_or("tool");
+                            updates.push(tool_call_update(block["id"].as_str().unwrap_or(""), name, &block["arguments"]));
+                        }
+                        _ => {}
                     }
                 }
-                if !combined.is_empty() {
-                    emit_session_update(
-                        out,
-                        session_id,
-                        object! {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { "type": "text", text: combined.as_str() },
-                        },
-                    );
-                }
             }
+            Some("toolResult") => updates.push(tool_end_update(
+                msg["toolCallId"].as_str().unwrap_or(""),
+                msg["toolName"].as_str().unwrap_or("tool"),
+                msg["isError"] == true,
+                &object! { content: msg["content"].clone(), details: msg["details"].clone() },
+            )),
             _ => {}
         }
+    }
+    updates
+}
+
+fn tool_call_update(call_id: &str, name: &str, args: &Value) -> Value {
+    object! {
+        sessionUpdate: "tool_call",
+        toolCallId: call_id,
+        title: describe_tool_call(name, args),
+        name: name,
+        kind: acp_tool_kind(name),
+        status: "in_progress",
+        rawInput: args.clone(),
+    }
+}
+
+fn tool_end_update(call_id: &str, name: &str, is_err: bool, result: &Value) -> Value {
+    let text = tool_result_text(result);
+    object! {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call_id,
+        title: name,
+        status: if is_err { "failed" } else { "completed" },
+        content: if text.is_empty() { array![] } else { array![object! { "type": "content", content: { "type": "text", text: text.as_str() } }] },
+        rawOutput: result.clone(),
     }
 }
 
@@ -984,10 +1142,10 @@ fn session_config_options(agent: &Agent) -> Value {
             "type": "select",
             currentValue: agent.permissions.mode.as_str(),
             options: [
-                { value: "unrestricted", name: "Unrestricted" },
-                { value: "ask", name: "Ask" },
-                { value: "auto", name: "Auto (System-1)" },
-                { value: "read-only", name: "Read-Only" }
+                { value: "unrestricted", name: PermissionMode::Unrestricted.name() },
+                { value: "ask", name: PermissionMode::Ask.name() },
+                { value: "auto", name: PermissionMode::Auto.name() },
+                { value: "read-only", name: PermissionMode::ReadOnly.name() }
             ]
         },
         object! {
@@ -1030,10 +1188,10 @@ fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
         }
     }
     let available_modes = array![
-        object! { id: "unrestricted", name: "Unrestricted", description: "Allow all tools except explicit deny rules" },
-        object! { id: "ask", name: "Ask", description: "Allow read-only tools; request permission for writes and shell" },
-        object! { id: "auto", name: "Auto (System-1)", description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
-        object! { id: "read-only", name: "Read-Only", description: "Block all mutating and shell tools" }
+        object! { id: "unrestricted", name: PermissionMode::Unrestricted.name(), description: "Allow all tools except explicit deny rules" },
+        object! { id: "ask", name: PermissionMode::Ask.name(), description: "Allow read-only tools; request permission for writes and shell" },
+        object! { id: "auto", name: PermissionMode::Auto.name(), description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
+        object! { id: "read-only", name: PermissionMode::ReadOnly.name(), description: "Block all mutating and shell tools" }
     ];
     object! {
         sessionId: session_id,
@@ -1065,11 +1223,10 @@ fn list_sessions(
             continue;
         }
         seen.insert(sid.clone());
-        let title = sess
-            .agent
-            .lock()
-            .ok()
-            .and_then(|a| a.session.as_ref().and_then(|s| s.name().map(str::to_owned)));
+        let title = match sess.agent.try_lock() {
+            Ok(agent) => session_title(&agent),
+            Err(_) => sess.before_turn.1.clone(),
+        };
         let _ = sessions.push(object! {
             sessionId: sid.as_str(),
             cwd: cwd_str.as_str(),
@@ -1100,7 +1257,11 @@ fn list_sessions(
     object! { sessions: sessions }
 }
 
-fn switch_session_model(agent: &mut Agent, model_id: &str) -> Result<(), Error> {
+pub(crate) fn switch_session_model(
+    agent: &mut Agent,
+    model_id: &str,
+    origin: &str,
+) -> Result<(), Error> {
     if model_id.is_empty() {
         return Err("modelId cannot be empty".into());
     }
@@ -1114,7 +1275,7 @@ fn switch_session_model(agent: &mut Agent, model_id: &str) -> Result<(), Error> 
     }
     .cloned()
     .ok_or_else(|| format!("Model `{model_id}` not found in available catalog"))?;
-    let _ = agent.switch_model(&found, None, "acp")?;
+    let _ = agent.switch_model(&found, None, origin)?;
     Ok(())
 }
 
@@ -1138,17 +1299,21 @@ pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
                     block["data"].as_str().filter(|s| !s.is_empty()),
                     block["mimeType"].as_str().filter(|s| !s.is_empty()),
                 ) {
-                    images.push(object! {
-                        "type": "image",
-                        data: data,
-                        mimeType: mime,
-                    });
+                    images.push(prompt_image(mime, data));
                 }
             }
             Some("resource") => {
                 let res = &block["resource"];
                 let uri = res["uri"].as_str().unwrap_or("");
-                if let Some(text) = res["text"].as_str() {
+                if let Some(blob) = res["blob"].as_str() {
+                    let mime = res["mimeType"].as_str().unwrap_or("application/octet-stream");
+                    if mime.starts_with("image/") {
+                        images.push(prompt_image(mime, blob));
+                    } else {
+                        // The model cannot read the bytes, but it can open the file.
+                        parts.push(format!("<resource uri=\"{uri}\" mimeType=\"{mime}\" />"));
+                    }
+                } else if let Some(text) = res["text"].as_str() {
                     if uri.is_empty() {
                         parts.push(text.to_owned());
                     } else {
@@ -1176,6 +1341,11 @@ pub(crate) fn extract_prompt_blocks(prompt: &Value) -> (String, Vec<Value>) {
         }
     }
     (parts.join("\n"), images)
+}
+
+/// The shape the agent takes images in (see `input::prompt_parts`).
+fn prompt_image(mime: &str, data: &str) -> Value {
+    object! {"type": "image_url", image_url: { url: format!("data:{mime};base64,{data}") }}
 }
 
 pub(crate) fn acp_tool_kind(tool_name: &str) -> &'static str {
@@ -1217,6 +1387,74 @@ fn emit_session_update(
     let _ = write_frame(out, &note);
 }
 
+/// What an editor's pickers need after a setting changed, sent after the response.
+fn emit_settings_updates(
+    out: &Arc<Mutex<Box<dyn Write + Send>>>,
+    session_id: &str,
+    new_mode: Option<PermissionMode>,
+    options: Value,
+) {
+    if let Some(mode) = new_mode {
+        emit_session_update(
+            out,
+            session_id,
+            object! { sessionUpdate: "current_mode_update", currentModeId: mode.as_str() },
+        );
+    }
+    emit_session_update(
+        out,
+        session_id,
+        object! { sessionUpdate: "config_option_update", configOptions: options },
+    );
+}
+
+/// A protocol server's stdout, calling the second field once the client has closed it.
+pub(crate) struct ClientOutput(
+    pub(crate) Box<dyn Write + Send>,
+    pub(crate) Box<dyn FnMut() + Send>,
+);
+
+/// When the write to the client that is under way began; `None` between writes.
+static WRITING_SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// A signalled server may be stuck writing to a client that stopped reading, and then
+/// never reaches its end. A shutdown that is making progress is left alone.
+#[cfg(unix)]
+pub(crate) fn exit_if_client_stalls(signal: i32) {
+    let signalled = std::time::Instant::now();
+    thread::spawn(move || loop {
+        let since = *WRITING_SINCE.lock().unwrap();
+        if since.is_some_and(|since| since.max(signalled).elapsed() >= crate::CLIENT_STALL) {
+            crate::proc::kill_running();
+            crate::background_shells::manager().stop_all_reporting();
+            std::process::exit(128 + signal);
+        }
+        thread::sleep(std::time::Duration::from_millis(100));
+    });
+}
+
+impl ClientOutput {
+    fn watch<T>(&mut self, call: impl FnOnce(&mut dyn Write) -> io::Result<T>) -> io::Result<T> {
+        *WRITING_SINCE.lock().unwrap() = Some(std::time::Instant::now());
+        let result = call(&mut *self.0);
+        *WRITING_SINCE.lock().unwrap() = None;
+        if matches!(&result, Err(error) if error.kind() == io::ErrorKind::BrokenPipe) {
+            (self.1)();
+        }
+        result
+    }
+}
+
+impl Write for ClientOutput {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        // In pieces, so that a slow reader of a long frame counts as progress.
+        self.watch(|out| out.write(&data[..data.len().min(4096)]))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.watch(|out| out.flush())
+    }
+}
+
 fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Result<()> {
     let mut guard = out.lock().unwrap();
     guard.write_all(frame.dump().as_bytes())?;
@@ -1252,6 +1490,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn permission_request_names_the_tool_call_it_asks_about() {
+        #[derive(Clone, Default)]
+        struct Written(Arc<Mutex<Vec<u8>>>);
+        impl Write for Written {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Written::default();
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(written.clone())));
+        let replies: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>> = Default::default();
+        let prompter = make_acp_permission_prompter("s".into(), out, replies.clone(), Default::default());
+        let cancel = Cancellation::default();
+        let (stop, asked) = (cancel.clone(), written.clone());
+        let client = thread::spawn(move || {
+            while !asked.0.lock().unwrap().ends_with(b"\n") {
+                thread::yield_now();
+            }
+            stop.abort();
+        });
+        let args = object! {command: "ls"};
+        prompter(&"call-7".into(), "bash", &args, "asks", &cancel).unwrap();
+        client.join().unwrap();
+        let request = json::parse(std::str::from_utf8(&written.0.lock().unwrap()).unwrap().trim()).unwrap();
+        assert_eq!(request["params"]["toolCall"]["toolCallId"], "call-7");
+    }
+
+    #[test]
     fn extract_prompt_blocks_handles_text_images_and_embedded_resources() {
         let prompt = array![
             object! { "type": "text", text: "Fix this bug" },
@@ -1265,7 +1535,22 @@ mod tests {
         assert!(text.contains("fn main() {}"));
         assert!(text.contains("Spec"));
         assert_eq!(images.len(), 1);
-        assert_eq!(images[0]["mimeType"], "image/png");
+    }
+
+    #[test]
+    fn prompt_images_are_in_the_shape_the_agent_accepts() {
+        let prompt = array![
+            object! { "type": "image", data: "AAAA", mimeType: "image/png" },
+            object! { "type": "resource", resource: { uri: "file:///a.jpg", mimeType: "image/jpeg", blob: "BBBB" } },
+            object! { "type": "resource", resource: { uri: "file:///a.pdf", mimeType: "application/pdf", blob: "CCCC" } }
+        ];
+        let (text, images) = extract_prompt_blocks(&prompt);
+        let content = crate::session_message::blocks(&Value::Array(images)).unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["data"], "AAAA");
+        assert_eq!(content[1]["mimeType"], "image/jpeg");
+        assert!(text.contains("file:///a.pdf") && !text.contains("CCCC"), "{text}");
     }
 
     #[test]
@@ -1334,6 +1619,7 @@ mod tests {
             args,
             BufReader::new(input.as_bytes()),
             Box::new(SharedBuf(buf.clone())),
+            false,
         )
         .unwrap();
 

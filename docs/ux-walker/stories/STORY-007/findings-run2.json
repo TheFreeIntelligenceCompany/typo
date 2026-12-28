@@ -1,0 +1,80 @@
+[
+  {
+    "id": "F2-007-01",
+    "story_id": "STORY-007",
+    "severity": "high",
+    "category": "error-handling",
+    "status": "fixed",
+    "prev_id": "F-STORY-007-01",
+    "description": "Save confirmation is no longer erased by a Welcome Card redraw",
+    "expected": "Confirmation stays visible",
+    "actual": "After Enter on the key dialog the Welcome Card and '✓ Saved API key for OpenRouter and selected openrouter/moonshotai/kimi-k2.6.' stay on screen",
+    "evidence": "screens-run2/007-saved.txt",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-007-02",
+    "story_id": "STORY-007",
+    "severity": "medium",
+    "category": "consistency",
+    "status": "fixed",
+    "prev_id": "F-STORY-007-02",
+    "description": "Thinking level after /provider key setup matches a relaunch",
+    "expected": "medium on a reasoning default",
+    "actual": "Footer shows '(openrouter) moonshotai/kimi-k2.6 • medium' immediately",
+    "evidence": "screens-run2/007-saved.txt",
+    "suggested_fix": "none"
+  },
+  {
+    "id": "F2-007-03",
+    "story_id": "STORY-007",
+    "severity": "low",
+    "category": "hierarchy",
+    "status": "fixed",
+    "prev_id": "F-STORY-007-03",
+    "description": "Dialog title repetition",
+    "expected": "Title without repeated provider name",
+    "actual": "Title is now 'OpenRouter — Enter OpenRouter API key' (name appears twice in a different form) ; hub now has 5 options with a Search box",
+    "evidence": "pane 'OpenRouter — Enter OpenRouter API key'",
+    "suggested_fix": "Drop provider name from one half of the title"
+  },
+  {
+    "id": "F2-007-04",
+    "story_id": "STORY-007",
+    "severity": "low",
+    "category": "happy-path",
+    "status": "open",
+    "prev_id": null,
+    "description": "Fresh agent dir does not start in the 'not set' state the story assumes: Welcome Card shows 'Model: ● free-pi/deepseek/deepseek-v4-flash' and footer '(free-pi) deepseek/deepseek-v4-flash • medium' before any credential exists",
+    "expected": "Story precondition: 'not set — run /provider or /login'",
+    "actual": "A free-pi model is preselected; the user is never told it is a free hosted model, and the picker/hub does not explain it",
+    "evidence": "screens-run2/007-hub.txt (footer)",
+    "suggested_fix": "Mention free-pi default in Welcome Card or update story"
+  },
+  {
+    "id": "F2-007-05",
+    "story_id": "STORY-007",
+    "severity": "low",
+    "category": "simplicity",
+    "status": "open",
+    "prev_id": null,
+    "description": "Setup auto-selects openrouter/moonshotai/kimi-k2.6 as default after the OpenRouter key; user is not asked and it is not a cheap model",
+    "expected": "Pick a well-known cheap/default model or tell user how to change it",
+    "actual": "Message says 'selected openrouter/moonshotai/kimi-k2.6' without a hint of /model",
+    "evidence": "screens-run2/007-saved.txt",
+    "suggested_fix": "Append 'Change with /model'"
+  },
+  {
+    "id": "F2-007-06",
+    "story_id": "STORY-007",
+    "severity": "low",
+    "category": "consistency",
+    "status": "open",
+    "prev_id": null,
+    "description": "Provider search is loose: typing 'openr' lists OpenRouter and 'Azure OpenAI (azure-openai-responses)'",
+    "expected": "Only plausible matches",
+    "actual": "Azure OpenAI matches via subsequence",
+    "evidence": "pane 'Search: openr'",
+    "suggested_fix": "Prefer prefix/substring matches over subsequence for short queries"
+  }
+]

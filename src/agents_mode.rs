@@ -18,11 +18,14 @@ pub struct AgentMode {
     pub service_tier: Option<String>,
     pub tools: Option<Vec<String>>,
     pub read_only: Option<bool>,
+    pub replace_system_prompt: bool,
     pub max_subagent_depth: Option<u32>,
     pub instructions: String,
     pub path: PathBuf,
     pub scope: String,
 }
+
+pub(crate) type RoleLimits = std::collections::HashMap<String, (bool, Option<Vec<String>>)>;
 
 #[derive(Clone, Debug, Default)]
 pub struct AgentModes {
@@ -35,13 +38,21 @@ impl AgentModes {
     /// trusted project (`<cwd>/.pi/agents`) roots. Project definitions override
     /// user definitions with the same name (case-insensitive).
     pub fn load(resources: &Resources) -> Self {
+        Self::load_from_dirs(&resources.agent, &resources.cwd, resources.trusted)
+    }
+
+    pub fn load_from_dirs(agent_dir: &Path, cwd: &Path, trusted: bool) -> Self {
         let mut by_key: HashMap<String, AgentMode> = HashMap::new();
         let mut diagnostics = Vec::new();
 
-        // Load user scope first so trusted project scope overrides cleanly.
-        let mut roots: Vec<(PathBuf, &str)> = vec![(resources.agent.join("agents"), "user")];
-        if resources.trusted {
-            roots.push((resources.cwd.join(".pi").join("agents"), "project"));
+        // Load built-in agents first, then user scope, then trusted project scope so
+        // user and project definitions can override built-in personas cleanly.
+        let mut roots: Vec<(PathBuf, &str)> = vec![
+            (agent_dir.join("builtin").join("agents"), "builtin"),
+            (agent_dir.join("agents"), "user"),
+        ];
+        if trusted {
+            roots.push((cwd.join(".pi").join("agents"), "project"));
         }
 
         for (dir, scope) in roots {
@@ -86,11 +97,25 @@ impl AgentModes {
             .find(|m| m.name.to_ascii_lowercase() == needle)
     }
 
-    /// Format `<available_agents>` system-prompt block when at least one agent
-    /// definition is loaded; returns empty string otherwise (preserving exact
-    /// Pi 1.0.0 system prompt when no custom agents exist).
+    /// Groups and workflows use the built-in roles. When the user has an agent file
+    /// with the same name, its limits still apply: (read-only, tools), by role.
+    pub(crate) fn role_limits(&self) -> RoleLimits {
+        let coding = |t: &String| ["bash", "edit", "write"].contains(&t.as_str());
+        self.modes
+            .iter()
+            .map(|m| {
+                let read_only = m.read_only == Some(true)
+                    || m.tools.as_ref().is_some_and(|tools| !tools.iter().any(coding));
+                (m.name.to_ascii_lowercase(), (read_only, m.tools.clone()))
+            })
+            .collect()
+    }
+
+    /// Format `<available_agents>` system-prompt block when at least one user or
+    /// project agent definition is loaded; returns empty string otherwise (preserving
+    /// exact Pi 1.0.0 system prompt when no custom agents exist).
     pub fn prompt_block(&self) -> String {
-        if self.modes.is_empty() {
+        if !self.modes.iter().any(|m| m.scope != "builtin") {
             return String::new();
         }
         let mut out = String::from(
@@ -146,20 +171,23 @@ pub fn parse_agent_markdown(
     scope: &str,
 ) -> Result<AgentMode, String> {
     let text = raw.replace("\r\n", "\n");
-    let (frontmatter, body) = if let Some(rest) = text.strip_prefix("---\n") {
-        let Some(end) = rest.find("\n---\n").or_else(|| {
-            rest.ends_with("\n---")
-                .then(|| rest.len().saturating_sub(4))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let fence = |line: &str| line.trim_end() == "---";
+    let mut lines = text.split_inclusive('\n');
+    let opening = lines.next().filter(|line| fence(line));
+    let (frontmatter, body) = if let Some(opening) = opening {
+        let start = opening.len();
+        let mut end = start;
+        let Some(closing) = lines.find(|line| {
+            let found = fence(line);
+            if !found {
+                end += line.len();
+            }
+            found
         }) else {
             return Err("unclosed YAML frontmatter (`---` missing closing fence)".to_owned());
         };
-        let fm = &rest[..end];
-        let after = if end + 5 <= rest.len() {
-            &rest[end + 5..]
-        } else {
-            ""
-        };
-        (Some(fm), after.trim())
+        (Some(&text[start..end]), text[end + closing.len()..].trim())
     } else {
         (None, text.trim())
     };
@@ -173,30 +201,70 @@ pub fn parse_agent_markdown(
     let mut service_tier: Option<String> = None;
     let mut tools: Option<Vec<String>> = None;
     let mut read_only: Option<bool> = None;
+    let mut replace_system_prompt = false;
     let mut max_subagent_depth: Option<u32> = None;
 
     if let Some(fm) = frontmatter {
-        let mut active_list_key: Option<&str> = None;
-        for line in fm.lines() {
+        // A key with no value on its line owns the indented lines and list items below it, and a
+        // `|` or `>` owns the indented text. Only `tools` reads its list; the rest is skipped.
+        let mut open_key: Option<String> = None;
+        let mut block: Option<(String, bool, Vec<&str>)> = None;
+        let mut lines = fm.lines().peekable();
+        while let Some(line) = lines.next() {
             let trimmed = line.trim();
+            let indented = line.starts_with([' ', '\t']);
+            if let Some((key, folded, collected)) = &mut block {
+                if indented || trimmed.is_empty() {
+                    collected.push(trimmed);
+                }
+                if lines.peek().is_none_or(|next| !next.trim().is_empty() && !next.starts_with([' ', '\t'])) {
+                    if key == "description" {
+                        description = collected.join(if *folded { " " } else { "\n" }).trim().to_owned();
+                    }
+                    block = None;
+                }
+                if indented || trimmed.is_empty() {
+                    continue;
+                }
+            }
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if let Some(item) = trimmed.strip_prefix("- ")
-                && active_list_key == Some("tools")
+            if let Some(key) = &open_key
+                && (indented || trimmed.starts_with("- "))
             {
-                let clean = unquote(item.trim());
-                if !clean.is_empty() {
-                    tools.get_or_insert_with(Vec::new).push(clean);
+                if key == "tools"
+                    && let Some(item) = trimmed.strip_prefix("- ")
+                {
+                    let clean = unquote(without_comment(item.trim()));
+                    if !clean.is_empty() {
+                        tools.get_or_insert_with(Vec::new).push(clean);
+                    }
                 }
                 continue;
             }
-            active_list_key = None;
+            open_key = None;
             let Some((k, v)) = trimmed.split_once(':') else {
+                // A plain value carried onto the next line.
+                if indented {
+                    continue;
+                }
                 return Err(format!("invalid frontmatter line (expected `key: value`): {trimmed}"));
             };
+            let header = v.trim();
+            if header.starts_with(['|', '>']) && header.len() <= 2 {
+                let key = k.trim().to_ascii_lowercase();
+                if lines.peek().is_some_and(|next| next.starts_with([' ', '\t']) || next.trim().is_empty()) {
+                    block = Some((key, header.starts_with('>'), Vec::new()));
+                }
+                continue;
+            }
+            if header.is_empty() {
+                open_key = Some(k.trim().to_ascii_lowercase());
+            }
             let key = k.trim().to_ascii_lowercase();
-            let val = unquote(v.trim());
+            // As in YAML, ` #` after a value starts a comment. A description is prose.
+            let val = unquote(if key == "description" { v.trim() } else { without_comment(v.trim()) });
             match key.as_str() {
                 "name" if !val.is_empty() => name = val,
                 "description" => description = val,
@@ -264,6 +332,13 @@ pub fn parse_agent_markdown(
                     "false" | "no" | "0" => read_only = Some(false),
                     other => return Err(format!("invalid boolean for `{key}`: {other}")),
                 },
+                "replace_system_prompt" | "replace_prompt" | "replacesystemprompt" => {
+                    match val.to_ascii_lowercase().as_str() {
+                        "true" | "yes" | "1" => replace_system_prompt = true,
+                        "false" | "no" | "0" => replace_system_prompt = false,
+                        other => return Err(format!("invalid boolean for `{key}`: {other}")),
+                    }
+                }
                 "maxsubagentdepth" | "max_subagent_depth" if !val.is_empty() => {
                     let parsed = val.parse::<u32>().map_err(|_| {
                         format!("invalid integer for `{key}`: {val}")
@@ -272,7 +347,6 @@ pub fn parse_agent_markdown(
                 }
                 "tools" => {
                     if val.is_empty() {
-                        active_list_key = Some("tools");
                         tools = Some(Vec::new());
                     } else {
                         let inner = val
@@ -303,13 +377,41 @@ pub fn parse_agent_markdown(
         model,
         thinking,
         service_tier,
-        tools,
+        // Claude Code agent files spell the same tools `Read`, `Grep` or `Bash`.
+        tools: tools.map(|tools| {
+            tools
+                .into_iter()
+                .map(|t| {
+                    let lower = t.to_ascii_lowercase();
+                    let builtin = ["read", "grep", "find", "ls", "bash", "edit", "write"];
+                    if builtin.contains(&lower.as_str()) { lower } else { t }
+                })
+                .collect()
+        }),
         read_only,
+        replace_system_prompt,
         max_subagent_depth,
         instructions: body.to_owned(),
         path: path.to_path_buf(),
         scope: scope.to_owned(),
     })
+}
+
+fn without_comment(value: &str) -> &str {
+    if value.starts_with('#') {
+        return "";
+    }
+    // A quoted value or a list may hold ` #` itself: look only after it closes.
+    let closes = match value.chars().next() {
+        Some('[') => Some(']'),
+        Some(quote @ ('"' | '\'')) => Some(quote),
+        _ => None,
+    };
+    let from = closes.and_then(|end| value[1..].find(end)).map_or(0, |at| at + 2);
+    match value[from..].find(" #").into_iter().chain(value[from..].find("\t#")).min() {
+        Some(at) => value[..from + at].trim_end(),
+        None => value,
+    }
 }
 
 fn unquote(s: &str) -> String {
@@ -325,6 +427,50 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_text_and_lists_under_other_keys_do_not_reject_the_file() {
+        let raw = "---\nname: r\ndescription: |\n  Reviews code.\n  mode: not a key\nskills:\n  - a\n  - b\nmetadata:\n  owner: me\nmode: read_only\ntools:\n  - read\n---\nReview.";
+        let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+        assert_eq!(mode.description, "Reviews code.\nmode: not a key");
+        assert_eq!(mode.read_only, Some(true));
+        assert_eq!(mode.tools.as_deref(), Some(&["read".to_owned()][..]));
+    }
+
+    #[test]
+    fn a_byte_order_mark_or_padded_fence_does_not_drop_the_limits() {
+        for raw in [
+            "\u{feff}---\nmode: read_only\ntools: [read]\n---\nReview.",
+            "--- \nmode: read_only\ntools: [read]\n---  \nReview.",
+        ] {
+            let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+            assert_eq!(mode.read_only, Some(true), "{raw:?}");
+            assert_eq!(mode.tools.as_deref(), Some(&["read".to_owned()][..]));
+            assert_eq!(mode.instructions, "Review.");
+        }
+    }
+
+    #[test]
+    fn a_group_item_keeps_the_limit_of_the_users_agent_file() {
+        let mode = |name: &str, extra: &str| {
+            let src = format!("---\nname: {name}\ndescription: d\n{extra}\n---\n\nDo it.\n");
+            parse_agent_markdown(&src, name, Path::new("/tmp/a.md"), "user").unwrap()
+        };
+        let modes = AgentModes {
+            modes: vec![
+                mode("reviewer", "mode: read_only"),
+                mode("scout", "tools: [Read, Grep]"),
+                mode("worker", "tools: [read, edit]"),
+            ],
+            diagnostics: Vec::new(),
+        };
+        let limits = modes.role_limits();
+        let tools = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+        assert_eq!(limits["reviewer"], (true, None));
+        assert_eq!(limits["scout"], (true, tools(&["read", "grep"])));
+        assert_eq!(limits["worker"], (false, tools(&["read", "edit"])));
+        assert!(!limits.contains_key("planner"));
+    }
 
     #[test]
     fn parses_agent_markdown_with_frontmatter_and_tools() {
@@ -359,5 +505,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("unclosed YAML frontmatter"), "{err}");
+    }
+
+    #[test]
+    fn parses_replace_system_prompt_flag() {
+        let md = "---\nname: coordinator\ndescription: Pure orchestrator\nreplace_system_prompt: true\ntools:\n  - subagent\n  - send_message\n---\nCoordinate workers only.\n";
+        let mode = parse_agent_markdown(md, "fallback", Path::new("coordinator.md"), "builtin")
+            .expect("valid markdown");
+        assert!(mode.replace_system_prompt);
+        assert_eq!(
+            mode.tools.as_deref(),
+            Some(&["subagent".to_owned(), "send_message".to_owned()][..])
+        );
+    }
+
+    #[test]
+    fn a_comment_after_a_value_is_not_part_of_it() {
+        let raw = "---\nname: r # short\ndescription: Fixes issue #12\nmode: read_only # never edits\nmodel: \"acme/m-1\" # pinned\ntools: [read, grep] # look only\n---\nReview.";
+        let mode = parse_agent_markdown(raw, "r", Path::new("r.md"), "user").unwrap();
+        assert_eq!((mode.name.as_str(), mode.model.as_deref()), ("r", Some("m-1")));
+        assert_eq!(mode.description, "Fixes issue #12");
+        assert_eq!(mode.tools, Some(vec!["read".to_owned(), "grep".to_owned()]));
     }
 }

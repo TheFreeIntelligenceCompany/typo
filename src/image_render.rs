@@ -1,11 +1,5 @@
 //! Image pixel decoding, 24-bit truecolor Unicode half-block (`▀`) terminal
 //! rendering, and side-by-side contact-sheet grid compositing.
-//!
-//! Used by [`crate::image_card`] to render crisp inline thumbnails on every
-//! terminal — including VS Code, Windows Terminal, tmux, Alacritty, and SSH
-//! sessions that support 24-bit color without a Kitty/iTerm2 graphics protocol —
-//! and to composite multi-image rows into a single contact-sheet PNG for
-//! Kitty/iTerm2 (which allow only one graphics placement per terminal row).
 
 use image_codec::{Rgba, RgbaImage};
 
@@ -14,7 +8,15 @@ const MAX_DECODE_DIM: u32 = 4096;
 /// Decode PNG, JPEG, WebP, GIF, or BMP bytes into an EXIF-oriented RGBA image.
 /// Returns `None` if decoding fails or the image exceeds 4096×4096.
 pub fn decode_rgba(bytes: &[u8]) -> Option<RgbaImage> {
-    let decoded = image_codec::load_from_memory(bytes).ok()?;
+    let mut input = image_codec::io::Reader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image_codec::io::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIM);
+    limits.max_image_height = Some(MAX_DECODE_DIM);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    input.limits(limits);
+    let decoded = input.decode().ok()?;
     if decoded.width() == 0
         || decoded.height() == 0
         || decoded.width() > MAX_DECODE_DIM
@@ -41,7 +43,7 @@ pub fn render_half_block(
         return Vec::new();
     }
 
-    let cols_limit = max_cols.max(2);
+    let cols_limit = max_cols.max(1);
     let rows_limit = max_rows.max(1);
     let aspect = img_w as f64 / img_h.max(1) as f64;
 
@@ -49,7 +51,7 @@ pub fn render_half_block(
     let mut target_h = ((target_w as f64 / aspect).round() as usize).max(2);
     if target_h > rows_limit * 2 {
         target_h = rows_limit * 2;
-        target_w = ((target_h as f64 * aspect).round() as usize).clamp(2, cols_limit);
+        target_w = ((target_h as f64 * aspect).round() as usize).clamp(1, cols_limit);
     }
     if target_h % 2 != 0 {
         target_h += 1;
@@ -128,10 +130,9 @@ impl Default for GridOptions {
     }
 }
 
-/// A composited side-by-side contact-sheet image and its encoded PNG bytes.
+/// A composited side-by-side contact-sheet image for the terminal.
 pub struct ComposedGrid {
     pub image: RgbaImage,
-    pub png: Vec<u8>,
     pub columns: usize,
     pub rows: usize,
 }
@@ -177,8 +178,8 @@ pub fn compose_image_grid(items: &[RgbaImage], opts: GridOptions) -> Option<Comp
         let inner_h = cell_h.saturating_sub(2).max(1);
         let src_w = item.width().max(1);
         let src_h = item.height().max(1);
-        let scale = (f64::from(inner_w) / f64::from(src_w))
-            .min(f64::from(inner_h) / f64::from(src_h));
+        let scale =
+            (f64::from(inner_w) / f64::from(src_w)).min(f64::from(inner_h) / f64::from(src_h));
         let draw_w = ((f64::from(src_w) * scale).round() as u32).clamp(1, inner_w);
         let draw_h = ((f64::from(src_h) * scale).round() as u32).clamp(1, inner_h);
         let dx0 = ox + 1 + (inner_w - draw_w) / 2;
@@ -201,10 +202,8 @@ pub fn compose_image_grid(items: &[RgbaImage], opts: GridOptions) -> Option<Comp
         }
     }
 
-    let png = crate::image::encode_png(&out)?;
     Some(ComposedGrid {
         image: out,
-        png,
         columns,
         rows,
     })
@@ -252,8 +251,9 @@ mod tests {
         assert_eq!(grid.rows, 1);
         assert_eq!(grid.image.width(), 2 * 64 + 3 * 4);
         assert_eq!(grid.image.height(), 48 + 2 * 4);
-        assert!(grid.png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        let decoded = decode_rgba(&grid.png).expect("decode composed png");
+        let png = crate::image::encode_png(&grid.image).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = decode_rgba(&png).expect("decode composed png");
         assert_eq!(decoded.width(), grid.image.width());
     }
 }

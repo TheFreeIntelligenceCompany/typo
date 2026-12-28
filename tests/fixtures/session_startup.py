@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
         d.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ,HOME=str(root),PI_CODING_AGENT_DIR=str(agent),PATH=str(root)+os.pathsep+os.environ["PATH"],TERM="xterm-256color")
     (launch/".pi/settings.json").write_text('{"sessionDir":"history"}')
+    # A project's sessionDir counts only once the project is trusted.
+    (agent/"trust.json").write_text(json.dumps({str(launch):True}))
     (launch/"attach.txt").write_text("LAUNCH-ATTACHMENT")
     (launch/"my-skill/SKILL.md").write_text("---\nname: source-skill\ndescription: Launcher skill\n---\nSkill body")
     (launch/"from-launch.md").write_text("---\ndescription: Launcher prompt\n---\nPROMPT-FROM-LAUNCH")
@@ -85,10 +87,11 @@ with tempfile.TemporaryDirectory() as tmp:
         res=run(*mode,"--session",str(gone),"--name","do not write","hello")
         assert res.returncode!=0 and b"Stored session working directory does not exist" in res.stderr and not res.stdout,(res.stdout,res.stderr)
         assert gone.read_bytes()==original
-    res=run("-p","--session","exist","hello",input=b"n\n")
-    assert res.returncode==0 and b"Aborted." in res.stdout,res.stderr
-    prior=saved.read_bytes()
+    # Unlike Pi, piped input is never read as the answer to "Fork this session?".
     res=run("-p","--session","exist","hello",input=b"yes\n")
+    assert res.returncode!=0 and b"--fork exist" in res.stderr and not res.stdout,(res.stdout,res.stderr)
+    prior=saved.read_bytes()
+    res=run("-p","--fork","exist","hello")
     assert res.returncode==0 and b"fixture answer" in res.stdout,res.stderr
     assert saved.read_bytes()==prior
     forks=[p for p in saves.glob("*.jsonl") if p not in (saved,gone,normalized)]
@@ -105,14 +108,15 @@ with tempfile.TemporaryDirectory() as tmp:
     for prefix, cwd in [("local-rank", launch), ("remote-rank", target)]:
         older = ranked_history(prefix + "-old", cwd, 100, 200)
         newer = ranked_history(prefix + "-new", cwd, 200, 100)
-        result = run("-p", "--session", prefix, "hello", input=b"yes\n")
+        flag = "--session" if cwd == launch else "--fork"
+        result = run("-p", flag, prefix, "hello")
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert "history for " + prefix + "-new" in str(request()), request()
         older.unlink()
         newer.unlink()
         exact = ranked_history(prefix, cwd, 100, 100)
         newer = ranked_history(prefix + "-new", cwd, 200, 200)
-        result = run("-p", "--session", prefix, "hello", input=b"yes\n")
+        result = run("-p", flag, prefix, "hello")
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert any(message["content"] == "history for " + prefix for message in request())
         exact.unlink()
@@ -135,12 +139,12 @@ with tempfile.TemporaryDirectory() as tmp:
             if scenario=="resume":
                 expect(b"Tab folders")
                 os.write(m,b"\t")
-                expect(b"All folders")
+                expect("◉ All".encode())  # Pi's active-scope marker in the /resume header
                 os.write(m,b"existing")
                 os.write(m,b"\r")
             elif scenario != "normalized":
                 expect(b"continue in current cwd")
-                expect(b"Enter select")
+                expect(b"Enter choose")
                 if scenario=="cancel-selection":
                     os.write(m,b"jj")
                     expect("→ Cancel".encode())
@@ -156,7 +160,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect(b"\x1b[7m \x1b[0m")
                 if scenario == "normalized":
                     os.write(m, b"/clone\r")
-                    expect(b"Cloned to new session")
+                    expect(b"Cloned to a new session")
                 os.write(m,b"/quit\r")
             assert drain_wait(p, 20, m) == 0
             if scenario=="resume":assert (root/"audit").read_text().splitlines()[-1]=="session "+str(target)

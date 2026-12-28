@@ -95,6 +95,110 @@ fn git(dir: &Path, args: &[&str]) {
     successful(Command::new("git").current_dir(dir).args(args));
 }
 #[test]
+fn a_local_package_whose_folder_is_gone_is_named() {
+    let f = Fixture::new("missing");
+    let folder = f.work.join("pkg");
+    fs::create_dir_all(folder.join("prompts")).unwrap();
+    f.success(&["install", "./pkg"]);
+    fs::rename(&folder, f.work.join("moved")).unwrap();
+    let listed = f.success(&["list"]);
+    assert!(listed.contains(&format!("{} (missing)", folder.display())), "{listed}");
+    let out = successful(f.command().args(["extension", "list"]));
+    let said = String::from_utf8_lossy(&out.stderr);
+    let warning = format!("Package folder not found: {}", folder.display());
+    assert!(said.contains(&warning) && said.contains("typo remove"), "{said}");
+}
+#[test]
+fn the_command_suggested_for_a_gone_folder_removes_the_entry() {
+    let f = Fixture::new("missing-remove");
+    for name in ["mine", "ours"] {
+        fs::create_dir_all(f.work.join(name).join("prompts")).unwrap();
+    }
+    f.success(&["install", "./mine"]);
+    f.success(&["install", "./ours", "-l", "--approve"]);
+    for name in ["mine", "ours"] {
+        fs::rename(f.work.join(name), f.work.join(format!("{name}-moved"))).unwrap();
+    }
+    let out = successful(f.command().args(["extension", "list", "--approve"]));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let commands: Vec<_> = said.lines().filter_map(|line| line.split_once("or run: typo ")).collect();
+    assert_eq!(commands.len(), 2, "{said}");
+    for (_, command) in commands {
+        let mut args: Vec<_> = command.split(' ').collect();
+        args.push("--approve");
+        f.success(&args);
+    }
+    assert!(f.cfg()["packages"].is_empty());
+    let project = fs::read_to_string(f.work.join(".pi/settings.json")).unwrap();
+    assert!(json::parse(&project).unwrap()["packages"].is_empty(), "{project}");
+}
+#[test]
+fn an_unfetchable_package_at_start_says_how_to_go_on() {
+    let f = Fixture::new("unfetchable");
+    // Nothing listens on port 1.
+    let source = "git://127.0.0.1:1/team/repo";
+    fs::write(f.agent.join("settings.json"), format!(r#"{{"packages":["{source}"]}}"#)).unwrap();
+    let out = f.command().args(["--mode", "rpc", "--no-session"]).stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("--offline") && said.contains(&format!("typo remove {source}")), "{said}");
+    f.success(&["remove", source]);
+    assert!(f.cfg()["packages"].is_empty());
+}
+#[test]
+fn a_package_pinned_to_a_short_commit_id_updates() {
+    let f = Fixture::new("short-id");
+    let repo = f.dir.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Fixture"]);
+    git(&repo, &["config", "user.email", "test@example.test"]);
+    fs::write(repo.join("sample"), "one").unwrap();
+    git(&repo, &["add", "sample"]);
+    git(&repo, &["commit", "-m", "first"]);
+    let head = successful(Command::new("git").current_dir(&repo).args(["rev-parse", "--short", "HEAD"]));
+    let id = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    fs::write(repo.join("sample"), "two").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let config = f.dir.join("gitconfig");
+    let rewrite = format!("url.file://{}.insteadOf", repo.display());
+    git(&repo, &["config", "--file", config.to_str().unwrap(), &rewrite, "https://git.fixture.test/team/pkg"]);
+    f.success(&["install", &format!("git:git.fixture.test/team/pkg@{id}")]);
+    f.success(&["update", "--extensions"]);
+    assert_eq!(fs::read_to_string(f.agent.join("git/git.fixture.test/team/pkg/sample")).unwrap(), "one");
+}
+#[test]
+fn entries_that_cannot_load_are_refused_or_named() {
+    let f = Fixture::new("unloadable");
+    let settings = f.agent.join("settings.json");
+    let said = |args: &[&str]| {
+        let out = f.command().args(args).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+
+    fs::write(f.work.join("README.md"), "# readme").unwrap();
+    let (ok, stderr) = said(&["install", "./README.md"]);
+    assert!(!ok && stderr.contains("is not an extension") && !settings.exists(), "{stderr}");
+
+    fs::create_dir_all(f.work.join("pkg")).unwrap();
+    fs::write(f.work.join("pkg/package.json"), r#"{"pi":{"extensions":["a.js"],}}"#).unwrap();
+    let (ok, stderr) = said(&["install", "./pkg"]);
+    assert!(ok && stderr.contains("package.json: ") && stderr.contains("valid JSON"), "{stderr}");
+
+    fs::write(&settings, r#"{"packages":["npm:bad name"]}"#).unwrap();
+    let (ok, stderr) = said(&["update", "--extensions"]);
+    assert!(ok && stderr.contains("skipped \"npm:bad name\"") && stderr.contains("settings.json"), "{stderr}");
+    let (ok, stderr) = said(&["remove", "npm:bad name"]);
+    assert!(ok, "{stderr}");
+    assert!(f.cfg()["packages"].is_empty());
+
+    fs::write(&settings, r#"{"packages":"./pkg"}"#).unwrap();
+    for args in [&["list"][..], &["update", "--extensions"]] {
+        let (_, stderr) = said(args);
+        assert!(stderr.contains("is not a list"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn local_lifecycle_preserves_paths_filters_and_trust_scopes() {
     let f = Fixture::new("local");
     let file = f.work.join("plugin.ts");
@@ -405,10 +509,8 @@ fn package_commands_keep_reading_the_valid_scope_when_other_settings_are_invalid
     fs::write(&project, r#"{"packages":["../project-extension"]}"#).unwrap();
 
     let output = successful(f.command().args(["list", "--approve"]));
-    assert_eq!(
-        output.stdout,
-        b"Project packages:\n  ../project-extension\n",
-    );
+    let listed = String::from_utf8(output.stdout).unwrap();
+    assert!(listed.starts_with("Project packages:\n  ../project-extension\n") && listed.ends_with("project-extension (missing)\n"), "{listed}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Warning: Invalid settings file"));
     let output = successful(
         f.command()
@@ -513,4 +615,15 @@ elif args[:2]==["root","-g"]:
         fs::read_to_string(manifest).unwrap(),
         "{\n  \"name\": \"pi-extensions\",\n  \"private\": true\n}"
     );
+}
+
+#[test]
+fn a_development_build_skips_self_update_and_says_why() {
+    let f = Fixture::new("dev-self-update");
+    let before = fs::read(env!("CARGO_BIN_EXE_typo")).unwrap();
+    let out = f.command().args(["update", "--self"]).output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("development build"), "{stderr}");
+    assert_eq!(fs::read(env!("CARGO_BIN_EXE_typo")).unwrap(), before, "the build output is untouched");
 }

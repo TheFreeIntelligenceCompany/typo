@@ -1,0 +1,36 @@
+ File:
+   /home/user/r4/agent/sessions/--home-user-r4-w--/2026-12-05T18-19-50-136Z_01a2476f-0df7-7037-925e-1f0945e11e9f.jsonl
+ ID: 01a2476f-0df7-7037-925e-1f0945e11e9f
+
+ Messages
+ Total: 19
+ User: 5
+ Assistant: 9
+ Tools: 4 calls, 4 results
+
+ Tokens
+ Input: 30,159
+  Cached: 21,888 (72.6%)
+  Uncached: 8,271
+ Output: 514
+ Total: 30,673
+
+ Cache Warming
+ Mode: streaming
+ Status: Inactive (cache lifetime unavailable)
+
+ Cost
+ Total: $0.005
+  openrouter/openai/gpt-4o-mini: $0.002 (26k tokens)
+  openrouter/deepseek/deepseek-r1-0528: $0.002 (4.7k tokens)
+ Cache Re-billed: $0.001 (3,540 tokens, 1 miss)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ look at @
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ → calc.py           calc.py
+   notes.txt         notes.txt
+   pi-session-2026-12-05T17-59-48-581Z_01a2475c-b865-7a53-8722-8e05f8ee0cc7.html  pi-session-2026-12-05T17-59-48-581Z_0
+ ~/w
+ ↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)                                     deepseek/deepseek-r1-0528 • minimal
+

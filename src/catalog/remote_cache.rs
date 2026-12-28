@@ -7,6 +7,7 @@ use std::collections::HashMap;
 const LOCAL_GENERATED_AT: u64 = 1_790_881_031_882;
 
 pub(super) fn restore(store: &Value, config: &mut Value) {
+    super::prices::restore(store, config);
     for (provider, entry) in store.entries() {
         if !entry["lastModified"]
             .as_u64()
@@ -20,6 +21,11 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
         let mut positions = HashMap::new();
         let mut models = Vec::new();
         let cfg = &config["providers"][provider];
+        // Filter before merging so cached catalog rows cannot masquerade as
+        // manually added models when the picker applies the live model list.
+        let visible = cfg["typoModelIds"].is_array()
+            .then(|| super::account_models::allowed_models(provider, store, cfg))
+            .flatten();
         for model in entry["models"].members() {
             let Some(id) = model["id"].as_str() else {
                 continue;
@@ -34,13 +40,15 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
                 continue;
             }
             let kind = model["type"].as_str().unwrap_or("chat");
+            if kind == "chat" && visible.as_ref().is_some_and(|ids| !ids.contains(id)) {
+                continue;
+            }
             let pos = *positions
                 .entry((kind.to_owned(), id.to_owned()))
                 .or_insert(models.len());
             let mut model = model.clone();
-            if cfg["baseUrl"].is_string() {
-                model["baseUrl"] = cfg["baseUrl"].clone();
-            }
+            super::literal_remote_headers(&mut model);
+            super::set_provider_base(&mut model, cfg);
             if kind == "chat" && cfg["compat"].is_object() {
                 overlay(&mut model["compat"], &cfg["compat"]);
             }
@@ -96,6 +104,29 @@ pub(super) fn restore(store: &Value, config: &mut Value) {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn remote_header_values_are_never_run_or_expanded() {
+        let marker = std::env::temp_dir().join(format!("typo-remote-header-{}", std::process::id()));
+        let command = format!("!touch {}", marker.display());
+        let mut remote = json::JsonValue::new_object();
+        remote["x-command"] = command.as_str().into();
+        remote["x-env"] = "$HOME and ${PATH}".into();
+        let mut cache = object! {groq:{
+            lastModified:LOCAL_GENERATED_AT+1,
+            models:[{provider:"groq",id:"remote-only"}]
+        }};
+        cache["groq"]["models"][0]["headers"] = remote;
+        let mut config = object! {providers:{}};
+        restore(&cache, &mut config);
+        let sent = &config["providers"]["groq"]["models"][0]["headers"];
+        for (name, expected) in [("x-command", command.as_str()), ("x-env", "$HOME and ${PATH}")] {
+            let spec = sent[name].as_str().unwrap();
+            let value = crate::connection::resolve_value(spec, &json::JsonValue::Null, false).unwrap();
+            assert_eq!(value, expected);
+        }
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn new_user_model_inherits_endpoint_for_a_transport_added_by_the_remote_catalog() {

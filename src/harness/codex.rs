@@ -5,8 +5,9 @@
 //! so ZERO secrets appear in CLI argv and ZERO temp files are written to disk.
 
 use super::process::{
-    apply_bus_bridge_env, configure_isolated_process_group, reap_harness_child, run_bounded_probe,
-    scrub_typo_secrets, terminate_process_group,
+    ErrorOutput, next_line, unfinished,
+    apply_bus_bridge_env, configure_isolated_process_group, feed_stdin, finish_harness_child, Watchdog, run_bounded_probe,
+    scrub_typo_secrets,
 };
 use super::{
     HarnessAuthState, HarnessEvent, HarnessLaunchContext, HarnessProbeResult, HarnessSpec,
@@ -14,11 +15,9 @@ use super::{
 use crate::Error;
 use crate::subagent::Cancellation;
 use json::JsonValue as Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::BufReader;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub fn probe(spec: &HarnessSpec) -> HarnessProbeResult {
     let ver_args = if spec.version_args.is_empty() {
@@ -111,9 +110,11 @@ pub(crate) fn run(
     for a in &spec.args {
         cmd.arg(a);
     }
-    let sandbox = if ctx.spec.read_only {
+    let sandbox = if ctx.spec.read_only
+        || super::only_reads(&spec.permission_mode)
+    {
         "read-only"
-    } else if spec.unsafe_bypass_permissions {
+    } else if ctx.unrestricted(spec) {
         "danger-full-access"
     } else {
         "workspace-write"
@@ -170,65 +171,34 @@ pub(crate) fn run(
     on_pid(pid);
 
     // Pipe orchestration context + task over stdin and close stdin cleanly.
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(stdin) = child.stdin.take() {
         let full_prompt = format!(
             "<typo_orchestration>\n{}\n</typo_orchestration>\n\n{}",
             ctx.orchestration_prompt, ctx.spec.task
         );
-        let _ = stdin.write_all(full_prompt.as_bytes());
-        let _ = stdin.flush();
+        feed_stdin(stdin, full_prompt);
     }
 
     let stdout = child.stdout.take().ok_or("missing codex stdout")?;
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf_t = stderr_buf.clone();
-    let stderr_thread = child.stderr.take().map(|err_pipe| {
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(err_pipe);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let mut g = stderr_buf_t.lock().unwrap();
-                if g.len() < 8192 {
-                    g.push_str(&line);
-                }
-                line.clear();
-            }
-        })
-    });
+    let (errors, stderr_thread) = ErrorOutput::drain(child.stderr.take());
 
-    let done_flag = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let wd_done = done_flag.clone();
-    let wd_timed_out = timed_out.clone();
-    let wd_cancel = cancel.clone();
-    let deadline = Instant::now() + Duration::from_secs(ctx.spec.timeout_secs);
-    let watchdog = std::thread::Builder::new()
-        .name(format!("typo-codex-wd-{}", ctx.spec.id))
-        .spawn(move || {
-            while !wd_done.load(Ordering::Relaxed) {
-                let expired = Instant::now() >= deadline;
-                if wd_cancel.aborted() || expired {
-                    if expired {
-                        wd_timed_out.store(true, Ordering::Relaxed);
-                    }
-                    terminate_process_group(pid, Duration::from_millis(1200));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-        .ok();
+    let mut watchdog = Watchdog::start(pid, cancel, Duration::from_secs(ctx.spec.timeout_secs));
 
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(watchdog.output(stdout));
     let mut line = String::new();
     let mut final_text = String::new();
     let mut turn_error: Option<String> = None;
 
+    let mut read_error = None;
+    let mut completed = false;
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        match next_line(&mut reader, &mut line) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                read_error = Some(error);
+                break;
+            }
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -237,29 +207,30 @@ pub(crate) fn run(
         let Ok(ev) = json::parse(trimmed) else {
             continue;
         };
+        completed |= ev["type"] == "turn.completed";
         parse_codex_event(&ev, &mut final_text, &mut turn_error, on_event);
     }
 
-    done_flag.store(true, Ordering::Relaxed);
-    reap_harness_child(&mut child, pid);
-    if let Some(w) = watchdog {
-        let _ = w.join();
-    }
-    if let Some(t) = stderr_thread {
-        let _ = t.join();
-    }
+    let timed_out = watchdog.finish();
+    let status = finish_harness_child(&mut child, pid, stderr_thread);
 
     if cancel.aborted() {
         return Err("Operation aborted".into());
     }
-    if timed_out.load(Ordering::Relaxed) {
+    if timed_out {
         return Err(format!("OpenAI Codex harness timed out after {}s", ctx.spec.timeout_secs).into());
+    }
+    if let Some(error) = read_error {
+        return Err(format!("Could not read the output of the OpenAI Codex harness (`{}`): {error}. Run the task again.", spec.command).into());
     }
     if let Some(err) = turn_error {
         return Err(err.into());
     }
+    if !completed {
+        return Err(unfinished("OpenAI Codex", status, &errors.text(), &final_text).into());
+    }
     if final_text.is_empty() {
-        let stderr = stderr_buf.lock().unwrap().trim().to_owned();
+        let stderr = errors.text();
         if !stderr.is_empty() {
             return Err(format!("OpenAI Codex exited without output: {stderr}").into());
         }
@@ -370,6 +341,8 @@ pub(crate) fn parse_codex_event(
             }
         }
         Some("turn.completed") => {
+            // An `error` before this was one Codex recovered from, such as a reconnect.
+            *turn_error = None;
             let u = &ev["usage"];
             if u.is_object() {
                 let input = u["input_tokens"].as_u64().unwrap_or(0);

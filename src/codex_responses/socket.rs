@@ -384,12 +384,31 @@ impl Socket {
         self.ws.get_mut().tcp().operation = operation;
         loop {
             self.ws.get_mut().tcp().operation.remaining()?;
-            match self.ws.read()? {
+            // Worded so that a reply cut off on the way is tried again.
+            let message = self.ws.read().map_err(|error| -> Error {
+                use tungstenite::Error as E;
+                match error {
+                    E::Io(ref io) if io.to_string().contains("timed out") => error.into(),
+                    E::Io(_) | E::Protocol(_) | E::ConnectionClosed | E::AlreadyClosed => {
+                        format!("WebSocket error: {error}").into()
+                    }
+                    _ => error.into(),
+                }
+            })?;
+            match message {
                 Message::Text(s) => return Ok(s.to_string()),
                 Message::Binary(b) => return Ok(String::from_utf8(b.to_vec())?),
                 Message::Ping(_) => self.ws.flush()?,
                 Message::Pong(_) | Message::Frame(_) => {}
-                Message::Close(_) => return Err("WebSocket peer closed the connection".into()),
+                Message::Close(frame) => {
+                    return Err(match frame {
+                        Some(f) => format!("WebSocket closed {} {}", u16::from(f.code), f.reason),
+                        None => "WebSocket closed by the server".to_owned(),
+                    }
+                    .trim_end()
+                    .to_owned()
+                    .into());
+                }
             }
         }
     }
@@ -416,6 +435,19 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     const TIMEOUT: Duration = Duration::from_secs(3);
+
+    #[test]
+    fn a_reply_cut_by_the_server_is_tried_again() {
+        // A close frame with code 1011, and a connection that just ends.
+        for bytes in [&[0x88u8, 2, 0x03, 0xf3][..], &[]] {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            let mut client = Socket::from_upgraded(client).unwrap();
+            server.write_all(bytes).unwrap();
+            server.shutdown(std::net::Shutdown::Write).unwrap();
+            let error = client.next_text(TIMEOUT, &Cancellation::default()).unwrap_err().to_string();
+            assert!(crate::retry::retryable(&error), "{error}");
+        }
+    }
     #[test]
     fn idle_ping_keeps_the_socket_reusable_and_receives_a_pong() {
         use std::net::TcpListener;

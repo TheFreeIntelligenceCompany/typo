@@ -25,6 +25,64 @@ pub struct CatalogModel {
     pub free: bool,
     pub note: Option<String>,
     pub unavailable: bool,
+    /// `vision: true` in `/client-version`: the server marks this model as
+    /// accepting direct image inputs (`supportsDirectVision`); absent otherwise.
+    pub vision: bool,
+    /// `healthy: false` means no route can serve the model right now.
+    pub healthy: Option<bool>,
+    pub prompt_cache: Option<PromptCache>,
+}
+
+/// Longest cache lifetime accepted from the API. A larger value is treated as malformed.
+const MAX_CACHE_SECONDS: u64 = 7 * 24 * 3600;
+
+/// `prompt_cache` of a `/client-version` model. Absent means the cache behavior is unknown;
+/// `supported` without `short` means caching works but its lifetime is not published.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PromptCache {
+    pub supported: bool,
+    /// Lifetime in seconds.
+    pub short: Option<u64>,
+    /// Extended lifetime in seconds.
+    pub long: Option<u64>,
+    pub supports_long_retention: bool,
+}
+
+fn cache_seconds(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .filter(|s| (1..=MAX_CACHE_SECONDS).contains(s))
+}
+
+fn parse_prompt_cache(value: &Value) -> Option<PromptCache> {
+    let supported = value["supported"].as_bool()?;
+    if !supported {
+        return Some(PromptCache::default());
+    }
+    Some(PromptCache {
+        supported,
+        short: cache_seconds(&value["short"]),
+        long: cache_seconds(&value["long"]),
+        supports_long_retention: value["supports_long_retention"] == true,
+    })
+}
+
+/// A complete `YYYY-MM-DDTHH:MM:SS[.fff]Z` on a real calendar date.
+fn is_utc_timestamp(text: &str) -> bool {
+    let fraction = text.get(19..).and_then(|rest| rest.strip_suffix('Z'));
+    fraction.is_some_and(|f| f.is_empty() || (f.starts_with('.') && f.len() > 1))
+        && crate::session::parse_timestamp(text)
+            .is_some_and(|ms| text.get(..19) == crate::session::timestamp(ms).get(..19))
+}
+
+/// Lifetime in seconds reported by a completion's `freepi_cache` object, or 0 when the server
+/// cannot say when this request's cache expires (or the object is malformed). The request's own
+/// report replaces the catalog default, so 0 must not fall back to it.
+pub fn effective_cache_seconds(report: &Value) -> u64 {
+    let dated = report["expires_at"].as_str().is_some_and(is_utc_timestamp);
+    cache_seconds(&report["ttl_seconds"])
+        .filter(|_| dated)
+        .unwrap_or(0)
 }
 
 /// Response from `GET /client-version`.
@@ -112,12 +170,14 @@ impl Default for MeResponse {
 }
 
 /// Response from `POST /auth/guest`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GuestStartResponse {
     pub token: String,
     pub allowance_usd: Option<f64>,
     pub remaining_usd: Option<f64>,
     pub claim_code: Option<String>,
+    pub github_bonus_credits: Option<u64>,
+    pub first_task_treatment: bool,
 }
 
 /// Response from `POST /auth/connect/start`.
@@ -240,17 +300,26 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
             }),
             note: m["note"].as_str().map(str::to_owned),
             unavailable: m["unavailable"].as_bool().unwrap_or(false),
+            vision: m["vision"].as_bool().unwrap_or(false),
+            healthy: m["healthy"].as_bool(),
+            prompt_cache: parse_prompt_cache(&m["prompt_cache"]),
         });
     }
+    // These are printed to the terminal, so server escapes are removed here.
+    let shown = |value: &Value, keep_newlines| {
+        value
+            .as_str()
+            .map(|text| crate::interactive::strip_ansi_and_controls(text, keep_newlines))
+    };
     ClientVersionResponse {
-        min: val["min"].as_str().map(str::to_owned),
-        latest: val["latest"].as_str().map(str::to_owned),
-        typo_min: val["typo"]["min"].as_str().map(str::to_owned),
-        typo_latest: val["typo"]["latest"].as_str().map(str::to_owned),
-        typo_notice: val["typo"]["notice"].as_str().map(str::to_owned),
+        min: shown(&val["min"], false),
+        latest: shown(&val["latest"], false),
+        typo_min: shown(&val["typo"]["min"], false),
+        typo_latest: shown(&val["typo"]["latest"], false),
+        typo_notice: shown(&val["typo"]["notice"], true),
         model: val["model"].as_str().map(str::to_owned),
         default_model: val["default_model"].as_str().map(str::to_owned),
-        notice: val["notice"].as_str().map(str::to_owned),
+        notice: shown(&val["notice"], true),
         models,
         fusion_planner: val["fusion"]["planner"].as_str().map(str::to_owned),
         fusion_executor: val["fusion"]["executor"].as_str().map(str::to_owned),
@@ -263,6 +332,8 @@ pub fn parse_client_version(val: Value) -> ClientVersionResponse {
 }
 
 /// `POST /auth/guest` — start a guest trial session.
+/// This endpoint is not idempotent: issue one request and do not retry an
+/// ambiguous timeout, which could mint an unobserved second trial.
 pub fn start_guest(
     base_url: &str,
     referral_code: Option<&str>,
@@ -290,23 +361,42 @@ pub fn start_guest(
     })?;
     let val = resp.json();
     if !(200..300).contains(&resp.status) {
-        let code = val["code"].as_str().unwrap_or("guest_unavailable").to_owned();
+        let code = val["code"]
+            .as_str()
+            .unwrap_or("guest_unavailable")
+            .to_owned();
         let msg = val["message"]
             .as_str()
             .unwrap_or("Guest access unavailable")
             .to_owned();
         return Ok(Err((resp.status, code, msg)));
     }
+    if val["guest"] != true {
+        return Err("Unexpected /auth/guest response".into());
+    }
     let token = val["token"]
         .as_str()
         .ok_or("Missing token in /auth/guest response")?
         .to_owned();
+    let (claim_code, github_bonus_credits, first_task_treatment) = parse_guest_metadata(&val);
     Ok(Ok(GuestStartResponse {
         token,
         allowance_usd: val["allowance_usd"].as_f64(),
         remaining_usd: val["remaining_usd"].as_f64(),
-        claim_code: val["claim_code"].as_str().map(str::to_owned),
+        claim_code,
+        github_bonus_credits,
+        first_task_treatment,
     }))
+}
+
+fn parse_guest_metadata(val: &Value) -> (Option<String>, Option<u64>, bool) {
+    (
+        val["claim_code"].as_str().map(str::to_owned),
+        val["github_bonus_credits"]
+            .as_u64()
+            .filter(|credits| *credits > 0),
+        val["experiments"]["first_task"].as_str() == Some("treatment"),
+    )
 }
 
 /// `POST /auth/connect/start` — begin browser "Connect this terminal" login.
@@ -677,17 +767,31 @@ pub fn send_bug_report(
     jwt: &str,
     description: &str,
     session_id: Option<&str>,
+    model: Option<&str>,
 ) -> Result<Value, Error> {
+    let body = bug_report_body(description, session_id, model).dump();
+    authed_json(base_url, "POST", "/bug-reports", jwt, Some(&body), 15)
+}
+
+/// `BugReportRequestSchema`: text only, at most 4000 characters.
+pub(crate) fn bug_report_body(
+    description: &str,
+    session_id: Option<&str>,
+    model: Option<&str>,
+) -> Value {
+    let description: String = description.chars().take(4000).collect();
     let mut body = object! {
         description: description,
         cli_version: freepi::client_version(),
-        os: std::env::consts::OS,
+        client: "cli",
     };
+    if let Some(model) = model {
+        body["model"] = model.into();
+    }
     if let Some(sid) = session_id {
         body["session_id"] = sid.into();
     }
-    let body_str = body.dump();
-    authed_json(base_url, "POST", "/bug-reports", jwt, Some(&body_str), 15)
+    body
 }
 
 /// `POST /tools/web-search`
@@ -696,6 +800,7 @@ pub fn tool_web_search(
     jwt: &str,
     query: &str,
     num_results: Option<u64>,
+    no_ads: bool,
 ) -> Result<Value, Error> {
     let mut body = object! { query: query };
     if let Some(n) = num_results {
@@ -704,7 +809,7 @@ pub fn tool_web_search(
     let body_str = body.dump();
     let url = api_url(base_url, "/tools/web-search");
     let mut headers = vec![("x-client-version", freepi::client_version())];
-    if freepi::ad_context_opted_out() {
+    if no_ads || freepi::ad_context_opted_out() {
         headers.push(("x-ad-context", "none"));
     } else {
         headers.push(("x-sponsored-ok", "1"));
@@ -756,7 +861,7 @@ pub fn tool_generate_image(
         body["aspect_ratio"] = ar.into();
     }
     let body_str = body.dump();
-    authed_json(base_url, "POST", "/tools/image", jwt, Some(&body_str), 90)
+    authed_json(base_url, "POST", "/tools/image", jwt, Some(&body_str), 120)
 }
 
 /// `POST /tools/vision`
@@ -773,7 +878,7 @@ pub fn tool_vision(
         question: question,
     }
     .dump();
-    authed_json(base_url, "POST", "/tools/vision", jwt, Some(&body), 60)
+    authed_json(base_url, "POST", "/tools/vision", jwt, Some(&body), 90)
 }
 
 /// `POST /tools/stack`
@@ -791,18 +896,6 @@ pub fn tool_stack(
     }
     .dump();
     authed_json(base_url, "POST", "/tools/stack", jwt, Some(&body), 60)
-}
-
-/// `POST /tools/video` — submit a video generation job.
-pub fn tool_video_submit(base_url: &str, jwt: &str, payload: Value) -> Result<Value, Error> {
-    let body = payload.dump();
-    authed_json(base_url, "POST", "/tools/video", jwt, Some(&body), 60)
-}
-
-/// `GET /tools/video/:job_id` — check status of a video generation job.
-pub fn tool_video_status(base_url: &str, jwt: &str, job_id: &str) -> Result<Value, Error> {
-    let path = format!("/tools/video/{}", job_id.trim());
-    authed_json(base_url, "GET", &path, jwt, None, 30)
 }
 
 /// `POST /sites/publish` — publish a static website via FreePi Sites.
@@ -856,6 +949,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bug_report_is_text_within_the_server_schema() {
+        let body = bug_report_body(&"a".repeat(5000), Some("s1"), Some("m"));
+        assert_eq!(body["description"].as_str().unwrap().len(), 4000);
+        assert_eq!(body["client"], "cli");
+        assert_eq!(body["session_id"], "s1");
+        assert_eq!(body["model"], "m");
+    }
+
+    #[test]
     fn parse_client_version_extracts_models_and_fusion() {
         let raw = json::parse(
             r#"{
@@ -865,6 +967,7 @@ mod tests {
                 "fusion": { "planner": "claude-opus-4-6", "executor": "deepseek-v4-flash" },
                 "models": [
                     { "id": "deepseek/deepseek-v4-flash", "name": "DeepSeek V4 Flash", "tier": "free_unlimited", "free": true },
+                    { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash", "vision": true },
                     { "id": "defense/model-1", "name": "Defense 1", "section": "defense", "tier": "premium" }
                 ]
             }"#,
@@ -873,9 +976,129 @@ mod tests {
         let parsed = parse_client_version(raw);
         assert_eq!(parsed.min.as_deref(), Some("0.1.0"));
         assert_eq!(parsed.latest.as_deref(), Some("0.6.28"));
-        assert_eq!(parsed.models.len(), 2);
+        assert_eq!(parsed.models.len(), 3);
         assert!(parsed.models[0].free);
-        assert_eq!(parsed.models[1].section.as_deref(), Some("defense"));
+        assert!(!parsed.models[0].vision);
+        assert!(parsed.models[1].vision);
+        assert_eq!(parsed.models[2].section.as_deref(), Some("defense"));
         assert_eq!(parsed.fusion_planner.as_deref(), Some("claude-opus-4-6"));
+        // An older server sends no cache metadata at all.
+        assert_eq!(parsed.models[0].prompt_cache, None);
+    }
+
+    #[test]
+    fn cache_metadata_separates_unsupported_unknown_and_malformed() {
+        let parse = |text: &str| parse_prompt_cache(&json::parse(text).unwrap());
+        let long = parse(r#"{"supported":true,"short":300,"long":3600,"supports_long_retention":true,"refreshes_on_hit":true}"#).unwrap();
+        assert_eq!(
+            (long.short, long.long, long.supports_long_retention),
+            (Some(300), Some(3600), true)
+        );
+        // Caching works, lifetime not published.
+        assert_eq!(parse(r#"{"supported":true}"#).unwrap().short, None);
+        assert_eq!(
+            parse(r#"{"supported":false,"short":300}"#),
+            Some(PromptCache::default())
+        );
+        for unknown in [
+            "null",
+            "{}",
+            "[]",
+            "5",
+            r#"{"short":300}"#,
+            r#"{"supported":"yes","short":300}"#,
+        ] {
+            assert_eq!(parse(unknown), None, "{unknown}");
+        }
+        for bad in ["0", "-5", "1.5", "\"300\"", "604801", "null"] {
+            let text = format!(r#"{{"supported":true,"short":{bad}}}"#);
+            assert_eq!(parse(&text).unwrap().short, None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn effective_cache_lifetime_needs_a_duration_and_an_expiry() {
+        let seconds = |text: &str| effective_cache_seconds(&json::parse(text).unwrap());
+        assert_eq!(
+            seconds(
+                r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.000Z","expiry_estimated":true}"#
+            ),
+            300
+        );
+        // A hit on a cache that hits do not refresh: the lifetime is known, the expiry is not.
+        for unknown in [
+            r#"{"ttl_seconds":300,"expires_at":null,"refreshes_on_hit":false}"#,
+            r#"{"ttl_seconds":null,"expires_at":null}"#,
+            r#"{"ttl_seconds":300,"expires_at":"soon"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00.Z"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05:00+00:00Z"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-12-13T15:05Z"}"#,
+            r#"{"ttl_seconds":300,"expires_at":"2026-02-31T12:00:00Z"}"#,
+            r#"{"ttl_seconds":"300","expires_at":"2026-12-13T15:05:00.000Z"}"#,
+            "{}",
+            "7",
+        ] {
+            assert_eq!(seconds(unknown), 0, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn parse_client_version_removes_terminal_escapes_from_shown_text() {
+        let esc = "a\u{1b}]52;c;QQ==\u{7}b\nc";
+        let parsed = parse_client_version(object! {
+            latest: esc,
+            notice: esc,
+            typo: { latest: esc, notice: esc },
+        });
+        assert_eq!(parsed.notice.as_deref(), Some("ab\nc"));
+        assert_eq!(parsed.typo_notice.as_deref(), Some("ab\nc"));
+        assert_eq!(parsed.latest.as_deref(), Some("ab c"));
+        assert_eq!(parsed.typo_latest.as_deref(), Some("ab c"));
+    }
+
+    #[test]
+    fn parse_client_version_vision_requires_literal_true() {
+        let raw = json::parse(
+            r#"{"models": [
+                { "id": "a", "vision": true },
+                { "id": "b", "vision": false },
+                { "id": "c", "vision": "yes" },
+                { "id": "d" }
+            ]}"#,
+        )
+        .unwrap();
+        let parsed = parse_client_version(raw);
+        let flags: Vec<bool> = parsed.models.iter().map(|m| m.vision).collect();
+        assert_eq!(flags, [true, false, false, false]);
+    }
+
+    #[test]
+    fn guest_response_metadata_uses_only_explicit_supported_fields() {
+        let raw = json::parse(
+            r#"{
+                "experiments": { "guest_handoff": "treatment", "first_task": "treatment" },
+                "claim_code": "FPI-1234-ABCD",
+                "github_bonus_credits": 5000
+            }"#,
+        )
+        .unwrap();
+        let (claim, credits, first_task) = parse_guest_metadata(&raw);
+        assert_eq!(claim.as_deref(), Some("FPI-1234-ABCD"));
+        assert_eq!(credits, Some(5000));
+        assert!(first_task);
+
+        let raw = json::parse(
+            r#"{
+                "experiments": { "guest_handoff": "control", "first_task": "unknown" },
+                "claim_code": "unsafe\u001b[2J",
+                "github_bonus_credits": -1
+            }"#,
+        )
+        .unwrap();
+        let (claim, credits, first_task) = parse_guest_metadata(&raw);
+        assert_eq!(claim.as_deref(), Some("unsafe\u{1b}[2J"));
+        assert_eq!(credits, None);
+        assert!(!first_task);
     }
 }

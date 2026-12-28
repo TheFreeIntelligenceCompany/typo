@@ -154,6 +154,68 @@ impl Drop for Client {
 const ANSWER: &str = "printf 'data: %s\\n\\n' '{\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}'";
 
 #[test]
+fn a_compact_still_waiting_when_input_ends_is_answered() {
+    let dir = std::env::temp_dir().join(format!("typo-rpc-compact-eof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--mode", "rpc", "--offline", "--no-session", "--no-extensions"])
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let commands = b"{\"id\":\"a\",\"type\":\"compact\"}\n{\"id\":\"b\",\"type\":\"compact\"}\n";
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), commands).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    for id in ["\"id\":\"a\"", "\"id\":\"b\""] {
+        assert!(said.lines().any(|line| line.contains("\"type\":\"response\"") && line.contains(id)), "{id}: {said}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The peer bus and the agent tools follow the session that is open, not the first one.
+#[cfg(unix)]
+#[test]
+fn after_new_session_the_peer_bus_speaks_for_the_new_one() {
+    use std::io::BufRead as _;
+    use std::io::Write as _;
+    let dir = std::path::PathBuf::from(format!("/tmp/typo-rpc-peer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--mode", "rpc", "--offline", "--no-extensions", "--peer-bus"])
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env("XDG_RUNTIME_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = |command: &str| {
+        writeln!(input, "{{\"id\":\"{command}\",\"type\":\"{command}\"}}").unwrap();
+        loop {
+            let line = lines.next().unwrap().unwrap();
+            let reply = json::parse(&line).unwrap();
+            if reply["type"] == "response" && reply["id"] == command {
+                return reply;
+            }
+        }
+    };
+    ask("new_session");
+    let peers = ask("list_peers");
+    // The replaced session's bus would still be up, and would list this one as another.
+    assert!(peers["data"]["peers"].is_empty(), "{}", peers.dump());
+    drop(input);
+    child.wait().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn custom_model_definition_resets_builtin_metadata_and_merges_request_routing() {
     let id = "moonshotai/kimi-k2.6";
     let mut c = Client::with_args(
@@ -324,6 +386,30 @@ fn request_headers_follow_the_selected_model_and_stay_out_of_rpc_descriptions() 
 }
 
 #[test]
+fn a_model_without_thinking_does_not_forget_the_level() {
+    let mut c = Client::with_args(
+        "kept-thinking",
+        ANSWER,
+        |dir| {
+            fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"local":{"api":"openai-completions","apiKey":"fixture","baseUrl":"https://fixture.invalid",
+                "models":[{"id":"deep","reasoning":true},{"id":"plain"},{"id":"other","reasoning":true}]}}}"#,
+            )
+            .unwrap();
+        },
+        &["--provider", "local", "--model", "deep"],
+    );
+    c.send(object! {"type":"set_thinking_level",level:"high",id:"level"});
+    assert_eq!(c.until("id", "level")["success"], true);
+    for (model, level) in [("plain", "off"), ("plain", "off"), ("other", "high")] {
+        c.send(object! {"type":"set_model",provider:"local",modelId:model,id:"switch"});
+        assert_eq!(c.until("id", "switch")["success"], true);
+        assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], level, "{model}");
+    }
+}
+
+#[test]
 fn rpc_lifecycle_and_transcript_queries() {
     let mut c = Client::new("history", ANSWER);
     let state = c.cmd("get_state");
@@ -359,7 +445,8 @@ fn rpc_lifecycle_and_transcript_queries() {
     assert_eq!(after_last["data"]["leafId"], entries[4]["id"]);
     assert_eq!(after_last["data"]["entries"].len(), 0);
     c.send(object! {"type":"get_entries",since:Value::Null});
-    let invalid = c.next();
+    // Skip any event frame that lands first; the reply to this id-less request is the error.
+    let invalid = c.until("error", "Entry not found: null");
     assert_eq!(invalid["error"], "Entry not found: null");
     assert!(!invalid.has_key("id"));
     let tree = c.cmd("get_tree");
@@ -2788,7 +2875,11 @@ fn rpc_thinking_controls_clamp_cycle_and_record_effective_changes() {
         c.cmd("get_available_thinking_levels")["data"]["levels"],
         json::array!["low", "high", "max"]
     );
-    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "low");
+    // The model without thinking did not lose the level: it comes back, clamped.
+    assert_eq!(c.cmd("get_state")["data"]["thinkingLevel"], "high");
+    c.send(object! {"type":"set_thinking_level",level:"low",id:"lower"});
+    assert_eq!(c.next()["level"], "low");
+    assert_eq!(c.until("id", "lower")["success"], true);
     c.send(object! {"type":"set_thinking_level",level:"medium",id:"change"});
     assert_eq!(c.next()["level"], "high");
     assert_eq!(c.until("id", "change")["success"], true);
@@ -2960,7 +3051,12 @@ fn rpc_html_export_follows_existing_and_dangling_destination_symlinks() {
             format!("{header}\n"),
         )
         .unwrap();
-        fs::write(nested.join("existing.html"), "stale").unwrap();
+        fs::write(
+            nested.join("existing.html"),
+            // An earlier export of this session: {"header":{"type":"session","id":"source"}}
+            r#"<script id="session-data" type="application/json">eyJoZWFkZXIiOnsidHlwZSI6InNlc3Npb24iLCJpZCI6InNvdXJjZSJ9fQ==</script>"#,
+        )
+        .unwrap();
         symlink("nested/existing.html", dir.join("existing-link.html")).unwrap();
         symlink("nested/new.html", dir.join("first-link.html")).unwrap();
         symlink("first-link.html", dir.join("dangling-link.html")).unwrap();
@@ -3950,11 +4046,11 @@ fn rpc_prompt_runs_while_extension_navigation_holds_branch_summary() {
         "navigation-prompt",
         r#"
 if grep -q 'context summarization assistant' request; then
-    cp request summary-request
+    cp request summary-request.part && mv summary-request.part summary-request
     while [ ! -f finish-summary ]; do sleep 0.01; done
     printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"FIXTURE-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}'
 else
-    cp request prompt-request
+    cp request prompt-request.part && mv prompt-request.part prompt-request
     printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}'
 fi"#,
         |dir| {
@@ -4005,6 +4101,8 @@ fi"#,
     }
     let prompt = fs::read_to_string(c.dir.join("prompt-request")).unwrap();
     assert!(prompt.contains("while-summarising"), "{prompt}");
+    // This order needs the reply saved before navigation finishes.
+    c.until("type", "agent_end");
     fs::write(c.dir.join("finish-summary"), "").unwrap();
     let note = c.until("method", "notify");
     assert!(
@@ -9261,4 +9359,149 @@ fi
             "{frames:?}"
         );
     }
+}
+
+#[test]
+fn failed_extension_reload_keeps_the_session_usable() {
+    let mut c = Client::configured("failed-reload", "exit 1", |dir| {
+        command_test_node(dir);
+        fs::write(
+            dir.join("extensions/breaker.ts"),
+            r#"import {writeFileSync} from "node:fs";
+export default pi => pi.registerCommand("break-reload", {handler: async (_, ctx) => {
+ writeFileSync(new URL("./broken.ts", import.meta.url), "export default (");
+ try { await ctx.reload(); ctx.ui.notify("reloaded", "info"); }
+ catch (error) { ctx.ui.notify("reload failed", "error"); }
+}});"#,
+        )
+        .unwrap();
+    });
+    c.send(object! {"type":"prompt",id:"break",message:"/break-reload"});
+    assert_eq!(c.until("method", "notify")["message"], "reload failed");
+    c.until("id", "break");
+    assert_eq!(c.cmd("get_state")["success"], true);
+    assert_eq!(c.cmd("cycle_model")["success"], true);
+    drop(c.child.stdin.take());
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while c.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "RPC server did not exit on EOF");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The real binary and curl against a closed local port: no model is needed.
+fn closed_port_rpc(label: &str) -> (Child, BufReader<std::process::ChildStdout>, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("typo-rpc-{label}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("models.json"),
+        r#"{"providers":{"local":{"api":"openai-completions","apiKey":"none","baseUrl":"http://127.0.0.1:9/v1","models":[{"id":"one"}]}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("settings.json"), r#"{"retry":{"enabled":false}}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PI_CODING_AGENT_DIR", &dir)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--mode", "rpc", "--offline", "--no-session", "--model", "local/one"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    (child, stdout, dir)
+}
+
+#[test]
+fn sigint_ends_rpc_when_the_client_has_stopped_reading() {
+    let (mut child, mut stdout, dir) = closed_port_rpc("unread");
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, r#"{{"type":"get_state"}}"#).unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    stdin.write_all("{\"type\":\"get_state\"}\n".repeat(400).as_bytes()).unwrap();
+    let deadline = Instant::now() + FIXTURE_WAIT;
+    while rustix::io::ioctl_fionread(stdout.get_ref()).unwrap() < 16_000 {
+        assert!(Instant::now() < deadline, "the pipe never filled");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(Command::new("/bin/kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("SIGINT did not end RPC mode");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(130));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn prompts_sent_back_to_back_are_never_dropped() {
+    let (mut child, stdout, dir) = closed_port_rpc("burst");
+    let burst = concat!(
+        r#"{"type":"prompt","id":"1","message":"AAA"}"#, "\n",
+        r#"{"type":"prompt","id":"2","message":"BBB"}"#, "\n",
+        r#"{"type":"prompt","id":"3","message":"CCC","streamingBehavior":"followUp"}"#, "\n",
+    );
+    let stdin = child.stdin.as_mut().unwrap();
+    stdin.write_all(burst.as_bytes()).unwrap();
+    let mut lines = stdout.lines();
+    let mut next = || json::parse(&lines.next().unwrap().unwrap()).unwrap();
+    let mut replies = std::collections::HashMap::new();
+    let mut settled = false;
+    while replies.len() < 3 || !settled {
+        let frame = next();
+        settled |= frame["type"] == "agent_settled";
+        if frame["type"] == "response" {
+            replies.insert(frame["id"].to_string(), frame);
+        }
+    }
+    assert_eq!(replies["1"]["data"]["disposition"], "started");
+    assert!(replies["2"]["error"].as_str().unwrap().contains("already processing"));
+    assert_eq!(replies["3"]["data"]["disposition"], "queued");
+    writeln!(child.stdin.as_mut().unwrap(), r#"{{"type":"get_messages","id":"m"}}"#).unwrap();
+    let history = loop {
+        let frame = next();
+        if frame["id"] == "m" {
+            break frame.dump();
+        }
+    };
+    assert!(history.contains("AAA") && !history.contains("BBB"), "{history}");
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_closed_stdout_stops_the_running_command() {
+    let (mut child, stdout, dir) = closed_port_rpc("gone");
+    writeln!(
+        child.stdin.as_mut().unwrap(),
+        r#"{{"type":"bash","command":"echo $$ > pid.part && mv pid.part pid && exec sleep 30"}}"#
+    )
+    .unwrap();
+    wait_for_file(&dir, "pid");
+    drop(stdout);
+    writeln!(child.stdin.as_mut().unwrap(), r#"{{"type":"get_state"}}"#).unwrap();
+    let deadline = Instant::now() + RESPONSIVE_WAIT;
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "typo kept running");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let pid = fs::read_to_string(dir.join("pid")).unwrap();
+    let alive = Command::new("/bin/kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "the command outlived typo");
+    fs::remove_dir_all(dir).unwrap();
 }

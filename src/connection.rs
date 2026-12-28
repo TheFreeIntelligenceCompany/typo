@@ -181,7 +181,22 @@ pub(crate) fn config_env_names(spec: &str) -> Vec<String> {
     names
 }
 
-fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
+pub(crate) const LOOKS_LIKE_A_NAME: &str = " looks like a variable name";
+
+/// A key that is really a variable's name with its `$` forgotten, in words. Only a name
+/// that is set, or that ends like one, counts, so no real key is ever repeated.
+pub(crate) fn forgotten_dollar(key: &str) -> Option<String> {
+    let named = key.starts_with(|c: char| c.is_ascii_uppercase())
+        && key.contains('_')
+        && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    let known = || {
+        ["_KEY", "_TOKEN", "_SECRET"].iter().any(|end| key.ends_with(end))
+            || environment_value(&Value::Null, key).is_some()
+    };
+    (named && known()).then(|| format!("The API key{LOOKS_LIKE_A_NAME}. Did you mean ${key}?"))
+}
+
+pub(crate) fn missing_env_names(spec: &str, vars: &Value) -> Vec<String> {
     config_env_names(spec)
         .into_iter()
         .filter(|name| environment_value(vars, name).is_none())
@@ -286,6 +301,8 @@ pub(crate) fn expand_environment_by(
 #[derive(Clone, Copy)]
 enum KeySource {
     Literal,
+    FreePiAccount,
+    Connected,
     BearerHeader,
     HeaderOnly,
     ProviderConfig,
@@ -305,6 +322,29 @@ pub(crate) enum StoredKind {
     Unusable,
 }
 
+/// Shown wherever a Claude subscription sign-in or token is asked for or found.
+pub(crate) const CLAUDE_SUBSCRIPTION_HELP: &str = "Claude subscriptions work through Claude Code. Install it, run `claude auth login` in a terminal, then choose a Claude Code model with /model. For an Anthropic API key, use /login anthropic.";
+
+/// A Claude subscription access token, which Typo never sends.
+pub(crate) fn is_claude_subscription_token(token: &str) -> bool {
+    token.contains("sk-ant-oat")
+}
+
+fn refuse_claude_subscription(key: &str, headers: &Value) -> Result<(), Error> {
+    if is_claude_subscription_token(key)
+        || headers.entries().any(|(_, v)| v.as_str().is_some_and(is_claude_subscription_token))
+    {
+        return Err(CLAUDE_SUBSCRIPTION_HELP.into());
+    }
+    Ok(())
+}
+
+/// A Claude subscription sign-in saved by an earlier Typo or by Pi. It stays on
+/// disk for `/logout`, and counts as no credential everywhere else.
+pub(crate) fn is_retired_claude_login(record: &Value) -> bool {
+    record["type"] == "oauth" && record["access"].as_str().is_some_and(is_claude_subscription_token)
+}
+
 pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
     let truthy = match stored {
         Value::Null => false,
@@ -314,13 +354,63 @@ pub(crate) fn stored_kind(stored: &Value) -> StoredKind {
         Value::String(value) => !value.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     };
-    if !truthy {
+    if !truthy || is_retired_claude_login(stored) {
         return StoredKind::Absent;
+    }
+    if stored.has_key("freepiIssuer")
+        && !stored["freepiIssuer"].as_str().is_some_and(crate::freepi::is_freepi_url)
+    {
+        return StoredKind::Unusable;
     }
     match stored["type"].as_str() {
         Some("api_key") => StoredKind::ApiKey,
         Some("oauth") => StoredKind::OAuth,
         _ => StoredKind::Unusable,
+    }
+}
+
+/// The extra keys an `api_key` record holds in `moreKeys`, resolved like `key` and with the
+/// same `env`. Left out: empty, unresolvable and repeated ones, the main key, and Claude
+/// subscription tokens. Records that must use exactly one credential have none. A TIMP
+/// record carries no mark of its own, so a caller must not ask for one.
+pub(crate) fn extra_keys(stored: &Value) -> Vec<String> {
+    if stored_kind(stored) != StoredKind::ApiKey
+        || stored["freepiByo"] == true
+        || stored.has_key("freepiIssuer")
+        || stored["env"].has_key("LLAMA_BASE_URL")
+    {
+        return Vec::new();
+    }
+    let resolve = |spec: &str| {
+        resolve_value(spec, &stored["env"], true)
+            .ok()
+            .filter(|key| !key.is_empty() && !key.contains(['\r', '\n', '\0']) && !is_claude_subscription_token(key))
+    };
+    let main = stored["key"].as_str().and_then(resolve);
+    let mut keys: Vec<String> = Vec::new();
+    for spec in stored["moreKeys"].members().filter_map(Value::as_str).filter(|spec| !spec.is_empty()) {
+        if let Some(key) = resolve(spec)
+            && main.as_ref() != Some(&key)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// How many keys are saved for this provider, whether or not each one resolves right now.
+pub(crate) fn key_count(stored: &Value) -> usize {
+    if stored["type"] != "api_key" || !stored["key"].is_string() {
+        return 0;
+    }
+    1 + stored["moreKeys"].members().count()
+}
+
+/// A replaced main key keeps the extra ones.
+pub(crate) fn keep_extra_keys(previous: &Value, next: &mut Value) {
+    if previous.has_key("moreKeys") && key_count(previous) > 0 && key_count(next) > 0 && next["freepiByo"] != true {
+        next["moreKeys"] = previous["moreKeys"].clone();
     }
 }
 
@@ -336,6 +426,40 @@ fn ambient_key(provider: &str, descriptor: &Value) -> String {
     .unwrap_or_default()
 }
 
+// FreePi credentials belong to the configured service. A model override
+// or a provider route must not silently change the receiving origin.
+fn check_freepi_origin(provider: &str, url: &str) -> Result<(), Error> {
+    if crate::freepi::is_freepi_provider(provider) && !crate::freepi::is_freepi_url(url) {
+        return Err("The FreePi endpoint must match the configured FreePi origin".into());
+    }
+    Ok(())
+}
+
+/// A key saved with /connect stays with its own native adapter. Provider
+/// overrides, extensions and MCP transports otherwise share the auth store.
+fn check_connected_origin(provider: &str, api: &str, endpoint: &str, additional: &str) -> Result<(), Error> {
+    let (official, adapter_ok) = match provider {
+        "openai" => ("https://api.openai.com", api == "openai-responses"),
+        "anthropic" => ("https://api.anthropic.com", api == "anthropic-messages"),
+        "opencode" | "opencode-go" => (
+            "https://opencode.ai",
+            matches!(api, "anthropic-messages" | "openai-completions" | "openai-responses")
+                || provider == "opencode" && api == "google-generative-ai",
+        ),
+        "openrouter" => ("https://openrouter.ai", matches!(api, "anthropic-messages" | "openai-completions")),
+        _ => return Err("Unsupported provider for a connected key".into()),
+    };
+    let url = url::Url::parse(endpoint).map_err(|_| "Invalid endpoint for a connected key")?;
+    let origin = url.origin().ascii_serialization();
+    if !adapter_ok || !url.username().is_empty() || url.password().is_some()
+        || !matches!(url.scheme(), "http" | "https")
+        || origin != official && !additional.split(',').any(|entry| entry.trim() == origin)
+    {
+        return Err(format!("The connected {provider} key requires its native adapter and {official}. Check models.json.").into());
+    }
+    Ok(())
+}
+
 fn key_spec(
     provider: &str,
     supplied: Option<&str>,
@@ -346,19 +470,30 @@ fn key_spec(
         return Ok((key.into(), KeySource::Literal));
     }
     if crate::freepi::is_freepi_provider(provider) {
-        if let Ok(dir) = crate::resources::agent_dir()
-            && let Some(cred) =
-                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
-        {
-            return Ok((cred.token, KeySource::Literal));
+        if let Some(url) = descriptor["baseUrl"].as_str() {
+            check_freepi_origin(provider, url)?;
         }
+        if let Ok(dir) = crate::resources::agent_dir() {
+            if let Some(cred) =
+                crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url())
+            {
+                return Ok((cred.token, KeySource::FreePiAccount));
+            }
+            if crate::freepi::credentials::is_account_mirror(&dir, stored) {
+                return Err("The FreePi sign-in does not match this endpoint. Run /login free-pi.".into());
+            }
+        }
+    }
+    if provider == crate::timp::ID {
+        let key = crate::timp::token_or_local(stored["key"].as_str().map(str::to_owned));
+        return Ok((key, KeySource::Literal));
     }
     if provider == crate::llama::ID
         && descriptor["llamaRouter"] == true
         && !descriptor["apiKey"].is_string()
     {
         return Ok((
-            crate::llama::Client::configured(stored)?
+            crate::llama::Client::with_stored_key(stored)?
                 .map(|client| client.inference_key().to_owned())
                 .unwrap_or_default(),
             KeySource::Literal,
@@ -367,6 +502,12 @@ fn key_spec(
     match stored_kind(stored) {
         StoredKind::Unusable => return Ok((String::new(), KeySource::Literal)),
         StoredKind::ApiKey => {
+            if stored["freepiByo"] == true {
+                // Never evaluate command or environment substitutions for /connect.
+                let key = stored["key"].as_str().filter(|s| !s.is_empty() && !s.contains(['\r', '\n', '\0']))
+                    .ok_or("Invalid connected API key")?;
+                return Ok((key.to_owned(), KeySource::Connected));
+            }
             if stored.has_key("key") && !stored["key"].is_string() {
                 return Err("Invalid stored API key".into());
             }
@@ -428,6 +569,9 @@ pub(crate) fn stored_token(
     let auth = crate::resources::auth_config(&dir)?;
     let stored = &auth[provider];
     let (mut descriptor, registered) = registry.describe_provider(&dir, provider)?;
+    if stored["freepiByo"] == true {
+        return Ok(None);
+    }
     if provider == crate::llama::ID && registry.llama && !registered {
         descriptor["llamaRouter"] = true.into();
     }
@@ -478,7 +622,13 @@ fn sdk_auth_header(api: &str, headers: &Value) -> bool {
 impl KeySource {
     fn resolve(self, key: &str, _credential_env: &Value) -> Result<String, Error> {
         match self {
-            Self::Literal | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
+            Self::FreePiAccount => {
+                if !crate::freepi::credential_current(&crate::freepi::base_url(), key) {
+                    return Err("The FreePi account changed. Reconnect the model before sending.".into());
+                }
+                Ok(key.to_owned())
+            }
+            Self::Literal | Self::Connected | Self::BearerHeader | Self::HeaderOnly => Ok(key.to_owned()),
             Self::ProviderConfig => resolve_value(key, &Value::Null, false),
         }
     }
@@ -511,11 +661,11 @@ pub(crate) fn provider_key(
         )?));
     }
     let (key, source) = key_spec(provider, None, descriptor, stored)?;
-    if matches!(source, KeySource::BearerHeader) {
+    if matches!(source, KeySource::BearerHeader | KeySource::Connected) {
         return Ok(None);
     }
     let resolved = source.resolve(&key, &stored["env"])?;
-    Ok((!resolved.is_empty()).then_some(resolved))
+    Ok((!resolved.is_empty() && !is_claude_subscription_token(&resolved)).then_some(resolved))
 }
 
 /// Explicit Anthropic thinking directive derived from SDK stream options.
@@ -556,7 +706,11 @@ pub struct Connection {
     #[cfg(test)]
     pub(crate) websocket_cache_idle: Option<std::time::Duration>,
     pub(crate) provider_retries: crate::provider::RetrySettings,
+    /// `maxRequests` of the provider: requests one key may have running at once.
+    pub(crate) request_cap: Option<usize>,
     pub model_default_thinking: Option<String>,
+    /// The level in use before switching to a model without thinking.
+    pub(crate) kept_thinking: Option<&'static str>,
     pub global_thinking: Option<String>,
     pub thinking_budgets: Value,
     pub(crate) sdk_thinking: Option<SdkThinking>,
@@ -580,13 +734,23 @@ enum ModelSource<'a> {
     Sdk(&'a Value),
 }
 
-impl Connection {
-    /// Pi's warning check: Anthropic OAuth, or an API key issued for
-    /// subscription/extra-usage auth (`sk-ant-oat...`).
-    pub fn anthropic_subscription_auth(&self) -> bool {
-        self.provider == "anthropic" && (self.oauth.is_some() || self.key.starts_with("sk-ant-oat"))
+/// `maxRequests` of one provider. A value that cannot be used is an error: ignored, it would
+/// leave the provider without the limit its user asked for.
+fn request_cap(setting: &Value, provider: &str) -> Result<Option<usize>, Error> {
+    let wrong = || format!("Invalid maxRequests in settings.json: {setting}. Write it per provider, such as {{\"{provider}\": 20}}.");
+    if setting.is_null() {
+        return Ok(None);
     }
+    if !setting.is_object() {
+        return Err(wrong().into());
+    }
+    match setting.entries().find(|(name, _)| name.eq_ignore_ascii_case(provider)) {
+        None => Ok(None),
+        Some((_, most)) => Ok(Some(most.as_usize().filter(|most| *most > 0).ok_or_else(wrong)?)),
+    }
+}
 
+impl Connection {
     /// Effective speed / service tier (`fast`, `ultrafast`, `priority`, `flex`),
     /// preferring explicit per-operation SDK `serviceTier` over the session default.
     pub(crate) fn effective_service_tier(&self) -> Option<&str> {
@@ -666,7 +830,7 @@ impl Connection {
                 models,
                 registrations,
                 crate::resources::runtime_settings(&dir),
-                crate::resources::auth_config(&dir)?,
+                crate::resources::usable_auth_config(&dir)?,
             )
         };
         let available = &models["providers"];
@@ -680,6 +844,7 @@ impl Connection {
             && virtual_model.is_none()
         {
             return Err(match source {
+                _ if provider == crate::claude_code::PROVIDER => crate::claude_code::NOT_INSTALLED.to_owned(),
                 ModelSource::RegistryCall => format!("Unknown provider: {provider}"),
                 _ => format!("Unknown provider {provider}"),
             }
@@ -706,7 +871,7 @@ impl Connection {
                     })
             })
             .or_else(|| extensions.api_key(provider));
-        let (key_spec, key_source) = if api == "pi-virtual" {
+        let (key_spec, key_source) = if matches!(api, "pi-virtual" | crate::claude_code::PROVIDER) {
             (String::new(), KeySource::Literal)
         } else if key.is_none()
             && sdk_options.is_some_and(|options| sdk_auth_header(api, &options["headers"]))
@@ -739,7 +904,7 @@ impl Connection {
         let native = registrations[provider]["native"] == true;
         let scripted = registrations[provider]["streamSimple"] == true
             && registrations[provider]["api"] == api;
-        let url = if api == "pi-virtual" {
+        let url = if matches!(api, "pi-virtual" | crate::claude_code::PROVIDER) {
             String::new()
         } else if scripted {
             entry["baseUrl"]
@@ -778,7 +943,7 @@ impl Connection {
             if !base.starts_with("https://") && !base.starts_with("http://") {
                 return Err("Expected an HTTP(S) provider URL".into());
             }
-            format!("{}{endpoint}", base.trim_end_matches('/'))
+            crate::catalog::join_endpoint(base, &endpoint)
         };
         let url = if let Some(options) = sdk_options {
             let mut url = url;
@@ -797,6 +962,25 @@ impl Connection {
         } else {
             url
         };
+        // Fusion itself has no credentials or endpoint. Its physical planner
+        // and executor connections must independently pass the origin check.
+        if !(api == "pi-virtual" && crate::freepi::fusion::is_model(provider, model)
+            && !scripted && !native && !extension && url.is_empty())
+        {
+            check_freepi_origin(provider, &url)?;
+        }
+        crate::freepi::private::require_route(provider, model, &entry, &url)?;
+        if provider == crate::freepi::PRIVATE_PROVIDER_ID
+            && (scripted || native || extension || fallback_template.is_some())
+        {
+            return Err("Private FreePi requires its built-in transport.".into());
+        }
+        if matches!(key_source, KeySource::Connected) {
+            if scripted || native {
+                return Err("Connected API keys require a built-in provider adapter".into());
+            }
+            check_connected_origin(provider, api, &url, &env::var("FREEPI_BYO_ALLOW_ORIGIN").unwrap_or_default())?;
+        }
         let definition = descriptor["models"].members().find(|m| m["id"] == model);
         let mut headers = BTreeMap::new();
         for src in [
@@ -837,12 +1021,14 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&settings),
+            request_cap: request_cap(&settings["maxRequests"], provider)?,
             transport: settings["transport"].as_str().unwrap_or("auto").into(),
             thinking_budgets: settings["thinkingBudgets"].clone(),
             sdk_thinking: None,
             sdk_temperature: None,
             sdk_interleaved: true,
             model_default_thinking,
+            kept_thinking: None,
             global_thinking,
             thinking,
             stream_host: scripted.then(|| extensions.host.clone()),
@@ -962,6 +1148,7 @@ impl Connection {
             && self.key.is_empty()
             && !matches!(self.key_source, KeySource::HeaderOnly)
             && self.descriptor["api"] != "pi-virtual"
+            && self.descriptor["api"] != crate::claude_code::PROVIDER
             && self.descriptor["api"] != "llama-cpp-classify"
             && self.oauth.is_none()
             && self.vertex_credentials.is_none()
@@ -981,17 +1168,55 @@ impl Connection {
         }
         if let Some(authenticated_base) = self.authenticated_base_url(key)
             && let Some(base) = self.descriptor["baseUrl"].as_str()
-            && let Some(endpoint) = self.url.strip_prefix(base.trim_end_matches('/'))
+            && let base = base.trim_end_matches('/')
+            // `join_endpoint` leaves a saved /v1 out of these addresses.
+            && let base = if self.descriptor["api"] == "anthropic-messages" {
+                base.strip_suffix("/v1").unwrap_or(base)
+            } else {
+                base
+            }
+            && let Some(endpoint) = self.url.strip_prefix(base)
         {
             return Ok(format!("{authenticated_base}{endpoint}"));
         }
         Ok(self.url.clone())
     }
 
+    /// Where a request goes now, for naming the host in an error.
+    pub(crate) fn asked_url(&self) -> String {
+        self.inference_url(&self.key).unwrap_or_else(|_| self.url.clone())
+    }
+
     fn authenticated_base_url(&self, key: &str) -> Option<String> {
         self.copilot_oauth
             .then(|| crate::copilot_oauth::base_url(key, self.copilot_enterprise.as_deref()))
     }
+    /// What tells the keys of a provider apart; accounts are one key, as their tokens change.
+    pub(crate) fn line_key(&self) -> &str {
+        if self.oauth.is_some() || self.vertex_credentials.is_some() { "account" } else { &self.key }
+    }
+
+    /// The provider's other saved keys, when this connection uses the first one.
+    pub(crate) fn more_keys(&self) -> Vec<String> {
+        if self.oauth.is_some() || self.stream_host.is_some() || !matches!(self.key_source, KeySource::Literal) {
+            return Vec::new();
+        }
+        let Ok(auth) = crate::resources::agent_dir().and_then(|dir| crate::resources::auth_config(&dir)) else {
+            return Vec::new();
+        };
+        let stored = &auth[self.provider.as_str()];
+        if stored["moreKeys"].is_empty()
+            || !stored["key"].as_str().is_some_and(|key| resolve_value(key, &stored["env"], true).is_ok_and(|key| key == self.key))
+        {
+            return Vec::new();
+        }
+        extra_keys(stored)
+    }
+
+    pub(crate) fn with_key(&self, key: String) -> Self {
+        Self { key, ..self.clone() }
+    }
+
     pub fn request_headers(
         &self,
         request: &Value,
@@ -999,6 +1224,30 @@ impl Connection {
     ) -> Result<Vec<String>, Error> {
         let (key, options) = self.prepare_headers(session, &Default::default())?;
         self.finish_headers(request, session, &key, &options)
+    }
+
+    /// Where TIMP requests go: the proxy that Typo runs, or the address that the user set.
+    pub(crate) fn timp_endpoint(
+        &self,
+        cancel: &crate::provider::Cancellation,
+    ) -> Result<crate::timp_proxy::Endpoint, Error> {
+        let url = self.descriptor["baseUrl"].as_str().unwrap_or(crate::timp::DEFAULT_PROXY_URL);
+        if crate::timp::manages(url) {
+            return crate::timp_proxy::ensure(&self.key, cancel);
+        }
+        Ok(crate::timp_proxy::Endpoint { url: url.trim_end_matches('/').to_owned(), token: self.key.clone() })
+    }
+
+    pub(crate) fn with_timp_endpoint(&self, endpoint: &crate::timp_proxy::Endpoint) -> Self {
+        let mut connection = self.clone();
+        if let Some(base) = self.descriptor["baseUrl"].as_str()
+            && let Some(path) = self.url.strip_prefix(base.trim_end_matches('/'))
+        {
+            connection.url = format!("{}{path}", endpoint.url);
+        }
+        connection.descriptor["baseUrl"] = endpoint.url.as_str().into();
+        connection.key = endpoint.token.clone();
+        connection
     }
 
     pub fn prepare_headers(
@@ -1010,11 +1259,19 @@ impl Connection {
         self.resolve_request_auth(session, cancel)
     }
 
+    pub(crate) fn requires_native_transport(&self) -> bool {
+        self.provider == crate::freepi::PRIVATE_PROVIDER_ID || matches!(self.key_source, KeySource::Connected)
+    }
+
     pub(crate) fn operation_auth(
         &self,
         cancel: &crate::provider::Cancellation,
     ) -> Result<Value, Error> {
+        if self.requires_native_transport() {
+            return Err("These credentials are only available for built-in model requests.".into());
+        }
         let (key, headers) = self.resolve_request_auth(None, cancel)?;
+        refuse_claude_subscription(&key, &headers)?;
         if key.is_empty() && self.auth_header {
             return Err(format!("No API key found for \"{}\"", self.provider).into());
         }
@@ -1052,6 +1309,13 @@ impl Connection {
         session: Option<&str>,
         cancel: &crate::provider::Cancellation,
     ) -> Result<(String, Value), Error> {
+        check_freepi_origin(&self.provider, &self.url)?;
+        if matches!(self.key_source, KeySource::Connected) {
+            check_connected_origin(
+                &self.provider, self.descriptor["api"].as_str().unwrap_or_default(), &self.url,
+                &env::var("FREEPI_BYO_ALLOW_ORIGIN").unwrap_or_default(),
+            )?;
+        }
         let mut options = Value::new_object();
         let key = match &self.vertex_credentials {
             Some(credentials) => {
@@ -1168,8 +1432,7 @@ impl Connection {
         options: &Value,
     ) -> Result<Vec<String>, Error> {
         let bedrock = self.descriptor["api"] == "bedrock-converse-stream";
-        let subscription = self.descriptor["api"] == "anthropic-messages"
-            && crate::anthropic::subscription::active(&self.provider, key);
+        refuse_claude_subscription(key, options)?;
         let mut headers = if bedrock {
             let mut h = vec!["Accept: application/vnd.amazon.eventstream".into()];
             if !key.is_empty()
@@ -1190,7 +1453,6 @@ impl Connection {
             vec![format!("api-key: {key}")]
         } else if self.vertex_credentials.is_some()
             || self.provider == "github-copilot"
-            || subscription
         {
             vec![format!("Authorization: Bearer {key}")]
         } else if crate::google::uses_api(&self.descriptor) {
@@ -1214,10 +1476,6 @@ impl Connection {
             }
         }
         if self.descriptor["api"] == "anthropic-messages" {
-            if subscription {
-                headers.push("User-Agent: claude-cli/2.1.280".into());
-                headers.push("x-app: cli".into());
-            }
             headers.push("anthropic-version: 2023-06-01".into());
             headers.push("accept: application/json".into());
             headers.push("anthropic-dangerous-direct-browser-access: true".into());
@@ -1225,7 +1483,6 @@ impl Connection {
         let compat = &self.descriptor["compat"];
         let openrouter = self.provider == "openrouter" || self.url.contains("openrouter.ai");
         if let Some(id) = session.filter(|id| !id.is_empty())
-            && !subscription
             && compat["sendSessionAffinityHeaders"]
                 .as_bool()
                 .unwrap_or(openrouter || self.descriptor["api"] == "openai-responses")
@@ -1351,7 +1608,9 @@ impl Connection {
             #[cfg(test)]
             websocket_cache_idle: None,
             provider_retries: crate::provider::RetrySettings::load(&Value::Null),
+            request_cap: None,
             model_default_thinking: None,
+            kept_thinking: None,
             global_thinking: None,
             thinking_budgets: Value::Null,
             sdk_thinking: None,
@@ -1381,6 +1640,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn freepi_fusion_loads_without_a_physical_endpoint() {
+        let descriptor = crate::freepi::fusion::virtual_model(crate::freepi::DEFAULT_MODEL_ID);
+        let connection = Connection::catalog_model(&descriptor, &Default::default()).unwrap();
+        assert_eq!(connection.provider, crate::freepi::PROVIDER_ID);
+        assert_eq!(connection.model, crate::freepi::fusion::ID);
+        assert!(connection.url.is_empty());
+        assert!(connection.key.is_empty());
+        assert!(check_freepi_origin(crate::freepi::PROVIDER_ID, "").is_err());
+    }
+
+    #[test]
+    fn issuer_bound_account_records_do_not_become_generic_keys() {
+        let other = if crate::freepi::is_freepi_url("https://example.com") {
+            "https://example.org"
+        } else {
+            "https://example.com"
+        };
+        let record = object! {type:"api_key",freepiIssuer:other};
+        assert_eq!(stored_kind(&record), StoredKind::Unusable);
+        assert_eq!(stored_kind(&object! {type:"api_key"}), StoredKind::ApiKey);
+    }
+
+    #[test]
+    fn connected_keys_require_the_provider_origin_and_its_native_adapter() {
+        let check = |provider, api, url| check_connected_origin(provider, api, url, "").is_ok();
+        assert!(check("openai", "openai-responses", "https://api.openai.com/v1/responses"));
+        assert!(check("anthropic", "anthropic-messages", "https://api.anthropic.com/v1/messages"));
+        assert!(check("opencode", "google-generative-ai", "https://opencode.ai/zen/v1"));
+        assert!(check("opencode-go", "openai-completions", "https://opencode.ai/zen/go/v1"));
+        assert!(check("openrouter", "openai-completions", "https://openrouter.ai/api/v1"));
+        for url in [
+            "http://api.openai.com/v1",
+            "https://api.openai.com.example.org/v1",
+            "https://api.openai.com:8443/v1",
+            "https://user@api.openai.com/v1",
+            "https://api.anthropic.com/v1",
+        ] {
+            assert!(!check("openai", "openai-responses", url));
+        }
+        assert!(!check("openai", "azure-openai-responses", "https://api.openai.com/v1"));
+        assert!(!check("opencode-go", "google-generative-ai", "https://opencode.ai/zen/go/v1"));
+    }
+
+    #[test]
+    fn freepi_session_stays_on_the_configured_origin() {
+        let url = crate::freepi::completions_base_url(&crate::freepi::base_url());
+        assert!(check_freepi_origin("free-pi", &url).is_ok());
+        assert!(check_freepi_origin("free-pi-defense", &url).is_ok());
+        assert!(check_freepi_origin("free-pi", "https://different.invalid/v1").is_err());
+        assert!(check_freepi_origin("openai", "https://api.openai.com/v1").is_ok());
+    }
+
+    #[test]
     fn credential_commands_require_nonempty_successful_output_before_deadline() {
         let timeout = Duration::from_secs(2);
         assert_eq!(
@@ -1396,5 +1708,80 @@ mod tests {
                 .to_string(),
             "Provider credential command timed out"
         );
+    }
+
+    #[test]
+    fn extra_keys_resolve_like_the_main_key_and_leave_out_what_cannot_be_used() {
+        let record = object! {
+            type: "api_key", key: "$MAIN", env: {MAIN: "made-up-main", OTHER: "made-up-two"},
+            moreKeys: ["$OTHER", "made-up-main", "made-up-two", "", "$TYPO_TEST_UNSET_KEY", "sk-ant-oat01-made-up", 7, "made-up-three"]
+        };
+        assert_eq!(extra_keys(&record), ["made-up-two", "made-up-three"]);
+        for change in [("freepiByo", Value::from(true)), ("freepiIssuer", crate::freepi::DEFAULT_BASE_URL.into()), ("type", "oauth".into())] {
+            let mut other = record.clone();
+            other[change.0] = change.1;
+            assert!(extra_keys(&other).is_empty(), "{}", change.0);
+        }
+        let llama = object! {type: "api_key", env: {LLAMA_BASE_URL: "localhost:8080"}, moreKeys: ["made-up"]};
+        assert!(extra_keys(&llama).is_empty());
+        assert!(extra_keys(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_main_key_keeps_the_extra_keys() {
+        let previous = object! {type: "api_key", key: "made-up-old", moreKeys: ["made-up-two"]};
+        let mut next = object! {type: "api_key", key: "made-up-new"};
+        keep_extra_keys(&previous, &mut next);
+        assert_eq!(next["moreKeys"], previous["moreKeys"]);
+        for mut other in [object! {type: "oauth", access: "a"}, object! {type: "api_key", key: "k", freepiByo: true}, object! {type: "api_key"}] {
+            keep_extra_keys(&previous, &mut other);
+            assert!(!other.has_key("moreKeys"));
+        }
+    }
+
+    #[test]
+    fn claude_subscription_sign_in_and_tokens_are_never_used() {
+        let login = object! {"type":"oauth",access:"sk-ant-oat01-x",refresh:"sk-ant-ort01-x",expires:0};
+        assert_eq!(stored_kind(&login), StoredKind::Absent);
+        assert_eq!(stored_kind(&object! {"type":"oauth",access:"other"}), StoredKind::OAuth);
+        assert!(!crate::extensions::oauth::supported("anthropic", &Value::Null));
+
+        let model = object! {provider:"anthropic",id:"claude-x",api:"anthropic-messages",baseUrl:"https://api.anthropic.com",input:["text"]};
+        let headers = |key: &str| {
+            Connection::sdk_model(&model, &Default::default(), &object! {apiKey:key})
+                .unwrap()
+                .finish_headers(&object! {}, None, key, &Value::new_object())
+        };
+        assert_eq!(headers("sk-ant-oat01-x").unwrap_err().to_string(), CLAUDE_SUBSCRIPTION_HELP);
+        let sent = headers("sk-ant-api03-x").unwrap();
+        assert!(sent.iter().any(|h| h == "x-api-key: sk-ant-api03-x"));
+        assert!(!sent.iter().any(|h| h.to_ascii_lowercase().contains("claude")));
+    }
+
+    #[test]
+    fn a_saved_claude_sign_in_is_hidden_from_listings_but_stays_on_disk() {
+        let dir = std::env::temp_dir().join(format!("typo-claude-login-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), r#"{"anthropic":{"type":"oauth","access":"sk-ant-oat01-x"}}"#).unwrap();
+        assert!(!crate::resources::usable_auth_config(&dir).unwrap().has_key("anthropic"));
+        crate::resources::update_json(&dir, "auth.json", |doc| {
+            doc["openai"] = object! {"type":"api_key",key:"k"};
+            Ok(())
+        })
+        .unwrap();
+        assert!(crate::resources::auth_config(&dir).unwrap().has_key("anthropic"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod request_cap_tests {
+    #[test]
+    fn a_request_limit_that_cannot_be_used_is_an_error() {
+        let cap = |text: &str| super::request_cap(&json::parse(text).unwrap(), "openrouter").map_err(|e| e.to_string());
+        assert_eq!((cap("null"), cap(r#"{"groq":2}"#), cap(r#"{"OpenRouter":2}"#)), (Ok(None), Ok(None), Ok(Some(2))));
+        for wrong in ["1", r#"{"openrouter":"1"}"#, r#"{"openrouter":0}"#] {
+            assert!(cap(wrong).unwrap_err().contains(r#"{"openrouter": 20}"#), "{wrong}");
+        }
     }
 }

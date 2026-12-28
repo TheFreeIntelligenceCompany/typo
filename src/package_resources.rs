@@ -63,6 +63,8 @@ pub(crate) struct PackageResource {
     pub scope: &'static str,
     pub base: PathBuf,
     pub enabled: bool,
+    /// The package source is this file, not a folder.
+    pub file: bool,
 }
 
 fn overrides(s: &str) -> bool {
@@ -315,7 +317,7 @@ fn manifest_paths(root: &Path, entries: &Value, kind: &str) -> Vec<PathBuf> {
 fn collect(root: &Path, source: &ConfiguredSource, kind: &str) -> Vec<PackageResource> {
     let manifest = fs::read_to_string(root.join("package.json"))
         .ok()
-        .and_then(|s| json::parse(&s).ok())
+        .and_then(|s| json::parse(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or(Value::Null);
     let pi = &manifest["pi"];
     let configured = &source.filter[kind];
@@ -348,15 +350,16 @@ fn collect(root: &Path, source: &ConfiguredSource, kind: &str) -> Vec<PackageRes
         }
     }
     let patterns: Vec<_> = configured.members().filter_map(Value::as_str).collect();
+    // A package that is one file is named in filters from the folder it lies in.
+    let file = root.is_file();
+    let base = if file { root.parent().unwrap_or(root) } else { root };
     paths
         .into_iter()
         .filter_map(|path| {
-            let enabled = if root.is_file() {
-                true
-            } else if delta {
-                filtered(&path, root, &patterns, true)?
+            let enabled = if delta {
+                filtered(&path, base, &patterns, true)?
             } else if filtered_type {
-                !patterns.is_empty() && filtered(&path, root, &patterns, false) == Some(true)
+                !patterns.is_empty() && filtered(&path, base, &patterns, false) == Some(true)
             } else {
                 true
             };
@@ -364,12 +367,8 @@ fn collect(root: &Path, source: &ConfiguredSource, kind: &str) -> Vec<PackageRes
                 path,
                 source: source.source.clone(),
                 scope: source.scope,
-                base: if root.is_file() {
-                    root.parent().unwrap_or(root)
-                } else {
-                    root
-                }
-                .to_owned(),
+                base: base.to_owned(),
+                file,
                 enabled,
             })
         })
@@ -428,6 +427,10 @@ pub(crate) fn extension_warnings(r: &Resources) -> Vec<Value> {
         else {
             continue;
         };
+        if let Some(warning) = packages::manifest_error(&path) {
+            warnings.push(json::object! {path: path.join("package.json").to_string_lossy().as_ref(), warning: warning});
+            continue;
+        }
         if collect(&path, &source, "extensions").is_empty() {
             continue;
         }

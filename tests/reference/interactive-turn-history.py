@@ -141,7 +141,7 @@ def run(binary, url, mode, resumed, scenario=None):
                 if scenario == "dequeue-page-up-streaming":
                     keys("-l", "restore-while-streaming")
                     keys("Enter")
-                    wait("Steering: restore-while-streaming")
+                    wait("Queued: restore-while-streaming")
                     keys("M-Up")
                     wait("Restored 1 queued message to editor")
                 for _ in range(12):

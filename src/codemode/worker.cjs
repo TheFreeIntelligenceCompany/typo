@@ -11,6 +11,11 @@ function readBytes(size) {
 }
 function frame() { return readBytes(readBytes(4).readUInt32BE()); }
 function send(message) { fs.writeFileSync(1, JSON.stringify(message) + "\n"); }
+// A script that never calls out would never notice that Typo was killed, and spin forever.
+new (require("node:worker_threads").Worker)(`setInterval(() => {
+    try { if (process.ppid === ${process.ppid}) return process.kill(process.ppid, 0); } catch {}
+    process.kill(process.pid, "SIGKILL");
+}, 500);`, { eval: true, stdout: true, stderr: true }).unref();
 async function main() {
     const library = { exports: {} };
     Function("module", "exports", frame().toString())(library, library.exports);
@@ -41,11 +46,12 @@ async function main() {
                         send({ method: "text", text: typeof value === "string" ? value : JSON.stringify(value) });
                     }
                     const set = Object.create(null), deleted = [];
-                    for (const [key, value] of JSON.parse(c.toString())) {
+                    const { entries, saves } = JSON.parse(c.toString());
+                    for (const [key, value] of entries) {
                         if (value === undefined) deleted.push(key);
                         else set[key] = JSON.parse(value);
                     }
-                    send({ method: "done", writes: {set, delete: deleted} });
+                    send({ method: "done", writes: {set, delete: deleted, saves} });
                 } else {
                     const error = JSON.parse(b.toString());
                     send({ method: "error", error: error.stack ?? ((error.name ?? "Error") + ": " + error.message) });

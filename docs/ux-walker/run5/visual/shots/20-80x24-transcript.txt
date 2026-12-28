@@ -1,0 +1,24 @@
+   ✓ Successfully wrote to notes.txt
+ Done.
+ 4.4 tok/s · 677ms · 2026-12-05 18:22:14
+  ❯ In two sentences: why is the sky blue? No tools.
+ We are not using any tools because the user said "No tools". We are to answer
+ in two sentences.
+
+ Sunlight gets scattered by molecules in Earth's atmosphere, and blue light
+ scatters more efficiently than other colors because it has a shorter
+ wavelength. This scattering effect makes the sky appear blue to human eyes
+ during daytime.
+ 12.0 tok/s · 5.5s · 2026-12-05 18:23:49
+  ❯ Use the write tool to create hello.txt containing hi. Do not ask me, just
+    call the tool.
+ ● Write hello.txt
+   ✓ Successfully wrote to hello.txt
+ Done.
+ 3.0 tok/s · 1.0s · 2026-12-05 18:27:29
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑8.6k ↓535 R29k CH97.3% $0.005 2.9%/128k (auto)             openai/gpt-4o-mini
+

@@ -1,0 +1,36 @@
+  /theme [name]             Colors (obsidian, ember, nord, paper, system, dark, light, <light>/<dark>)
+  /settings, /trust         Open settings menu or manage project folder trust
+
+ Sessions, Subagents & Peers
+  /new, /clear, /resume     Fresh session or resume/search saved sessions
+  /session, /status         Session info, token counts, and cost (/usage)
+  /tree, /fork, /clone      Browse branches (Shift+L label), fork, or clone
+  /name, /compact, /share   Rename session, compact context, or share (/export, /import)
+  /tasks, /subagents        Open 3-pane subagent & peer task browser
+  /shells                   Inspect, tail, or stop background shell tasks
+  /peers [on|off|ui]        Toggle same-folder peer bus or inspect peers
+  /fast [tier]              Codex/Anthropic speed tier: off, fast, ultrafast, priority, flex
+
+ Tools, Shortcuts & Utilities
+  @<file>, !<cmd>           Attach files (@) or run shell (! in context, !! hidden)
+  /thinking, /copy          Reasoning level (Shift+Tab) or copy reply (Ctrl+X)
+  /mcp, /reload, /hooks     Manage MCP servers, reload settings, or list configured hooks
+  /hotkeys, /changelog      Show shortcuts or release changelog (/bug, /help, /?)
+  /goal, /loop, /todo       Verified completion loop, scheduled prompts, task checklist
+  /permissions [mode]       Tool permissions: unrestricted, ask, auto, read-only, reload
+  /agent, /mode             Switch the agent persona
+  /dream                    Suggest prompt, skill and script changes from past sessions
+  /reload-app               Hot-reload the Typo binary, keeping running subagents
+  /exit, /quit, /q          Exit Typo (or press Ctrl+D on empty prompt)
+
+ FreePi
+  /free [on|off|model]      Toggle FreePi Mode (free + ads) vs Normal Mode (own provider)
+  /usage, /buy-credits      Credits and session cost, top-up packs, /dashboard, /redeem, /invite, /referrals
+  /whats-new, /gift         FreePi release notes, gift codes, /close-other-session
+  /update, /feedback        CLI updates, feedback, /tools, /copy-code, /tos, /privacy-policy
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~/w
+ ↑8.3k ↓514 R22k CH0.0% $0.005 2.9%/164k (auto)                                     deepseek/deepseek-r1-0528 • minimal
+

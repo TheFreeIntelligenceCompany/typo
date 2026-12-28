@@ -2,7 +2,7 @@
 use super::{Agent, Value, printable};
 use std::{collections::BTreeMap, path::Path};
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     let shown = crate::path_input::home_dir()
         .and_then(|home| path.strip_prefix(home).ok())
         .map(|relative| Path::new("~").join(relative));
@@ -88,6 +88,8 @@ fn listed_section<'a>(
         let scope = match info["scope"].as_str() {
             Some("user") => (0, "user"),
             Some("project") => (1, "project"),
+            // typo's own /dream prompt and typo skill ship inside the binary.
+            _ if source == "builtin" => (3, "built-in"),
             _ => (2, "path"),
         };
         let path = if package {
@@ -99,7 +101,7 @@ fn listed_section<'a>(
             path
         };
         let item = if title == "Prompts" {
-            label
+            printable(&label)
         } else {
             display_path(path)
         };
@@ -130,8 +132,19 @@ fn listed_section<'a>(
         }
     } else {
         labels.sort();
+        let summary = if labels.len() > 8 {
+            let shown = labels[..6].join(", ");
+            let rest = labels.len() - 6;
+            if title == "Skills" {
+                format!("{shown}, … (+{rest} more · /skill:<name>)")
+            } else {
+                format!("{shown}, … (+{rest} more)")
+            }
+        } else {
+            labels.join(", ")
+        };
         let wrap_w = super::terminal_width().saturating_sub(2).max(32);
-        let wrapped = crate::session_picker::wrap_with_hang(&labels.join(", "), "   ", "   ", wrap_w);
+        let wrapped = crate::session_picker::wrap_with_hang(&summary, "   ", "   ", wrap_w);
         for row in wrapped {
             lines.push(crate::canvas::dim(&row));
         }
@@ -216,7 +229,7 @@ fn skill_diagnostics(agent: &Agent) -> Option<String> {
     }
     for diagnostic in other {
         lines.push(format!("  {}", diagnostic_path(agent, &diagnostic.path)));
-        lines.push(format!("    {}", printable(&diagnostic.message)));
+        lines.push(format!("    {}", printable(&diagnostic.message).replace('\n', "\n    ")));
     }
     Some(format!("[Skill conflicts]\n{}", lines.join("\n")))
 }

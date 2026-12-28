@@ -59,7 +59,9 @@ fall back to Cargo after a managed root has been positively identified.
    `Refusing to reuse managed release <version>: <path> is a symlink`; the
    updater never adopts a payload it did not download and verify in this run.
    A real release is verified with `--version` and activated without
-   downloading.
+   downloading. A real, symlink-free release that fails that check is not in
+   use (`<latest>` is newer than the running release), so it is removed and
+   downloaded again.
 7. Otherwise create a private `staging/update-*` directory, then fetch a
    release manifest from the first available URL:
    - `<api-base>/<version>/manifest.json` (aggregate)

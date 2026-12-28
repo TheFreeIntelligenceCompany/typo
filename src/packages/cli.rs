@@ -1,4 +1,5 @@
 use super::*;
+use super::transport::redact;
 use std::process::ExitCode;
 
 pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
@@ -159,7 +160,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             } else {
                 "Removing"
             };
-            println!("{action} {source}...");
+            println!("{action} {}...", redact(source));
             let result = mutate(
                 &agent,
                 &cwd,
@@ -177,12 +178,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 (_, result) => result?,
             }
             println!(
-                "{} {source}",
+                "{} {}",
                 if command == "install" {
                     "Installed"
                 } else {
                     "Removed"
-                }
+                },
+                redact(source)
             );
         }
         "list" => {
@@ -196,8 +198,11 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 } else {
                     &settings.project_settings
                 };
+                if let Ok(base) = scope_dir(&agent, &cwd, scope) {
+                    warn_not_a_list(config, &base.join("settings.json"));
+                }
                 let entries = &config["packages"];
-                if entries.is_empty() {
+                if entries.is_empty() || !entries.is_array() {
                     continue;
                 }
                 if found {
@@ -216,6 +221,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                             .and_then(|src| existing(&src, &agent, &cwd, scope, &npm))
                         {
                             println!("    {}", path.display());
+                        } else if let Some(path) = missing_local(&agent, &cwd, scope, s) {
+                            println!("    {} (missing)", path.display());
                         }
                     }
                 }
@@ -244,6 +251,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Anything but a list configures no package, which would otherwise look like success.
+fn warn_not_a_list(settings: &Value, file: &Path) {
+    if settings.has_key("packages") && !settings["packages"].is_array() {
+        eprintln!("Warning: \"packages\" in {} is not a list, so no package is loaded from it.", file.display());
+    }
+}
+
 fn update(
     agent: &Path,
     cwd: &Path,
@@ -262,6 +276,7 @@ fn update(
         }
         let base = scope_dir(agent, cwd, scope)?;
         let mut cfg = resources::runtime_settings(&base);
+        warn_not_a_list(&cfg, &base.join("settings.json"));
         if cfg["packages"].is_empty() {
             continue;
         }
@@ -280,7 +295,18 @@ fn update(
             let Some(name) = source_str(item) else {
                 continue;
             };
-            let parsed = Source::parse(name)?;
+            let parsed = match Source::parse(name) {
+                Ok(parsed) => parsed,
+                // One bad entry must not stop the others from updating.
+                Err(error) => {
+                    eprintln!(
+                        "Warning: skipped \"{}\" in {}: {error}. Remove it with typo remove.",
+                        redact(name),
+                        base.join("settings.json").display()
+                    );
+                    continue;
+                }
+            };
             if identity
                 .as_ref()
                 .is_some_and(|k| parsed.identity(&base).ok().as_ref() != Some(k))

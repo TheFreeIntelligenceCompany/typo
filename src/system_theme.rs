@@ -698,7 +698,36 @@ pub(crate) fn generate(reported: &TerminalColors, appearance_hint: Appearance) -
             }
         }
     }
+    if appearance == Appearance::Light {
+        readable_on_light(&mut colors, &solved, background);
+    }
     Generated { colors, dim: Vec::new(), appearance: Some(appearance) }
+}
+
+/// Lines and frames are not read, so they may stay faint.
+const DRAWN_TOKENS: &[&str] = &["border", "borderAccent", "borderMuted", "mdQuoteBorder", "mdHr"];
+
+/// The light curves stop short of 4.5 for grey and signal text, so each is darkened on every
+/// surface it is written on.
+fn readable_on_light(
+    colors: &mut [(&'static str, String)],
+    solved: &HashMap<&'static str, Rgb>,
+    background: Rgb,
+) {
+    for (token, hex) in colors {
+        if hex.is_empty() || DRAWN_TOKENS.contains(token) {
+            continue;
+        }
+        let surfaces: Vec<Rgb> = rules()
+            .iter()
+            .filter(|rule| rule.token == *token && matches!(rule.level, "readable" | "subtle"))
+            .flat_map(|rule| rule.surfaces)
+            .map(|surface| solved.get(surface).copied().unwrap_or(background))
+            .collect();
+        if let (false, Some(color)) = (surfaces.is_empty(), solved.get(token)) {
+            *hex = hex_of(with_text_contrast(*color, &surfaces, false));
+        }
+    }
 }
 
 pub(crate) fn css_line(token: &str, color: &str) -> String {
@@ -815,6 +844,30 @@ mod tests {
             Some(&("text", "#dddfe0".to_owned()))
         );
         assert_eq!(generated.colors.iter().find(|(key, _)| *key == "warning").unwrap().1, "#ca961d");
+    }
+
+    #[test]
+    fn light_terminals_get_readable_grey_and_signal_text() {
+        let generated = generate(
+            &TerminalColors {
+                foreground: Some(Rgb::new(0, 0, 0)),
+                background: Some(Rgb::new(255, 255, 255)),
+                palette: None,
+            },
+            Appearance::Light,
+        );
+        let color = |token: &str| {
+            let hex = &generated.colors.iter().find(|(key, _)| *key == token).unwrap().1;
+            let [_, r, g, b] = u32::from_str_radix(&hex[1..], 16).unwrap().to_be_bytes();
+            Rgb::new(r, g, b)
+        };
+        for token in ["muted", "dim", "thinkingText", "success", "accent", "warning", "error", "toolOutput"] {
+            for surface in rules().iter().filter(|rule| rule.token == token).flat_map(|rule| rule.surfaces) {
+                let under = if *surface == "background" { Rgb::new(255, 255, 255) } else { color(surface) };
+                let ratio = wcag_contrast(color(token), under);
+                assert!(ratio >= 4.5, "{token} on {surface}: {ratio:.2}");
+            }
+        }
     }
 
     #[test]

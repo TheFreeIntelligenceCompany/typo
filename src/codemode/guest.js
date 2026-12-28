@@ -70,8 +70,21 @@
 
 	const tools = Object.create(null);
 	const allTools = [];
-	for (const { name, jsName, description } of parse(toolsJson)) {
-		const fn = caller("call", name);
+	// Saved functions run here, in the caller's sandbox, and see only the script globals.
+	const evaluate = globalThis.eval;
+	function compile(source) {
+		const fn = evaluate("(" + source + "\n)");
+		if (typeof fn !== "function") throw new TypeErrorCtor("run must be a function");
+		return fn;
+	}
+	function savedTool(source) {
+		let fn;
+		return async (args) => (fn ??= compile(source))(args ?? {});
+	}
+	const taken = new Set();
+	for (const { name, jsName, description, source } of parse(toolsJson)) {
+		const fn = source === undefined ? caller("call", name) : savedTool(source);
+		if (source === undefined) taken.add(jsName).add(name);
 		// The first tool wins when two names normalize to the same identifier.
 		if (!(jsName in tools)) {
 			tools[jsName] = fn;
@@ -186,8 +199,45 @@
 	function serializeWrites() {
 		const entries = [];
 		for (const [key, json] of writes) entries.push(json === undefined ? [key] : [key, json]);
-		return stringify(entries);
+		return stringify({ entries, saves });
 	}
+
+	const saves = [];
+	// Saving runs a fresh copy of the function on the example, so a tool that depends on the
+	// script's own variables, or that fails, is never saved.
+	async function saveTool(spec) {
+		const { name, description, inputs = {}, run, example = {}, scope = "project" } = spec ?? {};
+		if (typeof name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(name)) {
+			throw new TypeErrorCtor("saveTool() name must start with a lowercase letter and use only a-z, 0-9 and _");
+		}
+		if (taken.has(name)) throw new TypeErrorCtor("saveTool() name " + name + " belongs to an existing tool");
+		if (typeof description !== "string" || !description.trim()) throw new TypeErrorCtor("saveTool() needs a description");
+		if (typeof run !== "function") throw new TypeErrorCtor("saveTool() run must be a function, such as async (args) => { ... }");
+		if (scope !== "project" && scope !== "global") throw new TypeErrorCtor('saveTool() scope must be "project" or "global"');
+		if (typeof inputs !== "object" || inputs === null) throw new TypeErrorCtor("saveTool() inputs must be a JSON Schema object");
+		let source = String(run);
+		try {
+			compile(source);
+		} catch (error) {
+			// `run(args) { ... }` is a method: only an object literal can hold it.
+			if (error.name === "SyntaxError") source = "({ " + source + " })[" + stringify(run.name) + "]";
+		}
+		let result;
+		try {
+			result = await compile(source)(example);
+		} catch (error) {
+			throw new ErrorCtor(
+				"Not saved: " + name + " failed on its example. run must be a self-contained function that uses only its args and globals such as tools. " +
+					format(error),
+			);
+		}
+		const schema = inputs.type === "object" || typeof inputs.properties === "object" && typeof inputs.properties?.type !== "string"
+			? { ...inputs, type: "object" }
+			: { type: "object", properties: inputs };
+		saves.push({ name, description, inputs: schema, source, scope });
+		return result;
+	}
+	Object.defineProperty(globalThis, "saveTool", { value: saveTool, enumerable: true });
 
 	Object.defineProperty(globalThis, "store", { value: store, enumerable: true });
 	Object.defineProperty(globalThis, "load", { value: load, enumerable: true });
@@ -201,6 +251,18 @@
 		return json === undefined ? String(value) : json;
 	}
 
+	// Output leaves the sandbox at once, outside its memory limit, so it has its own.
+	let outputChars = 0;
+	function output(kind, data, mimeType) {
+		if (finished) return;
+		// Every item costs something to keep, so empty ones count too.
+		outputChars += data.length + 256;
+		if (outputChars > 33554432) {
+			throw new RangeError("script output is larger than 33554432 characters. Write large data to a file with a tool.");
+		}
+		bridge("output", kind, data, mimeType);
+	}
+
 	function text(value) {
 		let rendered;
 		try {
@@ -208,7 +270,7 @@
 		} catch (error) {
 			throw new TypeErrorCtor(error instanceof ErrorCtor ? error.message : String(error));
 		}
-		if (!finished) bridge("output", "text", rendered);
+		output("text", rendered);
 	}
 
 	function imageUrl(value) {
@@ -263,7 +325,7 @@
 		if (!signature) {
 			throw new TypeErrorCtor("invalid image output. The image data is not a PNG, JPEG, GIF, or WebP image");
 		}
-		if (!finished) bridge("output", "image", data, signature[0]);
+		output("image", data, signature[0]);
 	}
 
 	function exit() {
@@ -281,7 +343,7 @@
 	const console = {};
 	for (const level of ["log", "info", "warn", "error", "debug"]) {
 		console[level] = (...args) => {
-			if (!finished) bridge("output", "text", args.map(format).join(" "));
+			output("text", args.map(format).join(" "));
 		};
 	}
 	Object.freeze(console);

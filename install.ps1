@@ -40,36 +40,82 @@ $Headers = @{
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $LatestUrl = if ($env:PI_LATEST_VERSION_URL) { $env:PI_LATEST_VERSION_URL } else { $DefaultLatestUrl }
     $Latest = Invoke-RestMethod -Uri $LatestUrl -Headers $Headers
-    if ($Latest.PSObject.Properties.Name -contains "version" -and $Latest.version) {
+    if ($Latest.PSObject.Properties.Name -contains "tag_name" -and $Latest.tag_name) {
+        $Version = [string]$Latest.tag_name
+    } elseif ($Latest.PSObject.Properties.Name -contains "version" -and $Latest.version) {
         $Version = [string]$Latest.version
-    } elseif ($Latest.PSObject.Properties.Name -contains "tag_name" -and $Latest.tag_name) {
-        $Version = ([string]$Latest.tag_name).TrimStart("v")
     } else {
         throw "Could not determine latest Typo version from $LatestUrl"
     }
 }
-$Version = $Version.Trim().TrimStart("v")
+$ReleaseRef = $Version.Trim()
+if ($ReleaseRef.StartsWith("freepi-v", [System.StringComparison]::Ordinal)) {
+    $ReleasePrefix = "freepi-v"
+    $Version = $ReleaseRef.Substring($ReleasePrefix.Length)
+    $ReleaseTagExplicit = $true
+} elseif ($ReleaseRef.StartsWith("v", [System.StringComparison]::Ordinal)) {
+    $ReleasePrefix = "v"
+    $Version = $ReleaseRef.Substring(1)
+    $ReleaseTagExplicit = $true
+} else {
+    # A bare version tries legacy v-tags before current FreePi tags.
+    $ReleasePrefix = "v"
+    $Version = $ReleaseRef
+    $ReleaseTagExplicit = $false
+}
+$SemVerPattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+if ($Version -notmatch $SemVerPattern) {
+    throw "Invalid semantic version in release reference '$ReleaseRef'."
+}
+$ReleaseTag = "$ReleasePrefix$Version"
 
 if ($env:PI_INSTALLER_API_BASE) {
-    $ReleaseBase = "$($env:PI_INSTALLER_API_BASE.TrimEnd('/'))/$Version"
+    $ReleaseBases = @("$($env:PI_INSTALLER_API_BASE.TrimEnd('/'))/$Version")
 } else {
-    $ReleaseBase = "$DefaultDownloadBase/v$Version"
+    $ReleaseBases = @("$DefaultDownloadBase/$ReleaseTag")
+    if (-not $ReleaseTagExplicit) {
+        $ReleaseBases += "$DefaultDownloadBase/freepi-v$Version"
+    }
 }
 
 Write-Host "Installing typo v$Version ($Target)..."
 
 $Entry = $null
-try {
-    $Agg = Invoke-RestMethod -Uri "$ReleaseBase/manifest.json" -Headers $Headers
-    if ($Agg.PSObject.Properties.Name -contains "artifacts" -and $Agg.artifacts.PSObject.Properties.Name -contains $Target) {
-        $Entry = $Agg.artifacts.$Target
+$ReleaseBase = $null
+foreach ($CandidateBase in $ReleaseBases) {
+    $CandidateEntry = $null
+    $CandidateManifestFound = $false
+    try {
+        $Agg = Invoke-RestMethod -Uri "$CandidateBase/manifest.json" -Headers $Headers
+        $CandidateManifestFound = $true
+        if ($Agg.PSObject.Properties.Name -contains "artifacts" -and $Agg.artifacts.PSObject.Properties.Name -contains $Target) {
+            $CandidateEntry = $Agg.artifacts.$Target
+        }
+    } catch {
+        $CandidateEntry = $null
     }
-} catch {
-    $Entry = $null
-}
 
+    if ($null -eq $CandidateEntry) {
+        try {
+            $CandidateEntry = Invoke-RestMethod -Uri "$CandidateBase/typo-$Version-$Target.manifest.json" -Headers $Headers
+            $CandidateManifestFound = $true
+        } catch {
+            $CandidateEntry = $null
+        }
+    }
+    if ($null -ne $CandidateEntry) {
+        $Entry = $CandidateEntry
+        $ReleaseBase = $CandidateBase
+        break
+    }
+    if ($CandidateManifestFound) {
+        # A published manifest without a usable target entry is an error; do not
+        # hide it by falling back to a different tag for the same version.
+        break
+    }
+}
 if ($null -eq $Entry) {
-    $Entry = Invoke-RestMethod -Uri "$ReleaseBase/typo-$Version-$Target.manifest.json" -Headers $Headers
+    throw "No release manifest found for typo v$Version ($Target) at $($ReleaseBases -join ' or ')."
 }
 
 $ArchiveName = [string]$Entry.archive

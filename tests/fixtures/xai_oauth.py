@@ -35,14 +35,14 @@ def serve():
                     verification_uri="https://example.invalid/login", verification_uri_complete="https://example.invalid/login?code=TEST-123")
         if (root/"untrusted").exists():
             body["verification_uri"] = "http://example.invalid/login"
-        (root/"start").write_text(str(time.monotonic()))
+        (root/"start").write_text(str(time.clock_gettime(time.CLOCK_MONOTONIC)))
     elif url.endswith("/oauth2/token") and form["grant_type"] == ["refresh_token"]:
         assert form["refresh_token"] == ["synthetic-refresh"]
         body = dict(access_token="synthetic-refreshed",expires_in=7200)
     else:
         assert url.endswith("/oauth2/token")
         assert form == {"grant_type":["urn:ietf:params:oauth:grant-type:device_code"], "device_code":["synthetic-device"]}
-        assert time.monotonic() >= float((root/"start").read_text())+1
+        assert time.clock_gettime(time.CLOCK_MONOTONIC) >= float((root/"start").read_text())+1
         p = root/"polls"
         count = int(p.read_text()) if p.exists() else 0
         p.write_text(str(count+1))
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as d:
     curl=root/"curl"
     curl.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" curl "$@" 2>>"{root}/errors"\n')
     curl.chmod(0o700)
-    env=dict(HOME=d,PI_CODING_AGENT_DIR=d,PATH=d+":/usr/bin:/bin",TERM="xterm")
+    env=dict(SSH_CONNECTION="test", HOME=d,PI_CODING_AGENT_DIR=d,PATH=d+":/usr/bin:/bin",TERM="xterm")
     master,slave=pty.openpty()
     proc=subprocess.Popen([sys.argv[1],"--offline","--no-session","--tui-mode","regular"],
                           stdin=slave,stdout=slave,stderr=slave,cwd=d,env=env)
@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as d:
         login()
         expect(b"https://example.invalid/login?code=TEST-123")
         os.write(master,b"\x1b")
+        expect(b"Use an API key")  # Esc goes back one screen
+        os.write(master,b"\x1b")
         expect(b"\x1b[7m \x1b[0m")
         assert not (root/"polls").exists()
         (root/"deny").touch()
@@ -103,7 +105,7 @@ with tempfile.TemporaryDirectory() as d:
         (root/"polls").unlink()
         before=time.time()
         login()
-        expect(b"Logged in to")
+        expect(b"Signed in to")
         expect(b"\x1b[7m \x1b[0m")
         record=json.loads((root/"auth.json").read_text())["xai"]
         assert record["access"]=="synthetic-access" and record["refresh"]=="synthetic-refresh"

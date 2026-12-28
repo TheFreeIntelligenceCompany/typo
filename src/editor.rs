@@ -1343,6 +1343,7 @@ impl Editor {
             &combined
         };
         let frame_border = self.frame_border(text);
+        let _ = self.term.output.write_all(b"\x1b[?2026h");
         crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
             text,
             cursor,
@@ -1367,6 +1368,7 @@ impl Editor {
         } else {
             b"\x1b[?25l"
         })?;
+        let _ = self.term.output.write_all(b"\x1b[?2026l");
         self.term.output.flush()
     }
 
@@ -1533,10 +1535,12 @@ impl Editor {
 
     /// Upstream `pendingSelectionAutoScroll`-free subset of the fullscreen mouse
     /// handling: wheel scrolling, search navigation and drag selection.
-    fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) -> Result<(), Error> {
+    /// Returns `true` only when visual state changed and a repaint is needed.
+    fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) -> Result<bool, Error> {
         let Some(viewport) = &mut self.viewport else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut changed = false;
         let row = mouse.y;
         let column = mouse.x;
         let vp_height = viewport.height();
@@ -1552,32 +1556,33 @@ impl Editor {
             {
                 let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
                 let lines = if mouse.alt() { lines * 5 } else { lines };
-                doc_panel.scroll_by(i64::from(direction) * lines, self.term.width, self.term.height);
-                return Ok(());
+                return Ok(doc_panel.scroll_by(
+                    i64::from(direction) * lines,
+                    self.term.width,
+                    self.term.height,
+                ));
             }
             if over_close && mouse.left_press() {
-                doc_panel.close();
-                return Ok(());
+                return Ok(doc_panel.close());
             }
             if !mouse.release {
-                doc_panel.set_close_hovered(over_close);
+                changed |= doc_panel.set_close_hovered(over_close);
             }
             if over_doc && mouse.left_press() {
                 let rel = row.saturating_sub(doc_start);
                 let block_idx = row_blocks.get(rel).copied().flatten();
-                doc_panel.enter_focus(block_idx);
-                return Ok(());
+                return Ok(doc_panel.enter_focus(block_idx) || changed);
             }
         }
         if let Some(direction) = mouse.wheel() {
             let lines = self.wheel.next(direction, wheel_now_millis()) as i64;
             let lines = if mouse.alt() { lines * 5 } else { lines };
             viewport.scroll_lines(i64::from(direction) * lines);
-            return Ok(());
+            return Ok(true);
         }
         if viewport.search_pointer(mouse.x, mouse.y, mouse.button, mouse.release) {
             viewport.search_touch();
-            return Ok(());
+            return Ok(true);
         }
         // Selection only starts on the primary button, like upstream. Other
         // buttons and motion reports without a press are ignored.
@@ -1592,14 +1597,15 @@ impl Editor {
                 if self.freepi_ad_hovered {
                     self.freepi_ad_hovered = false;
                     self.rebuild_widgets();
+                    return Ok(true);
                 }
-                return Ok(());
+                return Ok(changed);
             }
             if !mouse.release && (mouse.button & 32 != 0 || over_ad != self.freepi_ad_hovered) {
                 if over_ad != self.freepi_ad_hovered {
                     self.freepi_ad_hovered = over_ad;
                     self.rebuild_widgets();
-                    return Ok(());
+                    return Ok(true);
                 }
             }
         }
@@ -1623,25 +1629,28 @@ impl Editor {
                         crate::image_card::open_local_image(&cwd, &path_str, &allowed)
                     };
                     if handled {
-                        return Ok(());
+                        return Ok(changed);
                     }
                 }
             }
             viewport.start_selection(row, column);
+            changed = true;
         } else if viewport.selecting() {
             if mouse.release && matches!(mouse.button & 3, 0 | 3) {
                 viewport.release_selection(row, column);
                 if self.copy_on_select {
                     viewport.copy_selection();
                 }
+                changed = true;
             } else if mouse.drag() && mouse.button & 3 == 0 {
                 viewport.extend_selection(row, column);
+                changed = true;
             }
         }
-        if viewport.search_open() {
+        if viewport.search_open() && changed {
             viewport.search_touch();
         }
-        Ok(())
+        Ok(changed)
     }
 
     pub fn viewport_flash_pending(&self) -> Option<std::time::Duration> {
@@ -2654,7 +2663,8 @@ impl Editor {
                     }
                 }
                 Key::Mouse(mouse) => {
-                    if self.viewport.is_none() && self.term.is_fullscreen() {
+                    let loaded = self.viewport.is_none() && self.term.is_fullscreen();
+                    if loaded {
                         on_event(
                             self,
                             EditorEvent::LoadTranscript,
@@ -2662,8 +2672,11 @@ impl Editor {
                             pastes.expand(&after),
                         )?;
                     }
-                    self.handle_mouse(mouse)?;
+                    let changed = self.handle_mouse(mouse)?;
                     action = previous;
+                    if !loaded && !changed {
+                        continue;
+                    }
                 }
                 Key::Edit(EditKey::Scroll(scroll)) => {
                     if self.viewport.is_none() {

@@ -1620,15 +1620,31 @@ mod tests {
 
     #[test]
     fn a_url_with_dollars_or_brackets_is_left_whole() {
-        let theme = Markdown::with_styles(false);
+        // `with_styles` asks the terminal, via `TERM_PROGRAM`, whether it draws OSC-8 hyperlinks.
+        // This test is about the URL surviving intact, not about that choice, so it pins the flag
+        // and checks both answers. Inheriting it meant the test passed in CI, whose terminal
+        // declares no hyperlink support, and failed on any developer machine whose terminal does:
+        // with hyperlinks on, `[w](url)` shows the word `w` and keeps the URL in the escape
+        // sequence, so the visible text assertion below is simply the wrong question to ask.
+        let plain = Markdown { hyperlinks: false, ..Markdown::with_styles(false) };
+        let linking = Markdown { hyperlinks: true, ..Markdown::with_styles(false) };
         for url in [
             "https://host/odata?$filter=x&$top=5",
             "https://en.wikipedia.org/wiki/Foo_(bar)",
         ] {
-            let out = visible(&theme.render(&format!("GET {url} only."), 200, "assistant", false));
-            assert_eq!(out.trim(), format!("GET {url} only."));
-            let linked = theme.render(&format!("[w]({url})"), 200, "assistant", false);
-            assert!(visible(&linked).contains(&format!("({url})")), "{linked:?}");
+            // Bare URLs are left alone either way: no link markup to render.
+            for theme in [&plain, &linking] {
+                let out = visible(&theme.render(&format!("GET {url} only."), 200, "assistant", false));
+                assert_eq!(out.trim(), format!("GET {url} only."));
+            }
+            // Without hyperlinks the target stays visible as text.
+            let flat = plain.render(&format!("[w]({url})"), 200, "assistant", false);
+            assert!(visible(&flat).contains(&format!("({url})")), "{flat:?}");
+            // With hyperlinks the target moves into the escape sequence, still unmangled - no
+            // truncation at `$` or `)`, which is what this test exists to catch.
+            let linked = linking.render(&format!("[w]({url})"), 200, "assistant", false);
+            assert!(linked.contains(url), "target lost or mangled in the hyperlink: {linked:?}");
+            assert!(visible(&linked).contains('w'), "link text missing: {linked:?}");
         }
     }
 

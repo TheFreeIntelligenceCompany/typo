@@ -819,7 +819,23 @@ mod mode_tests {
                 .any(|d| d["function"]["name"] == "create_video")
         );
         set_active(&mut active, &args, false);
-        assert_eq!(active, own);
+        // Not `assert_eq!(active, own)`. Switching off the hosted account deliberately keeps
+        // Freepi web search when the developer has a web account (`let web = !enabled && ...
+        // has_web_account()` above), and `has_web_account` reads the real signed-in token. So the
+        // equality held only on a machine with no account - CI - and failed for everyone signed
+        // in, which is the environmental redness #147 reports. Pinning the agent dir here would
+        // race: these tests share one process. So assert the contract that actually holds.
+        let name_of = |d: &Value| d["function"]["name"].to_string();
+        let kept: Vec<String> = active.members().map(name_of).collect();
+        for want in own.members().map(name_of) {
+            assert!(kept.contains(&want), "switching off dropped {want}: {kept:?}");
+        }
+        for extra in kept.iter().filter(|n| !own.members().any(|d| name_of(d) == **n)) {
+            assert!(
+                WEB_TOOLS.contains(&extra.as_str()),
+                "switching off left the hosted tool {extra} behind: {kept:?}"
+            );
+        }
         let args = crate::Args {
             no_tools: true,
             ..Default::default()

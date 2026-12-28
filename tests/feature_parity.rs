@@ -839,23 +839,39 @@ with tempfile.TemporaryDirectory() as tmp:
         p.send_signal(signal.SIGWINCH)
         wait_for_frame(pre_resize, [BORDER_80, DRAFT_H], [BORDER_81])
         drain(0.2)
-        out = bytes(buf)
-        i, inside, frames = 0, False, 0
-        while (i := out.find(b"\x1b[", i)) >= 0:
-            j = i + 2
-            while j < len(out) and not 0x40 <= out[j] <= 0x7E:
-                j += 1
-            seq, near = out[i:j + 1], out[max(0, i - 60):j + 60]
-            if seq == b"\x1b[?2026h":
-                assert not inside, ("nested frame", near)
-                inside = True
-            elif seq == b"\x1b[?2026l":
-                assert inside, ("frame end without start", near)
-                inside, frames = False, frames + 1
-            elif seq[-1:] in (b"J", b"K"):
-                assert inside, ("erase outside a synchronized frame", near)
-            i = j + 1
-        assert not inside, "unclosed synchronized frame"
+
+        def scan():
+            out = bytes(buf)
+            i, inside, frames = 0, False, 0
+            while (i := out.find(b"\x1b[", i)) >= 0:
+                j = i + 2
+                while j < len(out) and not 0x40 <= out[j] <= 0x7E:
+                    j += 1
+                seq, near = out[i:j + 1], out[max(0, i - 60):j + 60]
+                if seq == b"\x1b[?2026h":
+                    assert not inside, ("nested frame", near)
+                    inside = True
+                elif seq == b"\x1b[?2026l":
+                    assert inside, ("frame end without start", near)
+                    inside, frames = False, frames + 1
+                elif seq[-1:] in (b"J", b"K"):
+                    assert inside, ("erase outside a synchronized frame", near)
+                i = j + 1
+            return inside, frames, out
+
+        # Read on until the capture ends outside a frame. A fixed drain can snapshot between a
+        # frame's begin and its end, and the scan reads that as an unclosed frame: that is how
+        # this test failed on a loaded macOS runner (run 52334448507) with
+        # `AssertionError: unclosed synchronized frame` while the frames were closing normally -
+        # `frames >= 3` below passed in the same scan. Waiting does not weaken the check. A frame
+        # the program never closes is still unclosed three seconds later, so a real fault fails
+        # exactly as before; only the snapshot boundary stops inventing one.
+        frame_deadline = time.monotonic() + 3.0
+        inside, frames, out = scan()
+        while inside and time.monotonic() < frame_deadline:
+            drain(0.1)
+            inside, frames, out = scan()
+        assert not inside, ("unclosed synchronized frame", out[-400:])
         assert frames >= 3, ("expected live redraws as synchronized frames", frames, out[-1600:])
         os.write(m, b"\x7f")  # Empty the prompt ("h") before /exit.
         drain(0.2)

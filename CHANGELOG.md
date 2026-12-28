@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: TIMP wallet screens and commands work on Base.** `/timp`, `/proof`, `/keeper` and `typo timp` used Base Sepolia also when the proxy paid on Base, so balances failed and `typo timp withdraw` refused. The network now comes from `TIMP_EXPECTED_CHAIN_ID` or the chain of `TIMP_RPC_URL`. On Base, set `TIMP_CONTRACT_ADDRESS`. `typo timp withdraw` asks once, before it closes deposits, and ends with an error if money may still be locked.
+
 ## 0.1.52
 
 - **Security: the document panel could be used to read your credentials.** `share_document` loads a file by path and its `read` action returns the whole content to the model. It is classified read-only, so it ran without asking in every permission mode, and it was missing from the list of tools the credential floor guards — so a model following injected instructions could open `~/.typo/agent/auth.json` and read the API keys and OAuth tokens straight out of it, with no prompt. It is now covered by the same floor as `read`, and deny rules apply to it. Found by review before release, so no published version carried it. The panel also refuses anything that is not a regular file: a FIFO or `/dev/zero` reports zero length, which passed the size cap and let the read run without end.

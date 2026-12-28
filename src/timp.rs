@@ -22,11 +22,124 @@ pub(crate) const FINAL: &str = "TIMP: ";
 /// Starts the error of a request that the proxy got and did not finish answering. `retry` always repeats
 /// it within its limits, because a repetition with the same `Idempotency-Key` costs nothing more.
 pub(crate) const BROKE_OFF: &str = "The TIMP answer broke off and may already be paid: ";
-pub(crate) const DEFAULT_RPC_URL: &str = "https://sepolia.base.org";
-pub(crate) const BASE_SEPOLIA_CHAIN_ID: u64 = 84_532;
-pub(crate) const BASE_SEPOLIA_USDC: &str = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
-pub(crate) const BASE_SEPOLIA_DELIVERY_CHANNEL: &str =
-    "0xA54538446Add7a6cCbb62087eA9a433eA712806e";
+
+/// A network that Typo knows. Everything that names a network, its USDC, explorer, node or payment
+/// contract takes it from here.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Network {
+    pub chain_id: u64,
+    pub name: &'static str,
+    pub usdc: &'static str,
+    pub explorer: &'static str,
+    pub rpc_url: &'static str,
+    /// The payment contract (`DeliveryChannel`) if `TIMP_CONTRACT_ADDRESS` is not set. Base has none.
+    default_contract: Option<&'static str>,
+}
+
+pub(crate) static BASE_SEPOLIA: Network = Network {
+    chain_id: 84_532,
+    name: "Base Sepolia",
+    usdc: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    explorer: "https://sepolia.basescan.org",
+    rpc_url: "https://sepolia.base.org",
+    default_contract: Some("0xA54538446Add7a6cCbb62087eA9a433eA712806e"),
+};
+
+pub(crate) static BASE: Network = Network {
+    chain_id: 8_453,
+    name: "Base",
+    usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    explorer: "https://basescan.org",
+    rpc_url: "https://mainnet.base.org",
+    default_contract: None,
+};
+
+impl Network {
+    pub(crate) fn of(chain_id: u128) -> Option<&'static Network> {
+        [&BASE_SEPOLIA, &BASE].into_iter().find(|n| u128::from(n.chain_id) == chain_id)
+    }
+
+    pub(crate) fn default_contract(&self) -> Result<&'static str, String> {
+        self.default_contract
+            .ok_or_else(|| format!("set TIMP_CONTRACT_ADDRESS to the payment contract on {}", self.name))
+    }
+
+    /// `TIMP_CONTRACT_ADDRESS` (`set`), else the default of this network. A value that is not an
+    /// address gives nothing, so that it never stands for another contract.
+    pub(crate) fn contract(&self, set: Option<&str>) -> Result<String, String> {
+        match set {
+            None => self.default_contract().map(str::to_owned),
+            Some(address)
+                if address.strip_prefix("0x").is_some_and(|hex| {
+                    hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                }) =>
+            {
+                Ok(address.to_owned())
+            }
+            Some(_) => Err("TIMP_CONTRACT_ADDRESS is not an address (0x and 40 hex characters)".into()),
+        }
+    }
+
+    /// Refuse when the node is on another network than the one shown to the user.
+    pub(crate) fn check_chain(&self, actual: u128, rpc: &str) -> Result<(), String> {
+        if actual == u128::from(self.chain_id) {
+            return Ok(());
+        }
+        Err(format!("RPC ({rpc}) returned chain_id {actual}, expected {} ({})", self.chain_id, self.name))
+    }
+}
+
+/// What Typo adds to the environment of a proxy that it starts, for the payment contract. `set` is
+/// `TIMP_CONTRACT_ADDRESS`, `market` whether an open market is set. `network` is asked only if needed.
+pub(crate) fn proxy_contract(
+    set: Option<&str>,
+    market: bool,
+    network: impl FnOnce() -> Result<&'static Network, String>,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let sepolia = |address: &str| {
+        BASE_SEPOLIA.default_contract.is_some_and(|known| known.eq_ignore_ascii_case(address))
+    };
+    match set {
+        Some(address) => {
+            if sepolia(address) && network()? == &BASE {
+                return Err("TIMP_CONTRACT_ADDRESS is the Base Sepolia contract. Set it to the payment contract on Base".into());
+            }
+            Ok(Vec::new())
+        }
+        None if market => Ok(Vec::new()),
+        None => {
+            let network = network()?;
+            // The proxy must refuse a node on another chain than the one of this contract.
+            Ok(vec![
+                ("TIMP_CONTRACT_ADDRESS", network.default_contract()?.to_owned()),
+                ("TIMP_EXPECTED_CHAIN_ID", network.chain_id.to_string()),
+            ])
+        }
+    }
+}
+
+/// The value of an environment variable, without one that is empty.
+pub(crate) fn setting(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+/// The network of `TIMP_EXPECTED_CHAIN_ID` (`expected`), else of the chain that the node of
+/// `TIMP_RPC_URL` reports (`node`, `None` when that is not set), else Base Sepolia.
+pub(crate) fn choose_network(
+    expected: Option<&str>,
+    node: Option<impl FnOnce() -> Result<u128, String>>,
+) -> Result<&'static Network, String> {
+    if let Some(text) = expected {
+        return text.parse::<u128>().ok().and_then(Network::of).ok_or_else(|| {
+            format!("TIMP_EXPECTED_CHAIN_ID is \"{text}\". Use 8453 (Base) or 84532 (Base Sepolia)")
+        });
+    }
+    let Some(node) = node else { return Ok(&BASE_SEPOLIA) };
+    let chain = node()?;
+    Network::of(chain).ok_or_else(|| {
+        format!("the node of TIMP_RPC_URL is on chain_id {chain}. TIMP works on 8453 (Base) and 84532 (Base Sepolia)")
+    })
+}
 
 pub(crate) fn is_timp_provider(provider: &str) -> bool {
     provider.eq_ignore_ascii_case(ID) || provider.eq_ignore_ascii_case(ALIAS)
@@ -130,13 +243,16 @@ pub(crate) fn token_or_local(saved: Option<String>) -> String {
         .unwrap_or_else(api_key)
 }
 
-/// Base Sepolia JSON-RPC URL (`TIMP_RPC_URL` if set, else `https://sepolia.base.org`).
+/// JSON-RPC URL: `TIMP_RPC_URL`, else the public node of `TIMP_EXPECTED_CHAIN_ID`, else of Base Sepolia.
 pub(crate) fn rpc_url() -> String {
-    std::env::var("TIMP_RPC_URL")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_RPC_URL.to_owned())
+    setting("TIMP_RPC_URL").unwrap_or_else(|| {
+        setting("TIMP_EXPECTED_CHAIN_ID")
+            .and_then(|id| id.parse::<u128>().ok())
+            .and_then(Network::of)
+            .unwrap_or(&BASE_SEPOLIA)
+            .rpc_url
+            .to_owned()
+    })
 }
 
 /// Redact embedded API keys, credentials, query strings, and paths from an RPC URL,
@@ -391,6 +507,56 @@ mod tests {
         }
         assert_eq!(explain_error(502, &body("upstream_error"), false), None);
         assert!(explain_error(502, &body("upstream_error"), true).unwrap().contains("may already be paid"));
+    }
+
+    #[test]
+    fn the_network_is_the_expected_one_else_the_one_of_the_node() {
+        let choose = |expected: Option<&str>, node: Option<u128>| choose_network(expected, node.map(|chain| move || Ok(chain)));
+        assert_eq!(choose(None, None), Ok(&BASE_SEPOLIA));
+        assert_eq!(choose(None, Some(8453)), Ok(&BASE));
+        assert_eq!(choose(None, Some(84532)), Ok(&BASE_SEPOLIA));
+        assert_eq!(choose(Some("8453"), None), Ok(&BASE));
+        assert_eq!(choose(Some("84532"), Some(8453)), Ok(&BASE_SEPOLIA), "the setting counts");
+        for bad in ["1", "base", "0x2105"] {
+            assert!(choose(Some(bad), Some(8453)).unwrap_err().contains("TIMP_EXPECTED_CHAIN_ID"));
+        }
+        assert!(choose(None, Some(1)).unwrap_err().contains("chain_id 1"));
+        let down = choose_network(None, Some(|| Err("down".to_owned())));
+        assert_eq!(down, Err("down".to_owned()));
+    }
+
+    #[test]
+    fn another_chain_is_refused() {
+        assert!(BASE.check_chain(8453, "node").is_ok());
+        let error = BASE.check_chain(84532, "node").unwrap_err();
+        assert!(error.contains("84532") && error.contains("expected 8453 (Base)"), "{error}");
+        assert!(BASE_SEPOLIA.check_chain(8453, "node").is_err());
+    }
+
+    #[test]
+    fn base_has_no_default_contract() {
+        assert!(BASE.default_contract().unwrap_err().contains("TIMP_CONTRACT_ADDRESS"));
+        assert!(BASE.contract(None).is_err());
+        let set = format!("0x{}", "ab".repeat(20));
+        assert_eq!(BASE.contract(Some(&set)), Ok(set.clone()));
+        assert_eq!(BASE_SEPOLIA.contract(Some(&set)), Ok(set));
+        assert!(BASE_SEPOLIA.contract(Some("junk")).is_err());
+        assert!(BASE_SEPOLIA.contract(None).unwrap().starts_with("0xA545"));
+    }
+
+    #[test]
+    fn a_proxy_gets_the_contract_and_the_chain_of_its_network() {
+        let sepolia = "0xA54538446Add7a6cCbb62087eA9a433eA712806e";
+        assert_eq!(
+            proxy_contract(None, false, || Ok(&BASE_SEPOLIA)),
+            Ok(vec![("TIMP_CONTRACT_ADDRESS", sepolia.to_owned()), ("TIMP_EXPECTED_CHAIN_ID", "84532".to_owned())])
+        );
+        assert!(proxy_contract(None, false, || Ok(&BASE)).is_err());
+        assert!(proxy_contract(Some(sepolia), false, || Ok(&BASE)).unwrap_err().contains("Base Sepolia contract"));
+        assert!(proxy_contract(Some(&sepolia.to_lowercase()), true, || Ok(&BASE)).is_err());
+        assert_eq!(proxy_contract(Some(sepolia), false, || Ok(&BASE_SEPOLIA)), Ok(Vec::new()));
+        assert_eq!(proxy_contract(Some("0x1"), false, || Err("not asked".to_owned())), Ok(Vec::new()));
+        assert_eq!(proxy_contract(None, true, || Err("not asked".to_owned())), Ok(Vec::new()));
     }
 
     #[test]

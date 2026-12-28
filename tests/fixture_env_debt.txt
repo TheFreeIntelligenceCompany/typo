@@ -3,7 +3,6 @@
 # shrinks: `fixture_env_hygiene` fails when a file not named here starts inheriting, so the
 # defect cannot spread while the backlog is worked through. Delete a line when you fix one.
 tests/fixtures/deprecated_extensions.py
-tests/fixtures/dev_reload.py
 tests/fixtures/extension_custom_editor.py
 tests/fixtures/extension_custom_ui.py
 tests/fixtures/extension_dialog.py
@@ -11,9 +10,7 @@ tests/fixtures/extension_header.py
 tests/fixtures/extension_public_editor.py
 tests/fixtures/extension_terminal_input.py
 tests/fixtures/extension_themes.py
-tests/fixtures/parallel_render.py
 tests/fixtures/reload_binary.py
-tests/fixtures/selector_paste.py
 tests/fixtures/session_picker_rename.py
 tests/fixtures/session_startup.py
 tests/fixtures/share.py

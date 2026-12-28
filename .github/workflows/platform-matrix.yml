@@ -20,7 +20,10 @@ jobs:
   test:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 45, not 30: a healthy macOS run of the full suite takes 17 minutes (run 52247701022), so 30
+    # left thirteen minutes of headroom and two runs were cancelled at exactly 30:00 under load.
+    # A cancelled job reports nothing at all, which is worse than any single test failing.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

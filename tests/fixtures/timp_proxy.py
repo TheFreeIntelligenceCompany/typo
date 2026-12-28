@@ -319,15 +319,14 @@ def tui(home, *args, **env):
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     def expect(text):
-        # `PATIENCE`, like every other wait here, rather than the 30s this kept while its siblings
-        # were raised. It was the only wait left at 30s and the only one still failing: four macOS
-        # runs on 2026-12-28 (52212209179, 52228496140, 52243391329, 52244229964) failed on
-        # `Balance $4.98` with the screen showing `Total $0.00 USDC`, each in a job that took over
-        # ten minutes against a normal macOS run, each passing on a plain re-run of the same code,
-        # on branches that change nothing TIMP can reach. That is a balance read before it arrives
-        # on a loaded runner, not a wrong balance. This waits for success, so a real hang still
-        # fails the test, only later.
-        end = time.monotonic() + PATIENCE
+        # Doubled from the 30s that kept failing on a loaded runner, not raised to `PATIENCE`.
+        # `PATIENCE` (180s) was wrong and I set it: this deadline applies to every wait here, so a
+        # balance that never arrives spent 18 minutes not arriving. On 2026-12-28 run 52250861367
+        # the macOS job was cancelled at the workflow's 30 minute ceiling with this test still
+        # running and no result printed, where before the raise it failed in ten with the screen
+        # contents attached. A wait long enough to outlast the job cap destroys the diagnosis
+        # instead of delaying it - that is what the job timeout makes different from a hang.
+        end = time.monotonic() + 60
         while (at := seen.find(text.encode())) < 0:
             assert time.monotonic() < end, (text, bytes(seen[-3000:]))
             time.sleep(0.02)

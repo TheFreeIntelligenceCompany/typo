@@ -1969,12 +1969,22 @@ fn upstream_codex_closes_an_idle_cached_websocket_without_a_later_request() {
     let run = Run::default()
         .session(session)
         .transport("auto")
-        .cache_idle(Duration::from_millis(150));
+        // 500ms, not 150. The `closed() == 0` assertion below states that the idle timer has NOT
+        // fired yet, which no scheduler promises: on run 52343823216 the linux-x86-64 job took
+        // longer than 150ms to get from the reply to that line and failed with `left: 1, right:
+        // 0`, with nothing wrong. `wait_closed` and `wait_until` both allow 2s, so a 500ms window
+        // still leaves four times the idle period to observe the close itself.
+        //
+        // This widens the margin rather than removing the race: an assertion that a timer has not
+        // yet fired is timing-dependent by nature. Asserting the hold positively instead - a
+        // second request inside the window reusing the connection - would remove it, but that is
+        // a different test from this one, which is about the idle close happening unprompted.
+        .cache_idle(Duration::from_millis(500));
     let (result, _) = execute_combined(&server, &model, "Say hello", &run);
     assert_eq!(text_of(&result.unwrap().0), "idle reply");
     assert_eq!(server.connections(), 1);
     assert_eq!(server.requests().len(), 1);
-    assert_eq!(server.closed(), 0);
+    assert_eq!(server.closed(), 0, "the cached socket must still be open before the idle window");
     server.wait_closed(1);
     assert_eq!(server.closed(), 1);
     assert_eq!(server.connections(), 1);

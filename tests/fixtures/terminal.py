@@ -291,10 +291,17 @@ module.exports = pi => {
             "todo",
             "load_tools",
             "background_shell",
+            # The document panel's tool is declared by default too. Leaving it out broke every
+            # Unix platform the moment the panel merged, since this compares the exact set.
+            "share_document",
         }
         tools_after_reload_1 = {t["function"]["name"] for t in body["tools"]}
         assert typo_runtime_tools <= tools_after_reload_1, tools_after_reload_1
-        assert tools_after_reload_1 - typo_runtime_tools == {"read","edit","write","bash","grep","codemode"}
+        # Say what was actually declared. A bare assert here reported only `AssertionError`, so a
+        # tool added without updating this set broke every Unix platform with nothing to point at.
+        file_and_shell_tools = tools_after_reload_1 - typo_runtime_tools
+        assert file_and_shell_tools == {"read","edit","write","bash","grep","codemode"}, \
+            f"declared by default, beyond the runtime tools: {sorted(file_and_shell_tools)}"
         (root / "settings.json").write_text(json.dumps({"defaultTools": ["read", "+tool_search"]}))
         assert b"Reloaded" in send("/reload", b"Reloaded")
         send("check tools after second reload")

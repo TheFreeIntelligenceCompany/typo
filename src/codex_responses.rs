@@ -58,7 +58,11 @@ pub(crate) fn identity(token: &str) -> Option<(String, String)> {
     let claims = claims(token)?;
     let auth = &claims["https://api.openai.com/auth"];
     let text = |value: &json::JsonValue| value.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-    Some((text(&auth["chatgpt_account_id"])?, text(&auth["chatgpt_user_id"]).or_else(|| text(&auth["user_id"]))?))
+    // The user: ChatGPT's user id, else the token's subject, else its email. Without one the
+    // sign-in is not known; the workspace alone never tells two people apart.
+    let user = text(&auth["chatgpt_user_id"]).or_else(|| text(&auth["user_id"])).or_else(|| text(&claims["sub"]))
+        .or_else(|| text(&claims["https://api.openai.com/profile"]["email"])).or_else(|| text(&claims["email"]))?;
+    Some((text(&auth["chatgpt_account_id"]).unwrap_or_default(), user))
 }
 
 pub(crate) fn account_id(token: &str) -> Option<String> {

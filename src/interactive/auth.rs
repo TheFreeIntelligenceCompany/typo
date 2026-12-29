@@ -597,7 +597,8 @@ fn save_login(
     pre_persisted_freepi: bool,
 ) -> Result<(), Error> {
     resources::update_auth_json(dir, |doc| {
-        if provider == crate::plan_usage::CODEX {
+        // One Codex account is saved as Pi saves it; only another account is recorded beside it.
+        if provider == crate::plan_usage::CODEX && crate::account_records::needs_records(doc, provider, stored) {
             // Another ChatGPT account is kept beside the one in use, never put in its place silently.
             crate::account_records::reconcile(doc, provider);
             if doc[provider] != *previous && !(previous.is_null() && !doc[provider].is_object()) {

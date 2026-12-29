@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 stopReason="stop"))
         entries.append(dict(type="message", id=str(i), parentId=str(i-1) if i else None,
                             timestamp=stamp, message=message))
+    # The line above the message box shows this name, not the first message (row-00).
+    entries.append(dict(type="session_info", id="name", parentId=entries[-1]["id"], timestamp=stamp, name="Rows"))
     path.write_text("".join(json.dumps(e) + "\n" for e in entries))
     (root / "keybindings.json").write_text(json.dumps({"tui.altScreen.halfPageDown":"f6",
         "tui.altScreen.lineDown":["f7", "ctrl+pageDown", "ctrl+right", "ctrl+backspace"],

@@ -36,6 +36,31 @@ pub(crate) fn first_words(content: &json::JsonValue) -> String {
     let text = text_of(content);
     clean(&crate::builtin_files::typed_plan(&text).unwrap_or(text))
 }
+/// One clean line of at most a few words: only the start of a long text is looked at.
+pub(crate) fn one_line(text: &str) -> Option<String> {
+    let start: String = text.trim_start().chars().take(400).collect();
+    let line = crate::interactive::strip_ansi_and_controls(&start, false).split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(line).filter(|line| !line.is_empty())
+}
+
+/// What a user's message asks for, on one line: what was typed for `/plan`, `/goal` or a skill,
+/// without the files attached before it. A message of files alone is called by the first one.
+pub(crate) fn headline(message: &str) -> Option<String> {
+    let (mut asked, mut file) = (message, None);
+    while let Some((name, rest)) = asked.strip_prefix("<file name=\"").and_then(|rest| rest.split_once("\">")) {
+        let Some((_, after)) = rest.split_once("</file>") else { break };
+        file = file.or(Some(name));
+        asked = after.trim_start();
+    }
+    if let Some(name) = file.filter(|_| asked.is_empty()) {
+        return one_line(name.rsplit(['/', '\\']).next().unwrap_or(name));
+    }
+    let label = crate::tasks_loop::goal_label(asked);
+    let asked = label.as_deref().unwrap_or(asked);
+    let asked = asked.strip_prefix("◆ ").unwrap_or(asked);
+    one_line(asked.strip_prefix("/plan ").unwrap_or(asked))
+}
+
 fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
     let file = File::open(&path).ok()?;
     let modified = file
@@ -207,6 +232,19 @@ fn scan_in(args: &Args, cwd: &Path, all: bool, prefix: Option<&str>) -> Result<V
 
 #[cfg(test)]
 mod count_tests {
+    #[test]
+    fn a_headline_is_what_was_asked_not_what_was_put_around_it() {
+        let headline = |text: &str| super::headline(text).unwrap_or_default();
+        let file = "<file name=\"/tmp/a dir/notes.txt\">\nsecret notes\n</file>\n";
+        assert_eq!(headline(&format!("{file}{file}Explain this\n code.")), "Explain this code.");
+        assert_eq!(headline(file), "notes.txt");
+        assert_eq!(headline("<file name=\"x\"> is how it starts"), "<file name=\"x\"> is how it starts");
+        assert_eq!(headline("/plan fix login"), "fix login");
+        assert_eq!(headline(&crate::tasks_loop::GoalState::new("fix login".into(), 1).initial_prompt()), "Goal: fix login");
+        assert_eq!(headline(" \n"), "");
+        assert!(headline(&"long words ".repeat(1_000_000)).len() <= 400);
+    }
+
     #[test]
     fn a_plan_is_listed_and_searched_as_it_was_typed() {
         let dir = std::env::temp_dir().join(format!("typo-plan-list-{}", std::process::id()));

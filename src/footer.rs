@@ -1,4 +1,4 @@
-//! Built-in interactive footer: working directory, git branch, session name,
+//! Built-in interactive footer: working directory, git branch,
 //! token totals, cost, context usage, and the selected model.
 //!
 //! Pi renders this as `FooterComponent` below the editor. The extension host
@@ -186,7 +186,8 @@ pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
     git: Git,
-    session_name: Option<String>,
+    /// What the conversation is about, on one short line: shown above the message box.
+    title: Option<String>,
     totals: Totals,
     /// Session cost attributed to the currently selected model.
     model_cost: f64,
@@ -549,7 +550,7 @@ impl Footer {
                 .or_else(|| nonempty_env("USERPROFILE"))
                 .map(PathBuf::from),
             git: Git::load(&cwd),
-            session_name: session.and_then(|session| session.name().map(str::to_owned)),
+            title: session.and_then(crate::session::Session::headline),
             totals,
             model_cost,
             other_model_cost,
@@ -694,6 +695,19 @@ impl Footer {
         (live, totals)
     }
 
+    /// What the conversation is about, see [`crate::session::Session::headline`].
+    pub(crate) fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
+    /// The first message, while the conversation does not hold it yet. A command is no title,
+    /// except what `/plan` is asked to plan.
+    pub(crate) fn title_from(&mut self, message: &str) {
+        if self.title.is_none() && (message.starts_with("/plan ") || !message.starts_with(['/', '!'])) {
+            self.title = crate::session_list::headline(message);
+        }
+    }
+
     pub(crate) fn render(
         &self,
         width: usize,
@@ -701,18 +715,14 @@ impl Footer {
         status: Option<&str>,
     ) -> Vec<String> {
         let mut pwd_path = clean(&format_cwd(&self.cwd, self.home.as_deref()));
-        // A long path loses its start, so the folder, branch and name stay readable.
-        let after = self.git.branch.as_ref().map_or(0, |b| crate::width::visible_width(&clean(b)) + 3)
-            + self.session_name.as_ref().map_or(0, |n| crate::width::visible_width(&clean(n)) + 3);
+        // A long path loses its start, so the folder and branch stay readable.
+        let after = self.git.branch.as_ref().map_or(0, |b| crate::width::visible_width(&clean(b)) + 3);
         if width.saturating_sub(after) >= 12 {
             pwd_path = crate::session_picker::tail_ellipsis(&pwd_path, width - after);
         }
         let mut pwd_styled = theme.paint("muted", &pwd_path);
         if let Some(branch) = &self.git.branch {
             pwd_styled.push_str(&theme.paint("accent", &format!(" ({})", clean(branch))));
-        }
-        if let Some(name) = &self.session_name {
-            pwd_styled.push_str(&theme.paint("dim", &format!(" • {}", clean(name))));
         }
 
         let (live, totals) = self.spent();
@@ -1344,7 +1354,7 @@ mod tests {
                 paths: None,
                 branch: Some("main".into()),
             },
-            session_name: Some("Demo".into()),
+            title: Some("Demo".into()),
             totals: Totals {
                 input: 100,
                 output: 10,
@@ -1454,7 +1464,6 @@ mod tests {
         let mut footer = sample();
         footer.cwd = hostile("/tmp/dir").into();
         footer.git.branch = Some(hostile("branch"));
-        footer.session_name = Some(hostile("session"));
         footer.model = Some(Model {
             provider: hostile("prov"),
             id: hostile("model"),
@@ -1476,7 +1485,7 @@ mod tests {
         let lines = plain(&footer, 400);
         crate::background_shells::manager().stop(&job.id).unwrap();
         let shown = lines.join("\n");
-        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
+        for name in ["dir", "branch", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
             assert!(shown.contains(name), "{name}: {shown:?}");
         }
         assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");
@@ -1531,11 +1540,24 @@ mod tests {
     }
 
     #[test]
-    fn wide_session_and_model_names_stay_within_width() {
+    fn the_title_is_one_clean_line_and_a_command_is_none() {
+        let mut footer = sample();
+        assert_eq!(footer.title().as_deref(), Some("Demo"));
+        footer.title_from("later message");
+        assert_eq!(footer.title().as_deref(), Some("Demo"), "the first message or name stays");
+        for (typed, title) in [("/compact", None), ("!ls", None), ("/plan a login page", Some("a login page")), ("fix\r\n  the \x1b]0;pwned\x07\x1b[31mlogin", Some("fix the login"))] {
+            footer.title = None;
+            footer.title_from(typed);
+            assert_eq!(footer.title().as_deref(), title, "{typed}");
+        }
+    }
+
+    #[test]
+    fn wide_branch_and_model_names_stay_within_width() {
         let width = 60;
         let mut footer = sample();
-        footer.session_name =
-            Some("a very wide session name that definitely cannot fit at all".into());
+        footer.git.branch =
+            Some("a-very-wide-branch-name-that-definitely-cannot-fit-at-all".into());
         let lines = plain(&footer, width);
         assert!(
             lines
@@ -1544,7 +1566,6 @@ mod tests {
         );
         assert!(lines[0].ends_with("...\x1b[0m"), "{:?}", lines[0]);
 
-        footer.session_name = None;
         footer.provider_count = 4;
         footer.model = Some(Model {
             provider: "wide-provider".into(),
@@ -1567,7 +1588,7 @@ mod tests {
         let lines = plain(&sample(), 100);
         assert_eq!(
             lines[0],
-            format!("~{}project (main) • Demo", std::path::MAIN_SEPARATOR)
+            format!("~{}project (main)", std::path::MAIN_SEPARATOR)
         );
         let left = "↑100 ↓10 R50 W50 CH25.0% $0.120 11.0%/1.0k (auto-compact)";
         assert_eq!(
@@ -1711,8 +1732,7 @@ mod tests {
     #[test]
     fn statuses_are_truncated_with_an_ellipsis() {
         let _turn = one_at_a_time();
-        let mut footer = sample();
-        footer.session_name = None;
+        let footer = sample();
         let width = 20;
         let lines = footer.render(
             width,
@@ -1783,7 +1803,7 @@ mod tests {
     #[test]
     fn the_thinking_level_shows_at_every_width_that_shows_it_narrower() {
         let mut footer = sample();
-        (footer.cwd, footer.session_name, footer.totals) = (".".into(), None, Totals::default());
+        (footer.cwd, footer.title, footer.totals) = (".".into(), None, Totals::default());
         footer.context_window = 1_000_000;
         footer.auto_compact = true;
         footer.price = Price::Paid;

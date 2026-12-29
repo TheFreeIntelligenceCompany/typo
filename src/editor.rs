@@ -2629,6 +2629,7 @@ impl Editor {
         let footer = self.default_footer();
         let mut widgets =
             crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+        widgets.title = self.footer.as_ref().and_then(crate::footer::Footer::title);
         if self.footer.as_ref().is_some_and(|f| f.is_freepi()) {
             let (freepi_rows, ad_range) = crate::freepi::ads::render_above_editor_widget(
                 self.term.width,
@@ -2792,7 +2793,8 @@ impl Editor {
             };
             let columns = crate::editor_layout::metrics(width, padding).2;
             let mut drawn = Vec::new();
-            let none = crate::editor_layout::Widgets::new(&json::JsonValue::Null, width, &[]);
+            let mut none = crate::editor_layout::Widgets::new(&json::JsonValue::Null, width, &[]);
+            none.title = footer.as_ref().and_then(crate::footer::Footer::title);
             let pastes = Pastes::default();
             // Writing to a `Vec` cannot fail.
             let _ = crate::editor_layout::Layout::new(&draft, draft.len(), columns, &pastes).draw_contents(

@@ -20,7 +20,7 @@
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,6 +108,12 @@ struct DocPanelState {
     /// commands issued without one still use the real wrapping.
     view_size: (usize, usize),
     markdown: Option<crate::interactive::markdown::Markdown>,
+    /// Rendered lines by block id, valid for `cache_key` (revision, width, styled), so a
+    /// frame or a scroll does not render a large document again.
+    line_cache: HashMap<u64, Vec<String>>,
+    cache_key: (u64, usize, bool),
+    /// Whether mouse events reach the panel (fullscreen only).
+    mouse: bool,
     started_at: Instant,
 }
 
@@ -126,9 +132,46 @@ impl Default for DocPanelState {
             close_hovered: false,
             view_size: (100, 36),
             markdown: None,
+            line_cache: HashMap::new(),
+            cache_key: (0, 0, false),
+            mouse: true,
             started_at: Instant::now(),
         }
     }
+}
+
+impl DocPanelState {
+    /// Take in new content for the open document. The selection, and with it a comment
+    /// being typed, stays on its block.
+    fn replace_content(&mut self, content: &str) {
+        let selected = self.blocks.get(self.selected_block).map(|b| b.id);
+        let composing = matches!(self.focus, DocFocus::Composing { .. });
+        if self.blocks.is_empty() {
+            self.blocks = parse_blocks(content, &mut self.next_id);
+        } else {
+            let old = std::mem::take(&mut self.blocks);
+            let keep = selected.filter(|_| composing);
+            self.blocks = diff_blocks(old, content, &mut self.next_id, keep);
+        }
+        self.selected_block = selected
+            .and_then(|id| self.blocks.iter().position(|b| b.id == id))
+            .unwrap_or_else(|| self.selected_block.min(self.blocks.len().saturating_sub(1)));
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// Text from a model or a file as it may reach the terminal: no control codes.
+fn clean(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            crate::interactive::strip_ansi_and_controls(&line.replace('\t', "   "), false)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn clean_title(title: &str) -> String {
+    clean(title).replace('\n', " ").trim().to_owned()
 }
 
 pub struct DocPanelManager {
@@ -197,14 +240,20 @@ impl DocPanelManager {
     pub(crate) fn set_markdown_theme(&self, markdown: crate::interactive::markdown::Markdown) {
         let mut st = self.state.lock().unwrap();
         st.markdown = Some(markdown);
+        st.line_cache.clear();
         if st.active.is_some() {
             self.mark_dirty();
         }
     }
 
+    /// Regular mode gets no mouse events, so it offers neither the wheel nor the `×`.
+    pub(crate) fn set_mouse(&self, mouse: bool) {
+        self.state.lock().unwrap().mouse = mouse;
+    }
+
     pub fn open(&self, title: String, content: String, path: Option<PathBuf>) {
         let doc = SharedDocument {
-            title: title.trim().to_owned(),
+            title: clean_title(&title),
             content: content.clone(),
             path,
         };
@@ -226,7 +275,7 @@ impl DocPanelManager {
     pub fn update(&self, title: Option<String>, content: String, path: Option<PathBuf>) {
         let mut st = self.state.lock().unwrap();
         let next_title = title
-            .map(|t| t.trim().to_owned())
+            .map(|t| clean_title(&t))
             .filter(|t| !t.is_empty())
             .or_else(|| st.active.as_ref().map(|d| d.title.clone()))
             .or_else(|| st.last.as_ref().map(|d| d.title.clone()))
@@ -237,36 +286,22 @@ impl DocPanelManager {
             content: content.clone(),
             path: next_path,
         };
-        if st.blocks.is_empty() {
-            st.blocks = parse_blocks(&content, &mut st.next_id);
-        } else {
-            let old = std::mem::take(&mut st.blocks);
-            st.blocks = diff_blocks(old, &content, &mut st.next_id);
-        }
-        if !st.blocks.is_empty() {
-            st.selected_block = st.selected_block.min(st.blocks.len() - 1);
-        } else {
-            st.selected_block = 0;
-        }
+        st.replace_content(&content);
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        st.revision = st.revision.wrapping_add(1);
         drop(st);
         self.mark_dirty();
     }
 
     pub fn append(&self, title: Option<String>, chunk: &str) {
         let mut st = self.state.lock().unwrap();
-        let mut doc = st.active.clone().unwrap_or_else(|| SharedDocument {
-            title: title
-                .clone()
-                .map(|t| t.trim().to_owned())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Document".to_owned()),
+        // A closed panel still holds the document: appending continues it.
+        let mut doc = st.active.clone().or_else(|| st.last.clone()).unwrap_or_else(|| SharedDocument {
+            title: "Document".to_owned(),
             content: String::new(),
             path: None,
         });
-        if let Some(t) = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+        if let Some(t) = title.map(|t| clean_title(&t)).filter(|t| !t.is_empty()) {
             doc.title = t;
         }
         if !doc.content.is_empty() && !doc.content.ends_with('\n') && !chunk.starts_with('\n') {
@@ -274,15 +309,9 @@ impl DocPanelManager {
         }
         doc.content.push_str(chunk);
         let new_content = doc.content.clone();
-        if st.blocks.is_empty() {
-            st.blocks = parse_blocks(&new_content, &mut st.next_id);
-        } else {
-            let old = std::mem::take(&mut st.blocks);
-            st.blocks = diff_blocks(old, &new_content, &mut st.next_id);
-        }
+        st.replace_content(&new_content);
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        st.revision = st.revision.wrapping_add(1);
         drop(st);
         self.mark_dirty();
     }
@@ -293,15 +322,20 @@ impl DocPanelManager {
         raw_path: &str,
         title: Option<String>,
     ) -> Result<SharedDocument, Error> {
-        let trimmed = raw_path.trim();
+        let mut trimmed = raw_path.trim();
+        for quote in ['"', '\''] {
+            if let Some(inner) = trimmed.strip_prefix(quote).and_then(|p| p.strip_suffix(quote)) {
+                trimmed = inner;
+                break;
+            }
+        }
         if trimmed.is_empty() {
             return Err("Document path cannot be empty".into());
         }
-        let resolved = if Path::new(trimmed).is_absolute() {
-            PathBuf::from(trimmed)
-        } else {
-            cwd.join(trimmed)
-        };
+        // Joining an absolute path, such as an expanded `~`, replaces `cwd`.
+        let resolved = cwd.join(
+            crate::path_input::expand_home(trimmed).unwrap_or_else(|| PathBuf::from(trimmed)),
+        );
         let meta = std::fs::metadata(&resolved)
             .map_err(|e| format!("Cannot open document `{}`: {e}", resolved.display()))?;
         // The size limit below reads `len()`, which is zero for a FIFO, a character device or a
@@ -456,19 +490,19 @@ impl DocPanelManager {
     }
 
     pub fn push_comment_char(&self, ch: char) -> bool {
+        self.push_comment_text(ch.encode_utf8(&mut [0; 4]))
+    }
+
+    /// Typed or pasted text for the composer, which holds one line.
+    pub(crate) fn push_comment_text(&self, text: &str) -> bool {
+        let text = clean(&text.replace(['\r', '\n'], " "));
         let mut st = self.state.lock().unwrap();
-        if st.active.is_none() || st.blocks.is_empty() {
+        if st.active.is_none() || st.blocks.is_empty() || text.is_empty() {
             return false;
         }
         match &mut st.focus {
-            DocFocus::Navigating => {
-                st.focus = DocFocus::Composing {
-                    draft: ch.to_string(),
-                };
-            }
-            DocFocus::Composing { draft } => {
-                draft.push(ch);
-            }
+            DocFocus::Navigating => st.focus = DocFocus::Composing { draft: text },
+            DocFocus::Composing { draft } => draft.push_str(&text),
             DocFocus::Unfocused => return false,
         }
         st.ensure_selected_visible = true;
@@ -478,16 +512,36 @@ impl DocPanelManager {
     }
 
     pub fn backspace_comment(&self) -> bool {
+        self.edit_draft(|draft| {
+            draft.pop();
+        })
+    }
+
+    pub(crate) fn erase_comment_word(&self) -> bool {
+        self.edit_draft(|draft| {
+            let kept = draft.trim_end().trim_end_matches(|c: char| !c.is_whitespace()).len();
+            draft.truncate(kept);
+        })
+    }
+
+    pub(crate) fn clear_comment(&self) -> bool {
+        self.edit_draft(String::clear)
+    }
+
+    fn edit_draft(&self, edit: impl FnOnce(&mut String)) -> bool {
         let mut st = self.state.lock().unwrap();
-        if let DocFocus::Composing { draft } = &mut st.focus {
-            if draft.pop().is_some() {
-                st.ensure_selected_visible = true;
-                drop(st);
-                self.mark_dirty();
-                return true;
-            }
+        let DocFocus::Composing { draft } = &mut st.focus else {
+            return false;
+        };
+        let before = draft.len();
+        edit(draft);
+        if draft.len() == before {
+            return false;
         }
-        false
+        st.ensure_selected_visible = true;
+        drop(st);
+        self.mark_dirty();
+        true
     }
 
     /// Commit the current inline comment draft under the selected block and
@@ -497,7 +551,7 @@ impl DocPanelManager {
         aside: Option<Arc<crate::aside::AsideManager>>,
         aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     ) -> bool {
-        let (doc_title, full_markdown, block_id, block_raw, prior_thread, comment_id, user_text) = {
+        let (doc_title, full_markdown, block_id, block_raw, prior_thread, comment_id, user_text, revision) = {
             let mut st = self.state.lock().unwrap();
             let draft = match &st.focus {
                 DocFocus::Composing { draft } => draft.trim().to_owned(),
@@ -543,6 +597,7 @@ impl DocPanelManager {
                 prior_thread,
                 comment_id,
                 draft,
+                st.revision,
             )
         };
         self.mark_dirty();
@@ -560,46 +615,57 @@ impl DocPanelManager {
                     &prior_thread,
                     &user_text,
                 );
-                mgr.finish_comment_reply(block_id, comment_id, result);
+                mgr.finish_comment_reply(block_id, comment_id, revision, result);
             });
         true
     }
 
+    /// `revision` is the document's when the comment was sent: the reply's rewrite is of
+    /// that text, so it applies to nothing newer and to no other document.
     fn finish_comment_reply(
         &self,
         block_id: u64,
         comment_id: u64,
+        revision: u64,
         result: Result<CompanionDocReply, Error>,
     ) {
         let mut st = self.state.lock().unwrap();
+        let block = st.blocks.iter().position(|b| b.id == block_id);
+        let Some((block, comment)) = block.and_then(|at| {
+            let comment = st.blocks[at].comments.iter().position(|c| c.id == comment_id)?;
+            Some((at, comment))
+        }) else {
+            return;
+        };
         match result {
-            Ok(outcome) => {
-                if let Some(block) = st.blocks.iter_mut().find(|b| b.id == block_id)
-                    && let Some(comment) = block.comments.iter_mut().find(|c| c.id == comment_id)
-                {
-                    comment.status = CommentStatus::Replied(outcome.reply);
+            Ok(mut outcome) => {
+                let update = outcome.updated_markdown.filter(|md| !md.trim().is_empty());
+                let mut apply = None;
+                if let Some(updated) = update {
+                    if st.revision != revision {
+                        outcome.reply.push_str(
+                            " (Edit not applied: the document changed meanwhile. Send the comment again.)",
+                        );
+                    } else {
+                        if st.last.as_ref().is_some_and(|d| d.path.is_some()) {
+                            outcome.reply.push_str(" (Changed here only; the file is not saved.)");
+                        }
+                        apply = Some(updated);
+                    }
                 }
-                if let Some(updated_md) = outcome.updated_markdown
-                    && !updated_md.trim().is_empty()
-                {
-                    let old = std::mem::take(&mut st.blocks);
-                    st.blocks = diff_blocks(old, &updated_md, &mut st.next_id);
-                    if !st.blocks.is_empty() {
-                        st.selected_block = st.selected_block.min(st.blocks.len() - 1);
-                    }
+                st.blocks[block].comments[comment].status = CommentStatus::Replied(outcome.reply);
+                if let Some(updated) = apply {
+                    st.replace_content(&updated);
                     if let Some(doc) = st.active.as_mut() {
-                        doc.content = updated_md.clone();
-                        st.last = Some(doc.clone());
+                        doc.content = updated.clone();
                     }
-                    st.revision = st.revision.wrapping_add(1);
+                    if let Some(doc) = st.last.as_mut() {
+                        doc.content = updated;
+                    }
                 }
             }
             Err(err) => {
-                if let Some(block) = st.blocks.iter_mut().find(|b| b.id == block_id)
-                    && let Some(comment) = block.comments.iter_mut().find(|c| c.id == comment_id)
-                {
-                    comment.status = CommentStatus::Error(err.to_string());
-                }
+                st.blocks[block].comments[comment].status = CommentStatus::Error(err.to_string());
             }
         }
         drop(st);
@@ -726,7 +792,10 @@ impl DocPanelManager {
 
         // Top border: ` ╭───────────────────────────────×─╮ `
         let left_dashes = box_w.saturating_sub(4);
-        let x_glyph = if close_hovered {
+        let mouse = st.mouse;
+        let x_glyph = if !mouse {
+            border_paint("─")
+        } else if close_hovered {
             crate::canvas::error("×")
         } else {
             crate::canvas::muted("×")
@@ -740,7 +809,11 @@ impl DocPanelManager {
         row_blocks.push(None);
         // ` ` (1) + `╭` (1) + left_dashes -> column of `×`
         let x_col = 2 + left_dashes;
-        let close_cols = x_col.saturating_sub(1)..(x_col + 2).min(width);
+        let close_cols = if mouse {
+            x_col.saturating_sub(1)..(x_col + 2).min(width)
+        } else {
+            0..0
+        };
 
         // Reserve indicator row if overflowed.
         let has_above = scroll > 0;
@@ -812,7 +885,7 @@ impl DocPanelManager {
             } else {
                 "  type · ↑/↓ · esc"
             }
-        } else if inner_w >= 54 {
+        } else if inner_w >= 54 && mouse {
             "  → to comment · Shift+↑↓/wheel scroll · Alt+X close"
         } else if inner_w >= 48 {
             "  → to comment · Shift+↑↓ scroll · Alt+X close"
@@ -849,6 +922,13 @@ impl DocPanelManager {
             .filter(|s| !s.is_empty())
             .unwrap_or("open")
             .to_ascii_lowercase();
+
+        if matches!(action.as_str(), "open" | "update" | "close" | "clear" | "hide")
+            && self.is_composing()
+            && !(action == "update" && args["content"].as_str().is_some())
+        {
+            return Err("The user is typing a comment on the open document, so it was not replaced or closed. Use `update` with `content`, or `append`, or try again later.".into());
+        }
 
         match action.as_str() {
             "read" | "status" => {
@@ -968,13 +1048,15 @@ fn run_companion_comment(
     prior_thread: &[(String, String)],
     user_comment: &str,
 ) -> Result<CompanionDocReply, Error> {
-    let ctx = aside_ctx.ok_or("No active model connection available to reply to inline comments.")?;
+    const NO_MODEL: &str =
+        "No model is connected, so nothing was sent. Run /login, then /model, and comment again.";
+    let ctx = aside_ctx.ok_or(NO_MODEL)?;
     // Always use the exact same model/connection as the main thread so plan
     // entitlements, provider auth, and model behavior stay consistent.
     let conn = ctx
         .fallback_connection
         .clone()
-        .ok_or("No active model connection available to reply to inline comments.")?;
+        .ok_or(NO_MODEL)?;
     let system = concat!(
         "You are a fast inline document editor responding to a user's comment on a live shared Markdown document.\n",
         "Return ONLY valid JSON with two keys:\n",
@@ -996,11 +1078,17 @@ fn run_companion_comment(
 
     // Sent the way Aside's requests are: inside the spending limit, and counted.
     let aside = aside.ok_or("Inline comments cannot be answered here.")?;
-    let raw = aside.request(ctx, &conn, system, &prompt, 2048)?;
-    Ok(parse_companion_reply(&raw))
+    let raw = aside.request(ctx, &conn, system, &prompt, reply_limit(&conn, full_markdown))?;
+    parse_companion_reply(&raw)
 }
 
-fn parse_companion_reply(raw: &str) -> CompanionDocReply {
+/// Output tokens for a reply, which may have to hold the whole document rewritten.
+fn reply_limit(conn: &crate::connection::Connection, markdown: &str) -> u64 {
+    let needed = (markdown.len() as u64 / 3 + 1024).clamp(2048, 32_768);
+    needed.min(conn.descriptor["maxTokens"].as_u64().unwrap_or(2048).max(2048))
+}
+
+fn parse_companion_reply(raw: &str) -> Result<CompanionDocReply, Error> {
     let trimmed = raw.trim();
     let candidate = if let Some(start) = trimmed.find('{')
         && let Some(end) = trimmed.rfind('}')
@@ -1023,15 +1111,22 @@ fn parse_companion_reply(raw: &str) -> CompanionDocReply {
             .as_str()
             .map(str::to_owned)
             .filter(|s| !s.trim().is_empty());
-        return CompanionDocReply {
+        return Ok(CompanionDocReply {
             reply,
             updated_markdown,
-        };
+        });
     }
-    CompanionDocReply {
+    // Unreadable JSON is most often an answer cut off at the output limit.
+    if trimmed.starts_with('{')
+        || trimmed.starts_with("```")
+        || trimmed.contains("\"updated_markdown\"")
+    {
+        return Err("The reply was cut off or garbled, so nothing changed. Ask for less, or ask in the prompt.".into());
+    }
+    Ok(CompanionDocReply {
         reply: trimmed.lines().next().unwrap_or("Noted.").trim().to_owned(),
         updated_markdown: None,
-    }
+    })
 }
 
 fn inner_content_width(width: usize) -> usize {
@@ -1111,7 +1206,7 @@ fn build_scrollbar(
 }
 
 fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
-    let Some(doc) = st.active.clone() else {
+    let Some(title) = st.active.as_ref().map(|d| d.title.clone()) else {
         return Vec::new();
     };
     let inner_w = inner_content_width(width);
@@ -1138,8 +1233,8 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         .first()
         .is_some_and(|b| b.raw.trim().starts_with("# "));
 
-    if !doc.title.is_empty() && !first_is_h1 {
-        let styled_title = crate::canvas::success(&doc.title);
+    if !title.is_empty() && !first_is_h1 {
+        let styled_title = crate::canvas::success(&title);
         for row in crate::display_rows::display_rows(&styled_title, text_w) {
             out.push(RenderedRow {
                 text: format!("  {}", row.text(&styled_title)),
@@ -1156,6 +1251,11 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         }
     }
 
+    if st.cache_key != (st.revision, text_w, styled) {
+        st.cache_key = (st.revision, text_w, styled);
+        st.line_cache.clear();
+    }
+
     for (idx, block) in st.blocks.iter().enumerate() {
         if block.blank_before && !out.is_empty() && !out.last().unwrap().text.is_empty() {
             out.push(RenderedRow {
@@ -1166,7 +1266,10 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
         }
 
         let is_selected = focused && idx == selected_idx;
-        let block_lines = render_block_lines(md, block, text_w, styled);
+        let block_lines = st
+            .line_cache
+            .entry(block.id)
+            .or_insert_with(|| render_block_lines(md, block, text_w, styled));
 
         for (line_i, line) in block_lines.iter().enumerate() {
             let gutter = if is_selected && line_i == 0 {
@@ -1234,7 +1337,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                     });
                 }
                 CommentStatus::Replied(reply) => {
-                    for (ri, chunk) in wrap_plain_lines(reply, thread_w).into_iter().enumerate() {
+                    for (ri, chunk) in wrap_plain_lines(&clean(reply), thread_w).into_iter().enumerate() {
                         let lead = if ri == 0 {
                             format!("  {thread_bar} ● ")
                         } else {
@@ -1248,7 +1351,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                     }
                 }
                 CommentStatus::Error(err) => {
-                    for chunk in wrap_plain_lines(err, thread_w).into_iter().take(2) {
+                    for chunk in wrap_plain_lines(&clean(err), thread_w).into_iter().take(6) {
                         out.push(RenderedRow {
                             text: format!("  {thread_bar} {}", crate::canvas::error(&chunk)),
                             block_idx: Some(idx),
@@ -1314,7 +1417,7 @@ fn render_block_lines(
     match block.diff {
         BlockDiffKind::Deleted => {
             let mut lines = Vec::new();
-            for raw_line in block.raw.lines() {
+            for raw_line in clean(&block.raw).lines() {
                 for chunk in wrap_plain_lines(raw_line, text_w) {
                     if styled {
                         if crate::canvas::is_light_canvas() {
@@ -1333,8 +1436,8 @@ fn render_block_lines(
             lines
         }
         BlockDiffKind::Modified => {
-            let old = block.prev_raw.as_deref().unwrap_or("");
-            let diffed = render_word_diff(old, &block.raw, styled);
+            let old = clean(block.prev_raw.as_deref().unwrap_or(""));
+            let diffed = render_word_diff(&old, &clean(&block.raw), styled);
             let mut lines = Vec::new();
             for raw_line in diffed.lines() {
                 for row in crate::display_rows::display_rows(raw_line, text_w) {
@@ -1348,7 +1451,7 @@ fn render_block_lines(
         }
         BlockDiffKind::Added => {
             let mut lines = Vec::new();
-            for raw_line in block.raw.lines() {
+            for raw_line in clean(&block.raw).lines() {
                 for chunk in wrap_plain_lines(raw_line, text_w) {
                     if styled {
                         if crate::canvas::is_light_canvas() {
@@ -1492,64 +1595,88 @@ fn reconstruct_live_markdown(blocks: &[DocBlock]) -> String {
     out
 }
 
-/// Diff `old_blocks` against `new_markdown`, preserving comment threads on
-/// matched/modified/deleted blocks and marking word-level diffs.
-fn diff_blocks(old_blocks: Vec<DocBlock>, new_markdown: &str, next_id: &mut u64) -> Vec<DocBlock> {
+/// How far from its expected place an edited block's old version is looked for. It keeps
+/// an update of a large document from comparing every block with every other.
+const MATCH_WINDOW: usize = 64;
+
+/// Diff `old_blocks` against `new_markdown`, preserving comment threads and marking
+/// word-level diffs. A deletion is shown until the next change, or for as long as the
+/// block has comments or is `keep`, the block a comment is being typed on.
+fn diff_blocks(
+    old_blocks: Vec<DocBlock>,
+    new_markdown: &str,
+    next_id: &mut u64,
+    keep: Option<u64>,
+) -> Vec<DocBlock> {
     let new_blocks = parse_blocks(new_markdown, next_id);
-    // Keep only non-deleted old blocks as the baseline, but carry forward any
-    // previously deleted blocks that have user comments attached.
-    let mut matched_old: HashSet<usize> = HashSet::new();
+    let mut matched_old = vec![false; old_blocks.len()];
     let mut new_to_old: Vec<Option<usize>> = vec![None; new_blocks.len()];
 
     // Pass 1: exact text match.
+    let mut same_text: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (oi, ob) in old_blocks.iter().enumerate() {
+        if ob.diff != BlockDiffKind::Deleted {
+            same_text.entry(&ob.raw).or_default().push_back(oi);
+        }
+    }
     for (ni, nb) in new_blocks.iter().enumerate() {
-        if let Some((oi, _)) = old_blocks
-            .iter()
-            .enumerate()
-            .find(|(oi, ob)| !matched_old.contains(oi) && ob.diff != BlockDiffKind::Deleted && ob.raw == nb.raw)
-        {
-            matched_old.insert(oi);
+        if let Some(oi) = same_text.get_mut(nb.raw.as_str()).and_then(VecDeque::pop_front) {
+            matched_old[oi] = true;
             new_to_old[ni] = Some(oi);
         }
     }
 
     // Pass 2: fuzzy word-overlap match for edited blocks (e.g. "Questions for you" -> "Question for you").
-    for (ni, nb) in new_blocks.iter().enumerate() {
-        if new_to_old[ni].is_some() {
-            continue;
-        }
+    let words = |raw: &str| -> HashSet<String> { raw.split_whitespace().map(str::to_owned).collect() };
+    let old_left: Vec<(usize, HashSet<String>)> = old_blocks
+        .iter()
+        .enumerate()
+        .filter(|(oi, ob)| !matched_old[*oi] && ob.diff != BlockDiffKind::Deleted)
+        .map(|(oi, ob)| (oi, words(&ob.raw)))
+        .collect();
+    let new_left: Vec<usize> = (0..new_blocks.len())
+        .filter(|&ni| new_to_old[ni].is_none())
+        .collect();
+    for (k, &ni) in new_left.iter().enumerate() {
+        let wanted = words(&new_blocks[ni].raw);
+        let center = k * old_left.len() / new_left.len();
+        let end = (center + MATCH_WINDOW + 1).min(old_left.len());
         let mut best: Option<(usize, f32)> = None;
-        for (oi, ob) in old_blocks.iter().enumerate() {
-            if matched_old.contains(&oi) || ob.diff == BlockDiffKind::Deleted {
+        for (oi, have) in &old_left[center.saturating_sub(MATCH_WINDOW).min(end)..end] {
+            if matched_old[*oi] {
                 continue;
             }
-            let sim = word_similarity(&ob.raw, &nb.raw);
+            let sim = word_similarity(have, &wanted);
             if sim >= 0.4 && best.is_none_or(|(_, s)| sim > s) {
-                best = Some((oi, sim));
+                best = Some((*oi, sim));
             }
         }
         if let Some((oi, _)) = best {
-            matched_old.insert(oi);
+            matched_old[oi] = true;
             new_to_old[ni] = Some(oi);
         }
     }
 
     // Build output preserving deleted blocks in their approximate relative position.
+    let deleted = |oi: usize| -> Option<DocBlock> {
+        let old = &old_blocks[oi];
+        let shown = old.diff != BlockDiffKind::Deleted
+            || !old.comments.is_empty()
+            || keep == Some(old.id);
+        (!matched_old[oi] && shown).then(|| DocBlock {
+            diff: BlockDiffKind::Deleted,
+            ..old.clone()
+        })
+    };
     let mut result = Vec::new();
     let mut next_old_cursor = 0usize;
 
     for (ni, mut nb) in new_blocks.into_iter().enumerate() {
         if let Some(oi) = new_to_old[ni] {
             // Emit any unmatched old blocks that came before `oi` as Deleted.
-            while next_old_cursor < oi {
-                if !matched_old.contains(&next_old_cursor) {
-                    let mut del = old_blocks[next_old_cursor].clone();
-                    del.diff = BlockDiffKind::Deleted;
-                    result.push(del);
-                }
-                next_old_cursor += 1;
-            }
-            next_old_cursor = oi + 1;
+            result.extend((next_old_cursor..oi).filter_map(&deleted));
+            // Never backwards: a moved block must not repeat the deletions.
+            next_old_cursor = next_old_cursor.max(oi + 1);
 
             let old_b = &old_blocks[oi];
             nb.id = old_b.id;
@@ -1569,27 +1696,16 @@ fn diff_blocks(old_blocks: Vec<DocBlock>, new_markdown: &str, next_id: &mut u64)
     }
 
     // Emit any remaining unmatched old blocks at the tail as Deleted.
-    while next_old_cursor < old_blocks.len() {
-        if !matched_old.contains(&next_old_cursor) {
-            let mut del = old_blocks[next_old_cursor].clone();
-            del.diff = BlockDiffKind::Deleted;
-            result.push(del);
-        }
-        next_old_cursor += 1;
-    }
-
+    result.extend((next_old_cursor..old_blocks.len()).filter_map(&deleted));
     result
 }
 
-fn word_similarity(a: &str, b: &str) -> f32 {
-    let wa: HashSet<&str> = a.split_whitespace().collect();
-    let wb: HashSet<&str> = b.split_whitespace().collect();
-    if wa.is_empty() || wb.is_empty() {
+fn word_similarity(a: &HashSet<String>, b: &HashSet<String>) -> f32 {
+    if a.is_empty() || b.is_empty() {
         return 0.0;
     }
-    let inter = wa.intersection(&wb).count() as f32;
-    let union = wa.union(&wb).count() as f32;
-    inter / union.max(1.0)
+    let inter = a.intersection(b).count();
+    inter as f32 / (a.len() + b.len() - inter) as f32
 }
 
 /// Inline word-level diff: removed words rendered with red bg + strikethrough,
@@ -1930,6 +2046,7 @@ mod tests {
         let parsed = parse_companion_reply(
             "```json\n{\"reply\": \"Updated plan to Mac first.\", \"updated_markdown\": \"# Plan\\nMac first.\"}\n```",
         );
+        let parsed = parsed.unwrap();
         assert_eq!(parsed.reply, "Updated plan to Mac first.");
         assert_eq!(parsed.updated_markdown.as_deref(), Some("# Plan\nMac first."));
     }
@@ -2015,5 +2132,179 @@ mod tests {
             .expect("refused")
             .to_string();
         assert!(error.contains("spending limit"), "{error}");
+    }
+
+    /// A comment sent from the first block, without the model: the ids its reply needs.
+    fn pending_comment(mgr: &DocPanelManager) -> (u64, u64, u64) {
+        let mut st = mgr.state.lock().unwrap();
+        st.next_id += 1;
+        let comment = CommentEntry { id: st.next_id, user_text: "q".into(), status: CommentStatus::Replying };
+        st.blocks[0].comments.push(comment);
+        (st.blocks[0].id, st.next_id, st.revision)
+    }
+
+    fn rewrite(markdown: &str) -> Result<CompanionDocReply, Error> {
+        Ok(CompanionDocReply { reply: "done".into(), updated_markdown: Some(markdown.into()) })
+    }
+
+    fn shown(mgr: &DocPanelManager) -> String {
+        mgr.render_panel(120, 60).unwrap().rows.join("\n")
+    }
+
+    #[test]
+    fn a_reply_does_not_touch_a_document_opened_meanwhile() {
+        let mgr = plain_mgr();
+        mgr.open("A".into(), "alpha".into(), None);
+        let (block, comment, revision) = pending_comment(&mgr);
+        mgr.open("B".into(), "bravo".into(), None);
+        mgr.finish_comment_reply(block, comment, revision, rewrite("alpha answered"));
+        assert_eq!(mgr.active_snapshot().unwrap().content, "bravo");
+        assert!(!shown(&mgr).contains("alpha"));
+    }
+
+    #[test]
+    fn a_late_reply_keeps_newer_content_and_says_so() {
+        let mgr = plain_mgr();
+        mgr.open("A".into(), "step 1 pending".into(), None);
+        let (block, comment, revision) = pending_comment(&mgr);
+        mgr.update(None, "step 1 done\n\nnew finding".into(), None);
+        mgr.finish_comment_reply(block, comment, revision, rewrite("step 1 pending, noted"));
+        assert_eq!(mgr.active_snapshot().unwrap().content, "step 1 done\n\nnew finding");
+        assert!(shown(&mgr).contains("Edit not applied"));
+    }
+
+    #[test]
+    fn an_applied_edit_of_a_file_says_it_is_not_saved() {
+        let mgr = plain_mgr();
+        mgr.open("A".into(), "old".into(), Some("/nowhere/plan.md".into()));
+        let (block, comment, revision) = pending_comment(&mgr);
+        mgr.close();
+        mgr.finish_comment_reply(block, comment, revision, rewrite("new"));
+        assert!(mgr.reopen());
+        assert_eq!(mgr.active_snapshot().unwrap().content, "new");
+        assert!(shown(&mgr).contains("file is not saved"));
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_rows() {
+        let mgr = plain_mgr();
+        mgr.open("# T\x1b]0;OWNED\x07".into(), "a".into(), None);
+        let (block, comment, revision) = pending_comment(&mgr);
+        mgr.finish_comment_reply(
+            block,
+            comment,
+            revision,
+            Ok(CompanionDocReply { reply: "r\x1b[2J\u{9b}2J".into(), updated_markdown: None }),
+        );
+        mgr.update(None, "a changed\x1b[2J\n\nnew\x1b]52;c;eA==\x07\tpara\x08".into(), None);
+        let first = shown(&mgr);
+        mgr.update(None, "other".into(), None);
+        for rows in [first, shown(&mgr), mgr.title().unwrap()] {
+            assert!(!rows.replace('\n', "").chars().any(char::is_control), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_large_rewrite_is_quick() {
+        let mgr = plain_mgr();
+        let body = |tag: &str| (0..9000).map(|i| format!("- {tag}{i} a b c")).collect::<Vec<_>>().join("\n");
+        mgr.open("P".into(), body("x"), None);
+        let started = Instant::now();
+        mgr.update(None, body("y"), None);
+        // Comparing every block with every other takes minutes in a test build.
+        assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn deletions_are_shown_once() {
+        let mgr = plain_mgr();
+        mgr.open("P".into(), "status 0".into(), None);
+        for i in 1..20 {
+            mgr.update(None, format!("update{i}"), None);
+        }
+        assert_eq!(mgr.state.lock().unwrap().blocks.len(), 2);
+    }
+
+    #[test]
+    fn append_after_close_keeps_the_document() {
+        let mgr = plain_mgr();
+        mgr.open("Report".into(), "findings one".into(), None);
+        mgr.close();
+        mgr.append(None, "findings two");
+        let doc = mgr.active_snapshot().unwrap();
+        assert_eq!((doc.title.as_str(), doc.content.as_str()), ("Report", "findings one\nfindings two"));
+    }
+
+    #[test]
+    fn a_comment_being_typed_survives_the_agent() {
+        let mgr = plain_mgr();
+        mgr.open("P".into(), "- one\n- two".into(), None);
+        mgr.enter_focus(Some(1));
+        mgr.push_comment_text("why");
+        let cwd = std::env::temp_dir();
+        for args in [object! { content: "x" }, object! { action: "close" }] {
+            assert!(mgr.execute_tool(&cwd, &args).is_err());
+        }
+        assert!(mgr.is_composing());
+        mgr.update(None, "- zero\n- one\n- two".into(), None);
+        let st = mgr.state.lock().unwrap();
+        assert_eq!(st.blocks[st.selected_block].raw, "- two");
+    }
+
+    #[test]
+    fn pasting_and_word_delete_edit_the_draft() {
+        let mgr = plain_mgr();
+        mgr.open("P".into(), "one".into(), None);
+        mgr.enter_focus(None);
+        assert!(mgr.push_comment_text("two\nwords here"));
+        assert!(mgr.erase_comment_word());
+        assert_eq!(mgr.state.lock().unwrap().focus, DocFocus::Composing { draft: "two words ".into() });
+    }
+
+    #[test]
+    fn a_cut_off_reply_is_an_error_not_a_brace() {
+        for raw in ["{\n  \"reply\": \"Done\",\n  \"updated_markdown\": \"# P", "```json\n{\"reply\": \"x"] {
+            let error = parse_companion_reply(raw).err().expect(raw).to_string();
+            assert!(error.contains("cut off"), "{error}");
+        }
+        let conn = crate::connection::Connection::for_upstream_test(
+            json::object! {provider: "local", id: "m", api: "openai-completions",
+                baseUrl: "http://127.0.0.1:9/v1", maxTokens: 16000},
+            "off",
+            None,
+        );
+        assert_eq!(reply_limit(&conn, "short"), 2048);
+        assert_eq!(reply_limit(&conn, &"x".repeat(30_000)), 11_024);
+        assert_eq!(reply_limit(&conn, &"x".repeat(500_000)), 16_000);
+    }
+
+    #[test]
+    fn no_model_says_how_to_get_one() {
+        let error = run_companion_comment(None, None, "t", "b", "b", &[], "why").err().unwrap();
+        assert!(error.to_string().contains("/login"), "{error}");
+    }
+
+    #[test]
+    fn regular_mode_offers_no_mouse() {
+        let mgr = plain_mgr();
+        mgr.open("P".into(), "a".into(), None);
+        mgr.set_mouse(false);
+        let panel = mgr.render_panel(80, 30).unwrap();
+        let rows = panel.rows.join("\n");
+        assert!(!rows.contains('×') && !rows.contains("wheel") && panel.close_cols.is_empty(), "{rows}");
+    }
+
+    #[test]
+    fn open_file_takes_quotes_and_tilde() {
+        let dir = std::env::temp_dir().join(format!("typo-doc-quoted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("my notes.md"), "x").unwrap();
+        let mgr = plain_mgr();
+        let quoted = mgr.open_file(&dir, "\"my notes.md\"", None);
+        let home = mgr.open_file(&dir, "~/typo-no-such-file.md", None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(quoted.is_ok(), "{quoted:?}");
+        let error = home.unwrap_err().to_string();
+        assert!(!error.contains('~'), "{error}");
     }
 }

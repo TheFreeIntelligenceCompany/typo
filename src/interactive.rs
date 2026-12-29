@@ -4595,7 +4595,8 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
             emit_notice(
                 fullscreen,
                 crate::canvas::muted(&format!(
-                    "Shared document open: \"{title}\" (Shift+↑↓/wheel to scroll, → to comment, Alt+X or `/doc close` to close)."
+                    "Shared document open: \"{title}\" (Shift+↑↓{} to scroll, → to comment, Alt+X or `/doc close` to close).",
+                    if fullscreen { "/wheel" } else { "" }
                 )),
             );
         } else if agent.doc_panel.reopen() {
@@ -5939,6 +5940,8 @@ pub fn run(
                     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
                     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
                     editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
+                    // /resume, /fork, /clone and /import come with a new panel.
+                    agent.doc_panel.set_markdown_theme(markdown.clone());
                     editor.markdown = Some(markdown);
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);

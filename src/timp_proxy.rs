@@ -295,7 +295,9 @@ fn has_nvattest(timp_path: &Path) -> bool {
 
 /// Ensure the local `timp` verifier (and `nvattest`) is installed, running the one-line
 /// installer automatically on macOS/Linux when missing.
-pub(crate) fn ensure_installed() -> Result<PathBuf, Error> {
+/// `bounded` is for the TUI, where no key stops it: the installer is then killed after
+/// [`INSTALL_LIMIT`]. In a terminal it stays in the process group of Typo, so that Ctrl+C ends it.
+pub(crate) fn ensure_installed(bounded: bool) -> Result<PathBuf, Error> {
     if let Some(found) = find_timp()
         && has_nvattest(&found)
     {
@@ -312,24 +314,60 @@ pub(crate) fn ensure_installed() -> Result<PathBuf, Error> {
     }
     #[cfg(unix)]
     {
-        let script = format!("curl -fsSL {INSTALL_SCRIPT_URL} | bash");
-        let output = crate::process_env::command("bash")
-            .args(["-c", &script])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Failed to launch TIMP installer: {e}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
+        // Without `pipefail` a download that fails leaves bash with nothing to do, and success.
+        let script = format!(
+            "set -o pipefail; curl -fsSL --show-error --connect-timeout 20 --max-time 120 {INSTALL_SCRIPT_URL} | bash"
+        );
+        let mut command = crate::process_env::command("bash");
+        command.args(["-c", &script]);
+        let (success, stdout, stderr) = run_installer(command, bounded.then_some(INSTALL_LIMIT))?;
+        if !success {
             let detail = stderr.trim();
             let detail = if detail.is_empty() { stdout.trim() } else { detail };
             let tail = detail.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-            return Err(format!("TIMP verifier install failed: {tail}").into());
+            let tail = crate::interactive::strip_ansi_and_controls(&tail, false);
+            return Err(format!("TIMP verifier install failed: {tail}. Check the network, then run setup again.").into());
         }
-        find_timp().ok_or_else(|| {
-            "TIMP installer finished, but `timp` was not found in ~/.timp-demo/protocol/.venv/bin".into()
-        })
+        let timp = find_timp().ok_or(
+            "TIMP installer finished, but `timp` was not found in ~/.timp-demo/protocol/.venv/bin. Run setup again.",
+        )?;
+        if !has_nvattest(&timp) {
+            return Err("TIMP installer finished, but `nvattest` (GPU attestation) is still missing. Run setup again.".into());
+        }
+        Ok(timp)
     }
+}
+
+/// How long the installer may take where nothing else can stop it.
+#[cfg(unix)]
+const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
+
+/// Success, standard output and standard error of the installer.
+#[cfg(unix)]
+fn run_installer(
+    mut command: std::process::Command,
+    limit: Option<Duration>,
+) -> Result<(bool, String, String), Error> {
+    let failed = |e: String| -> Error { format!("TIMP verifier install failed: {e}. Run setup again.").into() };
+    let Some(limit) = limit else {
+        let output = command.stdin(Stdio::null()).output().map_err(|e| failed(e.to_string()))?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        return Ok((output.status.success(), text(&output.stdout), text(&output.stderr)));
+    };
+    // The limit ends the whole group: the installer starts programs of its own.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let got = crate::proc::capture(command, "", limit, 8 << 20).map_err(failed)?;
+    Ok((got.code == Some(0), got.stdout, got.stderr))
+}
+
+/// Refuse the bundled market for another network than Base.
+fn require_mainnet(
+    network: impl FnOnce() -> Result<&'static timp::Network, String>,
+) -> Result<(), String> {
+    if network()? == &timp::BASE {
+        return Ok(());
+    }
+    Err("no provider is set for Base Sepolia. Set TIMP_MARKET_ADDRESS and TIMP_MARKET_POLICY for the open market, or TIMP_REGISTRY_URL or TIMP_PROVIDERS.".into())
 }
 
 fn child_path_with_program_dir(program: &Path) -> Option<std::ffi::OsString> {
@@ -364,15 +402,9 @@ fn start(
     let program = find_timp().ok_or_else(|| format!(
         "{FINAL}the `timp` program is not installed. Run `/timp setup` inside Typo (or install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol), or set TIMP_PYTHON."
     ))?;
-    let has_explicit_provider = ["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"]
-        .into_iter()
-        .any(is_set);
-    let default_mainnet_policy = if !has_explicit_provider {
-        if timp::setting("TIMP_EXPECTED_CHAIN_ID").as_deref() == Some("84532") {
-            return Err(format!(
-                "{FINAL}no provider is set. Set TIMP_MARKET_ADDRESS and TIMP_MARKET_POLICY for the open market, or TIMP_REGISTRY_URL or TIMP_PROVIDERS."
-            ).into());
-        }
+    let default_mainnet_policy = if !timp::has_own_provider() {
+        // The bundled market is on Base mainnet. A node on another chain cannot use it.
+        require_mainnet(crate::timp_command::network).map_err(|why| format!("{FINAL}{why}"))?;
         Some(timp::ensure_default_policy(dir)?)
     } else {
         None
@@ -584,6 +616,24 @@ mod tests {
         assert!(old.contains("too old") && old.contains(NEEDS), "{old}");
         let node = start_error("Traceback\nerror: cannot reach https://user:pw@node.example/v2/SECRET\n", Some(1));
         assert_eq!(node, "`timp up` did not start: cannot reach https://node.example");
+    }
+
+    #[test]
+    fn the_bundled_market_is_only_for_base() {
+        assert!(require_mainnet(|| Ok(&timp::BASE)).is_ok());
+        let error = require_mainnet(|| Ok(&timp::BASE_SEPOLIA)).unwrap_err();
+        assert!(error.contains("TIMP_MARKET_ADDRESS"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installer_that_hangs_is_stopped() {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sleep 30"]);
+        let started = Instant::now();
+        let error = run_installer(command, Some(Duration::from_millis(200))).unwrap_err().to_string();
+        assert!(error.contains("timed out"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

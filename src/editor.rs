@@ -2124,6 +2124,7 @@ impl Editor {
         let mut doc_hit = None;
         if let Some(doc_panel) = &self.doc_panel {
             let _ = doc_panel.take_dirty();
+            doc_panel.set_mouse(self.viewport.is_some());
             if let Some(rendered) = doc_panel.render_panel(width, height) {
                 let start = rows.len();
                 for row in rendered.rows {
@@ -3738,6 +3739,36 @@ impl Editor {
                         }
                         Key::Erase if doc_panel.is_composing() => {
                             doc_panel.backspace_comment();
+                            true
+                        }
+                        Key::WordErase if doc_panel.is_composing() => {
+                            doc_panel.erase_comment_word();
+                            true
+                        }
+                        Key::Clear if doc_panel.is_composing() => {
+                            doc_panel.clear_comment();
+                            true
+                        }
+                        // The composer's cursor stays at the end. These would act on the
+                        // hidden prompt, and `Right` would drop the draft.
+                        Key::Delete
+                        | Key::Left
+                        | Key::Right
+                        | Key::Home
+                        | Key::End
+                        | Key::Edit(
+                            EditKey::DeleteForward
+                            | EditKey::KillWordForward
+                            | EditKey::KillEnd
+                            | EditKey::WordLeft
+                            | EditKey::WordRight,
+                        ) if doc_panel.is_composing() => true,
+                        Key::Paste => {
+                            let paste = match captured_paste.take() {
+                                Some(text) => text,
+                                None => self.term.paste()?,
+                            };
+                            doc_panel.push_comment_text(&paste);
                             true
                         }
                         Key::Text(ch) if !ch.is_control() => {

@@ -44,6 +44,18 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
             println!("{HELP}");
             Ok(ExitCode::SUCCESS)
         }
+        // These take no argument. One that is not understood must not start an install or send money.
+        "setup" | "fund" | "status" | "reclaim" if args.len() > 1 => {
+            if args[1..].iter().any(|arg| matches!(arg.as_str(), "-h" | "--help")) {
+                println!("{HELP}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(format!(
+                "Unexpected argument \"{}\". `typo timp {sub}` takes none, so nothing was done. Run `typo timp --help` for usage.",
+                args[1]
+            )
+            .into())
+        }
         "setup" | "fund" => run_setup(),
         "status" => run_status(),
         "reclaim" => run_reclaim(),
@@ -68,10 +80,6 @@ pub(crate) fn wallet_dir() -> Result<PathBuf, Error> {
 
 fn wallet_key_path() -> Result<PathBuf, Error> {
     Ok(wallet_dir()?.join("wallet.key"))
-}
-
-fn wallet_addr_path() -> Result<PathBuf, Error> {
-    Ok(wallet_dir()?.join("wallet.addr"))
 }
 
 fn sha256(data: &[u8]) -> [u8; 32] {
@@ -154,62 +162,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
     encode_hex(&sha256(data))
-}
-
-fn read_cached_wallet_addr(key_bytes: &[u8]) -> Result<Option<String>, Error> {
-    let path = wallet_addr_path()?;
-    let raw = match fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Failed to read {}: {e}", path.display()).into()),
-    };
-    let expected_hash = sha256_hex(key_bytes);
-
-    let mut parts = raw.split_whitespace();
-    let (Some(addr), Some(stored_hash), None) = (parts.next(), parts.next(), parts.next()) else {
-        return Ok(None);
-    };
-    if is_valid_eth_address(addr)
-        && stored_hash.len() == 64
-        && stored_hash.eq_ignore_ascii_case(&expected_hash)
-    {
-        Ok(Some(addr.to_owned()))
-    } else {
-        Ok(None)
-    }
-}
-
-fn write_cached_wallet_addr(addr: &str, key_hash: &str) -> Result<(), Error> {
-    let dir = wallet_dir()?;
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
-    let path = dir.join("wallet.addr");
-    let content = format!("{addr} {key_hash}\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        file.write_all(content.as_bytes())
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&path, content)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-    }
-    Ok(())
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -300,37 +252,19 @@ fn load_existing_wallet_key_bytes() -> Result<Option<(PathBuf, Vec<u8>)>, Error>
     }
 }
 
-/// Read the cached public Ethereum address from `~/.typo/timp/wallet.addr` when
-/// its recorded `sha256(wallet.key)` matches the current `wallet.key` (avoiding
-/// spawning Python). Falls back to deriving from `wallet.key` when `wallet.addr`
-/// is missing, invalid, or bound to a different key, and overwrites the cache.
+/// The address of the wallet. It is derived from the key each time: an address that is saved in a
+/// file could be changed there, and money sent to it would be lost.
 fn load_existing_wallet_address() -> Result<Option<(PathBuf, String)>, Error> {
     let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
         return Ok(None);
     };
-    if let Some(addr) = read_cached_wallet_addr(&key_bytes)? {
-        return Ok(Some((key_path, addr)));
-    }
-    let key_hash = sha256_hex(&key_bytes);
-    let addr = derive_address_from_key_bytes(&key_bytes)?;
-    let _ = write_cached_wallet_addr(&addr, &key_hash);
-    Ok(Some((key_path, addr)))
+    Ok(Some((key_path, derive_address_from_key_bytes(&key_bytes)?)))
 }
 
 /// Return the wallet key path, public address, and whether the wallet was newly created.
-/// Reads `~/.typo/timp/wallet.addr` when present and bound to the current `wallet.key`
-/// via `sha256(wallet.key)` (avoiding spawning Python).
 fn load_or_create_wallet_address() -> Result<(PathBuf, String, bool), Error> {
     let (key_path, key_bytes, created) = load_or_create_wallet_key_bytes()?;
-    if !created
-        && let Some(addr) = read_cached_wallet_addr(&key_bytes)?
-    {
-        return Ok((key_path, addr, false));
-    }
-    let key_hash = sha256_hex(&key_bytes);
-    let addr = derive_address_from_key_bytes(&key_bytes)?;
-    let _ = write_cached_wallet_addr(&addr, &key_hash);
-    Ok((key_path, addr, created))
+    Ok((key_path, derive_address_from_key_bytes(&key_bytes)?, created))
 }
 
 fn candidate_pythons() -> Vec<String> {
@@ -474,7 +408,8 @@ fn http_json_rpc(rpc_url: &str, method: &str, params: Value) -> Result<Value, Er
         let stderr = redact_in_text(String::from_utf8_lossy(&output.stderr).trim(), rpc_url);
         return Err(format!("RPC request failed: {stderr}").into());
     }
-    let parsed = json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    let mut parsed = json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    clean_remote(&mut parsed);
     if !parsed.is_object() {
         return Err(format!("Malformed RPC response for {method}: expected JSON object").into());
     }
@@ -635,6 +570,8 @@ pub(crate) fn http_get_json_auth(
         "--show-error",
         "--max-time",
         &timeout,
+        "--max-filesize",
+        "1048576",
         "--write-out",
         "\n%{http_code}",
         "-K",
@@ -657,14 +594,46 @@ pub(crate) fn http_get_json_auth(
         .rsplit_once('\n')
         .ok_or("Missing HTTP status code")?;
     let status = code.trim().parse::<u16>()?;
-    let parsed = json::parse(body).unwrap_or(Value::Null);
-    Ok((status, parsed, body.trim().to_owned()))
+    let mut parsed = json::parse(body).unwrap_or(Value::Null);
+    clean_remote(&mut parsed);
+    Ok((status, parsed, remote_text(body.trim())))
+}
+
+/// Text of a server for the terminal: without control characters, and not endless.
+fn remote_text(text: &str) -> String {
+    let clean = crate::interactive::strip_ansi_and_controls(text, false);
+    match clean.char_indices().nth(MAX_REMOTE_CHARS) {
+        Some((end, _)) => format!("{}...", &clean[..end]),
+        None => clean,
+    }
+}
+
+const MAX_REMOTE_CHARS: usize = 400;
+/// The most entries of a list that a status screen shows.
+const MAX_REMOTE_ITEMS: usize = 32;
+
+/// [`remote_text`] for every string of an answer.
+fn clean_remote(value: &mut Value) {
+    match value {
+        Value::Short(text) => *value = remote_text(text.as_str()).into(),
+        Value::String(text) => *text = remote_text(text),
+        Value::Object(entries) => {
+            for (_, entry) in entries.iter_mut() {
+                clean_remote(entry);
+            }
+        }
+        Value::Array(entries) => entries.iter_mut().for_each(clean_remote),
+        _ => {}
+    }
 }
 
 fn run_setup() -> Result<ExitCode, Error> {
     // Install the verifier venv first so a fresh machine without `eth_account` can derive the wallet address.
-    let verifier = crate::timp_proxy::ensure_installed();
-    let (key_path, address, created) = load_or_create_wallet_address()?;
+    let verifier = crate::timp_proxy::ensure_installed(false);
+    let (key_path, address, created) = load_or_create_wallet_address().map_err(|e| match &verifier {
+        Ok(_) => e,
+        Err(why) => format!("{why}\n\n{e}").into(),
+    })?;
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
 
@@ -755,30 +724,8 @@ fn reclaim_wallet_text() -> Result<String, Error> {
         .map_err(|why| format!("Refusing to reclaim: {why}."))?;
     let contract = contract(network)?;
     let expected_chain_str = network.chain_id.to_string();
-    let reclaim_script = r#"
-import os, subprocess, sys
-try:
-    import timp  # noqa: F401
-except Exception:
-    print("ERR:timp package not installed (run /timp setup)")
-    sys.exit(0)
-key = sys.stdin.read().strip()
-env = os.environ.copy()
-env["TIMP_BUYER_PRIVATE_KEY"] = key
-cmd = [
-    sys.executable, "-I", "-m", "timp", "reclaim",
-    "--rpc-url", os.environ["TIMP_RPC_URL"],
-    "--contract", os.environ["TIMP_CONTRACT"],
-]
-proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env)
-out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-if proc.returncode == 0:
-    print("OK:" + (out if out else "no expired channels to reclaim"))
-else:
-    print("ERR:" + (out if out else f"exit code {proc.returncode}"))
-"#;
     let out = run_python_helper_with_env(
-        reclaim_script,
+        RECLAIM_SCRIPT,
         &key,
         &[
             ("TIMP_RPC_URL", &rpc_url),
@@ -872,42 +819,8 @@ fn tui_withdraw_text(rest: &str) -> Result<String, Error> {
     }
     let expected_chain_str = network.chain_id.to_string();
     let amount_str = balances.usdc_units.to_string();
-    let transfer_script = r#"
-import os, sys
-from web3 import Web3
-from eth_account import Account
-key = sys.stdin.read().strip()
-rpc = os.environ["TIMP_RPC_URL"]
-usdc_addr = Web3.to_checksum_address(os.environ["TIMP_USDC_ADDR"])
-dest = Web3.to_checksum_address(os.environ["TIMP_DEST"])
-amount = int(os.environ["TIMP_AMOUNT"])
-expected_chain_id = int(os.environ["TIMP_EXPECTED_CHAIN_ID"])
-w3 = Web3(Web3.HTTPProvider(rpc))
-if w3.eth.chain_id != expected_chain_id:
-    raise RuntimeError(f"RPC chain_id {w3.eth.chain_id} != {expected_chain_id}")
-acct = Account.from_key(key)
-abi = [{"name":"transfer","type":"function","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]}]
-contract = w3.eth.contract(address=usdc_addr, abi=abi)
-tx = contract.functions.transfer(dest, amount).build_transaction({
-    "from": acct.address,
-    "nonce": w3.eth.get_transaction_count(acct.address),
-    "chainId": expected_chain_id,
-    "gas": 100000,
-    "gasPrice": w3.eth.gas_price,
-})
-signed = acct.sign_transaction(tx)
-raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-tx_hash = w3.eth.send_raw_transaction(raw)
-tx_hex = tx_hash.hex()
-if not tx_hex.startswith("0x"):
-    tx_hex = "0x" + tx_hex
-receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
-status = receipt.get("status", None) if isinstance(receipt, dict) else getattr(receipt, "status", None)
-block = receipt.get("blockNumber", "") if isinstance(receipt, dict) else getattr(receipt, "blockNumber", "")
-print(f"{'CONFIRMED' if status == 1 else 'REVERTED'}|{tx_hex}|{block}")
-"#;
     let res = run_python_helper_with_env(
-        transfer_script,
+        TRANSFER_SCRIPT,
         &key,
         &[
             ("TIMP_RPC_URL", &rpc_url),
@@ -918,24 +831,8 @@ print(f"{'CONFIRMED' if status == 1 else 'REVERTED'}|{tx_hex}|{block}")
         ],
     )
     .map_err(|e| Error::from(redact_in_text(&e.to_string(), &rpc_url)))?;
-    let mut parts = res.splitn(3, '|');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("CONFIRMED"), Some(tx_hex), Some(block)) => {
-            let tx_display = normalize_tx_hash(tx_hex);
-            let _ = writeln!(
-                out,
-                "  Sent:        {} USDC -> {destination} (block {block})",
-                format_units(balances.usdc_units, 6, 6)
-            );
-            let _ = writeln!(out, "  Tx:          {}/tx/{tx_display}", network.explorer);
-        }
-        (Some("REVERTED"), Some(tx_hex), Some(block)) => {
-            let tx_display = normalize_tx_hash(tx_hex);
-            return Err(format!("USDC transfer reverted in block {block} ({tx_display})").into());
-        }
-        _ => {
-            let _ = writeln!(out, "  Result:      {res}");
-        }
+    for line in transfer_report(&res, network, balances.usdc_units, &destination, &rpc_url)? {
+        let _ = writeln!(out, "  {line}");
     }
     Ok(out.trim_end().to_owned())
 }
@@ -1103,9 +1000,7 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
         return Err("No TIMP wallet found at ~/.typo/timp/wallet.key. Run `typo timp setup` first.".into());
     };
     let key = normalize_private_key_bytes(&key_bytes)?;
-    let key_hash = sha256_hex(&key_bytes);
     let source = derive_address_from_key_bytes(&key_bytes)?;
-    let _ = write_cached_wallet_addr(&source, &key_hash);
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
 
@@ -1151,40 +1046,12 @@ fn run_withdraw(args: &[String]) -> Result<ExitCode, Error> {
     }
 
     // Step 1: Attempt `timp reclaim` via Python module if installed, using the exact single-read key buffer.
-    let reclaim_script = r#"
-import os, subprocess, sys
-try:
-    import timp  # noqa: F401
-except Exception:
-    print("SKIP:timp package not installed")
-    sys.exit(0)
-key = sys.stdin.read().strip()
-rpc_url = os.environ["TIMP_RPC_URL"]
-contract = os.environ["TIMP_CONTRACT"]
-if os.environ.get("TIMP_DRY_RUN") == "1":
-    print(f"DRY_RUN:would run `python -I -m timp reclaim --contract {contract}` using loaded wallet key")
-    sys.exit(0)
-env = os.environ.copy()
-env["TIMP_BUYER_PRIVATE_KEY"] = key
-cmd = [
-    sys.executable, "-I", "-m", "timp", "reclaim",
-    "--rpc-url", rpc_url,
-    "--contract", contract,
-]
-proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env)
-if proc.returncode == 0:
-    out = (proc.stdout or "").strip()
-    print("OK:" + (out if out else "reclaim checked"))
-else:
-    err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
-    print("ERR:" + err)
-"#;
     // What the user has to do before the money in open deposits can come out, if it could not now.
     let mut locked: Option<String> = None;
     let expected_chain_str = network.chain_id.to_string();
     let reclaim = match &contract {
         Ok(contract) => run_python_helper_with_env(
-            reclaim_script,
+            WITHDRAW_RECLAIM_SCRIPT,
             &key,
             &[
                 ("TIMP_DRY_RUN", if dry_run { "1" } else { "0" }),
@@ -1248,10 +1115,134 @@ else:
         return Ok(done);
     }
 
-    let transfer_script = r#"
+    let amount_str = balances.usdc_units.to_string();
+    let result_line = run_python_helper_with_env(
+        TRANSFER_SCRIPT,
+        &key,
+        &[
+            ("TIMP_RPC_URL", &rpc_url),
+            ("TIMP_USDC_ADDR", network.usdc),
+            ("TIMP_DEST", &destination),
+            ("TIMP_AMOUNT", &amount_str),
+            ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
+        ],
+    )
+    .map_err(|e| Error::from(redact_in_text(&e.to_string(), &rpc_url)))?;
+
+    for line in transfer_report(&result_line, network, balances.usdc_units, &destination, &rpc_url)? {
+        println!("{line}");
+    }
+    Ok(done)
+}
+
+/// What the line that [`TRANSFER_SCRIPT`] printed says about the money.
+fn transfer_report(
+    line: &str,
+    network: &Network,
+    amount: u128,
+    destination: &str,
+    rpc_url: &str,
+) -> Result<Vec<String>, Error> {
+    let mut parts = line.splitn(3, '|');
+    let (state, tx, detail) = (parts.next().unwrap_or(""), parts.next(), parts.next().unwrap_or(""));
+    let Some(tx) = tx.map(normalize_tx_hash) else {
+        return Err(format!(
+            "The transfer helper gave no result. It may have sent the money: check the wallet on {} before you try again.",
+            network.explorer
+        )
+        .into());
+    };
+    let amount = format_units(amount, 6, 6);
+    let link = format!("{}/tx/{tx}", network.explorer);
+    let detail = redact_in_text(&crate::interactive::strip_ansi_and_controls(detail, false), rpc_url);
+    let head = match state {
+        "CONFIRMED" => format!("Confirmed USDC transfer ({amount} USDC -> {destination}) in block {detail}:"),
+        "REVERTED" => {
+            return Err(format!("USDC transfer reverted on-chain in block {detail} (tx: {tx}, {link})").into());
+        }
+        "PENDING" => format!("Submitted USDC transfer ({amount} USDC -> {destination}); receipt pending ({detail}):"),
+        _ => {
+            return Err(format!(
+                "The node did not confirm that it got the transfer of {amount} USDC to {destination} ({detail}). \
+                 It may still go through: check {link} before you try again."
+            )
+            .into());
+        }
+    };
+    Ok(vec![head, format!("  tx hash: {tx}"), format!("  BaseScan: {link}")])
+}
+
+fn run_python_helper_with_env(
+    script: &str,
+    stdin_payload: &str,
+    envs: &[(&str, &str)],
+) -> Result<String, Error> {
+    run_signing_script(&candidate_pythons(), script, stdin_payload, envs)
+}
+
+/// What a signing script writes to standard error once its libraries are loaded.
+const STARTED: &str = "typo-helper-started";
+
+/// Run `script` with the first Python that has its libraries. A script that got further may have
+/// sent a transaction, so no other Python runs it again.
+fn run_signing_script(
+    pythons: &[String],
+    script: &str,
+    stdin_payload: &str,
+    envs: &[(&str, &str)],
+) -> Result<String, Error> {
+    let mut last_err = String::new();
+    for python in pythons {
+        let mut cmd = crate::process_env::command(python);
+        cmd.args(["-I", "-c", script])
+            .current_dir("/")
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONSTARTUP")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for &(k, v) in envs {
+            cmd.env(k, v);
+        }
+        let Ok(mut child) = cmd.spawn() else {
+            continue;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(stdin_payload.as_bytes());
+        }
+        let output = child.wait_with_output().map_err(|e| {
+            format!("Lost the Python helper ({e}). It may have sent a transaction: check the wallet before you try again.")
+        })?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let started = stderr.lines().any(|line| line == STARTED);
+        let stderr = stderr.lines().filter(|line| *line != STARTED).collect::<Vec<_>>().join("\n");
+        let stderr = crate::interactive::strip_ansi_and_controls(stderr.trim(), true);
+        if started {
+            return Err(format!(
+                "The Python helper failed. If it was sending money, check the wallet before you try again.\nDetails: {python}: {stderr}"
+            )
+            .into());
+        }
+        if !stderr.is_empty() {
+            last_err = format!("{python}: {stderr}");
+        }
+    }
+    Err(format!(
+        "Could not run Python withdraw helper (requires `web3` and `eth_account`). Set TIMP_PYTHON to your TIMP virtualenv.\nDetails: {last_err}"
+    )
+    .into())
+}
+
+/// Sends `TIMP_AMOUNT` USDC and prints `STATE|hash|detail`. From the moment the transaction can be
+/// on its way, every outcome prints the hash and ends with success.
+const TRANSFER_SCRIPT: &str = r#"
 import os, sys
 from web3 import Web3
 from eth_account import Account
+print("typo-helper-started", file=sys.stderr, flush=True)
 
 key = sys.stdin.read().strip()
 rpc = os.environ["TIMP_RPC_URL"]
@@ -1279,12 +1270,16 @@ tx = contract.functions.transfer(dest, amount).build_transaction({
 })
 signed = acct.sign_transaction(tx)
 raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-tx_hash = w3.eth.send_raw_transaction(raw)
-tx_hex = tx_hash.hex()
+tx_hex = signed.hash.hex()
 if not tx_hex.startswith("0x"):
     tx_hex = "0x" + tx_hex
 try:
-    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+    w3.eth.send_raw_transaction(raw)
+except Exception as e:
+    print(f"UNKNOWN|{tx_hex}|{e}")
+    sys.exit(0)
+try:
+    receipt = w3.eth.wait_for_transaction_receipt(signed.hash, timeout=60)
     status = receipt.get("status", None) if isinstance(receipt, dict) else getattr(receipt, "status", None)
     block = receipt.get("blockNumber", "") if isinstance(receipt, dict) else getattr(receipt, "blockNumber", "")
     if status == 1:
@@ -1295,102 +1290,59 @@ except Exception as e:
     print(f"PENDING|{tx_hex}|{e}")
 "#;
 
-    let amount_str = balances.usdc_units.to_string();
-    let result_line = run_python_helper_with_env(
-        transfer_script,
-        &key,
-        &[
-            ("TIMP_RPC_URL", &rpc_url),
-            ("TIMP_USDC_ADDR", network.usdc),
-            ("TIMP_DEST", &destination),
-            ("TIMP_AMOUNT", &amount_str),
-            ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
-        ],
-    )
-    .map_err(|e| Error::from(redact_in_text(&e.to_string(), &rpc_url)))?;
+// `timp reclaim` reads TIMP_RPC_URL itself: the address can hold a key, so it is no argument.
+const RECLAIM_SCRIPT: &str = r#"
+import os, subprocess, sys
+print("typo-helper-started", file=sys.stderr, flush=True)
+try:
+    import timp  # noqa: F401
+except Exception:
+    print("ERR:timp package not installed (run /timp setup)")
+    sys.exit(0)
+key = sys.stdin.read().strip()
+env = os.environ.copy()
+env["TIMP_BUYER_PRIVATE_KEY"] = key
+cmd = [sys.executable, "-I", "-m", "timp", "reclaim", "--contract", os.environ["TIMP_CONTRACT"]]
+try:
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env, timeout=300)
+except subprocess.TimeoutExpired:
+    print("ERR:`timp reclaim` did not finish in 300 seconds and was stopped. It may have sent transactions: check /timp before you try again.")
+    sys.exit(0)
+out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+if proc.returncode == 0:
+    print("OK:" + (out if out else "no expired channels to reclaim"))
+else:
+    print("ERR:" + (out if out else f"exit code {proc.returncode}"))
+"#;
 
-    let mut parts = result_line.splitn(3, '|');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("CONFIRMED"), Some(tx_hex), Some(block)) => {
-            let tx_display = normalize_tx_hash(tx_hex);
-            println!(
-                "Confirmed USDC transfer ({} USDC -> {destination}) in block {block}:",
-                format_units(balances.usdc_units, 6, 6)
-            );
-            println!("  tx hash: {tx_display}");
-            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
-        }
-        (Some("REVERTED"), Some(tx_hex), Some(block)) => {
-            let tx_display = normalize_tx_hash(tx_hex);
-            return Err(format!(
-                "USDC transfer reverted on-chain in block {block} (tx: {tx_display}, {}/tx/{tx_display})",
-                network.explorer
-            )
-            .into());
-        }
-        (Some("PENDING"), Some(tx_hex), Some(reason)) => {
-            let tx_display = normalize_tx_hash(tx_hex);
-            println!(
-                "Submitted USDC transfer ({} USDC -> {destination}); receipt pending ({}):",
-                format_units(balances.usdc_units, 6, 6),
-                redact_in_text(reason, &rpc_url)
-            );
-            println!("  tx hash: {tx_display}");
-            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
-        }
-        _ => {
-            let tx_display = normalize_tx_hash(&result_line);
-            println!(
-                "Submitted USDC transfer ({} USDC -> {destination}):",
-                format_units(balances.usdc_units, 6, 6)
-            );
-            println!("  tx hash: {tx_display}");
-            println!("  BaseScan: {}/tx/{tx_display}", network.explorer);
-        }
-    }
-    Ok(done)
-}
-
-fn run_python_helper_with_env(
-    script: &str,
-    stdin_payload: &str,
-    envs: &[(&str, &str)],
-) -> Result<String, Error> {
-    let mut last_err = String::new();
-    for python in candidate_pythons() {
-        let mut cmd = crate::process_env::command(&python);
-        cmd.args(["-I", "-c", script])
-            .current_dir("/")
-            .env_remove("PYTHONPATH")
-            .env_remove("PYTHONSTARTUP")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for &(k, v) in envs {
-            cmd.env(k, v);
-        }
-        let Ok(mut child) = cmd.spawn() else {
-            continue;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(stdin_payload.as_bytes());
-        }
-        let Ok(output) = child.wait_with_output() else {
-            continue;
-        };
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if !stderr.is_empty() {
-            last_err = format!("{python}: {stderr}");
-        }
-    }
-    Err(format!(
-        "Could not run Python withdraw helper (requires `web3` and `eth_account`). Set TIMP_PYTHON to your TIMP virtualenv.\nDetails: {last_err}"
-    )
-    .into())
-}
+const WITHDRAW_RECLAIM_SCRIPT: &str = r#"
+import os, subprocess, sys
+print("typo-helper-started", file=sys.stderr, flush=True)
+try:
+    import timp  # noqa: F401
+except Exception:
+    print("SKIP:timp package not installed")
+    sys.exit(0)
+key = sys.stdin.read().strip()
+contract = os.environ["TIMP_CONTRACT"]
+if os.environ.get("TIMP_DRY_RUN") == "1":
+    print(f"DRY_RUN:would run `python -I -m timp reclaim --contract {contract}` using loaded wallet key")
+    sys.exit(0)
+env = os.environ.copy()
+env["TIMP_BUYER_PRIVATE_KEY"] = key
+cmd = [sys.executable, "-I", "-m", "timp", "reclaim", "--contract", contract]
+try:
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env, timeout=300)
+except subprocess.TimeoutExpired:
+    print("ERR:`timp reclaim` did not finish in 300 seconds and was stopped. It may have sent transactions.")
+    sys.exit(0)
+if proc.returncode == 0:
+    out = (proc.stdout or "").strip()
+    print("OK:" + (out if out else "reclaim checked"))
+else:
+    err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+    print("ERR:" + err)
+"#;
 
 // ---------------------------------------------------------------------------
 // Compact pure-Rust ISO/IEC 18004 QR Code encoder (Byte mode, EC Level L,
@@ -1936,6 +1888,11 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
         None => (trimmed.to_ascii_lowercase(), ""),
     };
     match cmd.as_str() {
+        "status" | "setup" | "fund" | "qr" | "reclaim" if !rest.is_empty() => format!(
+            "{}\n  Unexpected argument \"{}\". `/timp {cmd}` takes none, so nothing was done.",
+            crate::canvas::warning("Nothing was done."),
+            crate::interactive::strip_ansi_and_controls(rest, false),
+        ),
         "" | "status" => {
             let rpc_url = timp::rpc_url();
             let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
@@ -2062,7 +2019,7 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             // On `/timp setup`, install the verifier venv first so a brand-new machine without
             // `eth_account` can derive the wallet address and display the QR code immediately.
             let verifier = if cmd == "setup" {
-                Some(crate::timp_proxy::ensure_installed())
+                Some(crate::timp_proxy::ensure_installed(true))
             } else {
                 None
             };
@@ -2238,9 +2195,9 @@ pub(crate) fn render_tui_proof() -> String {
     // Pinned TEE provider(s)
     let mut providers: Vec<&Value> = Vec::new();
     if parsed["providers"].is_array() {
-        providers.extend(parsed["providers"].members());
+        providers.extend(parsed["providers"].members().take(MAX_REMOTE_ITEMS));
     } else if parsed["pinned_providers"].is_array() {
-        providers.extend(parsed["pinned_providers"].members());
+        providers.extend(parsed["pinned_providers"].members().take(MAX_REMOTE_ITEMS));
     } else if parsed["provider"].is_object() {
         providers.push(&parsed["provider"]);
     }
@@ -2284,9 +2241,9 @@ pub(crate) fn render_tui_proof() -> String {
     // Active channel(s)
     let mut channels: Vec<&Value> = Vec::new();
     if parsed["channels"].is_array() {
-        channels.extend(parsed["channels"].members());
+        channels.extend(parsed["channels"].members().take(MAX_REMOTE_ITEMS));
     } else if parsed["active_channels"].is_array() {
-        channels.extend(parsed["active_channels"].members());
+        channels.extend(parsed["active_channels"].members().take(MAX_REMOTE_ITEMS));
     } else if parsed["channel"].is_object() {
         channels.push(&parsed["channel"]);
     }
@@ -2594,6 +2551,13 @@ pub(crate) fn render_tui_keeper() -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    fn test_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-timp-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn base_screens_use_the_usdc_and_explorer_of_base() {
         let text = funding_head(Some(&timp::BASE), "0xabc");
@@ -2606,6 +2570,68 @@ mod tests {
             assert!(text.contains(part), "{text}");
         }
         assert!(!text.contains("sepolia") && !text.contains("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), "{text}");
+    }
+
+    #[test]
+    fn a_transfer_that_may_be_on_its_way_names_its_hash() {
+        let report = |line: &str| transfer_report(line, &timp::BASE, 1_500_000, "0xdest", "https://n.example/v2/KEY");
+        let pending = report("PENDING|ab12|timed out").unwrap().join("\n");
+        assert!(pending.contains("receipt pending") && pending.contains("/tx/0xab12"), "{pending}");
+        for line in ["UNKNOWN|0xab12|https://n.example/v2/KEY \x1b[2J down", "REVERTED|0xab12|7"] {
+            let error = report(line).unwrap_err().to_string();
+            assert!(error.contains("/tx/0xab12") && !error.contains("KEY") && !error.contains('\x1b'), "{error}");
+        }
+        assert!(report("").unwrap_err().to_string().contains("check the wallet"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signing_script_that_started_is_not_run_again() {
+        let dir = test_dir("runs");
+        let runs = dir.join("runs");
+        let script = r#"
+import os, sys
+print("typo-helper-started", file=sys.stderr, flush=True)
+open(os.environ["RUNS"], "a").write("x")
+raise RuntimeError("the node went away")
+"#;
+        let pythons = vec!["python3".to_owned(), "python3".to_owned()];
+        let envs = [("RUNS", runs.to_str().unwrap())];
+        let error = run_signing_script(&pythons, script, "", &envs).unwrap_err().to_string();
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "x", "{error}");
+        assert!(error.contains("check the wallet") && error.contains("the node went away"), "{error}");
+        // A Python without the libraries makes room for the next one.
+        let missing = "import os\nopen(os.environ['RUNS'], 'a').write('y')\nimport no_such_library\n";
+        run_signing_script(&pythons, missing, "", &envs).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "xyy");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_signing_scripts_are_python_and_keep_the_node_out_of_the_arguments() {
+        for script in [TRANSFER_SCRIPT, RECLAIM_SCRIPT, WITHDRAW_RECLAIM_SCRIPT] {
+            let status = std::process::Command::new("python3")
+                .args(["-I", "-c", "import sys; compile(sys.argv[1], 'script', 'exec')", script])
+                .status()
+                .unwrap();
+            assert!(status.success() && script.contains(STARTED) && !script.contains("--rpc-url"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_server_says_cannot_drive_the_terminal() {
+        let dir = test_dir("status");
+        let file = dir.join("status.json");
+        let long = "a".repeat(5_000);
+        std::fs::write(&file, format!(r#"{{"status": "\u001b]52;c;aGk=\u0007ok", "list": ["\u009b2J{long}"]}}"#)).unwrap();
+        let url = url::Url::from_file_path(&file).unwrap();
+        let (_, parsed, raw) = http_get_json_auth(url.as_str(), None, 5).unwrap();
+        assert_eq!(parsed["status"].as_str(), Some("ok"));
+        assert_eq!(parsed["list"][0].as_str().map(str::len), Some(MAX_REMOTE_CHARS + 3));
+        assert!(!raw.chars().any(char::is_control) && raw.len() < 500, "{raw}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

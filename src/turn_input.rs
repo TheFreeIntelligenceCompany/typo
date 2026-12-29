@@ -41,6 +41,8 @@ pub(crate) struct Hooks {
     aside: Option<Arc<crate::aside::AsideManager>>,
     aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     doc_panel: Option<Arc<crate::doc_panel::DocPanelManager>>,
+    /// Where `/doc <path>` looks during a turn: the shell's folder, as between turns.
+    doc_cwd: std::path::PathBuf,
     /// What `/panel` shows while the turn runs.
     panel: Option<Arc<crate::interactive::panel::Source>>,
     hide_thinking: Arc<AtomicBool>,
@@ -69,6 +71,7 @@ impl Hooks {
             aside: None,
             aside_ctx: None,
             doc_panel: None,
+            doc_cwd: Default::default(),
             panel: None,
             hide_thinking: Arc::new(AtomicBool::new(false)),
             transcript_display: Default::default(),
@@ -948,6 +951,7 @@ pub(crate) fn run(
     hooks.aside = Some(Arc::clone(&aside_mgr));
     hooks.aside_ctx = Some(aside_ctx.clone());
     hooks.doc_panel = Some(agent.doc_panel.clone());
+    hooks.doc_cwd = agent.settings.shell.cwd.clone();
     let live = LiveTurn {
         active,
         commands: agent.extension_commands().clone(),
@@ -1234,7 +1238,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
                             match sub.to_ascii_lowercase().as_str() {
                                 "" => {
-                                    let _ = doc_panel.reopen();
+                                    if !doc_panel.reopen() {
+                                        editor.show_status(
+                                            "No shared document open. Use `/doc <path>` to view a file, or ask the agent to share a document.",
+                                        );
+                                    }
                                 }
                                 "close" | "clear" | "off" | "hide" => {
                                     doc_panel.close();
@@ -1257,8 +1265,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                                     doc_panel.scroll_by(n, w, h);
                                 }
                                 _ => {
-                                    let cwd = std::env::current_dir().unwrap_or_default();
-                                    if let Err(err) = doc_panel.open_file(&cwd, arg, None) {
+                                    if let Err(err) = doc_panel.open_file(&hooks.doc_cwd, arg, None) {
                                         editor.show_turn_error(&crate::canvas::warning(
                                             &err.to_string(),
                                         ));

@@ -34,7 +34,7 @@ pub(crate) struct Network {
     pub usdc: &'static str,
     pub explorer: &'static str,
     pub rpc_url: &'static str,
-    /// The payment contract (`DeliveryChannel`) if `TIMP_CONTRACT_ADDRESS` is not set. Base has none.
+    /// The payment contract (`DeliveryChannel`) if `TIMP_CONTRACT_ADDRESS` is not set.
     default_contract: Option<&'static str>,
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn setting(name: &str) -> Option<String> {
 }
 
 /// The network of `TIMP_EXPECTED_CHAIN_ID` (`expected`), else of the chain that the node of
-/// `TIMP_RPC_URL` reports (`node`, `None` when that is not set), else Base Sepolia.
+/// `TIMP_RPC_URL` reports (`node`, `None` when that is not set), else Base.
 pub(crate) fn choose_network(
     expected: Option<&str>,
     node: Option<impl FnOnce() -> Result<u128, String>>,
@@ -299,7 +299,7 @@ pub(crate) fn redact_node(text: &str) -> String {
     text.split(' ')
         .map(|word| match word.find("://") {
             Some(at) => {
-                let from = word[..at].rfind(|c: char| !c.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+                let from = word[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric()).len();
                 format!("{}{}", &word[..from], redact_rpc_url(&word[from..]))
             }
             None => word.to_owned(),
@@ -423,11 +423,20 @@ fn policy_models(policy: &str) -> Vec<String> {
     json::parse(policy).map_or(Vec::new(), |p| p["models"].entries().map(|(id, _)| id.to_owned()).collect())
 }
 
-/// The models of the file in `TIMP_MARKET_POLICY`, else the bundled Base mainnet policy.
+/// Do the settings name sellers? Without them a proxy that Typo starts uses the bundled market.
+pub(crate) fn has_own_provider() -> bool {
+    ["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// The models of the file in `TIMP_MARKET_POLICY`, else the bundled Base mainnet policy. None
+/// when the user names the sellers or runs the proxy: the bundled policy says nothing about those.
 fn approved_models() -> &'static [String] {
     static MODELS: LazyLock<Vec<String>> = LazyLock::new(|| {
         match setting("TIMP_MARKET_POLICY") {
             Some(path) => std::fs::read_to_string(path).map_or(Vec::new(), |text| policy_models(&text)),
+            None if has_own_provider() || !manages(&base_url()) => Vec::new(),
             None => policy_models(DEFAULT_MAINNET_POLICY),
         }
     });
@@ -496,7 +505,13 @@ pub(crate) fn restore(_dir: &Path, store: &Value, config: &mut Value) -> Result<
     }
     let active_base = cfg["baseUrl"].as_str().unwrap_or(&url).to_owned();
 
-    let mut models = offered(store[ID]["models"].members(), approved_models(), &active_base);
+    // A proxy that `models.json` names sells what it sells.
+    let approved = if setting("TIMP_MARKET_POLICY").is_none() && !manages(&active_base) {
+        &[]
+    } else {
+        approved_models()
+    };
+    let mut models = offered(store[ID]["models"].members(), approved, &active_base);
     models.retain(|m| !cfg["models"].members().any(|d| d["id"] == m["id"]));
     for m in &mut models {
         crate::catalog::literal_remote_headers(m);
@@ -563,6 +578,15 @@ mod tests {
         }
         assert_eq!(explain_error(502, &body("upstream_error"), false), None);
         assert!(explain_error(502, &body("upstream_error"), true).unwrap().contains("may already be paid"));
+    }
+
+    #[test]
+    fn an_address_after_other_letters_is_shortened() {
+        for before in ["\u{201c}", "\u{8bf7}\u{770b}", "h\u{208}"] {
+            let text = format!("see {before}https://user:pw@rpc.example/v2/SECRET");
+            let short = redact_node(&text);
+            assert!(short.starts_with("see ") && short.ends_with("https://rpc.example"), "{short}");
+        }
     }
 
     #[test]

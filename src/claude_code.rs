@@ -463,6 +463,7 @@ impl Host {
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
         let use_key = billing()?;
+        let config = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?);
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -473,7 +474,8 @@ impl Host {
         let fits = start.is_some() && only_user && self.claude.as_mut().is_some_and(|claude| {
             // A new thinking level or another payer waits for the end of a turn whose calls are open: a restart
             // would leave them without a result.
-            claude.alive() && claude.prompt == prompt && (claude.args == args && claude.use_key == use_key || !claude.open.is_empty() && claude.model == conn.model)
+            // Another account chosen since: a running reply kept its account, the next one starts anew.
+            claude.alive() && claude.config == config && claude.prompt == prompt && (claude.args == args && claude.use_key == use_key || !claude.open.is_empty() && claude.model == conn.model)
                 && results.len() == claude.open.len() && claude.open.iter().all(|id| results.contains_key(id))
         });
         if fits && let Some(claude) = &mut self.claude {
@@ -1030,6 +1032,8 @@ struct Claude {
     model: String,
     args: Vec<String>,
     use_key: Option<bool>,
+    /// The account's config folder it runs in; `None` for the first account.
+    config: Option<PathBuf>,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -1066,7 +1070,8 @@ impl Claude {
         }
         command.envs(loadout().1.iter().copied());
         // The account the user chose on `/provider`; the first account keeps the environment's.
-        if let Some(dir) = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?) {
+        let config = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?);
+        if let Some(dir) = &config {
             command.env("CLAUDE_CONFIG_DIR", dir);
         }
         process::scrub_typo_secrets(&mut command);
@@ -1102,7 +1107,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, prompt, tools,
             listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
